@@ -146,7 +146,7 @@ export function createApps({
 
   const deployments = async () => (await pf('/deployments/filter', { deployments: { tags: { all_: ['homebot-app'] } }, limit: 200 })) || [];
   const deploymentOf = async (id) => { appDir(id); const d = (await deployments()).find((x) => x.name === id); if (!d) throw fail(404, `There is no app called ${id}.`); return d; };
-  const brief = (r) => r && { id: r.id, state: r.state?.type, name: r.state?.name, at: Date.parse(r.start_time || r.expected_start_time || r.created) || 0, seconds: Math.round(r.total_run_time || 0), message: (r.state?.message || '').slice(0, 300) };
+  const brief = (r, names = null) => r && { ...(names ? { app: names.get(r.deployment_id) } : {}), id: r.id, state: r.state?.type, name: r.state?.name, at: Date.parse(r.start_time || r.expected_start_time || r.created) || 0, seconds: Math.round(r.total_run_time || 0), message: (r.state?.message || '').slice(0, 300) };
 
   const api_ = {
     guide: () => GUIDE,
@@ -170,7 +170,7 @@ export function createApps({
     async get(id) {
       const d = await deploymentOf(id);
       const dir_ = appDir(id);
-      const runs = (await pf('/flow_runs/filter', { deployments: { id: { any_: [d.id] } }, sort: 'START_TIME_DESC', limit: 20 })).map(brief);
+      const runs = (await pf('/flow_runs/filter', { deployments: { id: { any_: [d.id] } }, sort: 'START_TIME_DESC', limit: 20 })).map((r) => brief(r));
       return { ...(manifest(id) || { id, name: id }), deployment: d.id, paused: !!d.paused, schedules: d.schedules, parameterSchema: d.parameter_openapi_schema?.properties || {}, parameters: d.parameters || {},
         code: read(path.join(dir_, 'main.py')), requirements: read(path.join(dir_, 'requirements.txt')), runs };
     },
@@ -187,6 +187,31 @@ export function createApps({
         pf('/logs/filter', { logs: { flow_run_id: { any_: [runId] } }, sort: 'TIMESTAMP_ASC', limit: 200 })]);
       return { ...brief(run), parameters: run.parameters || {}, steps: tasks.map((t) => ({ name: t.name.replace(/-[0-9a-f]{3}$/, ''), state: t.state?.type, seconds: Math.round(t.total_run_time || 0), runs: t.run_count })),
         logs: logs.map((l) => ({ at: Date.parse(l.timestamp), level: l.level, message: String(l.message).slice(0, 2000) })) };
+    },
+    // everything the dashboard shows: recent runs, what is due next, how many steps ran and failed, and whether the worker is polling
+    async overview(seconds = 86400) {
+      const window = [86400, 604800, 2592000].includes(Number(seconds)) ? Number(seconds) : 86400;
+      const since = new Date(Date.now() - window * 1000).toISOString();
+      const ds = await deployments();
+      const names = new Map(ds.map((d) => [d.id, d.name]));
+      const ids = ds.map((d) => d.id);
+      const worker_ = async () => {
+        try {
+          const ws = await pf('/work_pools/homebot/workers/filter', {});
+          const best = ws.filter((w) => w.status === 'ONLINE').sort((a, b) => Date.parse(b.last_heartbeat_time) - Date.parse(a.last_heartbeat_time))[0];
+          return { online: !!best, polled: Date.parse((best || ws[0] || {}).last_heartbeat_time) || 0 };
+        } catch { return { online: false, polled: 0 }; }
+      };
+      if (!ids.length) return { window, runs: [], upcoming: [], steps: { total: 0, failed: 0 }, worker: await worker_() };
+      const mine = { deployments: { id: { any_: ids } } };
+      const [runs, upcoming, worker] = await Promise.all([
+        pf('/flow_runs/filter', { ...mine, flow_runs: { expected_start_time: { after_: since }, state: { type: { any_: ['COMPLETED', 'FAILED', 'CRASHED', 'RUNNING', 'PENDING', 'CANCELLING', 'CANCELLED'] } } }, sort: 'EXPECTED_START_TIME_ASC', limit: 200 }),
+        pf('/flow_runs/filter', { ...mine, flow_runs: { state: { type: { any_: ['SCHEDULED'] } } }, sort: 'EXPECTED_START_TIME_ASC', limit: 20 }),
+        worker_(),
+      ]);
+      const filter = { flow_runs: { id: { any_: runs.map((r) => r.id) } } };
+      const [total, failed] = runs.length ? await Promise.all([pf('/task_runs/count', filter), pf('/task_runs/count', { ...filter, task_runs: { state: { type: { any_: ['FAILED', 'CRASHED'] } } } })]) : [0, 0];
+      return { window, runs: runs.map((r) => brief(r, names)), upcoming: upcoming.map((r) => brief(r, names)), steps: { total, failed }, worker };
     },
     async pause(id, paused) { const d = await deploymentOf(id); await pf(`/deployments/${d.id}/${paused ? 'pause' : 'resume'}_deployment`, {}); },
     async schedule(id, { cron = '', timezone = 'UTC' }) {

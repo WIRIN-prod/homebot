@@ -24,6 +24,8 @@ export function fakeApps({ demo = false } = {}) {
     if ((m = p.match(/^\/deployments\/([^/]+)$/)) && method === 'PATCH') { deployments.find((d) => d.id === m[1]).schedules = b.schedules; return json(null, 204); }
     if ((m = p.match(/^\/deployments\/([^/]+)$/)) && method === 'DELETE') { deployments.splice(deployments.findIndex((d) => d.id === m[1]), 1); return json(null, 204); }
     if ((m = p.match(/^\/flow_runs\/([^/]+)$/))) return json(runs.find((r) => r.id === m[1]));
+    if (p === '/task_runs/count') return json(b.task_runs ? 0 : 6);
+    if (p === '/work_pools/homebot/workers/filter') return json([{ status: 'ONLINE', last_heartbeat_time: now() }]);
     if (p === '/task_runs/filter') return json([{ name: 'fetch-abc', state: { type: 'COMPLETED' }, total_run_time: 1, run_count: 1 }, { name: 'save-def', state: { type: 'COMPLETED' }, total_run_time: 1, run_count: 1 }]);
     if (p === '/logs/filter') return json([{ timestamp: now(), level: 20, message: 'started' }, { timestamp: now(), level: 20, message: 'done' }]);
     if (p === '/block_documents/filter') return json(blocks);
