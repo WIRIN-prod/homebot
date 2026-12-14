@@ -62,7 +62,7 @@ try {
   });
   await check('uncommitted work can be read, and commits listed', async () => {
     await page.getByRole('button', { name: '1 uncommitted' }).click();
-    await page.locator('.changes').getByText('+two').waitFor();
+    await page.locator('.review .review-line', { hasText: 'two' }).waitFor();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Recent commits' }).click();
     await page.locator('.git-commit', { hasText: 'First commit' }).waitFor();
@@ -120,6 +120,18 @@ try {
     await page.locator('.chat-pane .msg-user', { hasText: 'hello from home' }).waitFor();
     await page.locator('.chat-pane .git-bar').getByRole('button', { name: /Branch other/ }).waitFor();
     await page.screenshot({ path: `${SHOTS}/chat-git.png` });
+  });
+  await check('review: comment on a line, and the comment goes into the message box', async () => {
+    await page.locator('.chat-pane .git-bar').getByRole('button', { name: /uncommitted/ }).click();
+    const review = page.locator('.review');
+    await review.locator('.review-line', { hasText: 'two' }).click();
+    await review.getByRole('textbox', { name: 'Your comment on this line' }).fill('use a better word');
+    await review.getByRole('button', { name: 'Add', exact: true }).click();
+    await review.locator('.review-comment', { hasText: 'use a better word' }).waitFor();
+    await review.getByRole('button', { name: /Add 1 comment to my message/ }).click();
+    await review.waitFor({ state: 'detached' });
+    assert.match(await box(page).inputValue(), /a\.txt line 1.*\nuse a better word/);
+    await box(page).fill('');
   });
   await check('commands also work inside a chat', async () => {
     await page.locator('.chat-pane').getByRole('textbox', { name: 'Message' }).fill('/mcp');
@@ -183,6 +195,88 @@ try {
     await page.locator('.chat-pane h1', { hasText: title }).waitFor();
   });
 
+  await check('projects can be favourited, moved and hidden; past chats sit under each project and can be restarted', async () => {
+    assert.equal(await post(page, '/agents/api/projects', { projects: [{ id: 'repo', label: 'Repo', cwd: REPO }, { id: 'zeta', label: 'Zeta', cwd: `${STAGE}/docs` }] }), 200);
+    await page.goto(BASE);
+    const home = page.locator('.home');
+    const names = () => home.locator('.home-project .font-semibold').allInnerTexts();
+    await home.locator('.home-project', { hasText: 'Zeta' }).waitFor();
+    assert.deepEqual((await names()).slice(0, 2), ['Repo', 'Zeta']);
+    await home.getByRole('button', { name: 'Favourite Zeta' }).click();
+    await home.getByRole('button', { name: 'Remove Zeta from favourites' }).waitFor();
+    assert.deepEqual((await names()).slice(0, 2), ['Zeta', 'Repo']); // favourites stay on top
+    await home.getByRole('button', { name: 'Remove Zeta from favourites' }).click();
+    await home.getByRole('button', { name: 'Options for Repo' }).click();
+    await page.getByRole('menuitem', { name: 'Move down' }).click();
+    await page.waitForFunction(() => document.querySelector('.home-project .font-semibold')?.textContent === 'Zeta');
+    await home.getByRole('button', { name: 'Options for Zeta' }).click();
+    await page.getByRole('menuitem', { name: 'Hide' }).click();
+    await home.locator('.home-project', { hasText: 'Zeta' }).waitFor({ state: 'detached' });
+    await page.locator('[data-sidebar="sidebar"] .project', { hasText: 'Zeta' }).waitFor({ state: 'detached' });
+    await home.getByRole('button', { name: 'Show 1 hidden' }).click();
+    await home.locator('.home-project', { hasText: 'Zeta' }).waitFor();
+    await home.getByRole('button', { name: 'Options for Zeta' }).click();
+    await page.getByRole('menuitem', { name: 'Show again' }).click();
+    // closed chats are not listed in the sidebar or under Recent chats, only under their project
+    await page.locator('[data-sidebar="sidebar"] .closed-row').waitFor({ state: 'detached' });
+    await home.locator('.home-recent .closed-row').waitFor({ state: 'detached' });
+    const repo = home.locator('.home-project', { hasText: 'Repo' });
+    await repo.getByRole('button', { name: 'Past chats in Repo' }).click();
+    await repo.locator('.past-chat').first().waitFor();
+    await repo.locator('.past-chat').first().getByRole('button', { name: /^Restart/ }).click();
+    await page.waitForURL(/s=s_/);
+    assert.equal(await post(page, '/agents/api/projects', { projects: [{ id: 'repo', label: 'Repo', cwd: REPO }] }), 200);
+    await page.goto(BASE);
+  });
+
+  await check('chats can be pinned, settled and snoozed, grouped by status, found with Ctrl+K and declined with a reason', async () => {
+    const call = (path, body) => page.evaluate(([p, b]) => fetch(`/agents/api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()), [path, body]);
+    const { session } = await call('sessions', { provider: 'claude', cwd: REPO, project: 'repo' });
+    await call(`sessions/${session.id}/send`, { text: 'pin me please' });
+    await page.goto(BASE);
+    const side = page.locator('[data-sidebar="sidebar"]');
+    const row = side.locator('.chat-row', { hasText: 'pin me please' });
+    const menu = async (name) => { await row.getByRole('button', { name: /^Actions for/ }).click(); await page.getByRole('menuitem', { name }).click(); };
+    await menu('Pin to top');
+    await row.locator('.pinned-mark').waitFor();
+    await side.getByRole('button', { name: 'Status', exact: true }).click();
+    await side.locator('.status-group', { hasText: 'pin me please' }).waitFor();
+    await menu('Settle');
+    await row.waitFor({ state: 'detached' });
+    await page.locator('[data-sonner-toast]', { hasText: 'Settled' }).getByRole('button', { name: 'Undo' }).click();
+    await row.waitFor();
+    await menu('Snooze 1 hour');
+    await row.waitFor({ state: 'detached' });
+    await side.getByRole('button', { name: 'Show them' }).click();
+    await row.waitFor();
+    await menu('Wake now');
+    await side.getByRole('button', { name: 'Projects', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+k');
+    await page.getByPlaceholder(/Jump to a chat or project/).fill('pin me');
+    await page.getByRole('option', { name: /pin me please/ }).click();
+    await page.waitForURL(new RegExp(`s=${session.id}`));
+    // a command waits for a yes: typing a reason and declining is one tap
+    await call(`sessions/${session.id}/send`, { text: 'run the tests' });
+    await page.locator('.chat-ask').waitFor({ timeout: 8000 });
+    await box(page).fill('use ls instead');
+    await page.getByRole('button', { name: 'Decline with this' }).click();
+    await page.locator('.chat-ask').waitFor({ state: 'detached' });
+    assert.equal(await post(page, `/agents/api/sessions/${session.id}/close`, {}), 200);
+  });
+  await check('a chat can start on its own branch, and token history opens', async () => {
+    await page.goto(`${BASE}/?new=repo`);
+    await page.locator('.own-branch').waitFor();
+    await page.locator('.own-branch').getByRole('switch').click();
+    await send(page, 'in a worktree');
+    await page.waitForURL(/s=s_/);
+    const cwds = await page.evaluate(() => fetch('/agents/api/workspace').then((r) => r.json()).then((w) => w.sessions.map((s) => s.cwd)));
+    assert.ok(cwds.some((c) => c.includes('-worktrees/in-a-worktree-')), cwds.join());
+    await page.goto(BASE);
+    await page.getByRole('button', { name: 'Token history' }).click();
+    await page.getByRole('dialog').getByText(/Nothing was used|Claude \d/).first().waitFor({ timeout: 40000 });
+    await page.keyboard.press('Escape');
+  });
   await check('what was said in a chat can be searched for in History', async () => {
     const side = page.locator('[data-sidebar="sidebar"]');
     await side.getByRole('button', { name: 'History', exact: true }).click();
@@ -201,7 +295,8 @@ try {
     fs.writeFileSync(`${REPO}/dist/app.apk`, 'the build');
     await page.goto(BASE);
     const side = page.locator('[data-sidebar="sidebar"]');
-    await side.getByRole('button', { name: 'Edit Repo' }).click();
+    await side.getByRole('button', { name: 'Options for Repo' }).click();
+    await page.getByRole('menuitem', { name: 'Edit project…' }).click();
     await page.getByLabel('Where the app runs').fill('https://example.invalid:8443/app');
     await page.getByLabel('Where builds are saved').fill('dist');
     await page.getByRole('button', { name: 'Save' }).click();

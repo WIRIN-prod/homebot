@@ -17,7 +17,9 @@ import { fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
 import { latestBuild } from './build.js';
 import { shell } from './terminal.js';
-import { pullBranch, pullRequest, pushBranch, repo, switchBranch } from './git.js';
+import { notify } from './notify.js';
+import { usageHistory } from './usage-history.js';
+import { addWorktree, commitAll, createPullRequest, diffOf, pullBranch, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
@@ -84,6 +86,11 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/files' && get) return send(res, 200, { files: await findFiles(folder(url.searchParams.get('cwd')), (url.searchParams.get('q') || '').slice(0, 200)) });
     if (url.pathname === '/api/changes' && get) return send(res, 200, await changes(folder(url.searchParams.get('cwd'))));
     if (url.pathname === '/api/git' && get) return send(res, 200, await repo(folder(url.searchParams.get('cwd'))));
+    if (url.pathname === '/api/diff' && get) return send(res, 200, await diffOf(folder(url.searchParams.get('cwd')), url.searchParams.get('source') || 'uncommitted', url.searchParams.get('sha') || ''));
+    if (url.pathname === '/api/git/message' && post) return send(res, 200, { message: await suggestMessage(folder((await body(req)).cwd)) });
+    if (url.pathname === '/api/git/commit' && post) { const b = await body(req); await commitAll(folder(b.cwd), b.message); return send(res, 200, await repo(b.cwd)); }
+    if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd)) }); }
+    if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30))));
     if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
     if (url.pathname.startsWith('/api/git/') && post && ['switch', 'push', 'pull'].includes(url.pathname.slice(9))) {
       const action = url.pathname.slice(9);
@@ -112,15 +119,16 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if (url.pathname === '/api/projects' && post) { workspace.saveProjects((await body(req)).projects); return send(res, 200, {}); }
     if (url.pathname === '/api/sessions' && post) {
-      const b = await body(req);
+      let b = await body(req);
       if (b.chat && !/^(claude|codex):[\w-]{1,100}$/.test(b.chat)) throw fail(400, 'Bad request.');
+      if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd), String(b.worktreeName || '')) }; // its own branch and folder
       return send(res, 200, { session: b.chat ? await workspace.reopen(b.chat) : workspace.createSession(b) });
     }
     const session = url.pathname.match(/^\/api\/sessions\/(s_\w{1,40})(?:\/(send|close|fork|resume))?$/);
     if (session && post) {
       const [, id, action] = session;
       const b = await body(req);
-      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files) }));
+      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files), steer: b.steer === true, decline: b.decline === true }));
       if (action === 'resume') {
         if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.');
         await workspace.resume(id, b.action);
@@ -178,7 +186,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.AGENTS_PORT) || 7690;
   // how an agent's terminal tools reach this service
   const bridge = fake ? null : { script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url: `http://127.0.0.1:${port}`, key: process.env.AGENTS_KEY };
-  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider() }, { uploads, store, bridge });
+  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider() }, { uploads, store, bridge, notify: fake ? null : notify });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();

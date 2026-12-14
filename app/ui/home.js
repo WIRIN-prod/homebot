@@ -2,18 +2,19 @@
 
 // The first screen: what needs you or is running, where each project stands, recent chats and what is left of your plans.
 import { useEffect, useState } from 'react';
-import { Download, ExternalLink, Folder, Plus, X } from 'lucide-react';
+import { Download, ExternalLink, EyeOff, Folder, Plus, Star, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Progress, ProgressLabel } from '@/components/ui/progress';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } from '@/components/ui/sidebar';
 import { PrLink, useGit, usePr } from './git-bar';
-import { AGENT_ICON, ChatRows, useChats, Waiting } from './projects';
+import { AGENT_ICON, ChatRows, ProjectMenu, useChats, Waiting } from './projects';
 import { Problem } from './forms';
 import { SessionList, terminalState } from './sessions';
 import ScheduleDialog from './schedule-dialog';
+import UsageHistory from './usage-history';
 import { useUsage, windowsOf } from './usage';
-import { agentApi, ago, isClutter, latestByProject, projectFor, PROVIDERS, relOf, resetsIn } from '../../lib/chat';
+import { agentApi, ago, isClutter, latestByProject, projectFor, PROVIDERS, relOf, resetsIn, shownProjects } from '../../lib/chat';
 
 const Section = ({ title, className, empty, children }) => <section className={cn('flex flex-col gap-1', className)} aria-label={title}>
   <h2 className="px-3.5 text-sm font-semibold text-muted-foreground">{title}</h2>
@@ -46,16 +47,18 @@ function useBuild(project) {
   return got?.id === project.id ? got.build : null;
 }
 
-function Project({ project, latest, now, hostRoot, onStart, onFiles, onOpen, onSay, onLater }) {
+function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpen, onSay, onLater, onArrange, onReopen }) {
   const build = useBuild(project);
   const buildPath = build && relOf(hostRoot, build.file);
   const { info, error } = useGit(project.cwd);
   const pr = usePr(project.cwd, info);
   const said = useLastSaid(latest);
   const [sending, setSending] = useState(false);
+  const [showPast, setShowPast] = useState(false);
   const say = async (text) => { setSending(true); await onSay(latest, text); setSending(false); };
-  return <SidebarMenuItem className="home-project flex flex-col gap-1 border-b pb-2 last:border-b-0">
-    <SidebarMenuButton className="h-auto items-start gap-3 rounded-none px-3.5 py-1.5" onClick={() => onStart(project.id)} title={`New chat in ${project.cwd}`}>
+  return <SidebarMenuItem className={cn('home-project flex flex-col gap-1 border-b pb-2 last:border-b-0', project.hidden && 'opacity-60')}>
+    <div className="flex items-start pr-2">
+    <SidebarMenuButton className="h-auto min-w-0 flex-1 items-start gap-3 rounded-none px-3.5 py-1.5" onClick={() => onStart(project.id)} title={`New chat in ${project.cwd}`}>
       <Folder className="mt-0.5"/>
       <span className="min-w-0 flex-1">
         <span className="block truncate font-semibold">{project.label}</span>
@@ -67,6 +70,9 @@ function Project({ project, latest, now, hostRoot, onStart, onFiles, onOpen, onS
         </span>
       </span>
     </SidebarMenuButton>
+    <Button variant="ghost" size="icon-xs" className="mt-1.5" onClick={() => onArrange(project.id, 'fav')} aria-pressed={!!project.fav} aria-label={project.fav ? `Remove ${project.label} from favourites` : `Favourite ${project.label}`}><Star className={cn(project.fav && 'fill-current')}/></Button>
+    <ProjectMenu project={project} onArrange={onArrange}/>
+    </div>
     {latest && <button type="button" className="last-said flex cursor-pointer items-baseline gap-3 rounded-md pr-3.5 pl-10.5 text-left text-sm hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onOpen(latest)} title={`Open “${latest.title}”`}>
       <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">{said || latest.title}</span><span className="shrink-0 text-xs text-muted-foreground">{ago(latest.updated, now)}</span>
     </button>}
@@ -75,6 +81,7 @@ function Project({ project, latest, now, hostRoot, onStart, onFiles, onOpen, onS
         <Button variant="outline" size="sm" disabled={sending} onClick={() => say('status')} aria-label={`Ask ${project.label} for its status`}>Status</Button>
         <Button variant="outline" size="sm" disabled={sending} onClick={() => say('continue')} aria-label={`Continue ${project.label}`}>Continue</Button>
       </>}
+      <Button variant="ghost" size="sm" aria-expanded={showPast} onClick={() => setShowPast(!showPast)} aria-label={`Past chats in ${project.label}`}>Past chats{past.length > 0 && ` (${past.length})`}</Button>
       <Button variant="ghost" size="sm" onClick={() => onLater({ project: project.id })} aria-label={`Run something later in ${project.label}`}>Run later</Button>
       <Button variant="ghost" size="sm" onClick={() => onFiles(project.cwd)} aria-label={`Files in ${project.label}`}>Files</Button>
       {project.app && <Button variant="ghost" size="sm" className="open-app" nativeButton={false} render={<a href={project.app} target="_blank" rel="noopener noreferrer"/>}>Open app<ExternalLink data-icon="inline-end"/></Button>}
@@ -82,6 +89,16 @@ function Project({ project, latest, now, hostRoot, onStart, onFiles, onOpen, onS
         render={<a href={`/api/raw?path=${encodeURIComponent(buildPath)}&download=1`} download/>}><Download data-icon="inline-start"/>{build.file.split('/').pop()}</Button>}
       {info?.repo && <span className="ml-auto text-xs text-muted-foreground"><PrLink info={info} pr={pr}/></span>}
     </div>
+    {showPast && <ul className="past-chats flex flex-col pr-3.5 pl-10.5" aria-label={`Past chats in ${project.label}`}>
+      {!past.length && <li className="py-1 text-sm text-muted-foreground">No past chats.</li>}
+      {past.slice(0, 20).map((c) => { const Icon = AGENT_ICON[c.provider]; return <li key={c.id} className="past-chat flex items-center gap-2 py-0.5">
+        <Icon className="shrink-0 opacity-60" aria-label={PROVIDERS[c.provider]}/>
+        <button type="button" className="min-w-0 flex-1 cursor-pointer truncate rounded-md text-left text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onReopen(c.id, true)} title="View it">{c.title}</button>
+        <span className="shrink-0 text-xs text-muted-foreground">{ago(c.updated, now)}</span>
+        <Button variant="outline" size="xs" disabled={!!c.archived} onClick={() => onReopen(c.id, false)} aria-label={`Restart ${c.title}`} title={c.archived ? 'It was deleted, so it can only be read' : 'Open it as a session again'}>Restart</Button>
+      </li>; })}
+      {past.length > 20 && <li className="py-1 text-xs text-muted-foreground">{past.length - 20} older ones are under History.</li>}
+    </ul>}
   </SidebarMenuItem>;
 }
 
@@ -100,7 +117,7 @@ function Usage({ provider }) {
   </div>;
 }
 
-export default function Home({ workspace, terminals, nav, hostRoot, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer }) {
+export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onFlag, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer }) {
   const { projects, loaded, schedules = [] } = workspace;
   const [later, setLater] = useState(null);
   const sessions = workspace.sessions.filter((s) => !s.side);
@@ -116,11 +133,14 @@ export default function Home({ workspace, terminals, nav, hostRoot, onSay, onNew
     onRename={(s) => onEditTerm({ type: 'rename', name: s.name, project: s.project })} onClose={(s) => onEditTerm({ type: 'close', name: s.name })}/>;
   // open and quiet ones first, then closed ones, newest first
   const open = new Map(workspace.sessions.map((s) => [s.chat, s]));
-  const quiet = sessions.filter((s) => s.state !== 'needs' && s.state !== 'working').sort((a, b) => b.updated - a.updated).slice(0, 5);
-  const closed = (chats || []).filter((c) => !open.has(c.id) && !isClutter(c, projects)).sort((a, b) => b.updated - a.updated).slice(0, 5 - quiet.length);
+  const quiet = sessions.filter((s) => s.state !== 'needs' && s.state !== 'working' && !s.settled && !(s.snooze > now)).sort((a, b) => b.updated - a.updated).slice(0, 5);
+  const closedChats = (chats || []).filter((c) => !open.has(c.id) && !isClutter(c, projects)).sort((a, b) => b.updated - a.updated);
+  const pastOf = (p) => closedChats.filter((c) => projectFor(projects, c.cwd)?.id === p.id);
+  const [showHidden, setShowHidden] = useState(false);
   const latest = latestByProject(projects, chats || []);
-  // the ones you touched last come first
-  const folders = projects.filter((p) => p.cwd).sort((a, b) => (latest.get(b.id)?.updated || 0) - (latest.get(a.id)?.updated || 0));
+  // favourites first, then in the order you chose
+  const folders = shownProjects(projects, showHidden).filter((p) => p.cwd);
+  const hiddenCount = projects.filter((p) => p.hidden && p.cwd).length;
   const openChatFor = (chat) => { const s = open.get(chat.id); return s ? onOpenChat(s.id) : onReopen(chat.id, chat.archived); };
   const nothing = loaded && !waiting.length && !asking.length && !running.length && !busy.length;
 
@@ -146,7 +166,8 @@ export default function Home({ workspace, terminals, nav, hostRoot, onSay, onNew
           <Section className="home-projects" title="Projects" empty={loaded && !folders.length && 'No projects yet. Open a folder under Files and choose Add project.'}>
             <SidebarMenu className="gap-2">
               {!loaded && <SidebarMenuSkeleton/>}
-              {folders.map((p) => <Project key={p.id} project={p} latest={latest.get(p.id)} now={now} hostRoot={hostRoot} onLater={setLater} onStart={onNewChat} onFiles={onFiles} onOpen={openChatFor} onSay={onSay}/>)}
+              {hiddenCount > 0 && <li className="px-3.5"><Button variant="ghost" size="xs" className="show-hidden text-muted-foreground" aria-pressed={showHidden} onClick={() => setShowHidden(!showHidden)}><EyeOff data-icon="inline-start"/>{showHidden ? 'Hide hidden projects' : `Show ${hiddenCount} hidden`}</Button></li>}
+              {folders.map((p) => <Project key={p.id} project={p} latest={latest.get(p.id)} past={pastOf(p)} onArrange={onArrange} onReopen={onReopen} now={now} hostRoot={hostRoot} onLater={setLater} onStart={onNewChat} onFiles={onFiles} onOpen={openChatFor} onSay={onSay}/>)}
             </SidebarMenu>
           </Section>
           <Section className="home-scheduled" title="Scheduled" empty={loaded && !schedules.length && 'Nothing is scheduled. Use Run later on a project.'}>
@@ -164,22 +185,16 @@ export default function Home({ workspace, terminals, nav, hostRoot, onSay, onNew
             </ul>
             <div className="px-3.5"><Button variant="outline" size="sm" onClick={() => setLater({})}>Run later</Button></div>
           </Section>
-          <Section className="home-recent" title="Recent chats" empty={loaded && chats && !quiet.length && !closed.length && 'No chats yet.'}>
+          <Section className="home-recent" title="Recent chats" empty={loaded && chats && !quiet.length && 'No open chats. Past ones are under each project.'}>
             <SidebarMenu>
               {(!loaded || !chats) && !failed && <SidebarMenuSkeleton/>}
-              <ChatRows sessions={quiet} now={now} onOpen={onOpenChat} onEdit={onEditChat}/>
-              {closed.map((c) => { const Icon = AGENT_ICON[c.provider]; return <SidebarMenuItem key={c.id}>
-                <SidebarMenuButton className="closed-row gap-3 rounded-none px-3.5" onClick={() => openChatFor(c)} title={c.cwd}>
-                  <Icon className="opacity-60" aria-label={PROVIDERS[c.provider]}/><span className="min-w-0 flex-1 truncate">{c.title}</span>
-                  <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground">{projectFor(projects, c.cwd)?.label}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{ago(c.updated, now)}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>; })}
+              <ChatRows sessions={quiet} now={now} onOpen={onOpenChat} onEdit={onEditChat} onFlag={onFlag}/>
             </SidebarMenu>
           </Section>
         </div>
         <Section title="Usage left">
           <div className="grid gap-6 px-3.5 @lg:grid-cols-2 @3xl:grid-cols-1">{Object.keys(PROVIDERS).map((p) => <Usage key={p} provider={p}/>)}</div>
+          <UsageHistory/>
         </Section>
       </div>
     </div>

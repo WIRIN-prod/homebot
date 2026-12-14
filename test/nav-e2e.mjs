@@ -24,7 +24,7 @@ const post = (page, path, body, method = 'POST') => page.evaluate(([p, b, m]) =>
 const page = await open({ viewport: { width: 1400, height: 860 } });
 const check = async (name, fn) => {
   try { await fn(); console.log('ok -', name); }
-  catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.message.split('\n')[0]); await page.keyboard.press('Escape').catch(() => {}); }
+  catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.stack.split('\n').slice(0, 4).join(' | ')); await page.keyboard.press('Escape').catch(() => {}); }
 };
 
 // a project with a running terminal, an open chat and a closed one; and a chat outside every project
@@ -57,7 +57,7 @@ await check('sessions are listed under their project, open and closed', async ()
   await home(page);
   await project(page, 'notes').locator('.chat-row', { hasText: 'live work' }).waitFor();
   await project(page, 'notes').locator('.session-row', { hasText: 'navterm' }).waitFor();
-  await project(page, 'notes').locator('.closed-row', { hasText: 'hello from old work' }).waitFor();
+  assert.equal(await project(page, 'notes').locator('.closed-row').count(), 0, 'closed ones are not listed');
   await project(page, 'none').locator('.chat-row', { hasText: 'loose end' }).waitFor();
   assert.equal(await side(page).locator('.chat-row', { hasText: 'live work' }).count(), 1, 'listed once');
   await page.screenshot({ path: `${SHOTS}/nav-list.png` });
@@ -151,20 +151,22 @@ await check('a search result opens beside the chat and closes back to it', async
   await closeFiles(page);
   await shows(page, [[files(page), false], [chat(page), true]]);
 });
-await check('a closed session opens from its project, ready to write in', async () => {
+await check('a closed session is reopened from History, ready to write in', async () => {
   await home(page);
-  await project(page, 'notes').locator('.closed-row', { hasText: 'hello from old work' }).click();
+  await side(page).getByRole('button', { name: 'History', exact: true }).click();
+  await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
+  await chat(page).getByRole('button', { name: 'Reopen as session' }).click();
+  await side(page).getByRole('button', { name: 'Chats', exact: true }).click();
   await chat(page).locator('.msg-user', { hasText: 'hello from old work' }).waitFor();
   await chat(page).getByRole('textbox', { name: 'Message' }).fill('wait a moment');
   await chat(page).getByLabel('Send', { exact: true }).click();
   const row = project(page, 'notes').locator('.chat-row', { hasText: 'hello from old work' });
   await row.getByLabel('Running').waitFor({ timeout: 8000 });
-  await project(page, 'notes').locator('.closed-row', { hasText: 'hello from old work' }).waitFor({ state: 'detached', timeout: 8000 });
   await chat(page).getByLabel('Stop', { exact: true }).click();
   await row.getByRole('button', { name: /^Actions for / }).click();
   await page.getByRole('menuitem', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'Close session' }).click();
-  await project(page, 'notes').locator('.closed-row', { hasText: 'hello from old work' }).waitFor({ timeout: 8000 });
+  await row.waitFor({ state: 'detached', timeout: 8000 });
 });
 
 for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 800 }, false], ['phone', { width: 390, height: 780 }, true]]) {

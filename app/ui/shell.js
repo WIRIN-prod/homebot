@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { Asterisk, ChevronRight, Code2, FileText, Folder, FolderPlus, Home, SquareTerminal, File } from 'lucide-react';
+import { Asterisk, ChevronRight, Code2, FileText, Folder, FolderPlus, Home, MessageSquare, Plus, SquareTerminal, File } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -26,7 +26,7 @@ import HomeScreen from './home';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
 import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
-import { agentApi, projectFor, relOf, uploadFile } from '../../lib/chat';
+import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from '../../lib/chat';
 
 // fetched when first opened: most visits need neither the terminal nor Customize
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
@@ -140,6 +140,11 @@ export default function Shell({ hostRoot, home }) {
     return()=>{clearTimeout(timer);controller.abort()}
   },[search]);
 
+  // jump to a chat or project, or start a chat in one, from the same box
+  const words = search.trim().toLowerCase();
+  const chatHits = useMemo(() => workspace.sessions.filter((c) => !c.side && (!words || `${c.name} ${c.line || ''}`.toLowerCase().includes(words))).slice(0, 6), [workspace.sessions, words]);
+  const projectHits = useMemo(() => shownProjects(workspace.projects).filter((p) => p.cwd && (!words || p.label.toLowerCase().includes(words))).slice(0, 6), [workspace.projects, words]);
+  const go = (fn) => { setSearchOpen(false); setSearch(''); fn(); };
   const sessionHits = useMemo(()=>sessions.filter(s=>s.name.toLowerCase().includes(search.trim().toLowerCase())).slice(0,5),[sessions,search]);
 
   const showToast = useCallback((message) => { sonner(message); }, []);
@@ -219,6 +224,16 @@ export default function Shell({ hostRoot, home }) {
   const { projects } = workspace;
   const currentFolder = file ? parentOf(file) : path;
   const hereOnDisk = hostPath(hostRoot, currentFolder);
+  const flagSession = async (s, patch, said) => {
+    const undo = Object.fromEntries(Object.keys(patch).map((k) => [k, k === 'snooze' ? (s.snooze || 0) : !!s[k]]));
+    try { await agentApi(`sessions/${s.id}`, patch); } catch (e) { return showToast(e.message); }
+    workspace.refresh();
+    sonner(said, { action: { label: 'Undo', onClick: () => agentApi(`sessions/${s.id}`, undo).then(workspace.refresh, workspace.refresh) }, duration: 5000 });
+  };
+  const arrangeProject = async (id, action) => {
+    try { await agentApi('projects', { projects: arrange(projects, id, action) }); } catch (e) { showToast(e.message); }
+    workspace.refresh();
+  };
   const browse = (cwd) => { const rel = relOf(hostRoot, cwd); if (rel === null) showToast('That folder is outside the library'); else navigate({ path: rel }); };
   async function startChat(provider, cwd, project) {
     try {
@@ -262,7 +277,7 @@ export default function Shell({ hostRoot, home }) {
   const place = (key, label, Icon, active, onClick, title) => <SidebarMenuItem key={key}><SidebarMenuButton className="rounded-none border-l-2 border-transparent pl-3.5 data-active:border-sidebar-primary" isActive={active} onClick={onClick} title={title}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
   const filesList = <>
     <SidebarMenu>{place('all', 'All files', Home, showFiles && !path && !file, () => navigate({ path: '' }))}</SidebarMenu>
-    {projects.length > 0 && section('Projects', <SidebarMenu>{projects.filter((p) => p.cwd).map((p) => place(p.id, p.label, Folder, showFiles && hereOnDisk === p.cwd, () => browse(p.cwd), p.cwd))}</SidebarMenu>, true)}
+    {projects.length > 0 && section('Projects', <SidebarMenu>{shownProjects(projects).filter((p) => p.cwd).map((p) => place(p.id, p.label, Folder, showFiles && hereOnDisk === p.cwd, () => browse(p.cwd), p.cwd))}</SidebarMenu>, true)}
     {recent.length > 0 && section('Recently opened', <SidebarMenu>{recent.map((item) => place(item, item.split('/').pop(), FileText, file === item, () => navigate({ file: item }), item))}</SidebarMenu>, true)}
     {section('Folder tree', <SidebarMenu>{rootEntries === null ? <><SidebarMenuSkeleton showIcon/><SidebarMenuSkeleton showIcon/></> : rootEntries.map(libraryEntry)}</SidebarMenu>)}
   </>;
@@ -292,13 +307,13 @@ export default function Shell({ hostRoot, home }) {
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={<ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
-        onOpenChat={openChat} onReopen={reopen} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onAnswer={answer}/>}
+        onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onFlag={flagSession} onAnswer={answer}/>}
       files={filesList}
       history={<PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>}/>
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
       {atHome ? <HomeScreen hostRoot={hostRoot} workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
-        onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer}/>
+        onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onArrange={arrangeProject} onFlag={flagSession} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer}/>
       : <ResizablePanelGroup orientation="horizontal" className="min-h-0"
         defaultLayout={{ files: readSplit(), side: 100 - readSplit() }}
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>
@@ -329,11 +344,23 @@ export default function Shell({ hostRoot, home }) {
       </ResizablePanelGroup>}
     </SidebarInset>
 
-    <CommandDialog open={searchOpen} onOpenChange={(open) => { setSearchOpen(open); if (!open) setSearch(''); }} title="Search" description="Search files and terminal sessions" className="sm:max-w-lg">
+    <CommandDialog open={searchOpen} onOpenChange={(open) => { setSearchOpen(open); if (!open) setSearch(''); }} title="Search" description="Jump to a chat, project, file or terminal session, or start a chat" className="sm:max-w-lg">
       <Command shouldFilter={false}>
-        <CommandInput value={search} onValueChange={setSearch} placeholder="Search your library…" aria-label="Search your files"/>
+        <CommandInput value={search} onValueChange={setSearch} placeholder="Jump to a chat or project, or search files…" aria-label="Search your files"/>
         <CommandList>
-          <CommandEmpty>{search.trim().length < 2 ? 'Type at least two letters.' : searching ? 'Finding matching files…' : 'No matching files found.'}</CommandEmpty>
+          <CommandEmpty>{searching ? 'Finding matching files…' : 'Nothing matches.'}</CommandEmpty>
+          {!words && <CommandGroup heading="Go to">
+            <CommandItem value="go:home" onSelect={() => go(() => navigate({ term: '', s: '', chat: '', new: '', path: null, file: '' }))}><Home/>Home</CommandItem>
+            <CommandItem value="go:new" onSelect={() => go(() => newChat())}><Plus/>New chat</CommandItem>
+          </CommandGroup>}
+          {chatHits.length > 0 && <CommandGroup heading="Chats">
+            {chatHits.map((c) => <CommandItem key={'c:' + c.id} value={'c:' + c.id} onSelect={() => go(() => openChat(c.id))}><MessageSquare/><span className="truncate">{c.name}</span></CommandItem>)}
+          </CommandGroup>}
+          {projectHits.length > 0 && <CommandGroup heading="Projects">
+            {projectHits.flatMap((p) => [
+              <CommandItem key={'p:' + p.id} value={'p:' + p.id} onSelect={() => go(() => browse(p.cwd))}><Folder/><span className="truncate">{p.label}</span></CommandItem>,
+              <CommandItem key={'n:' + p.id} value={'n:' + p.id} onSelect={() => go(() => newChat(p.id))}><Plus/><span className="truncate">New chat in {p.label}</span></CommandItem>])}
+          </CommandGroup>}
           {search.trim().length > 1 && sessionHits.length > 0 && <CommandGroup heading="Terminal sessions">
             {sessionHits.map((s) => <CommandItem key={'s:' + s.name} value={'s:' + s.name} onSelect={() => { setSearchOpen(false); setSearch(''); openSession(s.name); }}><SquareTerminal/><span className="truncate">{s.name}</span></CommandItem>)}
           </CommandGroup>}

@@ -2,7 +2,7 @@
 
 // Where you write: text, files, / commands, @ files, model, effort and permissions.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, ChevronDown, FileText, Square, X, Paperclip } from 'lucide-react';
+import { ArrowUp, ChevronDown, FileText, Mic, Square, X, Paperclip } from 'lucide-react';
 import { cn } from 'cn';
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Button } from '@/components/ui/button';
@@ -64,7 +64,7 @@ function typing(text, caret, provider) {
   return file ? { kind: 'file', query: file[1], start: caret - file[1].length - 1 } : null;
 }
 
-export default function Composer({ session, provider, cwd, catalog, busy, canStop, restore, onSend, onStop, onChange, extra }) {
+export default function Composer({ session, provider, cwd, catalog, busy, canStop, canSteer, deciding, restore, onSend, onStop, onChange, extra }) {
   const [text, setText] = useState('');
   const [files, setFiles] = useState([]); // { key, name, path } — no path while uploading
   const [caret, setCaret] = useState(0);
@@ -84,6 +84,21 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     try { const draft = sessionStorage.getItem(draftKey(session.id)); if (draft !== null) { sessionStorage.removeItem(draftKey(session.id)); fill(draft); } } catch {}
   }, [session.id]);
   useEffect(() => { if (restore) restore.messages.forEach(fill); }, [restore]);
+
+  // dictation, where the browser offers it (Chrome does; some app WebViews do not)
+  const [canDictate, setCanDictate] = useState(false);
+  const [listening, setListening] = useState(false);
+  const voice = useRef(null);
+  useEffect(() => { setCanDictate(!!(window.SpeechRecognition || window.webkitSpeechRecognition)); return () => voice.current?.stop(); }, []);
+  function dictate() {
+    if (listening) { voice.current?.stop(); return; }
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const r = new Recognition();
+    r.continuous = true; r.interimResults = false; r.lang = navigator.language;
+    r.onresult = (e) => { const said = [...e.results].slice(e.resultIndex).map((x) => x[0].transcript).join(' ').trim(); if (said) setText((old) => (old ? `${old} ${said}` : said)); };
+    r.onend = r.onerror = () => setListening(false);
+    voice.current = r; r.start(); setListening(true);
+  }
 
   const token = typing(text, caret, provider);
   const tokenKey = token ? `${token.kind}:${token.query}` : '';
@@ -120,9 +135,9 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
 
   const uploading = files.some((f) => !f.path);
   const ready = !uploading && !!(text.trim() || files.length);
-  async function send() {
+  async function send(flags = {}) {
     if (!ready) return;
-    const message = { text: text.trim() ? text : 'Look at the attached files.', files: files.map((f) => f.path) };
+    const message = { text: text.trim() ? text : 'Look at the attached files.', files: files.map((f) => f.path), ...flags };
     const kept = { text, files };
     setText(''); setFiles([]);
     if (!await onSend(message)) { setText(kept.text); setFiles(kept.files); }
@@ -162,11 +177,16 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
       <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(''); }}
         onSelect={(e) => setCaret(e.target.selectionStart)}
-        onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
+        onPaste={(e) => {
+          if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); return; }
+          const long = e.clipboardData.getData('text');
+          if (long.length >= 32768) { e.preventDefault(); attach([new globalThis.File([long], 'pasted.txt', { type: 'text/plain' })]); } // Ctrl+Shift+V pastes it inline
+        }}
         onKeyDown={keys}/>
       <InputGroupAddon align="block-end" className="min-w-0 gap-1">
         <input ref={input} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = ''; }}/>
         <InputGroupButton size="icon-sm" onClick={() => input.current.click()} aria-label="Attach files" title="Attach files or images"><Paperclip/></InputGroupButton>
+        {canDictate && <InputGroupButton size="icon-sm" className={cn(listening && 'text-destructive')} onClick={dictate} aria-pressed={listening} aria-label={listening ? 'Stop dictating' : 'Dictate'} title={listening ? 'Stop dictating' : 'Speak your message'}><Mic/></InputGroupButton>}
         {!extra?.side && <>
           <Select value={session.mode} onValueChange={(mode) => onChange({ mode })} items={modes.map(([value, label]) => ({ value, label }))}>
             <SelectTrigger size="sm" className="min-w-0 shrink" aria-label="Permissions" title="Applies from your next message"><SelectValue/></SelectTrigger>
@@ -177,7 +197,9 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         {extra?.info}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {busy && <InputGroupButton size="icon-sm" variant="secondary" onClick={onStop} disabled={!canStop} aria-label="Stop"><Square/></InputGroupButton>}
-          {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={send} disabled={!ready} aria-label={busy ? 'Queue message' : 'Send'} title={busy ? 'Send when this reply is done' : 'Send'}><ArrowUp/></InputGroupButton>}
+          {deciding && ready && <InputGroupButton size="sm" variant="outline" className="decline-with" onClick={() => send({ decline: true })} title="Say no to the waiting command, with this as the reason">Decline with this</InputGroupButton>}
+          {canSteer && ready && <InputGroupButton size="sm" variant="outline" className="steer" onClick={() => send({ steer: true })} title="Send into the reply that is running, instead of waiting for it to finish">Steer</InputGroupButton>}
+          {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={() => send()} disabled={!ready} aria-label={busy ? 'Queue message' : 'Send'} title={busy ? 'Send when this reply is done' : 'Send'}><ArrowUp/></InputGroupButton>}
         </span>
       </InputGroupAddon>
     </InputGroup>
