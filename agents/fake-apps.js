@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export function fakeApps() {
+export function fakeApps({ demo = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-apps-'));
   const deployments = []; const runs = []; const blocks = [];
   let n = 0; const uuid = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
@@ -44,7 +44,7 @@ export function fakeApps() {
   apps.watch = () => () => {};
   apps.guide = () => GUIDE;
   // one example, so the screen has something to show
-  const demo = { id: 'weather', name: 'Morning weather', description: 'Fetches the forecast and sends it to you', code: 'from prefect import flow\n@flow\ndef run(city: str = "Delhi"):\n    return city\n', requirements: 'requests', cron: '0 7 * * *', timezone: 'Asia/Kolkata', parameters: { city: 'Delhi' }, secrets: ['weather-key'] };
-  apps.test(demo).then(() => apps.create(demo)).then(() => apps.run('weather', {}));
+  const demo_ = { id: 'weather', name: 'Morning weather', description: 'Fetches the forecast and sends it to you', code: 'from prefect import flow\n@flow\ndef run(city: str = "Delhi"):\n    return city\n', requirements: 'requests', cron: '0 7 * * *', timezone: 'Asia/Kolkata', parameters: { city: 'Delhi' }, secrets: ['weather-key'] };
+  if (demo) apps.test(demo_).then(() => apps.create(demo_)).then(() => apps.run('weather', {}));
   return apps;
 }
