@@ -113,7 +113,7 @@ function Ask({ ask, onAnswer }) {
     {ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{ask.detail}</pre></CardContent>}
     <CardFooter className="flex-wrap gap-2">
       <Button size="sm" onClick={() => onAnswer({ decision: 'allow' })}>Allow</Button>
-      {ask.canAlways && <Button size="sm" variant="outline" onClick={() => onAnswer({ decision: 'always' })}>Always allow</Button>}
+      {ask.canAlways && <Button size="sm" variant="outline" onClick={() => onAnswer({ decision: 'always' })}>Allow for session</Button>}
       <Button size="sm" variant="ghost" onClick={() => onAnswer({ decision: 'deny' })}>Deny</Button>
     </CardFooter>
   </Card>;
@@ -233,14 +233,14 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => q.text) }); // back into the box
   };
   const commands = useCommands({ provider, cwd, onCustomize, onDone: () => setCatalogRound((n) => n + 1) });
-  async function send({ text, files }) {
+  async function send({ text, files, steer, decline }) {
     const ours = commands.run(text, files);
     if (ours) { setError(''); return ours; }
     text = commands.take(text);
     const shown = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
     if (!working) setSending(shown);
     setSent((n) => n + 1);
-    const sent = await act(`sessions/${session.id}/send`, { text, files });
+    const sent = await act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}) });
     if (!sent) { setSending(''); return false; }
     setStarted(sent.chat);
     if (view) setSending(''); // already listening: the message arrives as an event
@@ -378,8 +378,8 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(q.text).text}</span>
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
-      {!side && cwd && <GitBar cwd={cwd} round={round}/>}
-      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} restore={restore}
+      {!side && cwd && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
+      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}

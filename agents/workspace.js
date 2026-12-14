@@ -184,8 +184,10 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       if (found.archived) throw fail(410, 'The original chat was deleted, so this copy can only be read.');
       return add({ provider: found.provider, cwd: found.cwd, chat, project: holding(found.cwd), name: title(found.title) || LABELS[found.provider], named: true });
     },
-    updateSession(id, { name, project: to, mode, model, effort }) {
+    updateSession(id, { name, project: to, mode, model, effort, pinned, settled, snooze }) {
       const s = get(id);
+      for (const [k, v] of Object.entries({ pinned, settled })) if (v !== undefined) { if (typeof v !== 'boolean') throw fail(400, 'Bad request.'); if (v) s[k] = true; else delete s[k]; }
+      if (snooze !== undefined) { if (!Number.isFinite(snooze) || snooze < 0) throw fail(400, 'Bad request.'); if (snooze) s.snooze = snooze; else delete s.snooze; }
       if (to !== undefined) s.project = projectId(to);
       if (name !== undefined) { if (!title(name)) throw fail(400, 'Give it a name.'); s.name = title(name); s.named = true; }
       // check everything before changing anything
@@ -196,14 +198,14 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       save();
       return s;
     },
-    async send(id, { text, mode, files = [] }) {
+    async send(id, { text, mode, files = [], steer = false, decline = false }) {
       const s = get(id);
       if (busy.has(id)) throw fail(409, 'It is still starting.');
       if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); }
       // writing yourself takes over from the wait
       if (s.resume) { delete s.resume; s.tries = 0; save(); }
       const full = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
-      if (s.chat) { const { queued } = await hub.send(s.chat, full, s.mode, files); return { chat: s.chat, queued }; }
+      if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline }); return { chat: s.chat, queued, ...more }; }
       busy.add(id);
       try {
         const chat = await hub.create({ provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort });

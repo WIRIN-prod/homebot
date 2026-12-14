@@ -12,6 +12,7 @@ import { AGENT_ICON, ChatRows, ProjectMenu, useChats, Waiting } from './projects
 import { Problem } from './forms';
 import { SessionList, terminalState } from './sessions';
 import ScheduleDialog from './schedule-dialog';
+import UsageHistory from './usage-history';
 import { useUsage, windowsOf } from './usage';
 import { agentApi, ago, isClutter, latestByProject, projectFor, PROVIDERS, relOf, resetsIn, shownProjects } from '../../lib/chat';
 
@@ -116,7 +117,7 @@ function Usage({ provider }) {
   </div>;
 }
 
-export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer }) {
+export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onFlag, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer }) {
   const { projects, loaded, schedules = [] } = workspace;
   const [later, setLater] = useState(null);
   const sessions = workspace.sessions.filter((s) => !s.side);
@@ -132,7 +133,7 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
     onRename={(s) => onEditTerm({ type: 'rename', name: s.name, project: s.project })} onClose={(s) => onEditTerm({ type: 'close', name: s.name })}/>;
   // open and quiet ones first, then closed ones, newest first
   const open = new Map(workspace.sessions.map((s) => [s.chat, s]));
-  const quiet = sessions.filter((s) => s.state !== 'needs' && s.state !== 'working').sort((a, b) => b.updated - a.updated).slice(0, 5);
+  const quiet = sessions.filter((s) => s.state !== 'needs' && s.state !== 'working' && !s.settled && !(s.snooze > now)).sort((a, b) => b.updated - a.updated).slice(0, 5);
   const closedChats = (chats || []).filter((c) => !open.has(c.id) && !isClutter(c, projects)).sort((a, b) => b.updated - a.updated);
   const pastOf = (p) => closedChats.filter((c) => projectFor(projects, c.cwd)?.id === p.id);
   const [showHidden, setShowHidden] = useState(false);
@@ -187,12 +188,13 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
           <Section className="home-recent" title="Recent chats" empty={loaded && chats && !quiet.length && 'No open chats. Past ones are under each project.'}>
             <SidebarMenu>
               {(!loaded || !chats) && !failed && <SidebarMenuSkeleton/>}
-              <ChatRows sessions={quiet} now={now} onOpen={onOpenChat} onEdit={onEditChat}/>
+              <ChatRows sessions={quiet} now={now} onOpen={onOpenChat} onEdit={onEditChat} onFlag={onFlag}/>
             </SidebarMenu>
           </Section>
         </div>
         <Section title="Usage left">
           <div className="grid gap-6 px-3.5 @lg:grid-cols-2 @3xl:grid-cols-1">{Object.keys(PROVIDERS).map((p) => <Usage key={p} provider={p}/>)}</div>
+          <UsageHistory/>
         </Section>
       </div>
     </div>

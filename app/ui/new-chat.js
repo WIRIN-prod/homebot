@@ -5,9 +5,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import Composer from './composer';
-import GitBar from './git-bar';
+import GitBar, { useGit } from './git-bar';
 import { Problem } from './forms';
 import { AGENT_ICON } from './projects';
 import { useCommands } from './use-commands';
@@ -46,6 +47,8 @@ export default function NewChat({ shared, where, projects, loaded, hostRoot, nav
     setProvider(next); keep('homebot-new-agent', next);
     setSettings({ mode: 'ask', model: '', effort: '' });
   }
+  const [worktree, setWorktree] = useState(false);
+  const git = useGit(cwd);
   const commands = useCommands({ provider, cwd, onCustomize, onDone: () => setRound((n) => n + 1) });
   async function start({ text, files }) {
     text = commands.take(text);
@@ -53,7 +56,7 @@ export default function NewChat({ shared, where, projects, loaded, hostRoot, nav
     going.current = true; setStarting(true); setError('');
     let session;
     try {
-      ({ session } = await agentApi('sessions', { provider, cwd, project: chosen.id === 'files' ? '' : chosen.id, ...settings }));
+      ({ session } = await agentApi('sessions', { provider, cwd, project: chosen.id === 'files' ? '' : chosen.id, ...settings, ...(worktree && git.info?.repo ? { worktree: true, worktreeName: text.slice(0, 40) } : {}) }));
       await agentApi(`sessions/${session.id}/send`, { text, files });
     } catch (e) {
       if (session) await agentApi(`sessions/${session.id}/close`, {}).catch(() => {}); // nothing was said in it
@@ -77,6 +80,7 @@ export default function NewChat({ shared, where, projects, loaded, hostRoot, nav
             {Object.entries(PROVIDERS).map(([key, name]) => { const Icon = AGENT_ICON[key]; return <ToggleGroupItem key={key} value={key} className="aria-pressed:border-sidebar-primary"><Icon data-icon="inline-start"/>{name}</ToggleGroupItem>; })}
           </ToggleGroup>
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={cwd}>{cwd}</span>
+          {git.info?.repo && <label className="own-branch flex items-center gap-2 text-xs text-muted-foreground" title="A new branch in its own folder, so other chats in this project are not disturbed"><Switch size="sm" checked={worktree} onCheckedChange={setWorktree}/>Own branch</label>}
         </div>
         {starting && <Marker role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">Starting</MarkerContent></Marker>}
         {commands.ran.map((r, i) => <Marker key={i} className="chat-ran text-xs"><MarkerContent><pre className="max-h-40 overflow-auto font-mono whitespace-pre-wrap">{`$ ${r.command}\n${r.output}${r.exit ? `\n(exit ${r.exit})` : ''}`}</pre></MarkerContent></Marker>)}

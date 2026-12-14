@@ -7,7 +7,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { ChangesSheet } from './chat-controls';
+import ReviewSheet from './review';
 import { Problem } from './forms';
 import { agentApi, ago } from '../../lib/chat';
 
@@ -50,7 +50,7 @@ export function PrLink({ info, pr }) {
   return link(`${info.web}/compare/${encodeURIComponent(info.branch)}?expand=1`, GitPullRequest, 'Create PR', 'Opens GitHub, where you write and submit it');
 }
 
-export default function GitBar({ cwd, round }) {
+export default function GitBar({ cwd, round, onComment }) {
   const { info, error, setInfo, reload } = useGit(cwd, round);
   const pr = usePr(cwd, info, round);
   const [refused, setRefused] = useState('');
@@ -96,7 +96,7 @@ export default function GitBar({ cwd, round }) {
       {info.behind > 0 && <Button variant="ghost" size="xs" className="git-pull" disabled={!!busy} onClick={() => sync('pull')}>{busy === 'pull' ? <Spinner data-icon="inline-start"/> : <ArrowDownToLine data-icon="inline-start"/>}Pull</Button>}
       {info.dirty > 0
         ? <Button variant="ghost" size="xs" className="git-changes text-warning" onClick={() => setChanges(true)}>{info.dirty} uncommitted</Button>
-        : <span className="git-changes px-1">Nothing uncommitted</span>}
+        : <Button variant="ghost" size="xs" className="git-changes" onClick={() => setChanges(true)}>Nothing uncommitted. Review</Button>}
       {last && <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="git-commits min-w-0 max-w-72 shrink"/>} aria-label="Recent commits" title={last.subject}>
           <span className="truncate">Last: {last.subject}</span><ChevronDown data-icon="inline-end"/>
@@ -123,6 +123,6 @@ export default function GitBar({ cwd, round }) {
         <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><Button onClick={() => sync('push')} disabled={!!busy}>Push</Button></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-    <ChangesSheet cwd={cwd} open={changes} onClose={() => { setChanges(false); reload(); }}/>
+    <ReviewSheet cwd={cwd} open={changes} info={info} onClose={() => { setChanges(false); reload(); }} onChanged={reload} onComment={(t) => onComment?.(t)}/>
   </div>;
 }

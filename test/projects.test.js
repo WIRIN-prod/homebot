@@ -55,3 +55,11 @@ test('projects: favourites stay on top, hidden ones are left out, up and down sw
   assert.equal('fav' in arrange(list, 'b', 'fav').find((p) => p.id === 'b'), false);
   assert.equal(arrange(list, 'a', 'hide').find((p) => p.id === 'a').hidden, true);
 });
+
+import { commentsText, parseDiff } from '../lib/diff.js';
+test('a diff becomes files with numbered lines, and comments become a message', () => {
+  const files = parseDiff('diff --git a/a.txt b/a.txt\nindex 1..2 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\ndiff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+fresh\n');
+  assert.deepEqual(files.map((f) => [f.name, f.add, f.del, f.fresh]), [['a.txt', 1, 1, false], ['n.txt', 1, 0, true]]);
+  assert.deepEqual(files[0].lines.map((l) => [l.k, l.n, l.o]), [['hunk', undefined, undefined], ['ctx', 1, 1], ['del', undefined, 2], ['add', 2, undefined]]);
+  assert.equal(commentsText([{ file: 'a.txt', k: 'add', line: 2, code: ' new', text: ' rename this ' }]), 'In a.txt line 2: `new`\nrename this');
+});

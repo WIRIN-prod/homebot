@@ -39,7 +39,7 @@ function page(items, before) {
 // what a list shows under a chat: the words, without the markdown around them
 const plain = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#>\[\]]+/g, '').replace(/\s+/g, ' ').trim();
 
-export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = realTerminal, bridge = null } = {}) {
+export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = realTerminal, bridge = null, notify = null } = {}) {
   const lists = new Map();
   const listed = (name) => {
     const hit = lists.get(name);
@@ -127,8 +127,11 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       chat.asks.set(id, { ask: { ...ask, id }, resolve: answer });
       signal?.addEventListener('abort', () => { answer({ decision: 'deny' }); askList(chat); }, { once: true });
       askList(chat);
+      tellPhone(chat, 'needs', ask.kind === 'question' ? (ask.questions?.[0]?.question || ask.title) : `${ask.title} ${ask.detail || ''}`.trim());
     });
   }
+  // a message to your phone; never allowed to break the chat
+  const tellPhone = (chat, kind, text) => { try { Promise.resolve(notify?.({ kind, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat', text })).catch(() => {}); } catch {} };
   const queueList = (chat) => tell(chat.key, { type: 'queue', queue: chat.queue });
   const note = (chat, text) => { const it = { id: `x${Date.now()}-${++queued}`, kind: 'note', text }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); };
   // what an agent process was started with; a difference means it has to be reopened
@@ -207,7 +210,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
             ended(chat.key, limit);
             // what is queued would only be refused too: it waits and follows the next reply
             if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
-            if (!watchers.get(chat.key)?.size) done.add(chat.key);
+            if (!watchers.get(chat.key)?.size) { done.add(chat.key); if (!limit) tellPhone(chat, 'done', plain([...chat.items.values()].filter((i) => i.kind === 'agent' || i.kind === 'text').pop()?.text || '')); }
             rest(chat);
           }
         }
@@ -326,9 +329,14 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       chat.session.send(text, files);
       return known;
     },
-    async send(key, text, mode, files) {
+    async send(key, text, mode, files, { steer = false, decline = false } = {}) {
       const chat = await load(key);
       if (mode) chat.mode = mode;
+      // "decline with this": the answer is no, and what you typed is the reason
+      const permission = decline && [...chat.asks.values()].find((a) => a.ask.kind === 'permission');
+      if (permission) { permission.resolve({ decision: 'deny', message: text }); askList(chat); return { queued: false, declined: true }; }
+      // into the turn that is running, where the agent can take it up
+      if (steer && chat.working && !chat.asks.size && chat.provider === 'claude' && chat.session) { chat.session.send(text, files); return { queued: false, steered: true }; }
       if (chat.working || chat.asks.size) {
         if (chat.queue.length >= 20) throw fail(409, 'Too many messages are waiting.');
         chat.queue.push({ id: `q${++queued}`, text, files: files || [] });

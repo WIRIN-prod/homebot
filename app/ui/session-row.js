@@ -1,18 +1,19 @@
 'use client';
 
 // A chat or terminal session in the list: open it, or rename and close it from the menu.
-import { MoreHorizontal, Pencil, X } from 'lucide-react';
+import { MoreHorizontal, Pencil, Pin, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import StatusDot from './status-dot';
 
-function Actions({ name, className, onRename, onClose }) {
+function Actions({ name, className, onRename, onClose, extra }) {
   return <DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" className={cn('pointer-fine:opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100', className)}/>} aria-label={`Actions for ${name}`}><MoreHorizontal/></DropdownMenuTrigger>
     <DropdownMenuContent className="w-36">
       <DropdownMenuGroup>
+        {extra}
         <DropdownMenuItem onClick={onRename}><Pencil/>Rename</DropdownMenuItem>
         <DropdownMenuItem variant="destructive" onClick={onClose}><X/>Close</DropdownMenuItem>
       </DropdownMenuGroup>
@@ -21,12 +22,12 @@ function Actions({ name, className, onRename, onClose }) {
 }
 
 // says: the state in words, for those who cannot see which group or dot it is
-export default function SessionRow({ name, title, active, state, says, icon: Icon, tone, time, className, onOpen, onRename, onClose, children }) {
+export default function SessionRow({ name, title, active, state, says, icon: Icon, tone, time, className, pinned, extra, onOpen, onRename, onClose, children }) {
   return <SidebarMenuItem className={cn('session-row group/row relative', active && 'session-current', className)}>
     <SidebarMenuButton className="session-open h-auto items-start gap-3 rounded-none border-l-2 border-transparent py-2 pr-3 pl-3.5 data-active:border-sidebar-primary" isActive={active} title={title} onClick={onOpen}>
       <Icon className={cn('mt-0.5 shrink-0', tone)} aria-hidden="true"/>
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-semibold">{name}</span><span className="shrink-0 text-xs font-normal text-muted-foreground">{time}</span></span>
+        <span className="flex items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-semibold">{name}</span>{pinned && <Pin className="pinned-mark size-3 shrink-0 text-muted-foreground" aria-label="Pinned"/>}<span className="shrink-0 text-xs font-normal text-muted-foreground">{time}</span></span>
         <span className="flex items-center gap-1.5 pr-6 text-xs text-muted-foreground">
           {state && <StatusDot state={state} role="img" aria-label={state === 'running' ? 'Running' : 'Finished'}/>}
           {says && <span className="sr-only">{says}</span>}
@@ -34,7 +35,7 @@ export default function SessionRow({ name, title, active, state, says, icon: Ico
         </span>
       </span>
     </SidebarMenuButton>
-    <Actions name={name} className="absolute right-2 bottom-1.5" onRename={onRename} onClose={onClose}/>
+    <Actions name={name} className="absolute right-2 bottom-1.5" extra={extra} onRename={onRename} onClose={onClose}/>
   </SidebarMenuItem>;
 }
 
