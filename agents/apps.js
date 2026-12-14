@@ -146,7 +146,9 @@ export function createApps({
 
   const deployments = async () => (await pf('/deployments/filter', { deployments: { tags: { all_: ['homebot-app'] } }, limit: 200 })) || [];
   const deploymentOf = async (id) => { appDir(id); const d = (await deployments()).find((x) => x.name === id); if (!d) throw fail(404, `There is no app called ${id}.`); return d; };
-  const brief = (r, names = null) => r && { ...(names ? { app: names.get(r.deployment_id) } : {}), id: r.id, state: r.state?.type, name: r.state?.name, at: Date.parse(r.start_time || r.expected_start_time || r.created) || 0, seconds: Math.round(r.total_run_time || 0), message: (r.state?.message || '').slice(0, 300) };
+  const brief = (r, names = null) => r && { ...(names ? { app: names.get(r.deployment_id) } : {}), id: r.id, state: r.state?.type, name: r.state?.name, at: Date.parse(r.start_time || r.expected_start_time || r.created) || 0, seconds: Math.round(r.total_run_time || 0), message: (r.state?.message || '').slice(0, 300),
+    run: r.name || '', flow: r.flow_id || '', deploymentId: r.deployment_id || '', params: Object.keys(r.parameters || {}).length };
+  const DONE = ['COMPLETED', 'FAILED', 'CRASHED', 'RUNNING', 'PENDING', 'CANCELLING', 'CANCELLED'];
 
   const api_ = {
     guide: () => GUIDE,
@@ -185,7 +187,9 @@ export function createApps({
       if (!/^[0-9a-f-]{36}$/.test(runId || '')) throw fail(400, 'Bad run.');
       const [run, tasks, logs] = await Promise.all([pf(`/flow_runs/${runId}`), pf('/task_runs/filter', { flow_runs: { id: { any_: [runId] } }, sort: 'EXPECTED_START_TIME_ASC', limit: 200 }),
         pf('/logs/filter', { logs: { flow_run_id: { any_: [runId] } }, sort: 'TIMESTAMP_ASC', limit: 200 })]);
-      return { ...brief(run), parameters: run.parameters || {}, steps: tasks.map((t) => ({ name: t.name.replace(/-[0-9a-f]{3}$/, ''), state: t.state?.type, seconds: Math.round(t.total_run_time || 0), runs: t.run_count })),
+      const [flow, dep] = await Promise.all([run.flow_id ? pf(`/flows/${run.flow_id}`).catch(() => null) : null, run.deployment_id ? pf(`/deployments/${run.deployment_id}`).catch(() => null) : null]);
+      return { ...brief(run), flowName: flow?.name || '', deployment: dep?.name || '', app: (dep?.tags || []).includes('homebot-app') ? dep.name : '', parameters: run.parameters || {},
+        steps: tasks.map((t) => ({ name: t.name.replace(/-[0-9a-f]{3}$/, ''), state: t.state?.type, seconds: Math.round(t.total_run_time || 0), runs: t.run_count, at: Date.parse(t.start_time || t.expected_start_time) || 0 })),
         logs: logs.map((l) => ({ at: Date.parse(l.timestamp), level: l.level, logger: l.name, message: String(l.message).slice(0, 2000) })) };
     },
     // everything the dashboard shows: recent runs, what is due next, how many steps ran and failed, and whether the worker is polling
@@ -212,6 +216,32 @@ export function createApps({
       const filter = { flow_runs: { id: { any_: runs.map((r) => r.id) } } };
       const [total, failed] = runs.length ? await Promise.all([pf('/task_runs/count', filter), pf('/task_runs/count', { ...filter, task_runs: { state: { type: { any_: ['FAILED', 'CRASHED'] } } } })]) : [0, 0];
       return { window, runs: runs.map((r) => brief(r, names)), upcoming: upcoming.map((r) => brief(r, names)), steps: { total, failed }, worker };
+    },
+    // every Prefect flow, not only Homebot's apps: its last and next run, its deployments and its recent activity
+    async flows() {
+      const [flows, deps, recent, upcoming] = await Promise.all([pf('/flows/filter', { limit: 200 }), pf('/deployments/filter', { limit: 200 }),
+        pf('/flow_runs/filter', { flow_runs: { state: { type: { any_: DONE } } }, sort: 'START_TIME_DESC', limit: 200 }), // shortcut: the newest 200 runs across all flows feed the activity bars; query per flow when there are many busy flows
+        pf('/flow_runs/filter', { flow_runs: { state: { type: { any_: ['SCHEDULED'] } } }, sort: 'EXPECTED_START_TIME_ASC', limit: 200 })]);
+      return flows.map((f) => {
+        const mine = recent.filter((r) => r.flow_id === f.id);
+        return { id: f.id, name: f.name, created: Date.parse(f.created) || 0, tags: f.tags || [],
+          deployments: deps.filter((d) => d.flow_id === f.id).map((d) => ({ id: d.id, name: d.name, app: (d.tags || []).includes('homebot-app') ? d.name : '' })),
+          last: brief(mine[0]), next: brief(upcoming.find((r) => r.flow_id === f.id)), activity: mine.slice(0, 20).reverse().map((r) => brief(r)) };
+      }).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    // every flow run in a window (optionally one flow's), newest first, with names and task counts, as Prefect's Runs page lists them
+    async runs(seconds = 604800, flowId = '') {
+      const window = [86400, 604800, 2592000].includes(Number(seconds)) ? Number(seconds) : 604800;
+      if (flowId && !/^[0-9a-f-]{36}$/.test(flowId)) throw fail(400, 'Bad flow.');
+      const since = new Date(Date.now() - window * 1000).toISOString();
+      const [list, flows, deps] = await Promise.all([
+        pf('/flow_runs/filter', { flow_runs: { expected_start_time: { after_: since, before_: new Date().toISOString() } }, ...(flowId ? { flows: { id: { any_: [flowId] } } } : {}), sort: 'EXPECTED_START_TIME_DESC', limit: 200 }),
+        pf('/flows/filter', { limit: 200 }), pf('/deployments/filter', { limit: 200 })]);
+      const tasks = list.length ? await pf('/ui/flow_runs/count-task-runs', { flow_run_ids: list.map((r) => r.id) }) : {};
+      const flowName = new Map(flows.map((f) => [f.id, f.name]));
+      const dep = new Map(deps.map((d) => [d.id, d]));
+      return { window, runs: list.map((r) => ({ ...brief(r), flowName: flowName.get(r.flow_id) || '', deployment: dep.get(r.deployment_id)?.name || '',
+        app: (dep.get(r.deployment_id)?.tags || []).includes('homebot-app') ? dep.get(r.deployment_id).name : '', tasks: tasks[r.id] || 0 })) };
     },
     // the values the scheduled runs and "Run now" start from
     async settings(id, parameters) {

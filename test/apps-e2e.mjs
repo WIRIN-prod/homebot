@@ -83,6 +83,41 @@ await check('Change with agent opens a chat that already names the app', async (
   await page.waitForURL(/new=/);
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => /Change my Homebot app .Morning weather. \(id weather\)/.test(t.value)), null, { timeout: 8000 });
 });
+await check('Runs lists every Prefect flow run, Prefect-style, with a chart and filters', async () => {
+  await page.locator('.app-runs-row').click();
+  const view = page.locator('.runs-view');
+  await view.locator('.run-card').first().waitFor();
+  assert.ok(await view.locator('.run-dot').count() >= 2, 'one dot per run');
+  assert.match(await view.innerText(), /quiet-lynx/, 'a run outside any app is listed too');
+  assert.match(await view.locator('.run-card', { hasText: 'weather' }).first().innerText(), /Parameter[\s\S]*Task run/);
+  await view.getByRole('radio', { name: 'Failed' }).or(view.getByRole('button', { name: 'Failed', exact: true })).first().click();
+  assert.doesNotMatch(await view.innerText(), /quiet-lynx/);
+  await view.getByRole('radio', { name: 'All' }).or(view.getByRole('button', { name: 'All', exact: true })).first().click();
+  await view.getByLabel('Search by flow run name').fill('lynx');
+  assert.equal(await view.locator('.run-card').count(), 1);
+});
+await check('a run opens on its logs, task runs and parameters', async () => {
+  await page.locator('.runs-view .run-name', { hasText: 'quiet-lynx' }).click();
+  const run = page.locator('.run-view');
+  assert.equal((await run.locator('.run-title').innerText()).trim(), 'quiet-lynx');
+  assert.match(await run.locator('.run-logs').innerText(), /INFO[\s\S]*forecast sent to you/);
+  await run.getByRole('tab', { name: 'Task Runs' }).click(); assert.match(await run.innerText(), /fetch[\s\S]*save/);
+  await run.getByRole('tab', { name: 'Parameters' }).click(); assert.match(await run.locator('.run-params').innerText(), /"n": 1/);
+  await run.getByRole('button', { name: 'Runs', exact: true }).click(); await page.locator('.runs-view').waitFor();
+});
+await check('Flows lists every flow with its last run, deployments and activity; a flow opens its runs', async () => {
+  await page.locator('.app-flows-row').click();
+  const row = page.locator('.flow-row', { hasText: 'weather' });
+  assert.match(await row.innerText(), /weather/);
+  assert.equal(await page.locator('.flow-row').count(), 2, 'the app flow and the sandbox flow');
+  assert.equal(await row.locator('.flow-activity span').count(), 20);
+  await page.locator('.flows-table').getByRole('button', { name: 'run', exact: true }).click();
+  await page.locator('.runs-view .run-card').first().waitFor();
+  assert.equal(await page.locator('.runs-view .run-card').count(), 1, 'only that flow');
+  await page.locator('.app-flows-row').click();
+  await row.getByRole('button', { name: 'weather', exact: true }).last().click();
+  await page.locator('.app-pane').waitFor();
+});
 await check('pausing shows as paused; the code tab shows the program; deleting returns to the list', async () => {
   await page.locator('.app-row', { hasText: 'Morning weather' }).click();
   await page.waitForURL(/app=weather/);

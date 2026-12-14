@@ -64,3 +64,20 @@ test('default settings are saved for scheduled runs and Run now', async () => {
   await assert.rejects(apps.settings('hello', [1]), /object/);
   await assert.rejects(apps.settings('nope', {}), /no app/);
 });
+
+test('flows and runs cover every Prefect flow, with names, deployments and task counts', async () => {
+  const apps = fakeApps();
+  await apps.test(app); await apps.create(app);
+  const { run } = await apps.run('hello', { n: 2 });
+  const [flow] = await apps.flows();
+  assert.equal(flow.name, 'hello'); assert.equal(flow.deployments[0].app, 'hello');
+  assert.equal(flow.last.id, run); assert.equal(flow.activity.length, 1);
+  const { runs, window } = await apps.runs();
+  assert.equal(window, 604800);
+  assert.equal(runs[0].flowName, 'hello'); assert.equal(runs[0].app, 'hello'); assert.equal(runs[0].run, 'giga-jackalope'); assert.equal(runs[0].params, 1); assert.equal(runs[0].tasks, 2);
+  assert.equal((await apps.runs(86400, flow.id)).runs.length, 1);
+  assert.equal((await apps.runs(86400, '00000000-0000-4000-8000-999999999999')).runs.length, 0);
+  await assert.rejects(apps.runs(86400, 'x; drop'), /Bad flow/);
+  const d = await apps.runDetail(run);
+  assert.equal(d.flowName, 'hello'); assert.equal(d.deployment, 'hello'); assert.equal(d.run, 'giga-jackalope');
+});

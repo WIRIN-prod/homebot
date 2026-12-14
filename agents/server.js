@@ -123,7 +123,9 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | [id] | [id, 'run'] ...
       if (!post && !parts.length) return send(res, 200, { apps: await apps.list(), secrets: await apps.secrets() });
       if (!post && parts[0] === 'overview') return send(res, 200, await apps.overview(Number(url.searchParams.get('seconds')) || 86400));
+      if (!post && parts[0] === 'runs' && !parts[1]) return send(res, 200, await apps.runs(Number(url.searchParams.get('seconds')) || 604800, url.searchParams.get('flow') || ''));
       if (!post && parts[0] === 'runs') return send(res, 200, await apps.runDetail(parts[1]));
+      if (!post && parts[0] === 'flows') return send(res, 200, { flows: await apps.flows() });
       if (!post && parts.length === 1) return send(res, 200, await apps.get(parts[0]));
       if (post && parts[0] === 'secrets') { const b = await body(req); if (b.remove) await apps.removeSecret(String(b.name)); else await apps.setSecret(String(b.name), b.value); return send(res, 200, { secrets: await apps.secrets() }); }
       if (post && parts.length === 2) {

@@ -18,7 +18,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Problem } from './forms';
 import StatusDot from './status-dot';
 import { agentApi, ago } from '../../lib/chat';
-import { BAD, BAR, FAILED, OK, OVERVIEW, dot, sec, when } from './apps';
+import { BAD, BAR, FAILED, OK, OVERVIEW, dot, runView, sec, when } from './apps';
 
 // each bar is one run, newest on the right; the dots on the left are runs still to come
 export function RunBars({ runs, slots = 30, label }) {
@@ -144,7 +144,7 @@ function Steps({ steps }) {
     {i > 0 && <span aria-hidden="true" className="text-muted-foreground">then</span>}<Badge variant={OK.has(s.state) ? 'secondary' : BAD.has(s.state) ? 'destructive' : 'outline'}>{s.name}{s.runs > 1 ? ` x${s.runs}` : ''}</Badge></li>)}</ol> : null;
 }
 
-function Run({ run }) {
+function Run({ run, onOpen }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState(null);
   useEffect(() => { if (open) agentApi(`apps/runs/${run.id}`).then(setDetail, () => setDetail({ steps: [], logs: [] })); }, [open, run.id]);
@@ -152,7 +152,8 @@ function Run({ run }) {
     <button type="button" className="flex w-full items-center gap-2 text-left text-sm" aria-expanded={open} onClick={() => setOpen(!open)}>
       <StatusDot state={dot(run)}/><span className="flex-1">{when(run.at)}</span><span className="text-muted-foreground">{run.name}{run.seconds ? `, ${sec(run.seconds)}` : ''}</span>
     </button>
-    {open && (detail ? <div className="flex flex-col gap-2 pt-2 pl-4"><Steps steps={detail.steps}/><Log detail={detail}/></div> : <Skeleton className="mt-2 h-12"/>)}
+    {open && (detail ? <div className="flex flex-col gap-2 pt-2 pl-4"><Steps steps={detail.steps}/><Log detail={detail}/>
+      {onOpen && <Button variant="link" size="sm" className="h-auto w-fit p-0 text-xs" onClick={() => onOpen(runView(run.id))}>Open run</Button>}</div> : <Skeleton className="mt-2 h-12"/>)}
   </li>;
 }
 
@@ -169,7 +170,7 @@ function Field({ name, spec, value, onChange }) {
 }
 const coerce = (spec, v) => (spec.type === 'integer' ? Math.trunc(Number(v)) : spec.type === 'number' ? Number(v) : spec.type === 'boolean' || spec.type === 'string' ? v : (() => { try { return JSON.parse(v); } catch { return v; } })());
 
-export function AppPane({ id, secrets, onReload, onClose, onAsk, nav }) {
+export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) {
   const [app, setApp] = useState(null);
   const [last, setLast] = useState(null); // the newest finished run, in full
   const [error, setError] = useState('');
@@ -258,7 +259,7 @@ export function AppPane({ id, secrets, onReload, onClose, onAsk, nav }) {
           <TabsContent value="runs" className="pt-3">
             {upcoming.length > 0 && <div className="pb-3"><h3 className="pb-1 text-sm font-medium text-muted-foreground">Upcoming</h3><ul>{upcoming.map((r) => <li key={r.id} className="flex items-center gap-2 border-b py-2 text-sm"><StatusDot state="scheduled"/><span className="flex-1">{when(r.at)}</span><span className="text-muted-foreground">Scheduled</span></li>)}</ul></div>}
             <h3 className="pb-1 text-sm font-medium text-muted-foreground">History</h3>
-            <ul>{past.map((r) => <Run key={r.id} run={r}/>)}</ul>{!past.length && <p className="text-sm text-muted-foreground">It has not run yet.</p>}
+            <ul>{past.map((r) => <Run key={r.id} run={r} onOpen={onOpen}/>)}</ul>{!past.length && <p className="text-sm text-muted-foreground">It has not run yet.</p>}
           </TabsContent>
 
           <TabsContent value="settings" className="flex flex-col gap-6 pt-3">
