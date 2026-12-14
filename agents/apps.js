@@ -54,13 +54,16 @@ export function createApps({
   const hashOf = (code, requirements) => crypto.createHash('sha256').update(`${code}\0${requirements}`).digest('hex').slice(0, 16);
 
   async function pf(p, body, method = body === undefined ? 'GET' : 'POST') {
-    let r;
-    try { r = await fetcher(`${api}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) }); }
-    catch { throw fail(503, 'Prefect is not running. Start it with: docker compose -f prefect/docker-compose.yml up -d'); }
-    if (r.status === 204) return null;
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw fail(r.status === 404 ? 404 : 502, `Prefect: ${typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data).slice(0, 300)}`);
-    return data;
+    for (let attempt = 1; ; attempt++) {
+      let r;
+      try { r = await fetcher(`${api}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) }); }
+      catch { throw fail(503, 'Prefect is not running. Start it with: docker compose -f prefect/docker-compose.yml up -d'); }
+      if (r.status === 503 && attempt < 4) { await new Promise((ok) => setTimeout(ok, 1000 * attempt)); continue; } // its SQLite file is briefly busy
+      if (r.status === 204) return null;
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw fail(r.status === 404 ? 404 : 502, `Prefect: ${typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data).slice(0, 300)}`);
+      return data;
+    }
   }
 
   const appDir = (id) => { if (!ID_RE.test(id || '')) throw fail(400, 'An app id is lowercase letters, digits and dashes, starting with a letter (2 to 41 characters).'); return path.join(dir, id); };
