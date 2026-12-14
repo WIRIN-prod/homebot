@@ -183,6 +183,40 @@ try {
     await page.locator('.chat-pane h1', { hasText: title }).waitFor();
   });
 
+  await check('projects can be favourited, moved and hidden; past chats sit under each project and can be restarted', async () => {
+    assert.equal(await post(page, '/agents/api/projects', { projects: [{ id: 'repo', label: 'Repo', cwd: REPO }, { id: 'zeta', label: 'Zeta', cwd: `${STAGE}/docs` }] }), 200);
+    await page.goto(BASE);
+    const home = page.locator('.home');
+    const names = () => home.locator('.home-project .font-semibold').allInnerTexts();
+    await home.locator('.home-project', { hasText: 'Zeta' }).waitFor();
+    assert.deepEqual((await names()).slice(0, 2), ['Repo', 'Zeta']);
+    await home.getByRole('button', { name: 'Favourite Zeta' }).click();
+    await home.getByRole('button', { name: 'Remove Zeta from favourites' }).waitFor();
+    assert.deepEqual((await names()).slice(0, 2), ['Zeta', 'Repo']); // favourites stay on top
+    await home.getByRole('button', { name: 'Remove Zeta from favourites' }).click();
+    await home.getByRole('button', { name: 'Options for Repo' }).click();
+    await page.getByRole('menuitem', { name: 'Move down' }).click();
+    await page.waitForFunction(() => document.querySelector('.home-project .font-semibold')?.textContent === 'Zeta');
+    await home.getByRole('button', { name: 'Options for Zeta' }).click();
+    await page.getByRole('menuitem', { name: 'Hide' }).click();
+    await home.locator('.home-project', { hasText: 'Zeta' }).waitFor({ state: 'detached' });
+    await page.locator('[data-sidebar="sidebar"] .project', { hasText: 'Zeta' }).waitFor({ state: 'detached' });
+    await home.getByRole('button', { name: 'Show 1 hidden' }).click();
+    await home.locator('.home-project', { hasText: 'Zeta' }).waitFor();
+    await home.getByRole('button', { name: 'Options for Zeta' }).click();
+    await page.getByRole('menuitem', { name: 'Show again' }).click();
+    // closed chats are not listed in the sidebar or under Recent chats, only under their project
+    await page.locator('[data-sidebar="sidebar"] .closed-row').waitFor({ state: 'detached' });
+    await home.locator('.home-recent .closed-row').waitFor({ state: 'detached' });
+    const repo = home.locator('.home-project', { hasText: 'Repo' });
+    await repo.getByRole('button', { name: 'Past chats in Repo' }).click();
+    await repo.locator('.past-chat').first().waitFor();
+    await repo.locator('.past-chat').first().getByRole('button', { name: /^Restart/ }).click();
+    await page.waitForURL(/s=s_/);
+    assert.equal(await post(page, '/agents/api/projects', { projects: [{ id: 'repo', label: 'Repo', cwd: REPO }] }), 200);
+    await page.goto(BASE);
+  });
+
   await check('what was said in a chat can be searched for in History', async () => {
     const side = page.locator('[data-sidebar="sidebar"]');
     await side.getByRole('button', { name: 'History', exact: true }).click();
@@ -201,7 +235,8 @@ try {
     fs.writeFileSync(`${REPO}/dist/app.apk`, 'the build');
     await page.goto(BASE);
     const side = page.locator('[data-sidebar="sidebar"]');
-    await side.getByRole('button', { name: 'Edit Repo' }).click();
+    await side.getByRole('button', { name: 'Options for Repo' }).click();
+    await page.getByRole('menuitem', { name: 'Edit project…' }).click();
     await page.getByLabel('Where the app runs').fill('https://example.invalid:8443/app');
     await page.getByLabel('Where builds are saved').fill('dist');
     await page.getByRole('button', { name: 'Save' }).click();

@@ -451,7 +451,8 @@ try {
   });
   await check('deleting a project keeps its sessions', async () => {
     await unfold(page);
-    await project(page, 'a b').getByRole('button', { name: 'Edit a b' }).click();
+    await project(page, 'a b').getByRole('button', { name: 'Options for a b' }).click();
+    await page.getByRole('menuitem', { name: 'Edit project…' }).click();
     await dialog(page).getByRole('button', { name: 'Delete project' }).click();
     await dialog(page).getByRole('button', { name: /Its sessions stay open/ }).click();
     await project(page, 'a b').waitFor({ state: 'detached' });

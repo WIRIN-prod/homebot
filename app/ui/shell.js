@@ -26,7 +26,7 @@ import HomeScreen from './home';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
 import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
-import { agentApi, projectFor, relOf, uploadFile } from '../../lib/chat';
+import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from '../../lib/chat';
 
 // fetched when first opened: most visits need neither the terminal nor Customize
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
@@ -219,6 +219,10 @@ export default function Shell({ hostRoot, home }) {
   const { projects } = workspace;
   const currentFolder = file ? parentOf(file) : path;
   const hereOnDisk = hostPath(hostRoot, currentFolder);
+  const arrangeProject = async (id, action) => {
+    try { await agentApi('projects', { projects: arrange(projects, id, action) }); } catch (e) { showToast(e.message); }
+    workspace.refresh();
+  };
   const browse = (cwd) => { const rel = relOf(hostRoot, cwd); if (rel === null) showToast('That folder is outside the library'); else navigate({ path: rel }); };
   async function startChat(provider, cwd, project) {
     try {
@@ -262,7 +266,7 @@ export default function Shell({ hostRoot, home }) {
   const place = (key, label, Icon, active, onClick, title) => <SidebarMenuItem key={key}><SidebarMenuButton className="rounded-none border-l-2 border-transparent pl-3.5 data-active:border-sidebar-primary" isActive={active} onClick={onClick} title={title}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
   const filesList = <>
     <SidebarMenu>{place('all', 'All files', Home, showFiles && !path && !file, () => navigate({ path: '' }))}</SidebarMenu>
-    {projects.length > 0 && section('Projects', <SidebarMenu>{projects.filter((p) => p.cwd).map((p) => place(p.id, p.label, Folder, showFiles && hereOnDisk === p.cwd, () => browse(p.cwd), p.cwd))}</SidebarMenu>, true)}
+    {projects.length > 0 && section('Projects', <SidebarMenu>{shownProjects(projects).filter((p) => p.cwd).map((p) => place(p.id, p.label, Folder, showFiles && hereOnDisk === p.cwd, () => browse(p.cwd), p.cwd))}</SidebarMenu>, true)}
     {recent.length > 0 && section('Recently opened', <SidebarMenu>{recent.map((item) => place(item, item.split('/').pop(), FileText, file === item, () => navigate({ file: item }), item))}</SidebarMenu>, true)}
     {section('Folder tree', <SidebarMenu>{rootEntries === null ? <><SidebarMenuSkeleton showIcon/><SidebarMenuSkeleton showIcon/></> : rootEntries.map(libraryEntry)}</SidebarMenu>)}
   </>;
@@ -292,13 +296,13 @@ export default function Shell({ hostRoot, home }) {
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={<ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
-        onOpenChat={openChat} onReopen={reopen} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onAnswer={answer}/>}
+        onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onAnswer={answer}/>}
       files={filesList}
       history={<PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>}/>
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
       {atHome ? <HomeScreen hostRoot={hostRoot} workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
-        onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer}/>
+        onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onArrange={arrangeProject} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer}/>
       : <ResizablePanelGroup orientation="horizontal" className="min-h-0"
         defaultLayout={{ files: readSplit(), side: 100 - readSplit() }}
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>

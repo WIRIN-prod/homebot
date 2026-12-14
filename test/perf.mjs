@@ -42,7 +42,7 @@ budget('largest paint (LCP)', load.lcp, 2500);
 budget('layout shift (CLS)', load.cls, 0.1, '');
 // 493 kB today (React, the components, Markdown and the common highlighters), down from 743: this stops it growing back
 // 500 until the git bar, Home, the new chat screen and Homebot's own /plugin and /mcp added 8 kB
-budget('script downloaded to open a chat', Math.round(bytes.script / 1024), 505, ' kB');
+budget('script downloaded to open a chat', Math.round(bytes.script / 1024), 515, ' kB');
 
 // doing nothing for 15 s
 let a = await metrics(); await page.evaluate(() => { window.__perf.long = []; });

@@ -40,3 +40,18 @@ test('open chat sessions become agents for notices', () => {
 test('side chats are not listed as agents', () => {
   assert.deepEqual(agentsOf([{ id: 'a', provider: 'claude', name: 'A', state: 'idle' }, { id: 'b', provider: 'claude', name: 'B', state: 'needs', side: 'a' }]).map((x) => x.key), ['a']);
 });
+
+import { arrange, shownProjects } from '../lib/chat.js';
+const P = (id, extra = {}) => ({ id, label: id, cwd: `/${id}`, ...extra });
+test('projects: favourites stay on top, hidden ones are left out, up and down swap within a group', () => {
+  const list = [P('a'), P('b', { fav: true }), P('c'), P('d', { hidden: true }), P('e', { fav: true })];
+  assert.deepEqual(shownProjects(list).map((p) => p.id), ['b', 'e', 'a', 'c']);
+  assert.deepEqual(shownProjects(list, true).map((p) => p.id), ['b', 'e', 'a', 'c', 'd']);
+  assert.deepEqual(arrange(list, 'c', 'up').map((p) => p.id), ['c', 'b', 'a', 'd', 'e']);
+  assert.deepEqual(arrange(list, 'a', 'down').map((p) => p.id), ['c', 'b', 'a', 'd', 'e']);
+  assert.equal(arrange(list, 'b', 'up'), list); // already first among favourites
+  assert.equal(arrange(list, 'c', 'down'), list); // already last
+  assert.equal(arrange(list, 'a', 'fav').find((p) => p.id === 'a').fav, true);
+  assert.equal('fav' in arrange(list, 'b', 'fav').find((p) => p.id === 'b'), false);
+  assert.equal(arrange(list, 'a', 'hide').find((p) => p.id === 'a').hidden, true);
+});
