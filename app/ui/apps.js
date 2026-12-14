@@ -83,7 +83,7 @@ export function AppPane({ id, secrets, onReload, onClose, nav }) {
       {nav}<Workflow className="size-4 text-muted-foreground"/><h2 className="min-w-0 flex-1 truncate font-semibold">{app.name}</h2>
       <label className="flex items-center gap-1.5 text-sm">Enabled<Switch checked={!app.paused} disabled={busy === 'pause'} onCheckedChange={(on) => act('pause', () => agentApi(`apps/${id}/pause`, { paused: !on }))} aria-label="Enabled"/></label>
       <Button size="sm" disabled={busy === 'run'} onClick={() => act('run', async () => { let p = {}; try { p = JSON.parse(params || '{}'); } catch { throw new Error('Settings must be valid JSON.'); } await agentApi(`apps/${id}/run`, { parameters: p }); })}><Play data-icon="inline-start"/>Run now</Button>
-      <Button size="icon-sm" variant="ghost" aria-label="Open in Prefect" title="Open in Prefect" render={<a href={`/prefect/deployments/deployment/${app.deployment}`} target="_blank" rel="noreferrer"/>}><ExternalLink/></Button>
+      <Button size="icon-sm" variant="ghost" aria-label="Open in Prefect" title="Open in Prefect" render={<a href={`/prefect/v2/deployments/deployment/${app.deployment}`} target="_blank" rel="noreferrer"/>}><ExternalLink/></Button>
     </header>
     <div className="min-h-0 flex-1 overflow-auto p-3.5">
       <Problem>{error}</Problem>
