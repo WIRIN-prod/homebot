@@ -119,7 +119,7 @@ test('two messages at once to an old chat start one agent', async (t) => {
   const hub = createHub({ claude: slow });
   t.after(() => { first.close(); hub.close(); });
   const results = await Promise.allSettled([hub.send(id, 'wait one'), hub.send(id, 'wait two')]);
-  assert.deepEqual(results.map((r) => r.value?.queued).sort(), [false, true]); // the second waits
+  assert.deepEqual(results.map((r) => !!r.value?.steered).sort(), [false, true]); // the second goes into the turn the first started
   assert.equal(opened, 1);
 });
 

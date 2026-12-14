@@ -65,7 +65,7 @@ export function fakeProvider(name) {
       const chatId = id || `${name}-${Date.now().toString(36)}-${++n}`;
       const chat = chats.get(chatId) || blank(chatId, cwd);
       chats.set(chatId, chat);
-      let stopped = false, abort = new AbortController();
+      let stopped = false, abort = new AbortController(), turn = ''; // the message the running turn started from
       const item = (it) => { chat.items.set(it.id, it); emit({ type: 'item', item: { ...it } }); };
       const say = (text) => {
         const key = `a${++n}`;
@@ -131,13 +131,16 @@ export function fakeProvider(name) {
           throw Object.assign(new Error('That is not supported.'), { status: 400 });
         },
         send(text) {
-          stopped = false; abort = new AbortController();
           chat.title ||= text.slice(0, 60); chat.updated = Date.now();
           item({ id: `u${++n}`, kind: 'user', text });
+          // like Claude: written while a turn runs, it joins that turn (and a turn the limit refuses answers nothing)
+          if (turn) { if (!/exhaust/.test(turn)) say(`You said: ${text}`); return; }
+          stopped = false; abort = new AbortController(); turn = text;
           emit({ type: 'state', state: 'working' });
-          setTimeout(() => finish(text), 30);
+          setTimeout(() => finish(text).finally(() => { if (!/wait/.test(text) || stopped) turn = ''; }), 30);
         },
-        stop() { stopped = true; abort.abort(); item({ id: `s${++n}`, kind: 'note', text: 'Stopped' }); emit({ type: 'state', state: 'idle' }); },
+        setMode: async () => {},
+        stop() { turn = ''; stopped = true; abort.abort(); item({ id: `s${++n}`, kind: 'note', text: 'Stopped' }); emit({ type: 'state', state: 'idle' }); },
         close() { stopped = true; abort.abort(); },
       };
     },
