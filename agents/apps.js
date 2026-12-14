@@ -21,7 +21,7 @@ main.py defines the workflow:
     @task(retries=2, retry_delay_seconds=10)      # each task is a step you can see, with its own status and retries
     def fetch(url: str) -> dict: ...
 
-    @flow(name="my-app")
+    @flow(name="my-app", log_prints=True, timeout_seconds=900)   # a run that hangs is stopped after 15 minutes
     def run(city: str = "Delhi"):                  # the function MUST be called run; its arguments are the app's settings
         log = get_run_logger(); log.info("started")
         key = Secret.load("weather-key").get()     # secrets are never written in code
@@ -32,6 +32,8 @@ Rules
 - Secrets: pass their names in "secrets" (lowercase letters, digits, dashes). The user types the values into the Apps screen. Never ask for a key in chat and never put one in code.
 - Settings the user may change go in run()'s arguments, with defaults. Pass the same defaults in "parameters".
 - Schedule: "cron" like "0 9 * * *" with a "timezone" like "Asia/Kolkata", or leave cron empty for manual runs only.
+- Give every flow a timeout_seconds and every call to the network a timeout (httpx.get(url, timeout=30)); a task can also have its own timeout_seconds.
+- print() shows in the run's log (log_prints=True). Use retries on tasks that call the network, not on the whole flow.
 - Return a value or raise on failure; a raised error marks the run failed and alerts the user.
 - To use an AI agent inside a step, call the user's own Homebot or an API they gave you a secret for.
 - Files are not kept between runs; use an API or a service the user already has for storage.
@@ -85,7 +87,9 @@ export function createApps({
     pull: [{ 'prefect.deployments.steps.set_working_directory': { directory: `/apps/${m.id}` } },
       { 'prefect.deployments.steps.pip_install_requirements': { requirements_file: 'requirements.txt', directory: `/apps/${m.id}`, stream_output: false } }],
     deployments: [{ name: m.id, description: m.description || m.name, entrypoint: 'main.py:run', work_pool: { name: 'homebot' }, parameters: m.parameters || {},
-      schedules: m.cron ? [{ cron: m.cron, timezone: m.timezone || 'UTC' }] : [], tags: ['homebot-app'] }],
+      schedules: m.cron ? [{ cron: m.cron, timezone: m.timezone || 'UTC', slug: 'main' }] : [],
+      concurrency_limit: { limit: 1, collision_strategy: 'CANCEL_NEW' }, // a run still going when the next one is due makes the new one skip, not pile up
+      tags: ['homebot-app'] }],
   }, null, 2);
 
   async function deploy(id) {
@@ -93,7 +97,8 @@ export function createApps({
     if (r.code) throw fail(502, `Deploying failed:\n${clip(r.out, 3000)}`);
     // `deploy` adds schedules but never removes one, so state the wanted schedule outright
     const m = manifest(id); const d = (await deployments()).find((x) => x.name === id);
-    if (d) await pf(`/deployments/${d.id}`, { schedules: m.cron ? [{ active: true, schedule: { cron: m.cron, timezone: m.timezone || 'UTC' } }] : [] }, 'PATCH');
+    if (d && m.cron) await pf(`/deployments/${d.id}`, { schedules: [{ active: true, slug: 'main', schedule: { cron: m.cron, timezone: m.timezone || 'UTC' } }] }, 'PATCH');
+    else if (d) for (const sc of d.schedules || []) await pf(`/deployments/${d.id}/schedules/${sc.id}`, undefined, 'DELETE'); // an empty list changes nothing, so remove them one by one
   }
 
   // the program, once, in a container that is thrown away: no access to your files, limited memory and processes
