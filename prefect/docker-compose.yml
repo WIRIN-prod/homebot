@@ -37,3 +37,5 @@ volumes:
 networks:
   default:
     name: homebot-prefect
+    ipam:
+      config: [{ subnet: "${PREFECT_SUBNET:-172.27.0.0/24}" }] # fixed, so the agent service can listen on its gateway address (ASK_BIND)

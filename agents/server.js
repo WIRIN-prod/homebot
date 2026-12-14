@@ -18,6 +18,7 @@ import { changes, findFiles, saveUpload, uploaded } from './folder.js';
 import { latestBuild } from './build.js';
 import { shell } from './terminal.js';
 import { createApps } from './apps.js';
+import { listenAsk } from './ask.js';
 import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { usageHistory } from './usage-history.js';
@@ -219,5 +220,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
   if (!fake) apps.watch(({ app, run }) => notify({ kind: 'failed', title: app, text: run.message }));
   createServer({ hub, workspace, apps, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { hub.close(); process.exit(0); });
+  const stopAsk = fake ? () => {} : listenAsk();
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); process.exit(0); });
 }
