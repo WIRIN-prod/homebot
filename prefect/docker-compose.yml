@@ -8,10 +8,13 @@ services:
     restart: unless-stopped
     command: prefect server start --host 0.0.0.0 --port 4200
     environment:
-      PREFECT_UI_SERVE_BASE: /prefect/
+      PREFECT_SERVER_UI_SERVE_BASE: /prefect/
       PREFECT_SERVER_API_BASE_PATH: /prefect/api
-      PREFECT_UI_API_URL: /prefect/api # what the browser calls: through Caddy, never the container's own address
-      PREFECT_API_DATABASE_CONNECTION_URL: sqlite+aiosqlite:////data/prefect.db
+      PREFECT_SERVER_UI_API_URL: /prefect/api # what the browser calls: through Caddy, never the container's own address
+      PREFECT_SERVER_DATABASE_CONNECTION_URL: sqlite+aiosqlite:////data/prefect.db
+      # delete finished runs (with their logs) after 90 days, and old events, so the SQLite file stays small
+      PREFECT_SERVER_SERVICES_DB_VACUUM_ENABLED: events,flow_runs
+      PREFECT_SERVER_SERVICES_DB_VACUUM_RETENTION_PERIOD: "7776000"
     volumes: [prefect-data:/data]
     ports: ["127.0.0.1:4200:4200"] # Caddy puts the sign-in in front; never open this to the network
     healthcheck:
@@ -27,7 +30,11 @@ services:
       PREFECT_API_URL: http://server:4200/prefect/api
       PIP_ROOT_USER_ACTION: ignore
     # the work pool is created on first start; apps are the folders under ~/.config/homebot/apps
-    command: sh -c "prefect work-pool inspect homebot >/dev/null 2>&1 || prefect work-pool create homebot --type process; exec prefect worker start --pool homebot --type process"
+    command: sh -c "prefect work-pool inspect homebot >/dev/null 2>&1 || prefect work-pool create homebot --type process; exec prefect worker start --pool homebot --type process --limit 3 --with-healthcheck"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 30s
+      retries: 3
     volumes: ["${HOMEBOT_APPS:-${HOME}/.config/homebot/apps}:/apps"]
     mem_limit: 1g
     pids_limit: 256

@@ -20,6 +20,7 @@ export function fakeApps({ demo = false } = {}) {
     let m;
     if ((m = p.match(/^\/deployments\/([^/]+)\/create_flow_run$/))) { const r = { id: uuid(), deployment_id: m[1], parameters: b.parameters, created: now(), start_time: now(), total_run_time: 2, state: { type: 'COMPLETED', name: 'Completed', message: '' } }; runs.push(r); return json(r); }
     if ((m = p.match(/^\/deployments\/([^/]+)\/(pause|resume)_deployment$/))) { deployments.find((d) => d.id === m[1]).paused = m[2] === 'pause'; return json(null, 204); }
+    if ((m = p.match(/^\/deployments\/([^/]+)\/schedules\/([^/]+)$/)) && method === 'DELETE') { const d = deployments.find((x) => x.id === m[1]); d.schedules = d.schedules.filter((x) => x.id !== m[2]); return json(null, 204); }
     if ((m = p.match(/^\/deployments\/([^/]+)$/)) && method === 'PATCH') { deployments.find((d) => d.id === m[1]).schedules = b.schedules; return json(null, 204); }
     if ((m = p.match(/^\/deployments\/([^/]+)$/)) && method === 'DELETE') { deployments.splice(deployments.findIndex((d) => d.id === m[1]), 1); return json(null, 204); }
     if ((m = p.match(/^\/flow_runs\/([^/]+)$/))) return json(runs.find((r) => r.id === m[1]));
@@ -36,7 +37,7 @@ export function fakeApps({ demo = false } = {}) {
     if (args[0] === 'run') return { code: 0, out: "RESULT 'ok'" };
     const id = path.basename(args[args.indexOf('-w') + 1]); const y = JSON.parse(fs.readFileSync(path.join(dir, id, 'prefect.yaml'), 'utf8')).deployments[0];
     const at = deployments.findIndex((d) => d.name === id);
-    const d = { id: at >= 0 ? deployments[at].id : uuid(), name: id, description: y.description, paused: false, parameters: y.parameters, parameter_openapi_schema: { properties: Object.fromEntries(Object.entries(y.parameters).map(([k, v]) => [k, { default: v }])) }, schedules: y.schedules.map((s) => ({ active: true, schedule: s })) };
+    const d = { id: at >= 0 ? deployments[at].id : uuid(), name: id, description: y.description, paused: false, parameters: y.parameters, parameter_openapi_schema: { properties: Object.fromEntries(Object.entries(y.parameters).map(([k, v]) => [k, { default: v }])) }, schedules: y.schedules.map((s, i) => ({ id: `s${i}`, active: true, schedule: s })) };
     if (at >= 0) deployments[at] = d; else deployments.push(d);
     return { code: 0, out: '' };
   };
