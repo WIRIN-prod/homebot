@@ -19,6 +19,17 @@ await check('the Apps rail button lists the apps with their schedule', async () 
   await row.waitFor();
   assert.match(await row.innerText(), /0 7 \* \* \*/);
 });
+await check('the Apps tab opens a dashboard: run bars, state counts, runs by app, steps and the worker', async () => {
+  const dash = page.getByRole('region', { name: 'Apps overview' });
+  await dash.waitFor();
+  await dash.locator('.run-bar').first().waitFor();
+  assert.match(await dash.locator('.state-tab[aria-label^="Completed"]').getAttribute('aria-label'), /Completed: [1-9]/);
+  await dash.locator('.app-group', { hasText: 'Morning weather' }).waitFor();
+  assert.match(await dash.locator('.steps-card').innerText(), /6/);
+  await dash.locator('.worker-row', { hasText: 'Worker running' }).waitFor();
+  await dash.locator('.app-group button').first().click();
+  await dash.getByRole('button', { name: 'Open app' }).waitFor();
+});
 await check('opening an app shows its run and the steps of that run', async () => {
   await page.locator('.app-row', { hasText: 'Morning weather' }).click();
   await page.waitForURL(/app=weather/);

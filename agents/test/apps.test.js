@@ -40,3 +40,18 @@ test('bad ids, code, schedules and secret names are refused', async () => {
   await apps.setSecret('key-1', 'v'); assert.deepEqual(await apps.secrets(), ['key-1']);
   await apps.removeSecret('key-1'); assert.deepEqual(await apps.secrets(), []);
 });
+
+test('the overview gathers recent runs, what is due, step counts and the worker', async () => {
+  const apps = fakeApps();
+  await apps.test(app); await apps.create(app);
+  await apps.run('hello', {}); await apps.run('hello', {});
+  const o = await apps.overview(86400);
+  assert.equal(o.window, 86400);
+  assert.equal(o.runs.length, 2);
+  assert.equal(o.runs[0].app, 'hello'); assert.equal(o.runs[0].state, 'COMPLETED');
+  assert.equal((await apps.get('hello')).runs.length, 2, 'get must not mistake the map index for names');
+  assert.deepEqual(o.steps, { total: 6, failed: 0 });
+  assert.equal(o.worker.online, true);
+  assert.equal((await apps.overview(5)).window, 86400, 'an odd window falls back to a day');
+  assert.deepEqual((await fakeApps().overview()).runs, []);
+});

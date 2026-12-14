@@ -23,7 +23,7 @@ import SideBar from './side-bar';
 import { addTab, closeTab } from '../../lib/terminal/tabs';
 import ChatPane from './chat';
 import HomeScreen from './home';
-import { AppList, AppPane, useApps } from './apps';
+import { AppList, OVERVIEW, useApps } from './apps';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
 import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
@@ -31,6 +31,8 @@ import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from 
 
 // fetched when first opened: most visits need neither the terminal nor Customize
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
+const AppPane = dynamic(() => import('./apps-screens').then((m) => m.AppPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
+const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const Customize = dynamic(() => import('./customize'), { ssr: false });
 const readRoute = () => { const q = new URLSearchParams(location.search); return { path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', app: q.get('app') || '', s: q.get('s') || '', new: q.get('new') || '' }; };
 const toUrl = ({ path, file, term, chat, app, s, new: fresh }) => {
@@ -314,6 +316,7 @@ export default function Shell({ hostRoot, home }) {
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
         onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onFlag={flagSession} onAnswer={answer}/>}
       files={filesList}
+      onApps={() => { if (!readRoute().app) openApp(OVERVIEW); }}
       apps={<AppList apps={appsData.apps} error={appsData.error} active={appId} onOpen={openApp}/>}
       history={<PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>}/>
 
@@ -340,7 +343,8 @@ export default function Shell({ hostRoot, home }) {
             onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
             onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
             onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}
-          {appId&&<AppPane key={appId} id={appId} secrets={appsData.secrets} onReload={appsData.reload} nav={filesShown ? null : navFor} onClose={()=>navigate({app:''},{replace:true})}/>}
+          {appId===OVERVIEW&&<AppsDashboard apps={appsData.apps} onOpen={openApp} nav={filesShown ? null : navFor}/>}
+          {appId&&appId!==OVERVIEW&&<AppPane key={appId} id={appId} secrets={appsData.secrets} onReload={appsData.reload} nav={filesShown ? null : navFor} onClose={()=>navigate({app:''},{replace:true})}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
             sessions={sessions} tabs={addTab(tabs||[],term)} onSwitch={openSession} onCloseTab={shutTab}
             nav={filesShown ? null : navFor}
