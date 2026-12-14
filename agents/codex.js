@@ -97,7 +97,7 @@ export function codexProvider(server = rpc()) {
     async catalog(cwd) {
       const [{ data: models }, skills] = await Promise.all([server.call('model/list', {}), server.call('skills/list', { cwds: [cwd] }).catch(() => ({ data: [] }))]);
       return {
-        models: [{ value: '', label: 'Default', efforts: (models.find((m) => m.isDefault)?.supportedReasoningEfforts || []).map((e) => e.reasoningEffort) },
+        models: [{ value: '', label: `${models.find((m) => m.isDefault)?.displayName || 'Default'}${models.some((m) => m.isDefault) ? ' (default)' : ''}`, short: models.find((m) => m.isDefault)?.displayName || 'Default', efforts: (models.find((m) => m.isDefault)?.supportedReasoningEfforts || []).map((e) => e.reasoningEffort) },
           ...models.filter((m) => !m.hidden).map((m) => ({ value: m.model, label: m.displayName, efforts: m.supportedReasoningEfforts.map((e) => e.reasoningEffort) }))],
         commands: [{ insert: '/compact', name: '/compact', description: 'Summarise the conversation to free context' },
           ...(skills.data || []).flatMap((d) => d.skills).filter((s) => s.enabled).map((s) => ({ insert: `$${s.name} `, name: `$${s.name}`, description: s.shortDescription || s.description }))],

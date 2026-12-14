@@ -209,7 +209,9 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       try {
         const [models, commands] = await Promise.all([q.supportedModels(), q.supportedCommands()]);
         return {
-          models: models.map((m) => ({ value: m.value === 'default' ? '' : m.value, label: m.displayName, efforts: m.supportedEffortLevels || [] })),
+          // "Default" is a real model: name it, so the box says which one is answering
+          models: models.map((m) => { const real = m.value === 'default' && models.find((x) => x.value !== 'default' && x.resolvedModel && x.resolvedModel === m.resolvedModel)?.displayName;
+            return { value: m.value === 'default' ? '' : m.value, label: real ? `${real} (default)` : m.displayName, short: real || m.displayName, efforts: m.supportedEffortLevels || [] }; }),
           commands: commands.map((c) => ({ insert: `/${c.name} `, name: `/${c.name}`, description: c.description || '' })),
         };
       } finally { clearTimeout(timer); end?.(); q.close?.(); }
@@ -243,7 +245,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
           return { behavior: 'allow', updatedInput: { ...args, answers: Object.fromEntries(Object.entries(reply.answers || {}).map(([k, v]) => [k, v.join(', ')])) } };
         }
         const plan = name === 'ExitPlanMode';
-        const reply = await ask({ kind: 'permission', title: plan ? 'Go ahead with this plan?' : `Allow ${name}?`, detail: plan ? clip(args.plan || '') : summarize(args, 4000), canAlways: !!suggestions?.length }, signal);
+        const reply = await ask({ kind: 'permission', title: plan ? 'Go ahead with this plan?' : `Allow ${name}?`, detail: plan ? clip(args.plan || '') : summarize(args, 4000), canAlways: !!suggestions?.length, ...(plan ? { stay: true } : {}) }, signal);
         if (reply.decision === 'deny') return { behavior: 'deny', message: reply.message ? `The user said no: ${reply.message}` : 'The user said no.' };
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
@@ -300,6 +302,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
           if (action === 'stopTask') return q.stopTask(String(args.task));
           throw Object.assign(new Error('That is not supported by Claude.'), { status: 400 });
         },
+        setMode: (mode) => q.setPermissionMode(PERMISSION[mode]), // the running turn follows it too
         stop: () => q.interrupt().catch(() => {}),
         close() { closed = true; wake?.(); q.close?.(); },
       };

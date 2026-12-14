@@ -31,7 +31,7 @@ import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from 
 import { AgentCard, Steps, Thinking, Tool } from './steps';
 import FileDrawer from './file-drawer';
 import UsageBar from './usage';
-import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript } from '../../lib/chat';
+import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitBash } from '../../lib/chat';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'] };
 // sending always takes you to the bottom, wherever you were reading
@@ -82,12 +82,23 @@ function Action({ label, onClick, children }) {
   return <Button variant="ghost" size="icon-xs" className="text-muted-foreground pointer-fine:opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100" onClick={onClick} aria-label={label} title={label}>{children}</Button>;
 }
 
+// what a `!` command printed, in the conversation, red like the box it was typed in
+function ShellRun({ run, note }) {
+  return <div className="msg-shell w-full rounded-md border-l-2 border-destructive bg-muted/50 px-3 py-2 font-mono text-xs">
+    <p className="font-semibold text-destructive">! {run.command}</p>
+    <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap wrap-anywhere text-muted-foreground">{run.output || '(no output)'}</pre>
+    {note && <p className="mt-1.5 font-sans text-muted-foreground">{note}</p>}
+  </div>;
+}
+
 function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTask }) {
   if (item.kind === 'user') {
-    const { text, files } = splitAttached(item.text);
+    const { runs, text: said } = splitBash(item.text);
+    const { text, files } = splitAttached(said);
     return <Message className="msg-user group/msg" align="end"><MessageContent className="items-end gap-1">
       {files.length > 0 && <AttachmentGroup className="max-w-full">{files.map((f) => <Attachment key={f} size="xs" title={f}><AttachmentMedia><FileText/></AttachmentMedia><AttachmentContent><AttachmentTitle>{fileName(f)}</AttachmentTitle></AttachmentContent></Attachment>)}</AttachmentGroup>}
-      <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="rounded-[10px] rounded-br-sm bg-bubble! whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>
+      {runs.map((r, i) => <ShellRun key={i} run={r}/>)}
+      {text && <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="rounded-[10px] rounded-br-sm bg-bubble! whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>}
       <div className="msg-actions flex justify-end">
         <Action label="Copy message" onClick={() => copy(text)}><Copy/></Action>
         {onEdit && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
@@ -353,6 +364,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
               <Row deps={[...shownBy(row.steps || [row.item]), working && at === rows.length - 1, !!editable, id, cwd]}
                 render={() => row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
             </MessageScrollerItem>)}
+            {commands.ran.map((r, i) => <MessageScrollerItem key={`ran${i}`} messageId={`ran${i}`}><ShellRun run={{ ...r, output: `${r.output}${r.timedOut ? '\n[did not finish in a minute]' : r.exit ? `\n[exit ${r.exit}]` : ''}` }} note={`${PROVIDERS[provider]} sees this with your next message.`}/></MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}
             {(sending || view?.state === 'working') && !view?.asks.length && <Marker className="msg-working" role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">Working</MarkerContent></Marker>}
             {restarting && <Marker role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">Restarting</MarkerContent></Marker>}
@@ -371,7 +383,6 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
           <Button size="sm" variant="outline" onClick={() => resume('cancel')}>Don’t continue</Button>
         </div>
       </Alert>}
-      {commands.ran.map((r, i) => <Marker key={i} className="chat-ran text-xs"><MarkerContent><pre className="max-h-40 overflow-auto font-mono whitespace-pre-wrap">{`$ ${r.command}\n${r.output}${r.exit ? `\n(exit ${r.exit})` : ''}`}</pre></MarkerContent></Marker>)}
       {(notice || commands.notice) && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice || notice}</MarkerContent></Marker>}
       {(error || commands.error) && <Alert variant="destructive" className="chat-error"><AlertDescription>{error || commands.error}</AlertDescription></Alert>}
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">

@@ -71,7 +71,7 @@ test('waits for the reset, then continues; messages written meanwhile follow', a
   assert.equal(hub.state(chat).state !== 'working', true);
 });
 
-test('a message queued before the limit is held until the chat continues', async (t) => {
+test('a message written into a turn the limit refuses is sent again when the chat continues', async (t) => {
   const claude = fakeProvider('claude');
   const s = setup(t, { claude });
   const { id } = s.ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
@@ -79,10 +79,10 @@ test('a message queued before the limit is held until the chat continues', async
   const { chat } = await first;
   await s.ws.send(id, { text: 'and then this' });
   await wait(400);
-  assert.deepEqual(await s.sent(chat), ['exhaust slowly']);
+  assert.deepEqual(await s.sent(chat), ['exhaust slowly', 'and then this'], 'it went into the running turn');
   assert.ok(s.session().resume, 'writing while it works does not cancel what comes after');
   s.clock.now = s.session().resume.at; await s.ws.tick(); await wait(400);
-  assert.deepEqual(await s.sent(chat), ['exhaust slowly', CONTINUE, 'and then this']);
+  assert.deepEqual((await s.sent(chat)).slice(2), [CONTINUE, 'and then this'], 'and once more after the limit, since nothing answered it');
 });
 
 test('still full at the due time: waits for the new reset instead of sending', async (t) => {

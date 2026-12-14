@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentStats, applyEvent, libraryPath, linkTarget } from '../lib/chat.js';
+import { agentStats, applyEvent, bashBlock, libraryPath, linkTarget, splitBash } from '../lib/chat.js';
 
 test('live events build up the conversation', () => {
   let v = applyEvent(null, { type: 'snapshot', items: [{ id: 'a', kind: 'user', text: 'hi' }], asks: [], state: 'idle', mode: 'ask' });
@@ -53,4 +53,14 @@ test('older messages go in front, and stay through a reconnect', () => {
   assert.deepEqual([view.items.map((i) => i.id), view.older], [['a', 'b', 'c', 'd'], '']);
   view = applyEvent(view, snap(['c', 'd', 'e'], 'c'));
   assert.deepEqual([view.items.map((i) => i.id), view.older], [['a', 'b', 'c', 'd', 'e'], '']);
+});
+
+test('! output travels as Claude Code bash tags and is split back out for the screen', () => {
+  const sent = `${bashBlock({ command: 'ls', output: 'a\nb', exit: 0 })}\n${bashBlock({ command: 'false', output: '', exit: 1 })}\n\nwhat now`;
+  assert.match(sent, /^<bash-input>ls<\/bash-input>\n<bash-stdout>a\nb<\/bash-stdout>/);
+  const { runs, text } = splitBash(sent);
+  assert.deepEqual(runs, [{ command: 'ls', output: 'a\nb' }, { command: 'false', output: '\n[exit 1]' }]);
+  assert.equal(text, 'what now');
+  assert.deepEqual(splitBash('plain <bash-input>x</bash-input>'), { runs: [], text: 'plain <bash-input>x</bash-input>' }, 'only at the start');
+  assert.deepEqual(splitBash('<bash-input>pwd</bash-input>\n<bash-stdout>/x</bash-stdout><bash-stderr>warn</bash-stderr>').runs, [{ command: 'pwd', output: '/x\nwarn' }], 'as Claude Code itself writes them');
 });

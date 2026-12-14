@@ -19,7 +19,7 @@ export function setDraft(sessionId, text) { try { sessionStorage.setItem(draftKe
 function ModelMenu({ catalog, model, effort, onChange }) {
   const models = catalog?.models || [];
   const chosen = models.find((m) => m.value === (model || '')) || models.find((m) => m.value === '');
-  const label = chosen?.value === (model || '') ? chosen.label : model || 'Model';
+  const label = chosen?.value === (model || '') ? chosen.short || chosen.label : model || 'Model';
   return <DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="model-menu min-w-0 shrink"/>} aria-label="Model and effort" title="Applies from your next message">
       <span className="truncate">{label}{effort && ` · ${effort}`}</span><ChevronDown data-icon="inline-end"/>
@@ -156,7 +156,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     if (e.key === 'Escape' && busy) onStop();
   }
 
-  const shell = /^!\s/.test(text); // `! command` runs in the terminal, so the box says so
+  const shell = /^!/.test(text); // `!command` runs in the terminal, so the box says so
   const modes = modesFor(provider);
   return <div className="composer flex flex-col gap-2" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); attach(e.dataTransfer.files); }}>
     {suggestions.length > 0 && <div className="suggestions flex max-h-56 flex-col overflow-auto rounded-lg border bg-popover p-1 shadow-md" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
@@ -189,7 +189,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         {canDictate && <InputGroupButton size="icon-sm" className={cn(listening && 'text-destructive')} onClick={dictate} aria-pressed={listening} aria-label={listening ? 'Stop dictating' : 'Dictate'} title={listening ? 'Stop dictating' : 'Speak your message'}><Mic/></InputGroupButton>}
         {!extra?.side && <>
           <Select value={session.mode} onValueChange={(mode) => onChange({ mode })} items={modes.map(([value, label]) => ({ value, label }))}>
-            <SelectTrigger size="sm" className="min-w-0 shrink" aria-label="Permissions" title="Applies from your next message"><SelectValue/></SelectTrigger>
+            <SelectTrigger size="sm" className="min-w-0 shrink" aria-label="Permissions" title="Applies right away, also to the reply that is running"><SelectValue/></SelectTrigger>
             <SelectContent><SelectGroup>{modes.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent>
           </Select>
           <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>
@@ -198,8 +198,8 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {busy && <InputGroupButton size="icon-sm" variant="secondary" onClick={onStop} disabled={!canStop} aria-label="Stop"><Square/></InputGroupButton>}
           {deciding && ready && <InputGroupButton size="sm" variant="outline" className="decline-with" onClick={() => send({ decline: true })} title="Say no to the waiting command, with this as the reason">Decline with this</InputGroupButton>}
-          {canSteer && ready && <InputGroupButton size="sm" variant="outline" className="steer" onClick={() => send({ steer: true })} title="Send into the reply that is running, instead of waiting for it to finish">Steer</InputGroupButton>}
-          {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={() => send()} disabled={!ready} aria-label={busy ? 'Queue message' : 'Send'} title={busy ? 'Send when this reply is done' : 'Send'}><ArrowUp/></InputGroupButton>}
+          {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={() => send()} disabled={!ready} aria-label={!busy ? 'Send' : canSteer ? 'Send into this reply' : 'Queue message'}
+            title={!busy ? 'Send' : canSteer ? 'It reads this as soon as it can, in the reply that is running' : 'Send when this reply is done'}><ArrowUp/></InputGroupButton>}
         </span>
       </InputGroupAddon>
     </InputGroup>

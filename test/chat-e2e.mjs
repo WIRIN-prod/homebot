@@ -221,17 +221,19 @@ try {
     await pick(page, 'Claude');
     await pane(page).locator('.chat-empty').waitFor({ timeout: 8000 });
   };
-  await check('! runs a command and the agent gets its output with the next message', async () => {
+  await check('! runs a command; its output shows in the chat and the agent gets it with the next message', async () => {
     await start();
-    await box().fill('!echo not-a-command');
+    await box().fill('echo plain words');
     assert.equal(await pane(page).locator('[data-shell]').count(), 0);
-    await box().fill('! echo from-bang');
-    await pane(page).locator('[data-shell]').waitFor();
+    await box().fill('!');
+    await pane(page).locator('[data-shell]').waitFor(); // red from the first character, as in Claude Code
+    await box().fill('!echo from-bang');
     await pane(page).getByLabel('Send', { exact: true }).click();
-    await pane(page).locator('.chat-ran', { hasText: 'from-bang' }).waitFor({ timeout: 8000 });
+    await pane(page).locator('.msg-shell', { hasText: 'from-bang' }).waitFor({ timeout: 8000 });
     await send(page, 'what was that');
-    await said(page, 'ended with exit 0');
     await said(page, 'from-bang');
+    await mine('what was that').locator('.msg-shell', { hasText: '! echo from-bang' }).waitFor();
+    assert.doesNotMatch(await mine('what was that').innerText(), /bash-input/);
   });
   await check('pick model, effort and permissions', async () => {
     await start();
@@ -265,9 +267,31 @@ try {
     await said(page, 'You said: first question');
     await mine('first question').locator('[data-slot=attachment]', { hasText: 'plan.txt' }).waitFor();
   });
-  await check('a message typed while it works is queued; Stop hands it back', async () => {
+  await check('a message typed while it works goes into the running reply, as in Claude Code', async () => {
     await send(page, 'wait please');
     await pane(page).getByLabel('Stop', { exact: true }).waitFor();
+    await box().fill('more words');
+    await pane(page).getByLabel('Send into this reply').click();
+    await mine('more words').waitFor({ timeout: 8000 });
+    assert.equal(await pane(page).locator('.queued').count(), 0);
+    await said(page, 'You said: more words');
+    await pane(page).getByLabel('Stop', { exact: true }).click();
+    await pane(page).getByLabel('Stop', { exact: true }).waitFor({ state: 'detached', timeout: 8000 });
+  });
+  await check('switching to Auto answers the question that is waiting, without a new message', async () => {
+    await pane(page).getByLabel('Permissions').click();
+    await page.getByRole('option', { name: 'Ask before acting' }).click(); // an earlier check left it on Auto
+    await send(page, 'run the checks');
+    await pane(page).getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 8000 });
+    await pane(page).getByLabel('Permissions').click();
+    await page.getByRole('option', { name: 'Auto' }).click();
+    await said(page, 'All done.');
+    await pane(page).getByLabel('Permissions').click();
+    await page.getByRole('option', { name: 'Ask before acting' }).click();
+  });
+  await check('a message typed while a question waits is queued; Stop hands it back', async () => {
+    await send(page, 'run it now');
+    await pane(page).getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 8000 });
     await box().fill('queued words');
     await pane(page).getByLabel('Queue message').click();
     await pane(page).locator('.queued', { hasText: 'queued words' }).waitFor({ timeout: 8000 });

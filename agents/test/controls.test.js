@@ -71,12 +71,45 @@ test('messages written while it replies wait their turn; Stop hands them back', 
   now = await view(chat);
   assert.deepEqual(now.queue, []);
   assert.deepEqual(await texts(chat), ['run it', 'after that']);
+  // with no question waiting, Claude takes a new message into the running turn, as Claude Code does
   await ws.send(s.id, { text: 'wait here' });
   await wait();
-  await ws.send(s.id, { text: 'do not run me' });
-  assert.deepEqual(hub.stop(chat).queued.map((q) => q.text), ['do not run me']);
+  assert.equal((await ws.send(s.id, { text: 'and this' })).steered, true);
   await wait();
-  assert.deepEqual(await texts(chat), ['run it', 'after that', 'wait here']);
+  assert.deepEqual(await texts(chat), ['run it', 'after that', 'wait here', 'and this']);
+  // Codex has no such door: it waits, and Stop hands it back
+  const c = ws.createSession({ provider: 'codex', cwd: os.tmpdir() });
+  const { chat: cx } = await ws.send(c.id, { text: 'wait here' });
+  await wait();
+  assert.equal((await ws.send(c.id, { text: 'do not run me' })).queued, true);
+  assert.deepEqual(hub.stop(cx).queued.map((q) => q.text), ['do not run me']);
+});
+
+test('a new permission setting reaches the running agent at once; Auto answers what waits, except what must always ask', async (t) => {
+  const modes = [], opened = [];
+  const fake = fakeProvider('claude');
+  const claude = { ...fake, async open(o) { opened.push(o.mode); const s = await fake.open(o); return { ...s, setMode: async (m) => { modes.push(m); } }; } };
+  const { hub, ws, view, texts } = setup(t, claude);
+  const s = ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
+  const { chat } = await ws.send(s.id, { text: 'run it' });
+  await wait();
+  assert.equal((await view(chat)).asks.length, 1);
+  ws.updateSession(s.id, { mode: 'auto' });
+  await wait(300);
+  assert.deepEqual(modes, ['auto']);
+  assert.equal((await view(chat)).asks.length, 0);
+  assert.match((await texts(chat, 'assistant')).at(-1), /All done/);
+  // the process is not reopened for the next message: it already has the setting
+  await ws.send(s.id, { text: 'hello' }); await wait();
+  assert.deepEqual(opened, ['ask']);
+  ws.updateSession(s.id, { mode: 'ask' });
+  const kept = hub.terminalId(chat);
+  const waiting = hub.terminal(kept, 'run', { command: 'echo hi', ask: true }); // asked to confirm: stays
+  await wait();
+  ws.updateSession(s.id, { mode: 'auto' }); await wait();
+  assert.equal((await view(chat)).asks.length, 1, 'a confirm-first command still asks in Auto');
+  hub.answer(chat, (await view(chat)).asks[0].id, { decision: 'deny' });
+  assert.match(await waiting, /said no/);
 });
 
 test('restart stops the agent and starts a fresh one on the same conversation', async (t) => {

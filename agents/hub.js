@@ -207,6 +207,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
             settle(chat); askList(chat);
             const limit = chat.limit;
             chat.limit = null;
+            // a turn the usage limit refused never answered what was sent into it: it goes again when the chat continues
+            const steered = chat.steered || []; chat.steered = [];
+            if (limit && steered.length) { chat.queue.unshift(...steered); queueList(chat); }
             ended(chat.key, limit);
             // what is queued would only be refused too: it waits and follows the next reply
             if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
@@ -336,7 +339,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const permission = decline && [...chat.asks.values()].find((a) => a.ask.kind === 'permission');
       if (permission) { permission.resolve({ decision: 'deny', message: text }); askList(chat); return { queued: false, declined: true }; }
       // into the turn that is running, where the agent can take it up
-      if (steer && chat.working && !chat.asks.size && chat.provider === 'claude' && chat.session) { chat.session.send(text, files); return { queued: false, steered: true }; }
+      // Claude takes it into the turn that is running, as Claude Code does; Codex and a waiting question queue it
+      if (chat.provider === 'claude' && chat.working && !chat.asks.size && chat.session) {
+        chat.session.send(text, files);
+        (chat.steered ||= []).push({ id: `q${++queued}`, text, files: files || [] }); // kept until the turn ends, in case the limit refuses it
+        return { queued: false, steered: true };
+      }
       if (chat.working || chat.asks.size) {
         if (chat.queue.length >= 20) throw fail(409, 'Too many messages are waiting.');
         chat.queue.push({ id: `q${++queued}`, text, files: files || [] });
@@ -433,7 +441,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!command.trim() || command.length > 4000) throw fail(400, 'Give a command.');
       if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
       if (chat.mode !== 'auto' || confirm || terminal.NEEDS_YOU.test(command)) {
-        const reply = await raise(chat, { kind: 'permission', title: 'Run in the terminal?', detail: command });
+        const reply = await raise(chat, { kind: 'permission', title: 'Run in the terminal?', detail: command, ...(confirm || terminal.NEEDS_YOU.test(command) ? { stay: true } : {}) });
         if (reply.decision === 'deny') return 'The user said no.';
       }
       const r = await terminal.run(tid, chat.cwd, command);
@@ -451,7 +459,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (change) {
         if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
         if (chat.mode !== 'auto' || tool === 'delete') {
-          const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.description || a.name || a.id || '') });
+          const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.description || a.name || a.id || ''), ...(tool === 'delete' ? { stay: true } : {}) });
           if (reply.decision === 'deny') return 'The user said no.';
         }
       }
@@ -460,6 +468,17 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!out) throw fail(400, 'Unknown app tool.');
       try { const r = await out(); return typeof r === 'string' ? r : JSON.stringify(r ?? { ok: true }, null, 1).slice(0, 12000); }
       catch (e) { return `Failed: ${e.message}`; }
+    },
+    // a new permission setting reaches the running agent now, not with the next message; Auto answers what is waiting
+    setMode(key, mode) {
+      const chat = live.get(key);
+      if (!chat || chat.mode === mode) return;
+      chat.mode = mode;
+      const session = chat.session;
+      session?.setMode?.(mode).then(() => { if (chat.session === session && chat.mode === mode) chat.opened = { ...chat.opened, set: wanted(chat).set }; }, () => {}); // else it reopens with the next message
+      if (mode !== 'auto') return;
+      for (const a of [...chat.asks.values()]) if (a.ask.kind === 'permission' && !a.ask.stay) a.resolve({ decision: 'allow' });
+      askList(chat);
     },
     answer(key, askId, reply) {
       const chat = live.get(key);

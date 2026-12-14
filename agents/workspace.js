@@ -196,6 +196,7 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       if (effort !== undefined) checkEffort(effort);
       for (const [key, value] of Object.entries({ mode, model, effort })) if (value !== undefined) s[key] = value;
       save();
+      if (mode !== undefined && s.chat) hub.setMode?.(s.chat, mode);
       return s;
     },
     async send(id, { text, mode, files = [], steer = false, decline = false }) {

@@ -2,7 +2,7 @@
 
 // !command, and /plugin and /mcp, which Homebot does itself: the terminal's screens for them do not exist here.
 import { useState } from 'react';
-import { agentApi, homebotCommand, runHomebotCommand } from '../../lib/chat';
+import { agentApi, bashBlock, homebotCommand, runHomebotCommand } from '../../lib/chat';
 
 export function useCommands({ provider, cwd, onCustomize, onDone }) {
   const [notice, setNotice] = useState('');
@@ -11,7 +11,7 @@ export function useCommands({ provider, cwd, onCustomize, onDone }) {
   // null: not one of them, send it to the agent. Otherwise resolves to false when the text should go back in the box.
   function run(text, files) {
     setNotice(''); setError('');
-    const bang = !files.length && text.trim().match(/^!\s+(\S[\s\S]*)$/);
+    const bang = !files.length && text.trim().match(/^!\s*(\S[\s\S]*)$/);
     if (bang) {
       setNotice('Running…');
       return agentApi('shell', { cwd, command: bang[1] }).then(
@@ -30,7 +30,7 @@ export function useCommands({ provider, cwd, onCustomize, onDone }) {
   // your message with what `!` printed in front of it
   function take(text) {
     if (!ran.length) return text;
-    const before = ran.map((r) => `I ran \`${r.command}\` and it ${r.timedOut ? 'did not finish in a minute' : `ended with exit ${r.exit}`}:\n${r.output || '(no output)'}`).join('\n\n');
+    const before = ran.map(bashBlock).join('\n');
     setRan([]);
     return `${before}\n\n${text}`;
   }
