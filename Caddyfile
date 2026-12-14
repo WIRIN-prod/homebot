@@ -52,6 +52,18 @@
 		respond 404
 	}
 
+	# Prefect's own screens (runs, flow graphs, logs), for signed-in users only. It is served under /prefect, so the path is kept.
+	handle /prefect/* {
+		route {
+			forward_auth 127.0.0.1:{$READER_PORT:13000} {
+				uri /api/tmux-auth
+				header_up -Connection
+				header_up -Upgrade
+			}
+			reverse_proxy {$PREFECT_UPSTREAM:127.0.0.1:4200}
+		}
+	}
+
 	handle {
 		reverse_proxy 127.0.0.1:{$READER_PORT:13000}
 	}

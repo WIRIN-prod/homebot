@@ -39,7 +39,7 @@ function page(items, before) {
 // what a list shows under a chat: the words, without the markdown around them
 const plain = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#>\[\]]+/g, '').replace(/\s+/g, ' ').trim();
 
-export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = realTerminal, bridge = null, notify = null } = {}) {
+export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = realTerminal, bridge = null, notify = null, apps = null } = {}) {
   const lists = new Map();
   const listed = (name) => {
     const hit = lists.get(name);
@@ -441,6 +441,25 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (r.status === 'done') return `${r.screen}\n[exit ${r.exit}]`;
       if (r.status === 'waiting') return `${r.screen}\n[Waiting for the user to type a secret in the terminal “${tid}”. Tell them, then call terminal_read once they have.]`;
       return `${r.screen}\n[Still running after a minute. Call terminal_read to check on it.]`;
+    },
+    // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode
+    async appTool(tid, tool, a = {}) {
+      const chat = [...live.values()].find((c) => c.tid === tid);
+      if (!chat) throw fail(404, 'That chat is not running.');
+      if (!apps) return 'Apps are not available here.';
+      const change = { create: `Create the app “${a.id}”${a.cron ? ` (runs ${a.cron})` : ''}?`, update: `Change the app “${a.id}”?`, delete: `Delete the app “${a.id}”?`, run: `Run the app “${a.id}” now?` }[tool];
+      if (change) {
+        if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
+        if (chat.mode !== 'auto' || tool === 'delete') {
+          const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.description || a.name || a.id || '') });
+          if (reply.decision === 'deny') return 'The user said no.';
+        }
+      }
+      const out = { guide: () => apps.guide(), test: () => apps.test(a), list: () => apps.list(), get: () => apps.get(a.id), logs: async () => apps.runDetail(a.run || (await apps.get(a.id)).runs[0]?.id),
+        secrets: () => apps.secrets(), create: () => apps.create(a), update: () => apps.update(a), delete: () => apps.remove(a.id), run: () => apps.run(a.id, a.parameters || {}) }[tool];
+      if (!out) throw fail(400, 'Unknown app tool.');
+      try { const r = await out(); return typeof r === 'string' ? r : JSON.stringify(r ?? { ok: true }, null, 1).slice(0, 12000); }
+      catch (e) { return `Failed: ${e.message}`; }
     },
     answer(key, askId, reply) {
       const chat = live.get(key);

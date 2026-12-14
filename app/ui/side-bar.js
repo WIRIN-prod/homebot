@@ -2,14 +2,14 @@
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
 import { useEffect, useState } from 'react';
-import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Code2, Asterisk, FolderPlus } from 'lucide-react';
+import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Code2, Asterisk, FolderPlus, Workflow } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sidebar, SidebarContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
 import AppMenu from './app-menu';
 
-const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], history: ['History', History], more: ['Settings', Settings] };
+const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], history: ['History', History], apps: ['Apps', Workflow], more: ['Settings', Settings] };
 
 // on a phone the lists close when you go somewhere
 function Drawer({ signal }) {
@@ -27,7 +27,7 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject }) {
+export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject, apps }) {
   const [tab, setTab] = useState('chats');
   const { isMobile } = useSidebar();
   const covered = atHome && !isMobile; // Home is what you are on, not the list beside it
@@ -42,6 +42,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, cha
           {rail('chats', { count: waiting })}
           {rail('files')}
           {rail('history')}
+          {rail('apps')}
           <RailButton label="Customize" icon={Blocks} className="max-md:hidden" onClick={() => onCustomize()}/>
           {rail('more', { short: 'More', className: 'md:mt-auto' })}
         </nav>
@@ -66,6 +67,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, cha
             {tab === 'chats' && chats}
             {tab === 'files' && files}
             {tab === 'history' && history}
+            {tab === 'apps' && apps}
             {/* always there: the Android app is told its setting when this loads */}
             <SidebarMenu className={cn(tab !== 'more' && 'hidden')}>
               {row('notify', notify.on ? 'Notifications: on' : 'Notifications: off', notify.on ? Bell : BellOff, notify.toggle, { 'aria-label': 'Agent notifications', 'aria-pressed': notify.on })}

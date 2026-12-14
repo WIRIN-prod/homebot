@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fakeApps } from '../fake-apps.js';
+
+const code = 'from prefect import flow\n@flow\ndef run(n: int = 1):\n    return n\n';
+const app = { id: 'hello', name: 'Hello', code, requirements: '', cron: '0 9 * * *', timezone: 'Asia/Kolkata', parameters: { n: 1 }, secrets: ['k'] };
+
+test('an app must pass the sandbox test, with the same code, before it is kept', async () => {
+  const apps = fakeApps();
+  await assert.rejects(apps.create(app), /not passed app_test/);
+  assert.equal((await apps.test(app)).passed, true);
+  await assert.rejects(apps.create({ ...app, code: `${code}# changed\n` }), /not passed app_test/);
+  const made = await apps.create(app);
+  assert.equal(made.id, 'hello');
+  await assert.rejects(apps.create(app), /already an app/);
+});
+
+test('a created app can be listed, run by hand, paused, rescheduled, changed and deleted', async () => {
+  const apps = fakeApps();
+  await apps.test(app); await apps.create(app);
+  const [row] = await apps.list();
+  assert.equal(row.id, 'hello'); assert.equal(row.cron, '0 9 * * *'); assert.equal(row.active, true);
+  const { run } = await apps.run('hello', { n: 5 });
+  const detail = await apps.runDetail(run);
+  assert.equal(detail.state, 'COMPLETED'); assert.deepEqual(detail.steps.map((s) => s.name), ['fetch', 'save']);
+  assert.equal((await apps.get('hello')).runs.length, 1);
+  await apps.pause('hello', true); assert.equal((await apps.list())[0].active, false);
+  await apps.schedule('hello', { cron: '*/5 * * * *', timezone: 'UTC' }); assert.equal((await apps.list())[0].cron, '*/5 * * * *');
+  const next = { ...app, code: `${code}# v2\n` };
+  await assert.rejects(apps.update(next), /not passed/);
+  await apps.test(next); await apps.update(next); assert.match((await apps.get('hello')).code, /v2/);
+  await apps.remove('hello'); assert.deepEqual(await apps.list(), []);
+});
+
+test('bad ids, code, schedules and secret names are refused', async () => {
+  const apps = fakeApps();
+  for (const bad of [{ id: '../x' }, { id: 'Up' }, { code: 'print(1)' }, { cron: 'every day' }, { timezone: 'not a zone!' }, { requirements: '-e git+https://x' }, { secrets: ['A B'] }])
+    await assert.rejects(apps.test({ ...app, ...bad }).then(() => apps.create({ ...app, ...bad })), /./, JSON.stringify(bad));
+  await assert.rejects(apps.setSecret('Bad Name', 'x'), /lowercase/);
+  await apps.setSecret('key-1', 'v'); assert.deepEqual(await apps.secrets(), ['key-1']);
+  await apps.removeSecret('key-1'); assert.deepEqual(await apps.secrets(), []);
+});
