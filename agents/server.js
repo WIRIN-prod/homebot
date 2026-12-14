@@ -205,7 +205,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const store = process.env.DATABASE_URL ? createStore(process.env.DATABASE_URL) : null;
   const port = Number(process.env.AGENTS_PORT) || 7690;
   // how an agent's terminal tools reach this service
-  const apps = fake ? fakeApps() : createApps();
+  const apps = fake ? fakeApps({ demo: true }) : createApps();
   const bridge = fake ? null : { script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url: `http://127.0.0.1:${port}`, key: process.env.AGENTS_KEY };
   const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider() }, { uploads, store, bridge, apps, notify: fake ? null : notify });
   if (store) { // new and changed chats are copied shortly after they go quiet
