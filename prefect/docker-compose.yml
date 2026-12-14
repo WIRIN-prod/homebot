@@ -10,6 +10,7 @@ services:
     environment:
       PREFECT_UI_SERVE_BASE: /prefect/
       PREFECT_SERVER_API_BASE_PATH: /prefect/api
+      PREFECT_UI_API_URL: /prefect/api # what the browser calls: through Caddy, never the container's own address
       PREFECT_API_DATABASE_CONNECTION_URL: sqlite+aiosqlite:////data/prefect.db
     volumes: [prefect-data:/data]
     ports: ["127.0.0.1:4200:4200"] # Caddy puts the sign-in in front; never open this to the network
