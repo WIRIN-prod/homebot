@@ -1,0 +1,47 @@
+// A stand-in for the Apps service, so browser tests and demos need no Prefect or docker.
+import { createApps, GUIDE } from './apps.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export function fakeApps() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-apps-'));
+  const deployments = []; const runs = []; const blocks = [];
+  let n = 0; const uuid = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+  const now = () => new Date().toISOString();
+  const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+  const fetcher = async (u, { method = 'GET', body } = {}) => {
+    const p = new URL(u).pathname.replace('/prefect/api', ''); const b = body ? JSON.parse(body) : {};
+    if (p === '/deployments/filter') return json(deployments);
+    if (p === '/flow_runs/filter') {
+      const ids = b.deployments?.id?.any_ || []; const types = b.flow_runs?.state?.type?.any_;
+      return json(runs.filter((r) => ids.includes(r.deployment_id) && (!types || types.includes(r.state.type))).reverse());
+    }
+    let m;
+    if ((m = p.match(/^\/deployments\/([^/]+)\/create_flow_run$/))) { const r = { id: uuid(), deployment_id: m[1], parameters: b.parameters, created: now(), start_time: now(), total_run_time: 2, state: { type: 'COMPLETED', name: 'Completed', message: '' } }; runs.push(r); return json(r); }
+    if ((m = p.match(/^\/deployments\/([^/]+)\/(pause|resume)_deployment$/))) { deployments.find((d) => d.id === m[1]).paused = m[2] === 'pause'; return json(null, 204); }
+    if ((m = p.match(/^\/deployments\/([^/]+)$/)) && method === 'PATCH') { deployments.find((d) => d.id === m[1]).schedules = b.schedules; return json(null, 204); }
+    if ((m = p.match(/^\/deployments\/([^/]+)$/)) && method === 'DELETE') { deployments.splice(deployments.findIndex((d) => d.id === m[1]), 1); return json(null, 204); }
+    if ((m = p.match(/^\/flow_runs\/([^/]+)$/))) return json(runs.find((r) => r.id === m[1]));
+    if (p === '/task_runs/filter') return json([{ name: 'fetch-abc', state: { type: 'COMPLETED' }, total_run_time: 1, run_count: 1 }, { name: 'save-def', state: { type: 'COMPLETED' }, total_run_time: 1, run_count: 1 }]);
+    if (p === '/logs/filter') return json([{ timestamp: now(), level: 20, message: 'started' }, { timestamp: now(), level: 20, message: 'done' }]);
+    if (p === '/block_documents/filter') return json(blocks);
+    if (p === '/block_types/slug/secret') return json({ id: 'bt' });
+    if (p === '/block_schemas/filter') return json([{ id: 'bs' }]);
+    if (p === '/block_documents/') { blocks.push({ id: uuid(), name: b.name }); return json({}); }
+    if ((m = p.match(/^\/block_documents\/([^/]+)$/))) { if (method === 'DELETE') blocks.splice(blocks.findIndex((x) => x.id === m[1]), 1); return json({}); }
+    return json({ detail: `fake: ${p}` }, 404);
+  };
+  const exec = async (cmd, args) => {
+    if (args[0] === 'run') return { code: 0, out: "RESULT 'ok'" };
+    const id = path.basename(args[args.indexOf('-w') + 1]); const y = JSON.parse(fs.readFileSync(path.join(dir, id, 'prefect.yaml'), 'utf8')).deployments[0];
+    const at = deployments.findIndex((d) => d.name === id);
+    const d = { id: at >= 0 ? deployments[at].id : uuid(), name: id, description: y.description, paused: false, parameters: y.parameters, parameter_openapi_schema: { properties: Object.fromEntries(Object.entries(y.parameters).map(([k, v]) => [k, { default: v }])) }, schedules: y.schedules.map((s) => ({ active: true, schedule: s })) };
+    if (at >= 0) deployments[at] = d; else deployments.push(d);
+    return { code: 0, out: '' };
+  };
+  const apps = createApps({ dir, fetcher, exec });
+  apps.watch = () => () => {};
+  apps.guide = () => GUIDE;
+  return apps;
+}

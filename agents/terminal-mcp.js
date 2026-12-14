@@ -7,8 +7,30 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { command: { type: 'string' }, ask: { type: 'boolean' } }, required: ['command'] } },
   { name: 'terminal_read', description: 'Read the current screen of the shared terminal.', inputSchema: { type: 'object', properties: {} } },
 ];
+const obj = (properties, required = []) => ({ type: 'object', properties, required });
+const appFields = { id: { type: 'string', description: 'lowercase letters, digits, dashes' }, name: { type: 'string' }, description: { type: 'string' }, code: { type: 'string', description: 'the whole main.py' }, requirements: { type: 'string' },
+  cron: { type: 'string', description: 'five fields; empty for manual only' }, timezone: { type: 'string' }, parameters: { type: 'object' }, secrets: { type: 'array', items: { type: 'string' } } };
+const APP_TOOLS = {
+  app_guide: ['How to write an app for Homebot (read this before writing one).', obj({})],
+  app_list: ['List the apps with their schedule and last run.', obj({})],
+  app_get: ['Show one app: its code, settings and recent runs.', obj({ id: { type: 'string' } }, ['id'])],
+  app_test: ['Run an app once in a sandbox without keeping it. Required, with the same code, before app_create or app_update.', obj(appFields, ['code'])],
+  app_create: ['Keep a tested program as a new app that runs on its schedule. The user is asked to approve.', obj(appFields, ['id', 'code'])],
+  app_update: ['Replace an existing app’s program or schedule (test it first).', obj(appFields, ['id', 'code'])],
+  app_delete: ['Delete an app (the user is asked to approve).', obj({ id: { type: 'string' } }, ['id'])],
+  app_run: ['Run an app now and return the run id.', obj({ id: { type: 'string' }, parameters: { type: 'object' } }, ['id'])],
+  app_logs: ['Steps and log of a run; omit run for the latest.', obj({ id: { type: 'string' }, run: { type: 'string' } }, ['id'])],
+  secret_list: ['Names of the secrets the user has stored (values are never shown).', obj({})],
+};
+for (const [name, [description, inputSchema]] of Object.entries(APP_TOOLS)) TOOLS.push({ name, description, inputSchema });
 
 async function call(name, args) {
+  if (APP_TOOLS[name]) {
+    const response = await fetch(`${url}/api/apps/tool`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ term, tool: name === 'secret_list' ? 'secrets' : name.slice(4), args }) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data.text;
+  }
   const response = await fetch(`${url}/api/terminal/${name === 'terminal_run' ? 'run' : 'read'}`, {
     method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ term, ...args }) });
   const data = await response.json().catch(() => ({}));

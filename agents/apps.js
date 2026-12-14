@@ -1,0 +1,237 @@
+// Apps: small Python programs the agents write, run and scheduled by Prefect. This file keeps their folders,
+// tests them in a throwaway container before they are kept, and asks Prefect for everything else.
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fail } from './check.js';
+
+export const ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
+export const SECRET_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
+const MAX_CODE = 200_000;
+const clip = (s, n = 6000) => (s.length > n ? `… (cut)\n${s.slice(-n)}` : s);
+
+export const GUIDE = `An app is one Python file that Prefect runs on a schedule or on demand.
+
+main.py defines the workflow:
+    from prefect import flow, task, get_run_logger
+    from prefect.blocks.system import Secret
+
+    @task(retries=2, retry_delay_seconds=10)      # each task is a step you can see, with its own status and retries
+    def fetch(url: str) -> dict: ...
+
+    @flow(name="my-app")
+    def run(city: str = "Delhi"):                  # the function MUST be called run; its arguments are the app's settings
+        log = get_run_logger(); log.info("started")
+        key = Secret.load("weather-key").get()     # secrets are never written in code
+        ...
+
+Rules
+- Put third-party packages in requirements.txt (one per line, may be empty). Prefect, requests and httpx are already there.
+- Secrets: pass their names in "secrets" (lowercase letters, digits, dashes). The user types the values into the Apps screen. Never ask for a key in chat and never put one in code.
+- Settings the user may change go in run()'s arguments, with defaults. Pass the same defaults in "parameters".
+- Schedule: "cron" like "0 9 * * *" with a "timezone" like "Asia/Kolkata", or leave cron empty for manual runs only.
+- Return a value or raise on failure; a raised error marks the run failed and alerts the user.
+- To use an AI agent inside a step, call the user's own Homebot or an API they gave you a secret for.
+- Files are not kept between runs; use an API or a service the user already has for storage.
+Steps: app_test first (runs it once in a sandbox, fix what it prints), then app_create. Change an existing app with app_update, again after a passing app_test.`;
+
+export function createApps({
+  dir = process.env.HOMEBOT_APPS || path.join(os.homedir(), '.config', 'homebot', 'apps'),
+  api = process.env.PREFECT_API || 'http://127.0.0.1:4200/prefect/api',
+  worker = process.env.PREFECT_WORKER || 'homebot-apps-worker',
+  image = process.env.PREFECT_IMAGE || 'prefecthq/prefect:3-python3.12',
+  sandboxApi = process.env.PREFECT_SANDBOX_API || 'http://prefect-server:4200/prefect/api',
+  network = process.env.PREFECT_NETWORK || 'homebot-prefect',
+  fetcher = globalThis.fetch,
+  exec = (cmd, args, opts) => new Promise((resolve) => execFile(cmd, args, { maxBuffer: 4_000_000, ...opts }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, out: `${stdout}${stderr}` }))),
+} = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  const testedFile = path.join(dir, '.tested.json');
+  const tested = () => { try { return JSON.parse(fs.readFileSync(testedFile, 'utf8')); } catch { return {}; } };
+  const markTested = (hash) => { const t = tested(); t[hash] = Date.now(); const keep = Object.entries(t).sort((a, b) => b[1] - a[1]).slice(0, 200); fs.writeFileSync(testedFile, JSON.stringify(Object.fromEntries(keep))); };
+  const hashOf = (code, requirements) => crypto.createHash('sha256').update(`${code}\0${requirements}`).digest('hex').slice(0, 16);
+
+  async function pf(p, body, method = body === undefined ? 'GET' : 'POST') {
+    let r;
+    try { r = await fetcher(`${api}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) }); }
+    catch { throw fail(503, 'Prefect is not running. Start it with: docker compose -f prefect/docker-compose.yml up -d'); }
+    if (r.status === 204) return null;
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw fail(r.status === 404 ? 404 : 502, `Prefect: ${typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data).slice(0, 300)}`);
+    return data;
+  }
+
+  const appDir = (id) => { if (!ID_RE.test(id || '')) throw fail(400, 'An app id is lowercase letters, digits and dashes, starting with a letter (2 to 41 characters).'); return path.join(dir, id); };
+  const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+  const manifest = (id) => { try { return JSON.parse(read(path.join(appDir(id), 'app.json'))); } catch { return null; } };
+
+  function check({ code, requirements = '', cron = '', timezone = 'UTC', parameters = {}, secrets = [] }) {
+    if (typeof code !== 'string' || !code.trim() || code.length > MAX_CODE) throw fail(400, 'Send the program in "code" (main.py), up to 200 kB.');
+    if (!/^\s*(async\s+)?def\s+run\s*\(/m.test(code) || !/@flow/.test(code)) throw fail(400, 'main.py needs a @flow function called run. Call app_guide for the format.');
+    if (typeof requirements !== 'string' || requirements.length > 5000 || /^\s*(-|\/|\.|https?:|git\+)/m.test(requirements)) throw fail(400, 'requirements.txt lists package names, one per line (no options, paths or URLs).');
+    if (cron && !/^[\d*/,\-A-Za-z?]+( +[\d*/,\-A-Za-z?]+){4}$/.test(cron.trim())) throw fail(400, 'cron has five fields, like "0 9 * * *".');
+    if (!/^[A-Za-z_]+(\/[A-Za-z_+\-0-9]+)*$/.test(timezone)) throw fail(400, 'timezone looks like "Asia/Kolkata" or "UTC".');
+    if (typeof parameters !== 'object' || Array.isArray(parameters) || JSON.stringify(parameters).length > 20_000) throw fail(400, 'parameters is an object of the settings and their defaults.');
+    if (!Array.isArray(secrets) || secrets.length > 20 || !secrets.every((s) => typeof s === 'string' && SECRET_RE.test(s))) throw fail(400, 'secrets lists names of lowercase letters, digits and dashes.');
+  }
+
+  const deployYaml = (m) => JSON.stringify({ // JSON is YAML, and needs no library to write
+    name: m.id, 'prefect-version': '3.0.0',
+    pull: [{ 'prefect.deployments.steps.set_working_directory': { directory: `/apps/${m.id}` } },
+      { 'prefect.deployments.steps.pip_install_requirements': { requirements_file: 'requirements.txt', directory: `/apps/${m.id}`, stream_output: false } }],
+    deployments: [{ name: m.id, description: m.description || m.name, entrypoint: 'main.py:run', work_pool: { name: 'homebot' }, parameters: m.parameters || {},
+      schedules: m.cron ? [{ cron: m.cron, timezone: m.timezone || 'UTC' }] : [], tags: ['homebot-app'] }],
+  }, null, 2);
+
+  async function deploy(id) {
+    const r = await exec('docker', ['exec', '-w', `/apps/${id}`, worker, 'prefect', '--no-prompt', 'deploy', '--all'], { timeout: 120_000 });
+    if (r.code) throw fail(502, `Deploying failed:\n${clip(r.out, 3000)}`);
+    // `deploy` adds schedules but never removes one, so state the wanted schedule outright
+    const m = manifest(id); const d = (await deployments()).find((x) => x.name === id);
+    if (d) await pf(`/deployments/${d.id}`, { schedules: m.cron ? [{ active: true, schedule: { cron: m.cron, timezone: m.timezone || 'UTC' } }] : [] }, 'PATCH');
+  }
+
+  // the program, once, in a container that is thrown away: no access to your files, limited memory and processes
+  async function test(args) {
+    check(args);
+    const { code, requirements = '', parameters = {} } = args;
+    const hash = hashOf(code, requirements);
+    const tmp = path.join(dir, '.tests', hash);
+    fs.mkdirSync(tmp, { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'main.py'), code);
+    fs.writeFileSync(path.join(tmp, 'requirements.txt'), requirements);
+    const runner = `import json, sys; sys.path.insert(0, '/tmp/deps'); sys.path.insert(0, '/app'); import main; print('RESULT', repr(main.run(**json.loads(sys.argv[1]))))`;
+    const r = await exec('docker', ['run', '--rm', '--memory', '1g', '--cpus', '1', '--pids-limit', '256', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+      '--network', network, '-e', `PREFECT_API_URL=${sandboxApi}`, '-e', 'PREFECT_HOME=/tmp/pf', '-e', 'PIP_ROOT_USER_ACTION=ignore',
+      '-v', `${tmp}:/app:ro`, '-w', '/app', image, 'sh', '-c', 'pip install -q --target /tmp/deps -r requirements.txt && python -c "$0" "$1"', runner, JSON.stringify(parameters)], { timeout: 240_000 });
+    const passed = r.code === 0 && /RESULT /.test(r.out);
+    if (passed) markTested(hash);
+    return { passed, output: clip(r.out) };
+  }
+
+  async function save(args, { update }) {
+    const id = String(args.id || ''); const target = appDir(id);
+    const old = manifest(id);
+    if (update && !old) throw fail(404, `There is no app called ${id}.`);
+    if (!update && old) throw fail(409, `There is already an app called ${id}. Use app_update.`);
+    check(args);
+    const { code, requirements = '', cron = '', timezone = 'UTC', parameters = {}, secrets = [] } = args;
+    if (!tested()[hashOf(code, requirements)]) throw fail(409, 'This exact program has not passed app_test yet. Run app_test with the same code and requirements first.');
+    const m = { id, name: String(args.name || id).slice(0, 60), description: String(args.description || '').slice(0, 500), cron: cron.trim(), timezone, parameters, secrets, created: old?.created || Date.now(), updated: Date.now() };
+    const backup = old ? `${target}.old` : '';
+    if (backup) { fs.rmSync(backup, { recursive: true, force: true }); fs.cpSync(target, backup, { recursive: true }); }
+    fs.mkdirSync(target, { recursive: true });
+    fs.writeFileSync(path.join(target, 'main.py'), code);
+    fs.writeFileSync(path.join(target, 'requirements.txt'), requirements);
+    fs.writeFileSync(path.join(target, 'app.json'), JSON.stringify(m, null, 2));
+    fs.writeFileSync(path.join(target, 'prefect.yaml'), deployYaml(m));
+    try { await deploy(id); }
+    catch (e) {
+      if (backup) { fs.rmSync(target, { recursive: true, force: true }); fs.renameSync(backup, target); } else fs.rmSync(target, { recursive: true, force: true });
+      throw e;
+    }
+    if (backup) fs.rmSync(backup, { recursive: true, force: true });
+    return m;
+  }
+
+  const deployments = async () => (await pf('/deployments/filter', { deployments: { tags: { all_: ['homebot-app'] } }, limit: 200 })) || [];
+  const deploymentOf = async (id) => { appDir(id); const d = (await deployments()).find((x) => x.name === id); if (!d) throw fail(404, `There is no app called ${id}.`); return d; };
+  const brief = (r) => r && { id: r.id, state: r.state?.type, name: r.state?.name, at: Date.parse(r.start_time || r.expected_start_time || r.created) || 0, seconds: Math.round(r.total_run_time || 0), message: (r.state?.message || '').slice(0, 300) };
+
+  const api_ = {
+    guide: () => GUIDE,
+    test,
+    async list() {
+      const list = await deployments();
+      if (!list.length) return [];
+      const ids = list.map((d) => d.id);
+      const [recent, upcoming] = await Promise.all([
+        pf('/flow_runs/filter', { deployments: { id: { any_: ids } }, flow_runs: { state: { type: { any_: ['COMPLETED', 'FAILED', 'CRASHED', 'RUNNING', 'CANCELLED'] } } }, sort: 'START_TIME_DESC', limit: 200 }),
+        pf('/flow_runs/filter', { deployments: { id: { any_: ids } }, flow_runs: { state: { type: { any_: ['SCHEDULED'] } } }, sort: 'EXPECTED_START_TIME_ASC', limit: 200 }),
+      ]);
+      return list.map((d) => {
+        const m = manifest(d.name) || {};
+        const sc = (d.schedules || [])[0];
+        return { id: d.name, deployment: d.id, name: m.name || d.name, description: m.description || d.description || '', cron: sc?.schedule?.cron || m.cron || '', timezone: sc?.schedule?.timezone || m.timezone || '',
+          active: !d.paused && (!sc || sc.active !== false), paused: !!d.paused, secrets: m.secrets || [], last: brief(recent.find((r) => r.deployment_id === d.id)),
+          next: Date.parse(upcoming.find((r) => r.deployment_id === d.id)?.expected_start_time) || 0 };
+      }).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async get(id) {
+      const d = await deploymentOf(id);
+      const dir_ = appDir(id);
+      const runs = (await pf('/flow_runs/filter', { deployments: { id: { any_: [d.id] } }, sort: 'START_TIME_DESC', limit: 20 })).map(brief);
+      return { ...(manifest(id) || { id, name: id }), deployment: d.id, paused: !!d.paused, schedules: d.schedules, parameterSchema: d.parameter_openapi_schema?.properties || {}, parameters: d.parameters || {},
+        code: read(path.join(dir_, 'main.py')), requirements: read(path.join(dir_, 'requirements.txt')), runs };
+    },
+    async run(id, parameters = {}) {
+      const d = await deploymentOf(id);
+      if (typeof parameters !== 'object' || Array.isArray(parameters)) throw fail(400, 'parameters is an object.');
+      const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message: 'Started by hand' } });
+      return { run: r.id };
+    },
+    // one run: its steps with their states, and its log
+    async runDetail(runId) {
+      if (!/^[0-9a-f-]{36}$/.test(runId || '')) throw fail(400, 'Bad run.');
+      const [run, tasks, logs] = await Promise.all([pf(`/flow_runs/${runId}`), pf('/task_runs/filter', { flow_runs: { id: { any_: [runId] } }, sort: 'EXPECTED_START_TIME_ASC', limit: 200 }),
+        pf('/logs/filter', { logs: { flow_run_id: { any_: [runId] } }, sort: 'TIMESTAMP_ASC', limit: 200 })]);
+      return { ...brief(run), parameters: run.parameters || {}, steps: tasks.map((t) => ({ name: t.name.replace(/-[0-9a-f]{3}$/, ''), state: t.state?.type, seconds: Math.round(t.total_run_time || 0), runs: t.run_count })),
+        logs: logs.map((l) => ({ at: Date.parse(l.timestamp), level: l.level, message: String(l.message).slice(0, 2000) })) };
+    },
+    async pause(id, paused) { const d = await deploymentOf(id); await pf(`/deployments/${d.id}/${paused ? 'pause' : 'resume'}_deployment`, {}); },
+    async schedule(id, { cron = '', timezone = 'UTC' }) {
+      const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`);
+      check({ code: 'def run(): pass\n@flow', cron, timezone });
+      Object.assign(m, { cron: cron.trim(), timezone, updated: Date.now() });
+      fs.writeFileSync(path.join(appDir(id), 'app.json'), JSON.stringify(m, null, 2));
+      fs.writeFileSync(path.join(appDir(id), 'prefect.yaml'), deployYaml(m));
+      await deploy(id);
+    },
+    async remove(id) {
+      const d = await deploymentOf(id);
+      await pf(`/deployments/${d.id}`, undefined, 'DELETE');
+      const from = appDir(id);
+      fs.mkdirSync(path.join(dir, '.trash'), { recursive: true });
+      if (fs.existsSync(from)) fs.renameSync(from, path.join(dir, '.trash', `${id}-${Date.now()}`));
+    },
+    create: (args) => save(args, { update: false }),
+    update: (args) => save(args, { update: true }),
+    // secrets are Prefect Secret blocks; the agents see their names, never their values
+    async secrets() {
+      const docs = await pf('/block_documents/filter', { block_types: { slug: { any_: ['secret'] } }, limit: 200 });
+      return docs.map((d) => d.name).sort();
+    },
+    async setSecret(name, value) {
+      if (!SECRET_RE.test(name || '')) throw fail(400, 'A secret’s name is lowercase letters, digits and dashes.');
+      if (typeof value !== 'string' || !value || value.length > 20_000) throw fail(400, 'Give the secret’s value.');
+      const type = await pf('/block_types/slug/secret');
+      const [schema] = await pf('/block_schemas/filter', { block_schemas: { block_type_id: { any_: [type.id] } }, limit: 1 });
+      const existing = (await pf('/block_documents/filter', { block_types: { slug: { any_: ['secret'] } }, limit: 200 })).find((d) => d.name === name);
+      if (existing) await pf(`/block_documents/${existing.id}`, { data: { value }, merge_existing_data: false }, 'PATCH');
+      else await pf('/block_documents/', { name, data: { value }, block_schema_id: schema.id, block_type_id: type.id });
+    },
+    async removeSecret(name) {
+      const existing = (await pf('/block_documents/filter', { block_types: { slug: { any_: ['secret'] } }, limit: 200 })).find((d) => d.name === name);
+      if (!existing) throw fail(404, 'No such secret.');
+      await pf(`/block_documents/${existing.id}`, undefined, 'DELETE');
+    },
+    // calls `onFailed({ app, run })` once for each run that fails from now on
+    watch(onFailed, every = 60_000) {
+      const seen = new Set(); let since = new Date().toISOString();
+      const tick = async () => {
+        const from = since; since = new Date().toISOString();
+        try {
+          const ds = await deployments(); if (!ds.length) return;
+          const failed = await pf('/flow_runs/filter', { deployments: { id: { any_: ds.map((d) => d.id) } }, flow_runs: { state: { type: { any_: ['FAILED', 'CRASHED'] } }, end_time: { after_: from } }, limit: 50 });
+          for (const r of failed) if (!seen.has(r.id)) { seen.add(r.id); onFailed({ app: ds.find((d) => d.id === r.deployment_id)?.name || 'app', run: brief(r) }); }
+        } catch {}
+      };
+      const timer = setInterval(tick, every); timer.unref?.();
+      return () => clearInterval(timer);
+    },
+    tested: (code, requirements = '') => !!tested()[hashOf(code, requirements)],
+  };
+  return api_;
+}

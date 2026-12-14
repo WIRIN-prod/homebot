@@ -1,0 +1,39 @@
+# Runs the Apps: a Prefect server (schedules, run history, its screens) and one worker that executes the apps.
+# Start: docker compose -f prefect/docker-compose.yml up -d     (apps live in ~/.config/homebot/apps)
+name: homebot-prefect
+services:
+  server:
+    image: prefecthq/prefect:3-python3.12
+    container_name: prefect-server
+    restart: unless-stopped
+    command: prefect server start --host 0.0.0.0 --port 4200
+    environment:
+      PREFECT_UI_SERVE_BASE: /prefect/
+      PREFECT_SERVER_API_BASE_PATH: /prefect/api
+      PREFECT_API_DATABASE_CONNECTION_URL: sqlite+aiosqlite:////data/prefect.db
+    volumes: [prefect-data:/data]
+    ports: ["127.0.0.1:4200:4200"] # Caddy puts the sign-in in front; never open this to the network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:4200/prefect/api/health')"]
+      interval: 10s
+      retries: 12
+  worker:
+    image: prefecthq/prefect:3-python3.12
+    container_name: homebot-apps-worker
+    restart: unless-stopped
+    depends_on: { server: { condition: service_healthy } }
+    environment:
+      PREFECT_API_URL: http://server:4200/prefect/api
+      PIP_ROOT_USER_ACTION: ignore
+    # the work pool is created on first start; apps are the folders under ~/.config/homebot/apps
+    command: sh -c "prefect work-pool inspect homebot >/dev/null 2>&1 || prefect work-pool create homebot --type process; exec prefect worker start --pool homebot --type process"
+    volumes: ["${HOMEBOT_APPS:-${HOME}/.config/homebot/apps}:/apps"]
+    mem_limit: 1g
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  prefect-data:
+networks:
+  default:
+    name: homebot-prefect
