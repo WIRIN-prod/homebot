@@ -30,38 +30,69 @@ await check('the Apps tab opens a dashboard: run bars, state counts, runs by app
   await dash.locator('.app-group button').first().click();
   await dash.getByRole('button', { name: 'Open app' }).waitFor();
 });
-await check('opening an app shows its run and the steps of that run', async () => {
+await check('an app opens on its status, what it said last time, and what it still needs', async () => {
   await page.locator('.app-row', { hasText: 'Morning weather' }).click();
   await page.waitForURL(/app=weather/);
-  await page.locator('.app-pane').getByText('Needs a secret: weather-key').waitFor();
-  await page.locator('.app-run button').first().click();
-  await page.locator('.app-steps').getByText('fetch').waitFor();
+  assert.equal((await page.locator('.app-status-title').innerText()).trim(), 'Last run succeeded');
+  assert.match(await page.locator('.app-status').innerText(), /Every day at 07:00/);
+  assert.match(await page.locator('.app-need').innerText(), /weather-key/);
+  assert.equal(await page.getByRole('button', { name: 'Run now' }).isDisabled(), true);
+  assert.match(await page.locator('.app-output').innerText(), /forecast sent to you/);
+  assert.doesNotMatch(await page.locator('.app-output').innerText(), /Beginning flow run/);
 });
-await check('Run now adds a run', async () => {
+await check('a missing secret is added in place, and then it can run', async () => {
+  await page.getByLabel('Value for weather-key').fill('abc');
+  await page.locator('.app-need').getByRole('button', { name: 'Save' }).click();
+  await page.locator('.app-need').waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('button', { name: 'Run now' }).isDisabled(), false);
+});
+await check('Run now adds a run to the history', async () => {
+  await page.getByRole('tab', { name: 'Runs' }).click();
   const before = await page.locator('.app-run').count();
   await page.getByRole('button', { name: 'Run now' }).click();
   await page.waitForFunction((n) => document.querySelectorAll('.app-run').length > n, before, { timeout: 12000 });
+  await page.locator('.app-run button').first().click();
+  await page.locator('.app-steps').getByText('fetch').waitFor();
 });
-await check('a secret can be added, which clears the warning, and removed', async () => {
+await check('the schedule has presets and is shown in words; settings come as a form and are kept', async () => {
   await page.getByRole('tab', { name: 'Settings' }).click();
-  await page.getByLabel('Secret name').fill('weather-key');
-  await page.getByLabel('Secret value').fill('abc');
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await page.getByText('used here').waitFor();
-  assert.equal(await page.locator('.app-need').count(), 0);
-  await page.getByRole('button', { name: 'Remove weather-key' }).click();
-  await page.getByText('used here').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Weekdays at 09:00' }).click();
+  assert.equal(await page.getByLabel('Cron').inputValue(), '0 9 * * 1-5');
+  await page.getByRole('button', { name: 'Save schedule' }).click();
+  await page.waitForFunction(() => /Weekdays at 09:00/.test(document.querySelector('.app-status')?.innerText || ''), null, { timeout: 12000 });
+  await page.getByLabel('city').fill('Mumbai');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.waitForTimeout(1200);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  assert.equal(await page.getByLabel('city').inputValue(), 'Mumbai');
 });
-await check('pausing and the code tab', async () => {
+await check('a failed run shows the error and a button that asks Claude to fix it in a new chat', async () => {
+  await page.evaluate(() => fetch('/agents/api/apps/weather/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parameters: { fail: true } }) }));
+  await page.locator('.app-failed').waitFor({ timeout: 12000 });
+  assert.match(await page.locator('.app-failed').innerText(), /RuntimeError: boom/);
+  assert.equal((await page.locator('.app-status-title').innerText()).trim(), 'Last run failed');
+  await page.getByRole('button', { name: 'Ask Claude to fix it' }).click();
+  await page.waitForURL(/new=/);
+  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => /failed .* with: RuntimeError: boom/.test(t.value)), null, { timeout: 8000 });
+});
+await check('Change with agent opens a chat that already names the app', async () => {
+  await page.locator('.app-row', { hasText: 'Morning weather' }).click();
+  await page.waitForURL(/app=weather/);
+  await page.getByRole('button', { name: 'Change with agent' }).click();
+  await page.waitForURL(/new=/);
+  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => /Change my Homebot app .Morning weather. \(id weather\)/.test(t.value)), null, { timeout: 8000 });
+});
+await check('pausing shows as paused; the code tab shows the program; deleting returns to the list', async () => {
+  await page.locator('.app-row', { hasText: 'Morning weather' }).click();
+  await page.waitForURL(/app=weather/);
   await page.getByRole('switch', { name: 'Enabled' }).click();
-  await page.locator('.app-row', { hasText: 'Paused' }).waitFor();
+  await page.waitForFunction(() => document.querySelector('.app-status-title')?.innerText.trim() === 'Paused', null, { timeout: 12000 });
   await page.getByRole('tab', { name: 'Code' }).click();
   await page.locator('.app-code').getByText('def run').waitFor();
-});
-await check('deleting returns to the list', async () => {
-  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'More' }).click();
   page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Delete app' }).click();
+  await page.getByRole('menuitem', { name: 'Delete app' }).click();
   await page.locator('.apps-empty').waitFor();
 });
 await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/apps.png` });

@@ -129,6 +129,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (post && parts.length === 2) {
         const b = await body(req);
         if (parts[1] === 'run') return send(res, 200, await apps.run(parts[0], b.parameters));
+        if (parts[1] === 'settings') { await apps.settings(parts[0], b.parameters); return send(res, 200, {}); }
         if (parts[1] === 'pause') { await apps.pause(parts[0], b.paused === true); return send(res, 200, {}); }
         if (parts[1] === 'schedule') { await apps.schedule(parts[0], { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }); return send(res, 200, {}); }
         if (parts[1] === 'delete') { await apps.remove(parts[0]); return send(res, 200, {}); }

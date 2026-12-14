@@ -55,3 +55,12 @@ test('the overview gathers recent runs, what is due, step counts and the worker'
   assert.equal((await apps.overview(5)).window, 86400, 'an odd window falls back to a day');
   assert.deepEqual((await fakeApps().overview()).runs, []);
 });
+
+test('default settings are saved for scheduled runs and Run now', async () => {
+  const apps = fakeApps();
+  await apps.test(app); await apps.create(app);
+  await apps.settings('hello', { n: 7 });
+  assert.deepEqual((await apps.get('hello')).parameters, { n: 7 });
+  await assert.rejects(apps.settings('hello', [1]), /object/);
+  await assert.rejects(apps.settings('nope', {}), /no app/);
+});

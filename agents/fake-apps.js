@@ -18,16 +18,16 @@ export function fakeApps({ demo = false } = {}) {
       return json(runs.filter((r) => ids.includes(r.deployment_id) && (!types || types.includes(r.state.type))).reverse());
     }
     let m;
-    if ((m = p.match(/^\/deployments\/([^/]+)\/create_flow_run$/))) { const r = { id: uuid(), deployment_id: m[1], parameters: b.parameters, created: now(), start_time: now(), total_run_time: 2, state: { type: 'COMPLETED', name: 'Completed', message: '' } }; runs.push(r); return json(r); }
+    if ((m = p.match(/^\/deployments\/([^/]+)\/create_flow_run$/))) { const r = { id: uuid(), deployment_id: m[1], parameters: b.parameters, created: now(), start_time: now(), total_run_time: 2, state: b.parameters?.fail ? { type: 'FAILED', name: 'Failed', message: 'RuntimeError: boom' } : { type: 'COMPLETED', name: 'Completed', message: '' } }; runs.push(r); return json(r); }
     if ((m = p.match(/^\/deployments\/([^/]+)\/(pause|resume)_deployment$/))) { deployments.find((d) => d.id === m[1]).paused = m[2] === 'pause'; return json(null, 204); }
     if ((m = p.match(/^\/deployments\/([^/]+)\/schedules\/([^/]+)$/)) && method === 'DELETE') { const d = deployments.find((x) => x.id === m[1]); d.schedules = d.schedules.filter((x) => x.id !== m[2]); return json(null, 204); }
-    if ((m = p.match(/^\/deployments\/([^/]+)$/)) && method === 'PATCH') { deployments.find((d) => d.id === m[1]).schedules = b.schedules; return json(null, 204); }
+    if ((m = p.match(/^\/deployments\/([^/]+)$/)) && method === 'PATCH') { const d = deployments.find((x) => x.id === m[1]); if (b.schedules) d.schedules = b.schedules; if (b.parameters) { d.parameters = b.parameters; d.parameter_openapi_schema = { properties: Object.fromEntries(Object.entries(b.parameters).map(([k, v]) => [k, { default: v }])) }; } return json(null, 204); }
     if ((m = p.match(/^\/deployments\/([^/]+)$/)) && method === 'DELETE') { deployments.splice(deployments.findIndex((d) => d.id === m[1]), 1); return json(null, 204); }
     if ((m = p.match(/^\/flow_runs\/([^/]+)$/))) return json(runs.find((r) => r.id === m[1]));
     if (p === '/task_runs/count') return json(b.task_runs ? 0 : 6);
     if (p === '/work_pools/homebot/workers/filter') return json([{ status: 'ONLINE', last_heartbeat_time: now() }]);
     if (p === '/task_runs/filter') return json([{ name: 'fetch-abc', state: { type: 'COMPLETED' }, total_run_time: 1, run_count: 1 }, { name: 'save-def', state: { type: 'COMPLETED' }, total_run_time: 1, run_count: 1 }]);
-    if (p === '/logs/filter') return json([{ timestamp: now(), level: 20, message: 'started' }, { timestamp: now(), level: 20, message: 'done' }]);
+    if (p === '/logs/filter') return json([{ timestamp: now(), level: 20, name: 'prefect.flow_runs', message: 'Beginning flow run' }, { timestamp: now(), level: 20, name: 'prefect.flow_runs', message: 'forecast sent to you' }, { timestamp: now(), level: 20, message: 'done' }]);
     if (p === '/block_documents/filter') return json(blocks);
     if (p === '/block_types/slug/secret') return json({ id: 'bt' });
     if (p === '/block_schemas/filter') return json([{ id: 'bs' }]);
