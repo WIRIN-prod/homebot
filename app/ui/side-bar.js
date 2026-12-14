@@ -27,8 +27,8 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject, apps, onApps }) {
-  const [tab, setTab] = useState('chats');
+export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject, apps, onApps, initialTab = 'chats' }) {
+  const [tab, setTab] = useState(initialTab);
   const { isMobile } = useSidebar();
   const covered = atHome && !isMobile; // Home is what you are on, not the list beside it
   const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="h-10 rounded-none px-3.5" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;

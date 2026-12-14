@@ -186,7 +186,7 @@ export function createApps({
       const [run, tasks, logs] = await Promise.all([pf(`/flow_runs/${runId}`), pf('/task_runs/filter', { flow_runs: { id: { any_: [runId] } }, sort: 'EXPECTED_START_TIME_ASC', limit: 200 }),
         pf('/logs/filter', { logs: { flow_run_id: { any_: [runId] } }, sort: 'TIMESTAMP_ASC', limit: 200 })]);
       return { ...brief(run), parameters: run.parameters || {}, steps: tasks.map((t) => ({ name: t.name.replace(/-[0-9a-f]{3}$/, ''), state: t.state?.type, seconds: Math.round(t.total_run_time || 0), runs: t.run_count })),
-        logs: logs.map((l) => ({ at: Date.parse(l.timestamp), level: l.level, message: String(l.message).slice(0, 2000) })) };
+        logs: logs.map((l) => ({ at: Date.parse(l.timestamp), level: l.level, logger: l.name, message: String(l.message).slice(0, 2000) })) };
     },
     // everything the dashboard shows: recent runs, what is due next, how many steps ran and failed, and whether the worker is polling
     async overview(seconds = 86400) {
@@ -212,6 +212,16 @@ export function createApps({
       const filter = { flow_runs: { id: { any_: runs.map((r) => r.id) } } };
       const [total, failed] = runs.length ? await Promise.all([pf('/task_runs/count', filter), pf('/task_runs/count', { ...filter, task_runs: { state: { type: { any_: ['FAILED', 'CRASHED'] } } } })]) : [0, 0];
       return { window, runs: runs.map((r) => brief(r, names)), upcoming: upcoming.map((r) => brief(r, names)), steps: { total, failed }, worker };
+    },
+    // the values the scheduled runs and "Run now" start from
+    async settings(id, parameters) {
+      const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`);
+      if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters) || JSON.stringify(parameters).length > 20_000) throw fail(400, 'parameters is an object of the settings and their values.');
+      const d = await deploymentOf(id);
+      Object.assign(m, { parameters, updated: Date.now() });
+      fs.writeFileSync(path.join(appDir(id), 'app.json'), JSON.stringify(m, null, 2));
+      fs.writeFileSync(path.join(appDir(id), 'prefect.yaml'), deployYaml(m));
+      await pf(`/deployments/${d.id}`, { parameters }, 'PATCH');
     },
     async pause(id, paused) { const d = await deploymentOf(id); await pf(`/deployments/${d.id}/${paused ? 'pause' : 'resume'}_deployment`, {}); },
     async schedule(id, { cron = '', timezone = 'UTC' }) {
