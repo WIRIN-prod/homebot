@@ -23,6 +23,7 @@ import SideBar from './side-bar';
 import { addTab, closeTab } from '../../lib/terminal/tabs';
 import ChatPane from './chat';
 import HomeScreen from './home';
+import { AppList, AppPane, useApps } from './apps';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
 import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
@@ -31,18 +32,19 @@ import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from 
 // fetched when first opened: most visits need neither the terminal nor Customize
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const Customize = dynamic(() => import('./customize'), { ssr: false });
-const readRoute = () => { const q = new URLSearchParams(location.search); return { path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', s: q.get('s') || '', new: q.get('new') || '' }; };
-const toUrl = ({ path, file, term, chat, s, new: fresh }) => {
+const readRoute = () => { const q = new URLSearchParams(location.search); return { path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', app: q.get('app') || '', s: q.get('s') || '', new: q.get('new') || '' }; };
+const toUrl = ({ path, file, term, chat, app, s, new: fresh }) => {
   const q = new URLSearchParams();
   if (file) q.set('file', file); else if (path != null) q.set('path', path); // "path=" is the top of the library
   if (term) q.set('term', term);
   if (chat) q.set('chat', chat);
+  if (app) q.set('app', app);
   if (s) q.set('s', s);
   if (fresh) q.set('new', fresh);
   return q.size ? `/?${q}` : '/';
 };
-const PANES = ['term', 's', 'chat', 'new'];
-const HOME = { path: null, file: '', term: '', s: '', chat: '', new: '' };
+const PANES = ['term', 's', 'chat', 'new', 'app'];
+const HOME = { path: null, file: '', term: '', s: '', chat: '', app: '', new: '' };
 const readSplit = () => { try { return Math.max(25, Math.min(75, Number(localStorage.getItem('homebot-split')) || 50)); } catch { return 50; } };
 
 // below this a file and a chat do not fit side by side: the files lie over the chat until closed
@@ -79,6 +81,7 @@ export default function Shell({ hostRoot, home }) {
   const seen = useRef(new Set());
   const { sessions, loaded, error, refresh } = useSessions();
   const workspace = useWorkspace();
+  const appsData = useApps(true);
   const [projectDialog, setProjectDialog] = useState(null);
   const [chatDialog, setChatDialog] = useState(null);
   const [shared, setShared] = useState(null); // text and pictures sent here from another app, for the new chat's box
@@ -104,6 +107,7 @@ export default function Shell({ hostRoot, home }) {
   }, [navigate]);
   const openSession = useCallback((name) => show('term', name), [show]);
   const openChat = useCallback((id) => show('s', id), [show]);
+  const openApp = useCallback((id) => show('app', id), [show]);
   const openPast = useCallback((id) => show('chat', id), [show]);
   const openAgent = useCallback((a) => { if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat]);
   const openSearch = () => setSearchOpen(true);
@@ -181,6 +185,7 @@ export default function Shell({ hostRoot, home }) {
   const term = route?.term || '';
   const sid = route?.s || '';
   const past = route?.chat || '';
+  const appId = route?.app || '';
   const gone = useCallback((name) => { showToast(`Session ${name} ended`); navigate({ term: '' }, { replace: true }); }, [navigate, showToast]);
   // closed from somewhere else: it was in the list and no longer is
   useEffect(() => {
@@ -217,7 +222,7 @@ export default function Shell({ hostRoot, home }) {
   const { file } = route;
   const path = route.path || '';
   const fresh = route.new;
-  const side = term || sid || past || fresh; // what sits beside the files
+  const side = term || sid || past || fresh || appId; // what sits beside the files
   const showFiles = route.path !== null || Boolean(file);
   const atHome = !side && !showFiles;
   const chatSession = workspace.sessions.find((s) => s.id === sid);
@@ -309,6 +314,7 @@ export default function Shell({ hostRoot, home }) {
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
         onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onFlag={flagSession} onAnswer={answer}/>}
       files={filesList}
+      apps={<AppList apps={appsData.apps} error={appsData.error} active={appId} onOpen={openApp}/>}
       history={<PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>}/>
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
@@ -334,6 +340,7 @@ export default function Shell({ hostRoot, home }) {
             onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
             onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
             onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}
+          {appId&&<AppPane key={appId} id={appId} secrets={appsData.secrets} onReload={appsData.reload} nav={filesShown ? null : navFor} onClose={()=>navigate({app:''},{replace:true})}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
             sessions={sessions} tabs={addTab(tabs||[],term)} onSwitch={openSession} onCloseTab={shutTab}
             nav={filesShown ? null : navFor}
@@ -350,7 +357,7 @@ export default function Shell({ hostRoot, home }) {
         <CommandList>
           <CommandEmpty>{searching ? 'Finding matching files…' : 'Nothing matches.'}</CommandEmpty>
           {!words && <CommandGroup heading="Go to">
-            <CommandItem value="go:home" onSelect={() => go(() => navigate({ term: '', s: '', chat: '', new: '', path: null, file: '' }))}><Home/>Home</CommandItem>
+            <CommandItem value="go:home" onSelect={() => go(() => navigate({ term: '', s: '', chat: '', app: '', new: '', path: null, file: '' }))}><Home/>Home</CommandItem>
             <CommandItem value="go:new" onSelect={() => go(() => newChat())}><Plus/>New chat</CommandItem>
           </CommandGroup>}
           {chatHits.length > 0 && <CommandGroup heading="Chats">
