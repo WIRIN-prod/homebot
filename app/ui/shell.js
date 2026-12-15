@@ -59,6 +59,18 @@ const baseName = (p) => p.split('/').filter(Boolean).pop() || '';
 const readPanelSize = () => { try { return Math.max(15, Math.min(85, Number(localStorage.getItem('homebot-panel-size')) || 30)); } catch { return 30; } };
 const readSplit = () => { try { return Math.max(25, Math.min(75, Number(localStorage.getItem('homebot-split')) || 50)); } catch { return 50; } };
 
+// One page of the phone: replays the shared fade when `id` changes, without remounting what is inside. Nothing at the workbench width.
+function Page({ id, narrow, children }) {
+  const el = useRef(null), prev = useRef({ id: null, narrow }); // a page mounted by navigation is a new page
+  useEffect(() => {
+    const was = prev.current; prev.current = { id, narrow };
+    if (!narrow) return el.current.classList.remove('page-in');
+    if (!was.narrow || was.id === id) return; // not the first narrow render after a flip
+    el.current.classList.remove('page-in'); void el.current.offsetWidth; el.current.classList.add('page-in');
+  }, [id, narrow]);
+  return <div ref={el} className="flex size-full flex-col">{children}</div>;
+}
+
 // below this a file and a chat do not fit side by side: the files lie over the chat until closed
 const NARROW = '(max-width: 999px)';
 function useNarrow() {
@@ -391,13 +403,13 @@ export default function Shell({ hostRoot, home }) {
       : <ResizablePanelGroup orientation="horizontal" className="min-h-0"
         defaultLayout={{ files: readSplit(), side: 100 - readSplit() }}
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>
-        {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0"><div key={narrow ? `f:${file || path}` : undefined} className={`flex size-full flex-col${narrow ? ' page-in' : ''}`}>
+        {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0"><Page id={file ? `file:${file}` : 'folder'} narrow={narrow}>
           {strip('files')}
           <div className="min-h-0 flex-1"><Files path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
             nav={navFor} actions={here} onClose={side ? () => navigate({ path: null, file: '' }) : null}/></div>
-        </div></ResizablePanel>}
+        </Page></ResizablePanel>}
         {filesShown && sideShown && <ResizableHandle key="divider" withHandle aria-label={term ? 'Resize files and terminal' : 'Resize files and chat'}/>}
-        {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0"><div key={narrow ? `s:${term || sid || past || fresh || appId || route?.memory}` : undefined} className={`flex size-full flex-col${narrow ? ' page-in' : ''}`}>
+        {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0"><Page id={fresh ? 'new' : term ? `term:${term}` : sid || past ? `chat:${sid || past}` : appId ? `app:${appId}` : `memory:${route?.memory}`} narrow={narrow}>
           {strip('side')}
           <div className="min-h-0 flex-1">
           {sid&&!chatSession&&(workspace.loaded
@@ -421,7 +433,7 @@ export default function Shell({ hostRoot, home }) {
             goto={goto?.session===term?goto:null} onWent={()=>setGoto(null)} onGone={()=>gone(term)} toast={showToast}
             onShowFiles={()=>navigate(narrow?{path:currentFolder}:{term:'',...(showFiles?{}:{path:currentFolder})})}
             onFullWidth={showFiles&&!narrow?()=>navigate({path:null,file:''}):null}/>}
-        </div></div></ResizablePanel>}
+        </div></Page></ResizablePanel>}
       </ResizablePanelGroup>}
       </ResizablePanel>
       {panelOn && <ResizableHandle key="panel-divider" aria-label="Resize panel"/>}

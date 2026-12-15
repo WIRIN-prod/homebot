@@ -242,17 +242,42 @@ await check('phone pages share one 150ms fade; reduced motion and dialogs follow
   };
   const anim = (p) => p.evaluate(() => [...document.querySelectorAll('.page-in')].filter((e) => e.offsetParent).map((e) => { const c = getComputedStyle(e); return [c.animationName, c.animationDuration]; }));
   const [ctx, p] = await phone('no-preference');
-  for (const q of [`?s=${session.id}`, '?file=guide.md', '?term=wbterm']) {
-    await p.goto(`${BASE}/${q}`); await p.waitForTimeout(500);
-    assert.deepEqual((await anim(p))[0], ['page-in', '0.15s'], q);
-  }
+  // tag the first message box and terminal the moment they appear, to see them swapped out by the narrow flip
+  await p.addInitScript(() => new MutationObserver(() => document.querySelectorAll('.xterm, .chat-pane textarea').forEach((e) => { if (!e.dataset.first) e.dataset.first = '1'; })).observe(document, { childList: true, subtree: true }));
+  const name = () => p.evaluate(() => { const e = [...document.querySelectorAll('.page-in')].find((x) => x.offsetParent); return e && [getComputedStyle(e).animationName, getComputedStyle(e).animationDuration]; });
+  await p.goto(`${BASE}/?s=${session.id}`); await p.waitForTimeout(700);
+  await p.locator('.chat-pane').waitFor();
+  // in-app page changes: chat -> files -> a file, each replays the fade
+  await p.evaluate(() => { window.__fades = 0; document.addEventListener('animationstart', (e) => { if (e.animationName === 'page-in') window.__fades++; }, true); });
+  await p.getByRole('button', { name: 'Show files' }).click(); await p.waitForTimeout(500);
+  assert.equal(await p.evaluate(() => window.__fades), 1, 'chat -> files fades once');
+  assert.deepEqual(await name(), ['page-in', '0.15s']);
+  await p.getByText('README.md', { exact: true }).first().click(); await p.waitForTimeout(500);
+  assert.equal(await p.evaluate(() => window.__fades), 2, 'folder -> file fades again');
+  // a terminal opened by load is not remounted by the narrow flip
+  await p.goto(`${BASE}/?term=wbterm`); await p.locator('.xterm').waitFor(); await p.waitForTimeout(1500);
+  assert.equal(await p.locator('.xterm[data-first]').count(), 1, 'terminal kept after load');
+  // a chat's message box is not remounted by the narrow flip after load either
+  await p.goto(`${BASE}/?s=${session.id}`);
+  await p.locator('.chat-pane').getByRole('textbox', { name: 'Message' }).waitFor();
+  await p.waitForTimeout(1500);
+  assert.equal(await p.locator('.chat-pane textarea[data-first]').count(), 1, 'chat kept after load');
+  // changing where a new chat goes keeps what was typed
+  await post('/agents/api/projects', { projects: [{ id: 'bench', label: 'Bench', cwd: DOCS }, { id: 'other', label: 'Other', cwd: `${DOCS}/..` }] });
+  await p.setViewportSize({ width: 1440, height: 800 });
+  await p.goto(`${BASE}/?new=bench`); await p.waitForTimeout(700);
+  const nbox = p.locator('.new-chat').getByRole('textbox', { name: 'Message' }); await nbox.fill('typed first'); await p.getByRole('button', { name: /Codex/ }).click();
+  await p.getByRole('combobox', { name: 'Project' }).click(); await p.getByRole('option', { name: 'Other' }).click(); await p.waitForTimeout(500);
+  assert.equal(await p.locator('.new-chat').getByRole('textbox', { name: 'Message' }).inputValue(), 'typed first');
+  assert.equal(await p.getByRole('button', { name: /Codex/ }).getAttribute('aria-pressed'), 'true', 'agent choice kept');
+  await post('/agents/api/projects', { projects: [{ id: 'bench', label: 'Bench', cwd: DOCS }] });
   await go(''); await page.keyboard.press('Control+k'); await page.getByRole('option', { name: /New terminal/ }).click(); await page.waitForTimeout(400);
   const dlg = await page.evaluate(() => [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].map((e) => e.className).join(' '));
   assert.ok(dlg && !/zoom-|slide-in-from/.test(dlg), `dialog classes: ${dlg}`);
   await page.keyboard.press('Escape');
   await ctx.close();
   const [rctx, rp] = await phone('reduce');
-  await rp.goto(`${BASE}/?file=guide.md`); await rp.waitForTimeout(500);
+  await rp.goto(`${BASE}/?file=README.md`); await rp.waitForTimeout(500);
   const ms = await rp.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.page-in')).animationDuration) * 1000);
   assert.ok(ms <= 0.01, `duration ${ms}ms`);
   await rctx.close();
