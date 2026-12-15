@@ -98,8 +98,10 @@ public class MainActivity extends Activity {
     private Button retry;
     private Button signIn;
     // Homebot's own way onto your tailnet, so the Tailscale app needn't be on: a proxy port once started
-    private volatile int tunnelPort;
-    private volatile boolean tailnetOn; // started (or starting) this time
+    // static: tsnet lives as long as the process, which can outlast this activity (KeepAlive), and Go can't start it twice
+    private static volatile int tunnelPort;
+    private static volatile boolean tailnetOn; // started (or starting) in this process
+    private static boolean tailnetTried; // UI thread only
     private boolean tunneled; // the site on screen is reached through it
     private static final String VIA = "tailnet ";
 
@@ -179,7 +181,8 @@ public class MainActivity extends Activity {
             Uri url = Uri.parse(each);
             allowed.append(url.getHost()).append(':').append(url.getPort() < 0 ? 443 : url.getPort()).append('\n');
         }
-        if (allowed.length() == 0) return;
+        if (allowed.length() == 0 || tailnetTried) return; // already running (or failed) in this process: reuse it
+        tailnetTried = true;
         // a crash in the Go part takes the whole app down: if the last start never got past it, skip it this time and say why
         SharedPreferences saved = getPreferences(MODE_PRIVATE);
         File report = new File(getFilesDir(), "tailnet-crash.txt");
@@ -199,10 +202,11 @@ public class MainActivity extends Activity {
                 tunnelPort = (int) Tailnet.start(getFilesDir() + "/tailnet", allowed.toString());
             } catch (Throwable e) { // Throwable: a library that won't load is an Error, and would crash the app
                 tailnetOn = false;
-                runOnUiThread(() -> crashed(android.util.Log.getStackTraceString(e)));
+                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) crashed(android.util.Log.getStackTraceString(e)); });
             }
             // shortcut: only crashes in the first 20 s are noticed, enough for start-up; a later one just restarts the app
-            runOnUiThread(() -> web.postDelayed(() -> saved.edit().putBoolean("tailnetStarting", false).apply(), 20000));
+            // main looper, not the WebView: it must still run if this activity is gone by then
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> saved.edit().putBoolean("tailnetStarting", false).apply(), 20000);
         });
     }
 
@@ -276,7 +280,7 @@ public class MainActivity extends Activity {
 
     /** The "connected" service, once a Homebot page shows: only while in front, as Android 12+ refuses it from the background. */
     private void keepAlive() {
-        if (!resumed || !pageReady || KeepAlive.running) return;
+        if (!resumed || !pageReady || KeepAlive.running || isFinishing()) return;
         try { startForegroundService(new Intent(this, KeepAlive.class)); } catch (Exception e) { /* refused: the next resume tries again */ }
     }
 
