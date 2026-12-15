@@ -173,7 +173,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <AttachmentActions><AttachmentAction aria-label={`Remove ${f.name}`} onClick={() => setFiles((old) => old.filter((x) => x.key !== f.key))}><X/></AttachmentAction></AttachmentActions>
       </Attachment>)}
     </AttachmentGroup>}
-    <InputGroup data-shell={shell || undefined} className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30">
+    <InputGroup data-shell={shell || undefined} className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30 data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:border-destructive data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:ring-destructive/30">
       <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(''); }}
         onSelect={(e) => setCaret(e.target.selectionStart)}

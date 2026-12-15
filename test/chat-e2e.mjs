@@ -225,6 +225,10 @@ try {
     assert.equal(await pane(page).locator('[data-shell]').count(), 0);
     await box().fill('!');
     await pane(page).locator('[data-shell]').waitFor(); // red from the first character, as in Claude Code
+    await box().focus(); // while typing, the red border must beat the blue focus ring
+    await page.waitForTimeout(200);
+    const [r, , b] = (await pane(page).locator('[data-shell]').evaluate((el) => getComputedStyle(el).borderTopColor)).match(/[\d.]+/g).map(Number);
+    assert.ok(r > b, `shell border should be red, got rgb ${r},?,${b}`);
     await box().fill('!echo from-bang');
     await pane(page).getByLabel('Send', { exact: true }).click();
     await pane(page).locator('.msg-shell', { hasText: 'from-bang' }).waitFor({ timeout: 8000 });
