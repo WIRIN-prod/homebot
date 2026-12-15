@@ -1,0 +1,26 @@
+{
+  "palettes": [
+    "blue-black-cornflower",
+    "forest-pale-lime",
+    "forest-pale-lime",
+    "forest-pale-lime"
+  ],
+  "types": [
+    "geist",
+    "geist",
+    "outfit",
+    "outfit"
+  ],
+  "dealt": [
+    "geist",
+    "outfit",
+    "mona"
+  ],
+  "moments": [
+    {
+      "id": "liquid-type",
+      "at": "2026-11-19T08:02:41.914Z",
+      "seed": "72fe4427"
+    }
+  ]
+}

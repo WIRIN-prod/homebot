@@ -1,0 +1,11 @@
+{
+ "page": "index.html",
+ "url": null,
+ "root": null,
+ "kind": "software",
+ "category": "web and Android app for tmux and coding agents",
+ "primary": "Download the Android app",
+ "rounds": 3,
+ "start": "2026-11-19T08:19:18.094Z",
+ "by": "gate.mjs --start"
+}
