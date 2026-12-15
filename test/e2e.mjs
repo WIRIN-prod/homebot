@@ -314,7 +314,7 @@ try {
     await bell.click();
     assert.equal(await bell.getAttribute('aria-pressed'), 'true');
   });
-  const tabs = () => page.locator('.term-tabs [role="tab"]');
+  const tabs = () => page.locator('[role=tablist][aria-label="Side tabs"] [role="tab"]');
   const names = () => tabs().allInnerTexts().then((l) => l.map((t) => t.trim()));
   await check('session tabs: open, switch, close without ending the session, Alt shortcuts', async () => {
     await page.evaluate(() => localStorage.removeItem('homebot-tabs'));
@@ -329,7 +329,7 @@ try {
     await tabs().filter({ hasText: 'e2e' }).click();
     assert.equal(await page.evaluate(() => history.length), steps); // no dead Back step
     assert.equal(await tabs().filter({ hasText: 'e2e' }).getAttribute('aria-selected'), 'true');
-    assert.equal(await page.locator('.term-tab .session-dot.asking').count(), 1);
+    assert.equal(await page.locator('.tab-strip .session-dot.asking').count(), 1);
     await page.locator('.xterm').click();
     await page.keyboard.press('Alt+2');
     await page.waitForURL(/term=bot/);

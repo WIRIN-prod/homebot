@@ -30,7 +30,6 @@ import SessionPanel from './session-panel';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import { AgentCard, Steps, Thinking, Tool } from './steps';
 import FileDrawer from './file-drawer';
-import UsageBar from './usage';
 import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitBash } from '../../lib/chat';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'] };
@@ -340,7 +339,6 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <h1 className="max-w-full shrink-0 truncate text-base font-bold">{session?.name || past?.title || 'Past chat'}</h1>
         <span className="min-w-0 truncate font-mono text-xs text-muted-foreground @max-xl:hidden" title={cwd}>{shortened(cwd, '')}</span>
       </div>
-      {provider && <UsageBar provider={provider} turn={view?.state === 'idle'}/>}
       {onShowFiles && <Button variant="ghost" size="icon-sm" onClick={onShowFiles} aria-label="Show files" title="Show files beside the chat"><FilesIcon/></Button>}
       <Button variant={aside ? 'secondary' : 'ghost'} size="icon-sm" onClick={() => showPanel(!aside)} aria-pressed={aside} aria-label="Session panel" title="Tasks, plan, changes and context"><PanelRight/></Button>
       {session && <ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onReload={reloadSkills} onRestart={restart}/>}

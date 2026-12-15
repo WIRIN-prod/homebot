@@ -152,20 +152,18 @@ try {
     assert.equal(page.url(), folder.href);
   });
   await check('usage: what is left of the 5 hours and the week, and when each resets', async () => {
-    const usage = pane(page).locator('.usage');
-    await usage.locator('.usage-window', { hasText: '5 hours' }).getByText('32% left').waitFor({ timeout: 8000 });
+    const line = page.locator('footer[aria-label="Status"]').getByRole('button', { name: 'Claude usage' });
+    await line.getByText('5h 32% · wk 15%').waitFor({ timeout: 8000 });
+    assert.equal(await pane(page).locator('.usage').count(), 0, 'not in the chat header any more');
+    await line.click();
+    const usage = page.locator('[role=menu] .usage');
+    await usage.locator('.usage-window', { hasText: '5 hours' }).getByText('32% left').waitFor();
     const week = usage.locator('.usage-window', { hasText: 'Week' });
     await week.getByText('15% left').waitFor();
     assert.match(await week.innerText(), /resets in (2d 23h|3d 0h)/);
     assert.match(await week.getAttribute('title'), /^Resets in /);
-    const [meters, head] = await Promise.all([usage.boundingBox(), pane(page).locator('.chat-head').boundingBox()]);
-    assert.ok(meters.y >= head.y && meters.y + meters.height <= head.y + head.height + 1 && head.height <= 80, JSON.stringify({ meters, head }));
-    await pane(page).getByRole('button', { name: 'Hide usage' }).click();
+    await page.keyboard.press('Escape');
     await usage.waitFor({ state: 'detached' });
-    await page.reload();
-    await pane(page).getByRole('button', { name: 'Show usage' }).click(); // stayed hidden across the reload
-    await usage.locator('.usage-window').first().waitFor();
-    await pane(page).getByRole('button', { name: 'Hide usage' }).click(); // out of the way of the buttons below
   });
   await check('a usage limit: the chat says when it will continue, and does when asked', async () => {
     await send(page, 'exhaust');

@@ -1,10 +1,9 @@
 'use client';
 
-// How much of your plan is left: meters in the chat header, which you can hide.
+// How much of your plan is left: a line in the status bar that opens the meters.
 import { useEffect, useState } from 'react';
-import { Gauge } from 'lucide-react';
 import { cn } from 'cn';
-import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Progress, ProgressLabel } from '@/components/ui/progress';
 import { agentApi, PROVIDERS, resetsIn } from '../../lib/chat';
 
@@ -36,36 +35,29 @@ export function useUsage(provider, turn) {
   return { got: got?.provider === provider ? got : null, now };
 }
 
-// turn: changes when a reply finishes, which is when the numbers move
-export default function UsageBar({ provider, turn }) {
+const SHORT = { '5 hours': '5h', Week: 'wk' };
+
+// turn: changes when a reply finishes, which is when the numbers move. compact: one line ("5h 32% · wk 15%") that opens the meters.
+export default function UsageBar({ provider, turn, compact }) {
   const { got, now } = useUsage(provider, turn);
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    let chosen = null;
-    try { chosen = localStorage.getItem('homebot-usage'); } catch {}
-    setOpen(chosen ? chosen === 'shown' : window.innerWidth >= 768); // a phone has no room to spare
-  }, []);
-  const show = (next) => {
-    setOpen(next);
-    try { localStorage.setItem('homebot-usage', next ? 'shown' : 'hidden'); } catch {}
-  };
-
   if (!got) return null;
   const windows = windowsOf(got, now);
-  if (!open) {
-    const low = windows.some((w) => w.left <= 20);
-    return <Button variant="ghost" size="icon-sm" className={cn('usage-show', low && 'text-destructive')} onClick={() => show(true)} aria-label="Show usage" title={windows.map((w) => `${w.label}: ${w.left}% left`).join(', ') || 'Usage'}><Gauge/></Button>;
-  }
-  return <aside className={STRIP} aria-label={`${PROVIDERS[provider]} usage`}>
+  const meters = <aside className={compact ? 'usage flex flex-col gap-2 p-2 text-xs text-muted-foreground' : STRIP} aria-label={`${PROVIDERS[provider]} usage`}>
     {got.error ? <p className="min-w-0 truncate" title={got.error}>{got.error}</p>
       : !windows.length ? <p>This account reports no limits.</p>
         : windows.map((w) => <div key={w.label} className="usage-window" title={w.resets ? `Resets in ${resetsIn(w.resets, now)}, ${clock(w.resets)}` : undefined}>
-          <Progress value={w.left} className={cn('flex-nowrap items-center gap-2 whitespace-nowrap **:data-[slot=progress-track]:order-2 **:data-[slot=progress-track]:w-14 @max-6xl:**:data-[slot=progress-track]:hidden', tone(w.left))} aria-valuetext={`${w.left}% left`}>
+          <Progress value={w.left} className={cn('flex-nowrap items-center gap-2 whitespace-nowrap **:data-[slot=progress-track]:order-2 **:data-[slot=progress-track]:w-14', !compact && '@max-6xl:**:data-[slot=progress-track]:hidden', tone(w.left))} aria-valuetext={`${w.left}% left`}>
             <ProgressLabel className="order-1 text-xs font-normal">{w.label}</ProgressLabel>
-            <span className="order-3 tabular-nums">{w.left}% left{w.resets > now && <span className="@4xl:@max-6xl:hidden">, resets in {resetsIn(w.resets, now)}</span>}</span>
+            <span className="order-3 tabular-nums">{w.left}% left{w.resets > now && <span className={compact ? '' : '@4xl:@max-6xl:hidden'}>, resets in {resetsIn(w.resets, now)}</span>}</span>
           </Progress>
         </div>)}
-    <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => show(false)} aria-label="Hide usage">Hide usage</Button>
   </aside>;
+  if (!compact) return meters;
+  const low = windows.some((w) => w.left <= 20);
+  return <DropdownMenu>
+    <DropdownMenuTrigger render={<button type="button"/>} className={cn('usage-compact flex h-full items-center gap-1 px-1.5 tabular-nums hover:bg-accent', low && 'text-destructive')} aria-label={`${PROVIDERS[provider]} usage`}>
+      {got.error ? 'Usage unavailable' : windows.map((w) => `${SHORT[w.label] || w.label} ${w.left}%`).join(' · ') || 'No limits'}
+    </DropdownMenuTrigger>
+    <DropdownMenuContent className="w-auto" align="start" side="top">{meters}</DropdownMenuContent>
+  </DropdownMenu>;
 }
