@@ -1,10 +1,10 @@
 {
   "name": "homebot-reader",
   "version": "1.0.0",
-  "description": "A private Next.js browser for local Markdown, source, text and image files.",
+  "description": "Homebot: a self-hosted web OS with a file browser, terminal and agent chat.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/WIRIN-prod/homebot-library.git"
+    "url": "https://github.com/WIRIN-prod/homebot.git"
   },
   "keywords": [
     "nextjs",
