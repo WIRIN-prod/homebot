@@ -142,9 +142,15 @@ export function claudeLimits(answer) {
     ...(limits.model_scoped || []).flatMap((m) => window(`Week · ${m.display_name}`, m))];
 }
 
+// Auto memory on, unless the user's own settings already say yes or no. Read at each chat start, not cached.
+export function memorySettings(home) {
+  try { if (JSON.parse(fs.readFileSync(path.join(home, '.claude/settings.json'), 'utf8')).autoMemoryEnabled !== undefined) return {}; } catch {}
+  return { autoMemoryEnabled: true };
+}
+
 export function claudeProvider(sdk, { home = os.homedir() } = {}) {
   const load = async () => sdk || (sdk = await import('@anthropic-ai/claude-agent-sdk'));
-  const base = (cwd) => ({ cwd, settingSources: ['user', 'project', 'local'], systemPrompt: { type: 'preset', preset: 'claude_code' } });
+  const base = (cwd) => ({ cwd, settingSources: ['user', 'project', 'local'], settings: memorySettings(home), systemPrompt: { type: 'preset', preset: 'claude_code' } });
   // the history id of the message before `itemId`'s, '' when there is none
   const uuidOf = (itemId) => String(itemId).split(':')[1] || '';
   return {
