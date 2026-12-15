@@ -279,6 +279,13 @@ await check('Overview shows usage, a waiting request with Allow, and a finished 
     await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', 300);
     assert.match(p.url(), /tab=overview/);
     assert.ok(await p.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft - el.clientWidth) < 2; }), 'the pager still shows Overview');
+    // not held for good, and a tab a little too wide (large font) still swipes: a plain spot moves on to Apps
+    await p.evaluate(() => { const d = document.createElement('div'); d.className = 'too-wide'; d.style.cssText = 'width:420px;height:1px'; document.querySelector('.phone-pager section[aria-label=Overview] h2').after(d); });
+    await swipe(p, '.phone-pager section[aria-label=Overview] h2', -300);
+    await p.waitForFunction(() => /tab=apps/.test(location.search), null, { timeout: 5000 });
+    await p.evaluate(() => document.querySelector('.too-wide').remove());
+    await p.getByRole('button', { name: 'Overview', exact: true }).tap();
+    await p.waitForFunction(() => /tab=overview/.test(location.search), null, { timeout: 5000 });
     // tapping the usage opens the sheet
     await tab.getByRole('button', { name: 'Usage', exact: true }).tap();
     await p.getByRole('dialog', { name: 'Usage' }).locator('.usage-window', { hasText: 'Week' }).waitFor();

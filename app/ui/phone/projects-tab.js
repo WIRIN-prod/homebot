@@ -52,7 +52,7 @@ export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, on
       <Button variant="ghost" size="icon-sm" onClick={onSearch} aria-label="Search"><Search/></Button>
       <Button variant="ghost" size="icon-sm" onClick={onAdd} aria-label="Add project"><Plus/></Button>
     </header>
-    <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
       {error && <Alert variant="destructive" className="m-2 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
       {!loaded && !error && <div className="flex flex-col gap-2 p-4"><Skeleton className="h-8"/><Skeleton className="h-8"/><Skeleton className="h-8"/></div>}
       {(top.length > 0 || other.length > 0) && <ul role="group" aria-label="Active">

@@ -24,7 +24,7 @@ export default function OverviewTab({ workspace, onAnswer, onOpenChat, onEditCha
   const quiet = workspace.loaded && !usage.length && !needs.length && !finished.length;
   return <div className="flex min-h-0 flex-1 flex-col">
     <header className="flex h-12 shrink-0 items-center border-b px-4"><h1 className="text-base font-bold">Overview</h1></header>
-    <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
       {usage.length > 0 && <section>
         <Label>Usage</Label>
         <button type="button" aria-label="Usage" className="w-full text-left hover:bg-accent active:bg-accent" onClick={() => setSheet(true)}>

@@ -8,7 +8,12 @@ const GUARD = 'pre, code, table, .xterm, .term-keys';
 // true when the touch starts in a guarded element, or in one that scrolls sideways itself, inside the pager
 export function guarded(el, box) {
   if (el?.closest?.(GUARD)) return true;
-  for (; el && el !== box; el = el.parentElement) if (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+  // only sideways scrollers: a vertical scroller reports overflow-x auto too (CSS), and a 1px-wide row would hold the whole tab
+  for (; el && el !== box; el = el.parentElement) {
+    if (el.scrollWidth <= el.clientWidth) continue;
+    const { overflowX, overflowY } = getComputedStyle(el);
+    if (/auto|scroll/.test(overflowX) && !/auto|scroll/.test(overflowY)) return true;
+  }
   return false;
 }
 
@@ -41,6 +46,6 @@ export default function Pager({ pages, active, onSettle, locked }) {
     return () => { clearTimeout(timer); box.removeEventListener('scroll', settle); box.removeEventListener('touchstart', hold, { capture: true }); };
   }, []);
   return <div ref={el} className={`phone-pager flex min-h-0 flex-1 snap-x snap-mandatory overflow-y-hidden no-scrollbar ${locked ? 'overflow-x-hidden' : 'overflow-x-auto'}`} inert={locked || undefined}>
-    {pages.map((p) => <section key={p.id} aria-label={p.label} className="flex w-full shrink-0 snap-start snap-always flex-col overflow-y-auto">{p.node}</section>)}
+    {pages.map((p) => <section key={p.id} aria-label={p.label} className="flex w-full shrink-0 snap-start snap-always flex-col overflow-x-hidden overflow-y-auto">{p.node}</section>)}
   </div>;
 }

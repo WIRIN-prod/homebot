@@ -86,7 +86,7 @@ export default function ProjectScreen({ id, workspace, terminals, files, onBack,
       {[['chats', 'Chats'], ['files', 'Files']].map(([key, label]) => <Button key={key} size="sm" variant={segment === key ? 'secondary' : 'ghost'} aria-pressed={segment === key} onClick={() => pick(key)}>{label}</Button>)}
     </div>}
     {segment === 'files' && hasFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{files(project.cwd)}</div> : <>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         <SidebarMenu className="py-1">
           {waiting.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
           {rows(list)}
