@@ -37,7 +37,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, cha
     <Drawer signal={moves}/>
     <Sidebar>
       <div className="flex min-h-0 flex-1 max-md:flex-col-reverse">
-        <nav className="flex w-13 shrink-0 flex-col bg-rail max-md:w-full max-md:flex-row" aria-label="Sections">
+        <nav className="flex w-12 shrink-0 flex-col bg-rail max-md:w-full max-md:flex-row" aria-label="Sections">
           <RailButton label="Home" icon={House} active={atHome} onClick={onHome}/>
           {rail('chats', { count: waiting })}
           {rail('files')}

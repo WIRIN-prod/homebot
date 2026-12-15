@@ -129,7 +129,7 @@ function UniversalViewer({ file }) {
 }
 
 // redrawn only for another file or theme, so images and diagrams are not rebuilt under your eyes
-const Preview = memo(function Preview({ file, onOpenFile, theme }) {
+export const Preview = memo(function Preview({ file, onOpenFile, theme }) {
   const base = parentOf(file.path);
   const toRootPath = (value) => {
     try {

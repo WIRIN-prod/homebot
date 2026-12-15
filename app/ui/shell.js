@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { Asterisk, Blocks, Brain, ChevronRight, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, Plus, Search, SquareTerminal, SunMoon, File, Workflow } from 'lucide-react';
+import { Asterisk, Blocks, Brain, ChevronRight, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -35,6 +35,7 @@ import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from 
 
 // fetched when first opened: most visits need neither the terminal nor Customize
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
+const MemoryPane = dynamic(() => import('./memory'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const AppPane = dynamic(() => import('./apps-screens').then((m) => m.AppPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const PrefectView = dynamic(() => import('./prefect-views').then((m) => m.PrefectView), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
@@ -55,7 +56,20 @@ const PANES = ['term', 's', 'chat', 'new', 'app', 'memory'];
 const HOME = { path: null, file: '', term: '', s: '', chat: '', app: '', new: '', memory: '' };
 const TAB_ICON = { path: Folder, file: FileText, term: SquareTerminal, s: MessageSquare, chat: History, new: Plus, app: Workflow, memory: Brain };
 const baseName = (p) => p.split('/').filter(Boolean).pop() || '';
+const readPanelSize = () => { try { return Math.max(15, Math.min(85, Number(localStorage.getItem('homebot-panel-size')) || 30)); } catch { return 30; } };
 const readSplit = () => { try { return Math.max(25, Math.min(75, Number(localStorage.getItem('homebot-split')) || 50)); } catch { return 50; } };
+
+// One page of the phone: replays the shared fade when `id` changes, without remounting what is inside. Nothing at the workbench width.
+function Page({ id, narrow, children }) {
+  const el = useRef(null), prev = useRef({ id: null, narrow }); // a page mounted by navigation is a new page
+  useEffect(() => {
+    const was = prev.current; prev.current = { id, narrow };
+    if (!narrow) return el.current.classList.remove('page-in');
+    if (!was.narrow || was.id === id) return; // not the first narrow render after a flip
+    el.current.classList.remove('page-in'); void el.current.offsetWidth; el.current.classList.add('page-in');
+  }, [id, narrow]);
+  return <div ref={el} className="flex size-full flex-col">{children}</div>;
+}
 
 // below this a file and a chat do not fit side by side: the files lie over the chat until closed
 const NARROW = '(max-width: 999px)';
@@ -87,6 +101,8 @@ export default function Shell({ hostRoot, home }) {
   const [dialog, setDialog] = useState(null);
   const [tabs, setTabs] = useState(null);
   const [goto, setGoto] = useState(null);
+  const [panel, setPanel] = useState(null); // the terminal session in the bottom panel, '' when it is closed
+  const panelKey = useRef(null);
   const narrow = useNarrow();
   const seen = useRef(new Set());
   const { sessions, loaded, error, refresh } = useSessions();
@@ -127,6 +143,7 @@ export default function Shell({ hostRoot, home }) {
   useEffect(() => {
     try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     try { setTabs(loadTabs(localStorage.getItem('homebot-tabs'))); } catch { setTabs([]); }
+    try { setPanel(localStorage.getItem('homebot-panel') || ''); } catch { setPanel(''); }
     setRoute(readRoute());
     try { native()?.setVolumeScroll(localStorage.getItem('homebot-volume') !== 'off'); } catch {}
     const onPop = () => setRoute(readRoute());
@@ -137,6 +154,7 @@ export default function Shell({ hostRoot, home }) {
         return;
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='k') { event.preventDefault(); openSearch(); }
+      if (event.ctrlKey && event.code==='Backquote') { event.preventDefault(); panelKey.current?.(); }
       if (event.key==='/' && !['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) { event.preventDefault(); setSearchOpen(true); }
     };
     window.addEventListener('popstate',onPop); window.addEventListener('keydown',onKey,true);
@@ -215,6 +233,7 @@ export default function Shell({ hostRoot, home }) {
     if (next !== tabs) setTabs(next);
   }, [route, tabs === null]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (tabs) try { localStorage.setItem('homebot-tabs', JSON.stringify(tabs)); } catch {} }, [tabs]);
+  useEffect(() => { if (panel !== null) try { localStorage.setItem('homebot-panel', panel); } catch {} }, [panel]);
   // tabs of terminals and chats that are no longer open
   useEffect(() => {
     if (!tabs || !loaded || error || workspace.error) return;
@@ -233,6 +252,8 @@ export default function Shell({ hostRoot, home }) {
     if (!tabs) return;
     const onKey = (e) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      // Alt (Option on a Mac) types characters in text boxes; the terminal's own textarea still takes the shortcuts
+      if (e.target.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]') && !e.target.closest('.xterm')) return;
       const list = tabs.filter((t) => groupOf(t.kind) === 'side'), n = list.length;
       const on = activeTabs(readRoute()).side;
       const i = list.findIndex((t) => t.kind === on?.kind && t.id === on?.id);
@@ -304,8 +325,8 @@ export default function Shell({ hostRoot, home }) {
     return <SidebarMenuItem key={item.path}><SidebarMenuButton isActive={file === item.path} onClick={() => navigate({ file: item.path })} title={item.path}><Icon/><span>{item.name}</span></SidebarMenuButton></SidebarMenuItem>;
   }
 
-  const section = (label, children, open = false) => <Collapsible defaultOpen={open} render={<SidebarGroup className="px-0 py-1"/>}>
-    <SidebarGroupLabel render={<CollapsibleTrigger/>} className="group/section cursor-pointer px-3.5 font-semibold"><span className="flex-1 text-left">{label}</span><ChevronRight className="group-data-panel-open/section:rotate-90"/></SidebarGroupLabel>
+  const section = (label, children, open = false) => <Collapsible defaultOpen={open} render={<SidebarGroup className="px-0 py-0.5"/>}>
+    <SidebarGroupLabel render={<CollapsibleTrigger/>} className="group/section h-[22px] cursor-pointer rounded-none px-3.5 text-[11px] font-semibold [&>svg]:size-3"><span className="flex-1 text-left">{label}</span><ChevronRight className="group-data-panel-open/section:rotate-90"/></SidebarGroupLabel>
     <CollapsibleContent><SidebarGroupContent>{children}</SidebarGroupContent></CollapsibleContent>
   </Collapsible>;
   const place = (key, label, Icon, active, onClick, title) => <SidebarMenuItem key={key}><SidebarMenuButton className="rounded-none border-l-2 border-transparent pl-3.5 data-active:border-sidebar-primary" isActive={active} onClick={onClick} title={title}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
@@ -341,21 +362,30 @@ export default function Shell({ hostRoot, home }) {
   const tabTitle = (t) => (t.kind === 's' ? workspace.sessions.find((x) => x.id === t.id)?.name || 'Chat'
     : t.kind === 'chat' ? 'Past chat' : t.kind === 'new' ? 'New chat'
       : t.kind === 'app' ? appsData.apps?.find((a) => a.id === t.id)?.name || (t.id === OVERVIEW ? 'Dashboard' : t.id.startsWith('_') ? 'Apps' : t.id)
-        : t.kind === 'memory' ? `Memory: ${baseName(t.id)}` : t.kind === 'path' ? baseName(t.id) || 'All files' : t.kind === 'file' ? baseName(t.id) : t.id);
+        : t.kind === 'memory' ? `Memory · ${baseName(t.id)}` : t.kind === 'path' ? baseName(t.id) || 'All files' : t.kind === 'file' ? baseName(t.id) : t.id);
   const needsYou = (t) => (t.kind === 's' ? workspace.sessions.find((x) => x.id === t.id)?.state === 'needs'
     : t.kind === 'term' && !!sessions.find((x) => x.name === t.id)?.windows.some((w) => (w.panes || []).some((p) => p.prompt || p.agent?.state === 'blocked')));
   // tab strips only where both groups fit; a phone keeps one thing at a time
   const strip = (group) => !narrow && <TabStrip label={group === 'files' ? 'Files' : 'Side'} tabs={(tabs || []).filter((t) => groupOf(t.kind) === group)} active={groups[group]}
     title={tabTitle} icon={(t) => TAB_ICON[t.kind]} attention={needsYou} onOpen={openTab} onClose={shutTab}/>;
-  const commands = [['New chat', Plus, () => newChat()], ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
-    ['Customize', Blocks, () => customize()], ['Toggle theme', SunMoon, toggleTheme]].filter(([label]) => !words || label.toLowerCase().includes(words));
+  const showMemory = () => { const cwd = chatSession?.cwd || projectFor(projects, hereOnDisk)?.cwd; if (cwd) navigate({ memory: cwd }); else showToast('Open a project or chat first'); };
+  // the panel shows only where the workbench does, and only a session that is still open
+  const panelOn = !narrow && !!panel && sessions.some((s) => s.name === panel);
+  const togglePanel = () => {
+    if (narrow) return;
+    if (panelOn) return setPanel('');
+    if (sessions[0]) setPanel(sessions[0].name); else setDialog({ type: 'new', ...newHere(), panel: true });
+  };
+  panelKey.current = togglePanel;
+  const commands = [['New chat', Plus, () => newChat()], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel]]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
+    ['Show memory', Brain, showMemory], ['Customize', Blocks, () => customize()], ['Toggle theme', SunMoon, toggleTheme]].filter(([label]) => !words || label.toLowerCase().includes(words));
 
   return <SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
     <SideBar initialTab={appId ? 'apps' : 'chats'} moves={moves} atHome={atHome} onHome={() => navigate(HOME)} onNewChat={() => newChat()} waiting={agentList.waiting} notify={agentList} theme={theme} onTheme={toggleTheme} onLock={logout} onSearch={openSearch} onCustomize={customize}
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={<ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
-        onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onFlag={flagSession} onAnswer={answer}/>}
+        onMemory={(cwd) => navigate({ memory: cwd })} onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onFlag={flagSession} onAnswer={answer}/>}
       files={filesList}
       onApps={() => { if (!readRoute().app) openApp(OVERVIEW); }}
       apps={<AppList apps={appsData.apps} error={appsData.error} active={appId} onOpen={openApp}/>}
@@ -365,19 +395,21 @@ export default function Shell({ hostRoot, home }) {
       {!narrow && <div className="title-bar flex h-[35px] shrink-0 items-center justify-center border-b bg-sidebar px-2">
         <Button variant="outline" size="sm" className="h-6 w-full max-w-md justify-start text-muted-foreground" onClick={openSearch}><Search data-icon="inline-start"/><span className="flex-1 truncate text-left">Search files, chats, commands</span><Kbd>Ctrl K</Kbd></Button>
       </div>}
-      <div className="min-h-0 flex-1">
+      <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1"
+        onLayoutChanged={(layout) => { if (layout.editor && layout.panel) try { localStorage.setItem('homebot-panel-size', layout.panel); } catch {} }}>
+      <ResizablePanel key="editor" id="editor" minSize="15%" defaultSize={panelOn ? `${100 - readPanelSize()}%` : '100%'} className="min-h-0">
       {atHome ? <HomeScreen hostRoot={hostRoot} workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
         onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onArrange={arrangeProject} onFlag={flagSession} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer}/>
       : <ResizablePanelGroup orientation="horizontal" className="min-h-0"
         defaultLayout={{ files: readSplit(), side: 100 - readSplit() }}
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>
-        {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0"><div className="flex size-full flex-col">
+        {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0"><Page id={file ? `file:${file}` : 'folder'} narrow={narrow}>
           {strip('files')}
           <div className="min-h-0 flex-1"><Files path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
             nav={navFor} actions={here} onClose={side ? () => navigate({ path: null, file: '' }) : null}/></div>
-        </div></ResizablePanel>}
+        </Page></ResizablePanel>}
         {filesShown && sideShown && <ResizableHandle key="divider" withHandle aria-label={term ? 'Resize files and terminal' : 'Resize files and chat'}/>}
-        {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0"><div className="flex size-full flex-col">
+        {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0"><Page id={fresh ? 'new' : term ? `term:${term}` : sid || past ? `chat:${sid || past}` : appId ? `app:${appId}` : `memory:${route?.memory}`} narrow={narrow}>
           {strip('side')}
           <div className="min-h-0 flex-1">
           {sid&&!chatSession&&(workspace.loaded
@@ -386,7 +418,7 @@ export default function Shell({ hostRoot, home }) {
           {fresh&&<NewChat shared={shared} where={fresh} projects={projects} loaded={workspace.loaded} hostRoot={hostRoot} nav={filesShown ? null : navFor} onCustomize={customize}
             onWhere={(where)=>navigate({new:where},{replace:true})}
             onCreated={async(id)=>{await workspace.refresh();navigate({s:id,new:''},{replace:true});}}/>}
-          {(chatSession||past)&&<ChatPane key={sid||past} session={chatSession||null} chatId={past} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}
+          {(chatSession||past)&&<ChatPane key={sid||past} onMemory={(cwd)=>navigate({memory:cwd})} session={chatSession||null} chatId={past} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}
             nav={filesShown ? null : navFor}
             onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
             onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
@@ -394,15 +426,28 @@ export default function Shell({ hostRoot, home }) {
           {appId===OVERVIEW&&<AppsDashboard apps={appsData.apps} onOpen={openApp} nav={filesShown ? null : navFor}/>}
           {appId.startsWith('_')&&appId!==OVERVIEW&&<PrefectView id={appId} onOpen={openApp} nav={filesShown ? null : navFor}/>}
           {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={(text)=>{setShared({messages:[text]});newChat();}} secrets={appsData.secrets} onReload={appsData.reload} nav={filesShown ? null : navFor} onClose={()=>navigate({app:''},{replace:true})}/>}
+          {route?.memory&&<MemoryPane key={route.memory} cwd={route.memory} nav={filesShown ? null : navFor}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
+            sessions={sessions} tabs={narrow?addTab(tabs||[],{kind:'term',id:term}).filter((t)=>t.kind==='term').map((t)=>t.id):null} onSwitch={openSession} onCloseTab={(id)=>shutTab({kind:'term',id})}
             nav={filesShown ? null : navFor}
             goto={goto?.session===term?goto:null} onWent={()=>setGoto(null)} onGone={()=>gone(term)} toast={showToast}
             onShowFiles={()=>navigate(narrow?{path:currentFolder}:{term:'',...(showFiles?{}:{path:currentFolder})})}
             onFullWidth={showFiles&&!narrow?()=>navigate({path:null,file:''}):null}/>}
-        </div></div></ResizablePanel>}
+        </div></Page></ResizablePanel>}
       </ResizablePanelGroup>}
-      </div>
-      <StatusBar connected={workspace.loaded && !workspace.error} branch={git.info?.branch} provider={chatSession?.provider} narrow={narrow} theme={theme} onTheme={toggleTheme} notify={agentList}/>
+      </ResizablePanel>
+      {panelOn && <ResizableHandle key="panel-divider" aria-label="Resize panel"/>}
+      {panelOn && <ResizablePanel key="panel" id="panel" minSize="15%" defaultSize={`${readPanelSize()}%`} className="min-h-0">
+        <div role="region" aria-label="Panel" className="size-full border-t">
+          {/* one session in one place: a second view of the tab on show would fight it over the window size */}
+          {panel === term ? <Empty className="h-full"><EmptyHeader><EmptyTitle>{panel} is open as a tab.</EmptyTitle></EmptyHeader></Empty>
+            : <TerminalPane key={panel} session={panel} autoFocus={false} data={sessions.find((s) => s.name === panel) || null} refresh={refresh} sessions={sessions} tabs={null}
+              nav={<><span className="truncate text-[11px] font-semibold">Terminal · {panel}</span><Button variant="ghost" size="icon-xs" onClick={() => setPanel('')} aria-label="Close panel" title="Close panel (Ctrl+`)"><X/></Button></>}
+              onGone={() => { showToast(`Session ${panel} ended`); setPanel(''); }} onWent={() => {}} toast={showToast}/>}
+        </div>
+      </ResizablePanel>}
+      </ResizablePanelGroup>
+      <StatusBar connected={workspace.loaded && !workspace.error} branch={git.info?.branch} provider={chatSession?.provider} narrow={narrow} theme={theme} onTheme={toggleTheme} notify={agentList} panel={panelOn} onPanel={togglePanel}/>
     </SidebarInset>
 
     <CommandDialog open={searchOpen} onOpenChange={(open) => { setSearchOpen(open); if (!open) setSearch(''); }} title="Search" description="Jump to a chat, project, file or terminal session, or start a chat" className="sm:max-w-lg">
@@ -444,7 +489,7 @@ export default function Shell({ hostRoot, home }) {
     }}/>
     <SessionDialog dialog={dialog} hostRoot={hostRoot} projects={projects} onDone={(result)=>{
       setDialog(null); if(!result)return; refresh();
-      if(result.type==='new')openSession(result.name);
+      if(result.type==='new'){if(dialog?.panel)setPanel(result.name);else openSession(result.name);}
       if(result.type==='rename')setTabs((old)=>old.map((t)=>t.kind==='term'&&t.id===result.from?{...t,id:result.name}:t));
       if(result.type==='close')setTabs((old)=>old.filter((t)=>!(t.kind==='term'&&t.id===result.from)));
       if(result.type==='rename'&&term===result.from)navigate({term:result.name},{replace:true});

@@ -317,3 +317,24 @@ test('activeTabs and routeOf round-trip', () => {
 - [ ] **Step 3:** Retake the screenshots and update the README. Check the images for anything personal: user or host names, real paths outside `/tmp/homebot-stage`.
 - [ ] **Step 4:** Run `npm test`, `cd agents && npm test` and all e2e suites. Expected: all PASS. Then tear down the stage with `test/stage.sh down`.
 - [ ] **Step 5: Commit** with `git commit -m "README: plain headings and new workbench screenshots"`
+
+### Task 9: One motion style (added 2026-12-15 at the owner's request)
+
+The owner sees different transitions on different screens on the phone. Today:
+- Sheet: 150/200ms slide plus fade, ease-in-out.
+- Side bar: 200ms ease-linear.
+- Dialogs, menus, selects and tooltips: fade, zoom-95 and sometimes a slide, at 100ms.
+- Phone page changes: none.
+
+**Files:**
+- Modify: `app/globals.css`. Add `--motion: 150ms` and `--ease: cubic-bezier(0.2, 0, 0, 1)` (ease-out). Add a `.page-in` keyframe that fades opacity from 0 to 1 over `--motion`. Add `@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }`.
+- Modify: `components/ui/dialog.jsx`, `alert-dialog.jsx`, `dropdown-menu.jsx`, `select.jsx`, `tooltip.jsx`. Remove the `zoom-*` and `slide-in-from-*` classes and keep `fade-in-0` / `fade-out-0`, with `duration-150` and the shared easing.
+- Modify: `components/ui/sheet.jsx`, `sidebar.jsx`. Keep the slide from the edge, but use `duration-150` and the shared easing; drop `ease-linear` and `ease-in-out`.
+- Modify: `app/ui/shell.js`. Below 1000px, give the element that holds the current page (files, or the side pane) a `key` per active route item and the `page-in` class, so every page change uses the same fade. Nothing animates at ≥1000px; tab switches stay instant, like VS Code.
+- Test: `test/workbench-e2e.mjs`.
+
+- [ ] **Step 1: Write the failing e2e.** At 390px, open a chat, then a file, then a terminal. After each change, the visible page element's computed `animation-name` is the `page-in` keyframe and its `animation-duration` is `0.15s`. With `reducedMotion: 'reduce'` in the browser context, `animation-duration` is at most `0.01ms`. Opening a dialog (e.g. New terminal) gives an element whose class list contains no `zoom-` or `slide-in-from-` classes.
+- [ ] **Step 2: Run it and confirm it fails.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run all e2e suites, `npm test` and `npm run build`. Expected: PASS.**
+- [ ] **Step 5: Commit** with `git commit -m "One motion style: 150ms ease-out fades, edge slides for sheets, reduced motion respected"`
