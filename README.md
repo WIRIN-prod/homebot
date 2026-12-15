@@ -1,176 +1,68 @@
+<div align="center">
+
+<img src="public/icon.svg" width="88" alt="Homebot logo">
+
 # Homebot
 
-A self-hosted web OS for your home server: browse your files, chat with Claude Code and Codex, run terminals, and schedule small apps, all from one signed-in page on your own network. It is a Next.js app behind Caddy (HTTPS), run with Docker Compose, plus a small agent service on the host.
+**Your home server, as one app.**<br>
+Files, AI agents, terminals and scheduled jobs: in your browser, on your network, under your control.
 
-| Folder | What it is |
+[![Release](https://img.shields.io/github/v/release/WIRIN-prod/homebot?color=6c63e8)](https://github.com/WIRIN-prod/homebot/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-6c63e8)](LICENSE)
+![Self-hosted](https://img.shields.io/badge/self--hosted-yes-2ea44f)
+![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-black?logo=next.js)
+
+<img src="docs/screenshots/chat.png" alt="A Claude chat in Homebot asking to run npm test, with Allow and Deny" width="100%">
+
+</div>
+
+## ✨ What it does
+
+|   |   |
 |---|---|
-| `app/`, `components/`, `lib/` | The web app |
-| `agents/` | The host service that runs Claude Code, Codex and the Apps |
-| `prefect/` | The Prefect stack that runs and schedules the Apps |
-| `android/` | The Android app (build it yourself, see `android/README.md`) |
-| `tmuxlab/` | The terminal server Homebot's terminals run on |
+| 💬 **Chat with your agents** | Claude Code and Codex, right beside your files. Approve every command with one tap. |
+| 📁 **Browse everything** | Markdown, code, diagrams, PDFs and media, all rendered. Read-only, so nothing gets broken. |
+| 🖥️ **Real terminals** | tmux sessions that keep running after you close the tab. It knows when an agent needs you. |
+| ⏰ **Apps on a schedule** | Ask an agent for a small job, and it builds, tests and schedules it for you. |
+| 🧩 **Customize** | MCP servers, skills and plugins, shared with your terminal setup. |
+| 📱 **On your phone** | Phone-friendly layout, a terminal key bar, and an Android app you build yourself. |
 
-## Files
+<img src="docs/screenshots/files.png" alt="A Markdown file with a diagram and table beside a live terminal" width="100%">
 
-- Browse folders on demand and search names across the mounted library.
-- Read Markdown with tables, task lists, local images, links, syntax-highlighted code blocks, and Mermaid diagrams.
-- Read common source and configuration files with syntax highlighting; preview images, PDFs, HTML, CSV/TSV, audio, and video in their native viewers.
-- Browse other file types and download them even when the browser cannot render them natively.
-- Copy or download files, switch between VS Code-style dark (the default) and light themes, and revisit recently opened files.
-- Sign in with a shared passphrase before the file APIs are available.
-- The source folder is mounted read-only: the file browser cannot write or delete. The terminal can.
-- Paths are checked against the library root, and links through symlinks outside that root are rejected.
+<table>
+<tr>
+<td width="38%"><img src="docs/screenshots/phone.png" alt="Homebot chat on a phone"></td>
+<td>
 
-## Chats
+### 🏠 Yours, all of it
 
-Talk to Claude Code and Codex as chats beside your files: live replies, Allow/Deny buttons, questions and stop. Homebot stores no conversations itself.
+- Runs on **your** machine, reached only from **your** network
+- Uses the agent sign-ins you already have
+- Stores no conversations of its own
+- One passphrase, HTTPS everywhere
 
-- **Projects** are folders. Make one from the folder you are browsing, or with **New project** and the folder browser. Opening a project shows its files.
-- **Sessions** (Claude, Codex or terminal) are opened in a project or a folder and stay until you close them. A chat's agent keeps running meanwhile.
-- **History** holds past conversations from both agents; any of them can be reopened as a session.
-- **Composer:** model, effort and permissions (Auto is Claude only; there is no bypass mode), `/` commands, `@` files, attachments, and messages queued while a reply runs. A changed setting applies from the next message.
-- **Chat menu:** context and compact, MCP servers, changes in the folder (git), fork, side chat, and **Restart**, which reloads skills, plugins, MCP servers and settings.
-- **Usage limits:** a small card shows what is left of your plan's 5-hour and weekly limits. A chat stopped by a limit carries on by itself a minute after it resets (it is told to continue, not to start over); you can continue at once or call it off.
-- **On a message:** copy, edit and resend (in a fork, the original is kept), and for Claude restore the files to before it. Restoring covers Claude's editing tools only, not what a command changed.
-- **Uploads** are written to `~/homebot-uploads` (`AGENTS_UPLOADS` to change), 20 MB a file. Nothing removes them; delete them when you no longer need them.
-- Projects and open sessions are kept in `~/.config/homebot/workspace.json`. On first start, tmuxlab's projects are copied there.
+</td>
+</tr>
+</table>
 
-The agents run on the host in a small service (`agents/`), outside Docker, using the sign-ins `claude` and `codex` already have there.
+## 🚀 Quick start
 
 ```sh
-cd agents && npm install
-mkdir -p ~/.config/homebot
-printf 'AGENTS_KEY=%s\n' "$(openssl rand -hex 32)" > ~/.config/homebot/agents.env
-chmod 600 ~/.config/homebot/agents.env      # put the same AGENTS_KEY line in .env
-# optional, recommended: the database copy of the chats (the `db` service). Add DB_PASSWORD to .env, then:
-echo 'DATABASE_URL=postgres://homebot:THE_SAME_DB_PASSWORD@127.0.0.1:15433/homebot' >> ~/.config/homebot/agents.env
-cp homebot-agents.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
+git clone https://github.com/WIRIN-prod/homebot.git && cd homebot
+cp .env.example .env        # fill in your passphrase and secrets
+docker compose up -d --build
 ```
 
-- Sign-in to Homebot unlocks the agents, which can run commands on this machine. The passphrase must be at least 16 characters.
-- Restarting the service stops replies in progress. Conversations can be continued.
-- Close a conversation in the terminal before continuing it in a chat.
-- **Database copy:** with `DATABASE_URL` set, new and changed chats are copied into Postgres a few minutes after they go quiet, so they open without re-reading their files. A chat whose file Claude later deletes stays in History, read-only. The copy holds everything said in your chats, secrets included; it listens on this machine only and is not backed up. Without it, or when it is down, chats are read from the agents' files.
-- Claude: SDK use with a Claude plan signed in on your own machine is billed as Anthropic's help pages describe, and that can change. Do not offer your plan to other people; anyone else running this should use their own sign-in or API key, within Anthropic's terms.
+Then open **https://homebot.local:18443**. The full setup for agents, terminals and apps is in the **[guide](docs/guide.md)**.
 
-### Subagents and the session panel
+> [!WARNING]
+> Homebot gives whoever signs in a shell on your server. Keep it on a trusted network and never expose it to the internet. See [SECURITY.md](SECURITY.md).
 
-A subagent appears as a card with its type, task, tool count, time and current activity; open it to see its instructions, steps and answer, or stop it while it runs. The panel button in a chat's header shows tasks, the plan, uncommitted changes and context use beside the chat (a sheet on a phone).
+<div align="center">
 
-### Customize: MCP servers, skills, plugins
+**[📖 Guide](docs/guide.md)** · **[📦 Releases](https://github.com/WIRIN-prod/homebot/releases)** · **[🤖 Android](android/README.md)** · **[🖥️ tmuxlab](tmuxlab/)**
 
-**Customize** in the sidebar lists and changes what Claude and Codex can use. It runs `claude mcp`, `claude plugin` and `codex mcp`, so the app and a terminal share one set of settings. Variable values, header values and address paths are never sent to the browser. Open chats restart on the same conversation at their next message when MCP or plugin settings have changed (not while a background task runs). Note that `claude mcp add` without `-s user` applies only to the folder you run it in. Adding a server or installing a plugin runs code on this machine, with your rights. Browser sign-ins (OAuth) are still done in a terminal.
+MIT © WIRIN-prod
 
-## Terminal
-
-Homebot also runs terminals on the server, through a tmuxlab server (`tmuxlab/` in this repository) on the same machine:
-
-- tmux sessions appear under their projects: start, rename, move and close them. They keep running when the page is closed.
-- **Terminal** on any folder, and a file beside a terminal on screens 1000px and wider. Drag the divider or focus it and use the arrow keys.
-- Drag to select and copy, right-click to paste, wheel or swipe to scroll history. Inside a terminal, Ctrl+K belongs to the shell; Ctrl+Shift+K searches.
-- A session with an agent in it says who is working, done or needs you. A question shows above the terminal, with **Go** when it is in another window.
-- Notices when an agent needs you or finishes; the bell turns them off, and the browser can show them while you are in another tab. Nothing arrives once the page is closed.
-- **Tabs** for the sessions you have open (Alt+1–9, Alt+[ and Alt+]), and for the windows of a session.
-- On phones, a key bar under the terminal adds Esc, Tab, Ctrl, Alt, arrows, Paste and more. Ctrl and Alt apply to the next key you type.
-
-**One passphrase opens everything.** Whoever signs in can run commands as the user who runs tmuxlab, not just read the library.
-`DOCS_PASSWORD` must be at least 16 characters for the terminal to work, and sign-in locks after 5 wrong tries.
-Sessions last 14 days and cannot be removed one by one: if a device is lost, change `AUTH_SECRET` in `.env` and restart, which signs everyone out.
-Anyone who can reach the sign-in page can lock it for 15 minutes by guessing wrong repeatedly.
-Locking the library in one tab does not cut a terminal already open on another device until that page next checks (within seconds while visible).
-Never expose Homebot to the internet.
-
-Setup: add to `.env`
-
-- `TMUXLAB_KEY`: a device key from tmuxlab, made with `POST /api/devices` using its server token. Revoke it in tmuxlab to cut Homebot off.
-- `HOMEBOT_SITES`: every address you open Homebot by, comma separated, e.g. `https://homebot.local:18443, https://192.0.2.10:18443`.
-
-Caddy uses the host's network so each address gets its own certificate from the same local authority; Homebot itself listens only on `127.0.0.1:13000`.
-
-## Apps
-
-Small Python programs that the agents write for you, tested in a throwaway container before they are kept, then run on demand or on a schedule by Prefect. Their run history and logs show under **Apps** in the sidebar. Apps live in `~/.config/homebot/apps`. Start the Prefect stack with:
-
-```sh
-docker compose -f prefect/docker-compose.yml up -d
-```
-
-## Android
-
-An Android app that opens your Homebot, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See `android/README.md`.
-
-## Requirements
-
-- Docker Engine and Docker Compose v2
-- A host directory to browse, set with `DOCS_DIR` in `.env`. `DOCS_DIR=/` shows the whole server, read-only, except `/proc`, `/sys` and `/dev`. The reader runs as user id 1000, so anything that user can read, including keys and `.env` files, is then visible to whoever signs in
-- A local DNS or hosts-file entry for `homebot.local` pointing to the Docker host
-
-The Compose stack listens on port `18443` for HTTPS. Caddy creates a private local CA certificate, so clients must trust its root certificate to avoid browser certificate warnings. The first build downloads Node packages from npm.
-
-## Start
-
-Clone the repository and enter it:
-
-```sh
-git clone https://github.com/WIRIN-prod/homebot.git
-cd homebot
-```
-
-Create local credentials, then start the stack:
-
-```sh
-cp .env.example .env
-DOCS_PASSWORD="$(openssl rand -hex 24)"
-AUTH_SECRET="$(openssl rand -hex 32)"
-printf 'DOCS_PASSWORD=%s\nAUTH_SECRET=%s\nDOCS_DIR=%s\n' "$DOCS_PASSWORD" "$AUTH_SECRET" "$HOME" > .env
-chmod 600 .env
-docker compose up -d --build --remove-orphans
-```
-
-Open **https://homebot.local:18443** and sign in with the `DOCS_PASSWORD` value from `.env`.
-
-Useful commands:
-
-```sh
-docker compose logs -f reader  # follow app logs
-docker compose restart reader # restart the app
-docker compose down            # stop the stack; named Caddy data is retained
-```
-
-To serve a different folder, change `DOCS_DIR` in `.env` and run `docker compose up -d` again.
-
-## HTTPS setup
-
-Point `homebot.local` to the server's LAN IP in router DNS, or add an equivalent hosts-file entry on each client. To export Caddy's local CA certificate:
-
-```sh
-docker compose exec caddy cat /data/caddy/pki/authorities/local/root.crt > homebot-root.crt
-```
-
-Install `homebot-root.crt` in the trusted root certificate store on each browser device. Keep the private CA key in Caddy's data volume private; only distribute the root certificate.
-
-## Supported previews
-
-Markdown (`.md`, `.mdx`, `.rst`, and related formats), Mermaid diagrams, common programming and configuration languages, diffs, images, PDFs, HTML, CSV/TSV, audio, and video. Text previews are limited to 2 MB and inline image previews to 12 MB. Other files remain visible with size information and a download action. Generated and dependency folders such as `.git`, `node_modules`, `dist`, and `build` are skipped. Hidden files can be shown from the interface.
-
-## Security notes
-
-Homebot is meant for a trusted home network. Anyone who knows the shared passphrase can read every file under `DOCS_DIR` and, through the terminal and the agents, run commands on the host. The browser session is signed and stored in an HTTP-only, secure cookie that expires after 14 days. Use a unique passphrase and never expose Homebot to the internet. Report vulnerabilities as described in `SECURITY.md`.
-
-`.env`, runtime data, dependencies, and build output are excluded from Git. Do not commit secrets or private files.
-
-## Development
-
-Requires Node.js 20.9 or newer.
-
-```sh
-npm install
-npm run dev
-```
-
-The development server uses `/docs` as its library root; create a local `docs` directory or set `DOCS_ROOT` to a directory you own. Set `DOCS_PASSWORD` and `AUTH_SECRET` in the environment before opening the app.
-
-## License
-
-MIT, see `LICENSE`.
+</div>
