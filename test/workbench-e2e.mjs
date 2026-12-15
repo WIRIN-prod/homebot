@@ -283,6 +283,27 @@ await check('phone pages share one 150ms fade; reduced motion and dialogs follow
   await rctx.close();
 });
 
+await check('narrowing to a phone hides the tabs and keeps the chat; a reload at 1440 brings them back', async () => {
+  await go(`?file=README.md`);
+  await go(`?s=${session.id}`);
+  await tab('Side', 'bench chat').waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('[role=tablist][aria-label$=" tabs"]').count(), 0, 'no tab strip');
+    assert.ok(await page.locator('.chat-pane').getByRole('textbox', { name: 'Message' }).isVisible(), 'chat still shown');
+    const bar = page.locator('footer[aria-label="Status"]');
+    await bar.getByText(/5h \d+%/).waitFor({ timeout: 8000 });
+    assert.equal(await bar.locator('[role=status]').count(), 1, 'the dot');
+    assert.equal(await bar.getByRole('button', { name: /panel|Notifications|theme/i }).count(), 0, 'no panel, bell or theme');
+    assert.equal(await bar.locator('[title=Branch]').count(), 0, 'no branch');
+    assert.ok(await bar.getByText('Connected').evaluate((e) => e.classList.contains('sr-only')), 'the word is for screen readers only');
+  } finally { await page.setViewportSize({ width: 1440, height: 900 }); }
+  await page.reload();
+  await tab('Side', 'bench chat').waitFor();
+  assert.ok((await page.evaluate(() => localStorage.getItem('homebot-tabs'))).includes('README.md'), 'the file tab is kept');
+});
+
 await post(`/agents/api/sessions/${session.id}/close`, {});
 await browser.close();
 if (errors.length) failed.push(`page errors: ${errors.join('; ')}`);
