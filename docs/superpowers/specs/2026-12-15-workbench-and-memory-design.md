@@ -109,3 +109,16 @@ Unchanged flow (one thing at a time, side bar as a sheet, key bar), restyled wit
 - The logo changes from the purple gradient to a flat blue mark.
 - Phones keep their current flow; no tabs on phones.
 - Chat message text stays at 14px while the rest of the UI goes to 13px.
+
+## Addendum (2026-12-15): Android app connection
+
+Owner requests made after approval:
+
+- **Task 10, stay connected:** the Android app keeps its connections while in the background, using a foreground service with a "Homebot is connected" notification. It stops when the app is swiped away or the user taps Disconnect. On return it retries the current address before reloading. The owner accepted the permanent notification.
+- **Task 11, built-in Tailscale:** the owner doesn't want the phone-wide Tailscale VPN app or Always-on VPN. Instead the Homebot app joins the tailnet itself.
+  - Embed Tailscale's `tsnet` (Go, built with gomobile into an AAR inside the Docker build). It serves a loopback-only proxy that only the app's WebView uses, set through `androidx.webkit` `ProxyController`.
+  - Only the `*.ts.net` / tailnet addresses go through it. Home Wi-Fi addresses are tried directly first, as today.
+  - Sign-in: the first time, the app shows "Add this phone to Tailscale" and opens Tailscale's login URL in the browser. The device ("homebot-phone") is remembered in app storage. After that the user signs in to Homebot with the passphrase as now.
+  - No auth key or other secret goes into the APK.
+  - The Task 10 foreground service keeps the embedded Tailscale running until the app is closed.
+  - Costs accepted: an APK roughly 30 MB larger, Go and gomobile in the build image, and the `androidx.webkit` dependency.
