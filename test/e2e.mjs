@@ -360,7 +360,7 @@ try {
     await ask.getByRole('button').waitFor({ state: 'detached' });
     await api('/tmux/api/sessions/bot', 'DELETE');
   });
-  await check('phone: a waiting agent shows in the Projects tab, nothing scrolls sideways', async () => {
+  await check('phone: a waiting agent shows on Other chats in the Projects tab, nothing scrolls sideways', async () => {
     await api('/tmux/api/sessions', 'POST', { name: 'bot', cwd: DOCS, cmd: './claude' });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${BASE}/?term=e2e`);
@@ -369,7 +369,10 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
     await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-agents.png` });
     await page.locator('.phone-stack').getByRole('button', { name: 'Back', exact: true }).first().click();
-    await page.locator('.phone-pager section[aria-label=Projects] .session-row', { hasText: 'bot' }).filter({ hasText: 'needs you' }).waitFor({ timeout: 15000 });
+    // bot is in no project: Other chats shows it is waiting, and opens onto it
+    await page.locator('.phone-pager section[aria-label=Projects] .project-row[data-project=none]').getByRole('img', { name: 'needs you' }).waitFor({ timeout: 15000 });
+    await page.locator('.phone-pager section[aria-label=Projects] .project-row[data-project=none]').click();
+    await page.locator('.phone-stack .project-screen .session-row', { hasText: 'bot' }).filter({ hasText: 'needs you' }).waitFor({ timeout: 15000 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
     await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-agent-list.png` });
     await page.setViewportSize({ width: 1400, height: 860 });

@@ -15,6 +15,13 @@ const PUSHED = ['s', 'file', 'term', 'path', 'chat', 'app', 'new', 'memory', 'pr
 
 // a screen opened with no tab named sits on the tab that owns it
 export const phoneTab = (route) => (TABS.includes(route.tab) ? route.tab : route.app ? 'apps' : route.chat || route.set ? 'settings' : 'projects');
+// the tab on show in the pager, as the URL writes it; null where there is no pager or it is locked under a screen
+export const tabInView = () => {
+  const el = document.querySelector('.phone-pager');
+  if (!el?.clientWidth || el.inert) return null;
+  const id = TABS[Math.round(el.scrollLeft / el.clientWidth)];
+  return id === 'projects' ? '' : id || null;
+};
 export const isPushed = (route) => PUSHED.some((key) => (key === 'path' ? route.path != null : !!route[key]));
 
 // the header of every pushed screen: back, a title, a small line under it, a ⋯ menu

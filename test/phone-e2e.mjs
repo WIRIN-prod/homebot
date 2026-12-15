@@ -39,9 +39,15 @@ const swipe = async (p, selector, dx) => {
   await p.waitForTimeout(800);
 };
 
-await post('/agents/api/projects', { projects: [{ id: 'pocket', label: 'Pocket', cwd: DOCS, fav: true }] });
-const { session } = await post('/agents/api/sessions', { provider: 'claude', cwd: DOCS, project: 'pocket' });
-await post(`/agents/api/sessions/${session.id}`, { name: 'pocket chat' });
+// a favourite, five idle projects with a chat each (opened in this order), one with no chats, one with a finished chat, one hidden
+const IDLE = ['alpha', 'bravo', 'charlie', 'delta', 'echo'];
+const cap = (id) => id[0].toUpperCase() + id.slice(1);
+await post('/agents/api/projects', { projects: [{ id: 'pocket', label: 'Pocket', cwd: DOCS, fav: true }, ...[...IDLE, 'zulu', 'busy'].map((id) => ({ id, label: cap(id), cwd: DOCS })), { id: 'ghost', label: 'Ghost', cwd: DOCS, hidden: true }] });
+const chatIn = async (project, name) => { const { session: s } = await post('/agents/api/sessions', { provider: 'claude', cwd: DOCS, project }); await post(`/agents/api/sessions/${s.id}`, { name }); return s; };
+const session = await chatIn('pocket', 'pocket chat');
+for (const id of IDLE) { await chatIn(id, `${id} chat`); await new Promise((r) => setTimeout(r, 20)); }
+const busy = await chatIn('busy', 'busy chat');
+await post(`/agents/api/sessions/${busy.id}/send`, { text: 'many' }); // the stand-in answers at once: done, not yet opened
 await post('/tmux/api/sessions/phterm', null, 'DELETE');
 await post('/tmux/api/sessions', { name: 'phterm', cwd: DOCS, project: 'pocket' });
 
@@ -85,10 +91,13 @@ await check('a deep link opens a pushed screen and Back returns to the tab', asy
     assert.doesNotMatch(p.url(), /s=/);
     assert.equal(await bar(p).getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-current'), 'page');
     // the header's back arrow pops a screen pushed from the tab
-    await p.locator('.phone-pager .chat-row', { hasText: 'pocket chat' }).locator('.session-open').first().tap();
+    await p.locator('.phone-pager .project-row[data-project=pocket]').tap();
+    await p.locator('.phone-stack .project-screen .chat-row', { hasText: 'pocket chat' }).locator('.session-open').first().tap();
     await p.locator('.phone-stack .chat-pane').waitFor();
     await p.locator('.phone-stack').getByRole('button', { name: 'Back', exact: true }).first().tap();
     await p.locator('.phone-stack .chat-pane').waitFor({ state: 'detached' });
+    await p.locator('.phone-stack .project-screen').getByRole('button', { name: 'Back', exact: true }).tap();
+    await p.locator('.phone-stack .project-screen').waitFor({ state: 'detached' });
     await bar(p).waitFor();
   } finally { await c.close(); }
 });
@@ -110,13 +119,97 @@ await check('reduced motion makes push instant', async () => {
   const [c, p] = await cold({ reducedMotion: 'reduce' });
   try {
     await p.goto(BASE); await p.waitForTimeout(700);
-    await p.locator('.phone-pager .chat-row', { hasText: 'pocket chat' }).locator('.session-open').first().tap();
+    await p.locator('.phone-pager .project-row[data-project=pocket]').tap();
     const ms = await p.locator('.phone-stack .push-in').evaluate((e) => parseFloat(getComputedStyle(e).animationDuration) * 1000);
     assert.ok(ms <= 0.01, `duration ${ms}ms`);
   } finally { await c.close(); }
 });
 
-await post(`/agents/api/sessions/${session.id}/close`, {});
+await check('Projects groups favourite and active projects on top, 3 recent, the rest folded', async () => {
+  await page.goto(BASE);
+  const tab = page.locator('.phone-pager section[aria-label=Projects]');
+  const rows = (name) => tab.getByRole('group', { name, exact: true }).locator('.project-row').evaluateAll((els) => els.map((e) => e.dataset.project));
+  await tab.locator('.project-row[data-project=busy]').waitFor();
+  assert.deepEqual(await rows('Active'), ['pocket', 'busy'], 'the favourite, then the project with a finished chat not yet opened');
+  assert.deepEqual(await rows('Recent'), ['echo', 'delta', 'charlie']);
+  const all = tab.getByRole('button', { name: /^All projects \(\d+\)$/ });
+  assert.equal(await all.getAttribute('aria-expanded'), 'false');
+  assert.equal(await tab.locator('.project-row[data-project=alpha]').count(), 0, 'the rest is folded');
+  await all.tap();
+  assert.deepEqual(await rows('All projects'), ['alpha', 'bravo', 'zulu']);
+  assert.deepEqual(await rows('Hidden'), ['ghost']);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+  // opening the finished chat on this phone counts as seen: Busy leaves the top
+  await tab.locator('.project-row[data-project=busy]').tap();
+  await page.locator('.phone-stack .project-screen .chat-row', { hasText: 'busy chat' }).locator('.session-open').tap();
+  await page.locator('.phone-stack .chat-pane').waitFor();
+  await page.goBack(); await page.locator('.phone-stack .project-screen').waitFor();
+  await page.goBack(); await page.locator('.phone-stack .project-screen').waitFor({ state: 'detached' });
+  await page.waitForTimeout(300);
+  assert.deepEqual(await rows('Active'), ['pocket']);
+});
+
+await check("tapping a project opens its chats with a new-chat box; Files shows the folder", async () => {
+  await page.goto(BASE);
+  await page.locator('.phone-pager .project-row[data-project=pocket]').tap();
+  const screen = page.locator('.phone-stack .project-screen');
+  await screen.waitFor();
+  assert.match(page.url(), /project=pocket/);
+  assert.equal(await screen.locator('header h1').textContent(), 'Pocket');
+  assert.deepEqual(await screen.getByRole('group', { name: 'View' }).getByRole('button').allTextContents(), ['Chats', 'Files']);
+  await screen.locator('.chat-row', { hasText: 'pocket chat' }).waitFor();
+  await screen.locator('.session-row', { hasText: 'phterm' }).waitFor(); // its terminal is a row too
+  await screen.getByRole('button', { name: 'Options for Pocket' }).waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${SHOTS}/phone-project.png` });
+  await screen.getByRole('button', { name: 'Files', exact: true }).tap();
+  await screen.getByText('README.md').first().waitFor();
+  assert.equal(await screen.getByRole('button', { name: 'Files', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.screenshot({ path: `${SHOTS}/phone-project-files.png` });
+  await screen.getByRole('button', { name: 'Chats', exact: true }).tap();
+  await screen.getByRole('textbox', { name: 'New chat in Pocket' }).fill('hello from the box');
+  await screen.getByRole('button', { name: 'Send', exact: true }).tap();
+  await page.locator('.phone-stack .chat-pane').waitFor();
+  await page.waitForURL(/s=/);
+  assert.match(page.url(), /project=pocket/, 'pushed over the project');
+  await page.goBack();
+  await screen.locator('.chat-row', { hasText: 'hello from the box' }).first().waitFor(); // listed in the project
+});
+
+await check('a gone project says so', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?project=nope`);
+    await p.locator('.phone-stack').getByText('That project is gone.').waitFor();
+    await p.locator('.phone-stack').getByRole('button', { name: 'Back', exact: true }).first().tap();
+    await p.locator('.phone-stack').waitFor({ state: 'detached' });
+    assert.equal(await bar(p).getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-current'), 'page');
+  } finally { await c.close(); }
+});
+
+await check('a row tapped right after a swipe keeps that tab under the screen, so Back returns to it', async () => {
+  // a chat waiting for an answer: the Overview tab always lists those
+  const asker = await chatIn('', 'asker chat');
+  await post(`/agents/api/sessions/${asker.id}/send`, { text: 'run' });
+  const [c, p] = await cold();
+  try {
+    await p.goto(BASE);
+    await p.locator('.phone-pager section[aria-label=Overview] .session-open', { hasText: 'asker chat' }).first().waitFor({ state: 'attached', timeout: 10000 });
+    // the swipe lands and the row is tapped in the same moment, before the pager's settle (120ms) writes tab=
+    await p.evaluate(() => {
+      const el = document.querySelector('.phone-pager');
+      el.scrollTo({ left: el.clientWidth, behavior: 'instant' });
+      [...el.querySelectorAll('section[aria-label=Overview] .session-open')].find((b) => b.textContent.includes('asker chat')).click();
+    });
+    await p.locator('.phone-stack .chat-pane').waitFor();
+    await p.goBack();
+    await p.locator('.phone-stack .chat-pane').waitFor({ state: 'detached' });
+    assert.match(p.url(), /tab=overview/);
+    assert.equal(await bar(p).getByRole('button', { name: 'Overview', exact: true }).getAttribute('aria-current'), 'page');
+  } finally { await c.close(); }
+});
+
+for (const s of (await post('/agents/api/workspace', undefined, 'GET')).sessions || []) await post(`/agents/api/sessions/${s.id}/close`, {});
 await post('/tmux/api/sessions/phterm', null, 'DELETE');
 await browser.close();
 if (errors.length) failed.push(`page errors: ${errors.join('; ')}`);

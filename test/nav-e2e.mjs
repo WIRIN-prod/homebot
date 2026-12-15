@@ -174,14 +174,22 @@ for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 
   const small = await open({ viewport, ...(phone ? { hasTouch: true, isMobile: true } : {}) });
   const tab = (p) => p.locator('.phone-pager');
   const pushed = (p) => p.locator('.phone-stack');
-  const inList = (p, name) => tab(p).locator(`.project[data-project="${name}"]`);
-  await check(`${label}: a project's name in the Projects tab pushes its files; Back returns to the tab`, async () => {
+  // a project's row, unfolding All projects when it sits there
+  const inList = async (p, id) => {
+    const row = tab(p).locator(`.project-row[data-project="${id}"]`);
+    await tab(p).locator('.project-row').first().waitFor();
+    if (!await row.count()) await tab(p).getByRole('button', { name: /^All projects/ }).click();
+    return row;
+  };
+  await check(`${label}: a project in the Projects tab pushes its screen, whose Files show its folder; Back returns to the tab`, async () => {
     await home(small);
-    await inList(small, 'notes').locator('.project-name').click();
+    await (await inList(small, 'notes')).click();
+    await pushed(small).locator('.project-screen').getByRole('button', { name: 'Files', exact: true }).click();
     await shows(small, [[pushed(small).locator('.split-files'), true]]);
     await small.screenshot({ path: `${SHOTS}/nav-${phone ? 'phone' : 'narrow'}-files.png` });
+    await pushed(small).locator('.project-screen').getByRole('button', { name: 'Chats', exact: true }).click(); // the next visit opens on Chats again
     await small.goBack();
-    await shows(small, [[pushed(small).locator('.split-files'), false], [small.getByRole('navigation', { name: 'Tabs' }), true]]);
+    await shows(small, [[pushed(small).locator('.project-screen'), false], [small.getByRole('navigation', { name: 'Tabs' }), true]]);
   });
   await check(`${label}: Show files in a chat works and closes`, async () => {
     await home(small, `?s=${live}`);
@@ -190,9 +198,10 @@ for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 
     await closeFiles(small);
     await shows(small, [[chat(small), true]]);
   });
-  await check(`${label}: from the Projects tab, picking a session shows it alone`, async () => {
+  await check(`${label}: from the Projects tab, a project's session shows alone`, async () => {
     await home(small);
-    await inList(small, 'notes').locator('.chat-row', { hasText: 'live work' }).locator('.session-open').click();
+    await (await inList(small, 'notes')).click();
+    await pushed(small).locator('.project-screen .chat-row', { hasText: 'live work' }).locator('.session-open').click();
     await shows(small, [[pushed(small).locator('.chat-pane'), true], [files(small), false]]);
     await pushed(small).getByRole('button', { name: 'Back', exact: true }).first().click();
     await shows(small, [[pushed(small).locator('.chat-pane'), false]]);
