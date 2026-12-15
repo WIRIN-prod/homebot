@@ -235,6 +235,29 @@ try {
   });
 } finally { rmSync(MEMORY_DIR, { recursive: true, force: true }); rmSync(BARE, { recursive: true, force: true }); }
 
+await check('phone pages share one 150ms fade; reduced motion and dialogs follow', async () => {
+  const phone = async (reducedMotion) => {
+    const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 800 }, reducedMotion, storageState: await page.context().storageState() });
+    const p = await ctx.newPage(); p.setDefaultTimeout(5000); return [ctx, p];
+  };
+  const anim = (p) => p.evaluate(() => [...document.querySelectorAll('.page-in')].filter((e) => e.offsetParent).map((e) => { const c = getComputedStyle(e); return [c.animationName, c.animationDuration]; }));
+  const [ctx, p] = await phone('no-preference');
+  for (const q of [`?s=${session.id}`, '?file=guide.md', '?term=wbterm']) {
+    await p.goto(`${BASE}/${q}`); await p.waitForTimeout(500);
+    assert.deepEqual((await anim(p))[0], ['page-in', '0.15s'], q);
+  }
+  await go(''); await page.keyboard.press('Control+k'); await page.getByRole('option', { name: /New terminal/ }).click(); await page.waitForTimeout(400);
+  const dlg = await page.evaluate(() => [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].map((e) => e.className).join(' '));
+  assert.ok(dlg && !/zoom-|slide-in-from/.test(dlg), `dialog classes: ${dlg}`);
+  await page.keyboard.press('Escape');
+  await ctx.close();
+  const [rctx, rp] = await phone('reduce');
+  await rp.goto(`${BASE}/?file=guide.md`); await rp.waitForTimeout(500);
+  const ms = await rp.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.page-in')).animationDuration) * 1000);
+  assert.ok(ms <= 0.01, `duration ${ms}ms`);
+  await rctx.close();
+});
+
 await post(`/agents/api/sessions/${session.id}/close`, {});
 await browser.close();
 if (errors.length) failed.push(`page errors: ${errors.join('; ')}`);

@@ -391,13 +391,13 @@ export default function Shell({ hostRoot, home }) {
       : <ResizablePanelGroup orientation="horizontal" className="min-h-0"
         defaultLayout={{ files: readSplit(), side: 100 - readSplit() }}
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>
-        {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0"><div className="flex size-full flex-col">
+        {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0"><div key={narrow ? `f:${file || path}` : undefined} className={`flex size-full flex-col${narrow ? ' page-in' : ''}`}>
           {strip('files')}
           <div className="min-h-0 flex-1"><Files path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
             nav={navFor} actions={here} onClose={side ? () => navigate({ path: null, file: '' }) : null}/></div>
         </div></ResizablePanel>}
         {filesShown && sideShown && <ResizableHandle key="divider" withHandle aria-label={term ? 'Resize files and terminal' : 'Resize files and chat'}/>}
-        {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0"><div className="flex size-full flex-col">
+        {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0"><div key={narrow ? `s:${term || sid || past || fresh || appId || route?.memory}` : undefined} className={`flex size-full flex-col${narrow ? ' page-in' : ''}`}>
           {strip('side')}
           <div className="min-h-0 flex-1">
           {sid&&!chatSession&&(workspace.loaded
