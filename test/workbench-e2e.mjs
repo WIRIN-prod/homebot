@@ -2,6 +2,8 @@
 // Failures are collected, so one run shows all of them.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 
 const BASE = 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
@@ -133,6 +135,46 @@ await check('below 1000px there are no tab strips', async () => {
   assert.equal(await page.locator('[role=tablist][aria-label$=" tabs"]').count(), 0);
   await page.setViewportSize({ width: 1440, height: 900 });
 });
+
+// the staging agent service runs with the real HOME, so the memory folder is keyed by the /tmp stage path and removed afterwards
+const BODY = 'Wirin prefers terse answers about memory-e2e.';
+const MEMORY_DIR = `${homedir()}/.claude/projects/${DOCS.replace(/[^a-zA-Z0-9]/g, '-')}/memory`;
+const BARE = `${STAGE}/docs/no-memory`;
+try {
+  mkdirSync(MEMORY_DIR, { recursive: true }); mkdirSync(BARE, { recursive: true });
+  writeFileSync(`${MEMORY_DIR}/user_role.md`, `---\nname: user-role\ndescription: Who the user is\ntype: user\n---\n\n${BODY}\n`);
+  await post('/agents/api/projects', { projects: [{ id: 'bench', label: 'Bench', cwd: DOCS }, { id: 'bare', label: 'Bare', cwd: BARE }] });
+  await check('?memory= lists a memory under User and shows its body when picked', async () => {
+    await go(`?memory=${encodeURIComponent(DOCS)}`);
+    await tab('Side', 'Memory · docs').waitFor();
+    const pane = page.getByRole('region', { name: 'Memory' });
+    await pane.getByText('User', { exact: true }).waitFor();
+    await pane.getByRole('button', { name: /user-role/ }).click();
+    await pane.getByText(BODY).waitFor();
+    assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(BODY), 'no memory text in localStorage');
+    await page.screenshot({ path: `${process.env.SHOTS || STAGE}/memory.png` });
+  });
+  await check('a folder no project uses shows the API message', async () => {
+    await go('?memory=/etc');
+    await page.getByText('No project or chat uses that folder.').waitFor();
+  });
+  await check('a project with nothing saved shows the empty state', async () => {
+    await go(`?memory=${encodeURIComponent(BARE)}`);
+    await page.getByText("Claude hasn't saved anything for this project yet.").waitFor();
+  });
+  await check('the palette has Show memory: the folder project, else a toast', async () => {
+    await go(`?path=`);
+    await page.keyboard.press('Control+k');
+    await page.getByRole('option', { name: /Show memory/ }).click();
+    await page.waitForURL(/memory=/);
+    await post('/agents/api/projects', { projects: [] });
+    await go('');
+    await page.keyboard.press('Control+k');
+    await page.getByRole('option', { name: /Show memory/ }).click();
+    await page.getByText('Open a project or chat first').waitFor();
+    await post('/agents/api/projects', { projects: [{ id: 'bench', label: 'Bench', cwd: DOCS }] });
+  });
+} finally { rmSync(MEMORY_DIR, { recursive: true, force: true }); rmSync(BARE, { recursive: true, force: true }); }
 
 await post(`/agents/api/sessions/${session.id}/close`, {});
 await browser.close();

@@ -35,6 +35,7 @@ import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from 
 
 // fetched when first opened: most visits need neither the terminal nor Customize
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
+const MemoryPane = dynamic(() => import('./memory'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const AppPane = dynamic(() => import('./apps-screens').then((m) => m.AppPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const PrefectView = dynamic(() => import('./prefect-views').then((m) => m.PrefectView), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
@@ -343,21 +344,22 @@ export default function Shell({ hostRoot, home }) {
   const tabTitle = (t) => (t.kind === 's' ? workspace.sessions.find((x) => x.id === t.id)?.name || 'Chat'
     : t.kind === 'chat' ? 'Past chat' : t.kind === 'new' ? 'New chat'
       : t.kind === 'app' ? appsData.apps?.find((a) => a.id === t.id)?.name || (t.id === OVERVIEW ? 'Dashboard' : t.id.startsWith('_') ? 'Apps' : t.id)
-        : t.kind === 'memory' ? `Memory: ${baseName(t.id)}` : t.kind === 'path' ? baseName(t.id) || 'All files' : t.kind === 'file' ? baseName(t.id) : t.id);
+        : t.kind === 'memory' ? `Memory · ${baseName(t.id)}` : t.kind === 'path' ? baseName(t.id) || 'All files' : t.kind === 'file' ? baseName(t.id) : t.id);
   const needsYou = (t) => (t.kind === 's' ? workspace.sessions.find((x) => x.id === t.id)?.state === 'needs'
     : t.kind === 'term' && !!sessions.find((x) => x.name === t.id)?.windows.some((w) => (w.panes || []).some((p) => p.prompt || p.agent?.state === 'blocked')));
   // tab strips only where both groups fit; a phone keeps one thing at a time
   const strip = (group) => !narrow && <TabStrip label={group === 'files' ? 'Files' : 'Side'} tabs={(tabs || []).filter((t) => groupOf(t.kind) === group)} active={groups[group]}
     title={tabTitle} icon={(t) => TAB_ICON[t.kind]} attention={needsYou} onOpen={openTab} onClose={shutTab}/>;
+  const showMemory = () => { const cwd = chatSession?.cwd || projectFor(projects, hereOnDisk)?.cwd; if (cwd) navigate({ memory: cwd }); else showToast('Open a project or chat first'); };
   const commands = [['New chat', Plus, () => newChat()], ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
-    ['Customize', Blocks, () => customize()], ['Toggle theme', SunMoon, toggleTheme]].filter(([label]) => !words || label.toLowerCase().includes(words));
+    ['Show memory', Brain, showMemory], ['Customize', Blocks, () => customize()], ['Toggle theme', SunMoon, toggleTheme]].filter(([label]) => !words || label.toLowerCase().includes(words));
 
   return <SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
     <SideBar initialTab={appId ? 'apps' : 'chats'} moves={moves} atHome={atHome} onHome={() => navigate(HOME)} onNewChat={() => newChat()} waiting={agentList.waiting} notify={agentList} theme={theme} onTheme={toggleTheme} onLock={logout} onSearch={openSearch} onCustomize={customize}
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={<ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
-        onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onFlag={flagSession} onAnswer={answer}/>}
+        onMemory={(cwd) => navigate({ memory: cwd })} onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onFlag={flagSession} onAnswer={answer}/>}
       files={filesList}
       onApps={() => { if (!readRoute().app) openApp(OVERVIEW); }}
       apps={<AppList apps={appsData.apps} error={appsData.error} active={appId} onOpen={openApp}/>}
@@ -388,7 +390,7 @@ export default function Shell({ hostRoot, home }) {
           {fresh&&<NewChat shared={shared} where={fresh} projects={projects} loaded={workspace.loaded} hostRoot={hostRoot} nav={filesShown ? null : navFor} onCustomize={customize}
             onWhere={(where)=>navigate({new:where},{replace:true})}
             onCreated={async(id)=>{await workspace.refresh();navigate({s:id,new:''},{replace:true});}}/>}
-          {(chatSession||past)&&<ChatPane key={sid||past} session={chatSession||null} chatId={past} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}
+          {(chatSession||past)&&<ChatPane key={sid||past} onMemory={(cwd)=>navigate({memory:cwd})} session={chatSession||null} chatId={past} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}
             nav={filesShown ? null : navFor}
             onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
             onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
@@ -396,6 +398,7 @@ export default function Shell({ hostRoot, home }) {
           {appId===OVERVIEW&&<AppsDashboard apps={appsData.apps} onOpen={openApp} nav={filesShown ? null : navFor}/>}
           {appId.startsWith('_')&&appId!==OVERVIEW&&<PrefectView id={appId} onOpen={openApp} nav={filesShown ? null : navFor}/>}
           {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={(text)=>{setShared({messages:[text]});newChat();}} secrets={appsData.secrets} onReload={appsData.reload} nav={filesShown ? null : navFor} onClose={()=>navigate({app:''},{replace:true})}/>}
+          {route?.memory&&<MemoryPane key={route.memory} cwd={route.memory} nav={filesShown ? null : navFor}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
             sessions={sessions} tabs={narrow?addTab(tabs||[],{kind:'term',id:term}).filter((t)=>t.kind==='term').map((t)=>t.id):null} onSwitch={openSession} onCloseTab={(id)=>shutTab({kind:'term',id})}
             nav={filesShown ? null : navFor}

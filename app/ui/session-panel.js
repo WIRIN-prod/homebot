@@ -2,7 +2,7 @@
 
 // Beside the chat, as in Claude's desktop app: what is running, the plan, what changed and how full the memory is.
 import { useCallback, useEffect, useState } from 'react';
-import { Circle, CircleCheck, CircleDot, X } from 'lucide-react';
+import { Brain, Circle, CircleCheck, CircleDot, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { agentApi, changeCounts } from '../../lib/chat';
@@ -17,7 +17,7 @@ const Muted = ({ children }) => <p className="text-xs text-muted-foreground">{ch
 const PLAN = { completed: [CircleCheck, 'text-success'], in_progress: [CircleDot, 'text-link'] };
 
 // round: changes when a reply finishes, so the figures are read again
-export default function SessionPanel({ chatId, live, cwd, round, tasks, plan, drawTask, onReview, onCompact, onClose }) {
+export default function SessionPanel({ chatId, live, cwd, round, tasks, plan, drawTask, onReview, onCompact, onMemory, onClose }) {
   const [changes, setChanges] = useState(null);
   const [context, setContext] = useState(null);
   const load = useCallback(() => {
@@ -40,6 +40,7 @@ export default function SessionPanel({ chatId, live, cwd, round, tasks, plan, dr
       <Muted>{!changes ? 'Reading…' : !changes.repo ? 'Not a git repository.' : counts.files ? `${counts.files} uncommitted ${counts.files === 1 ? 'file' : 'files'}.` : 'Nothing changed since the last commit.'}</Muted>
       {counts.files > 0 && <Button variant="outline" size="xs" className="self-start" onClick={onReview}>Review changes</Button>}
     </Section>
+    {onMemory && <Button variant="outline" size="xs" className="self-start" onClick={onMemory}><Brain data-icon="inline-start"/>Memory</Button>}
     {live && <Section title="Context" extra={context && <span className="text-xs">{context.percent}%</span>}>
       {context ? <>
         <Progress value={context.percent} aria-label="Context used"/>

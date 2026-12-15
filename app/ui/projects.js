@@ -2,7 +2,7 @@
 
 // The Chats and History lists, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
+import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
 import { cn } from 'cn';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -105,7 +105,7 @@ export function useChats(openChats) {
 }
 
 // favourite, move, hide: what you do to a project from its list
-export function ProjectMenu({ project, onArrange, onEdit }) {
+export function ProjectMenu({ project, onArrange, onEdit, onMemory }) {
   return <DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs"/>} aria-label={`Options for ${project.label}`}><MoreHorizontal/></DropdownMenuTrigger>
     <DropdownMenuContent className="w-44">
@@ -114,6 +114,7 @@ export function ProjectMenu({ project, onArrange, onEdit }) {
         <DropdownMenuItem onClick={() => onArrange(project.id, 'up')}><ArrowUp/>Move up</DropdownMenuItem>
         <DropdownMenuItem onClick={() => onArrange(project.id, 'down')}><ArrowDown/>Move down</DropdownMenuItem>
         <DropdownMenuItem onClick={() => onArrange(project.id, 'hide')}>{project.hidden ? <Eye/> : <EyeOff/>}{project.hidden ? 'Show again' : 'Hide'}</DropdownMenuItem>
+        {onMemory && project.cwd && <DropdownMenuItem onClick={() => onMemory(project.cwd)}><Brain/>Memory</DropdownMenuItem>}
         {onEdit && <DropdownMenuItem onClick={() => onEdit({ project })}><Pencil/>Edit project…</DropdownMenuItem>}
       </DropdownMenuGroup>
     </DropdownMenuContent>
@@ -123,7 +124,7 @@ export function ProjectMenu({ project, onArrange, onEdit }) {
 const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } };
 
 // sessions under their projects, open and closed; what is waiting for you is on top
-export function ChatList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject, onArrange, onFlag, onAnswer }) {
+export function ChatList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject, onMemory, onArrange, onFlag, onAnswer }) {
   const { projects, loaded, error } = workspace;
   const sessions = workspace.sessions.filter((s) => !s.side); // side chats live in their own sheet
   const [folded, setFolded] = useState({}); // what you chose; otherwise a project with something open is open
@@ -172,7 +173,7 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-          <ProjectMenu project={p} onArrange={onArrange} onEdit={onEditProject}/>
+          <ProjectMenu project={p} onArrange={onArrange} onEdit={onEditProject} onMemory={onMemory}/>
         </>}
       </div>
       {open && <SidebarMenu className="pl-3">
