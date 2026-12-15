@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Maximize2 } from 'lucide-react';
+import { ArrowLeft, Maximize2, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -13,7 +13,8 @@ const asks = (p) => p.prompt || p.agent?.state === 'blocked';
 const dotOf = (windows = []) => (windows.some((w) => (w.panes || []).some(asks)) ? 'asking' : windows.some((w) => w.running) ? 'running' : '');
 
 // goto: { window, pane } to show once connected, from the agent list or a notification
-export default function TerminalPane({ session, data, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
+// tabs: the open terminals' names, for a switcher where there is no workbench tab strip (phones); null hides it
+export default function TerminalPane({ session, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
   const host = useRef(null);
   const engine = useRef(null);
   const view = useRef(null);
@@ -67,6 +68,17 @@ export default function TerminalPane({ session, data, goto, onWent, refresh, onG
     <header className="term-head flex h-12 shrink-0 items-center gap-2 border-b bg-background px-2">
       {nav}
       <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>
+      {tabs && <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1">
+        <TabsList className="term-tabs max-w-full justify-start overflow-x-auto no-scrollbar" aria-label="Open sessions">
+          {tabs.map((name) => {
+            const s = sessions.find((x) => x.name === name), on = name === session;
+            return <span className="term-tab flex shrink-0 items-center" key={name} ref={on ? (el) => el?.scrollIntoView({ inline: 'nearest', block: 'nearest' }) : undefined}>
+              <TabsTrigger value={name} title={s?.windows.find((w) => w.active)?.cwd || name}><StatusDot state={dotOf(s?.windows)}/>{name}</TabsTrigger>
+              {on && <Button variant="ghost" size="icon-xs" onClick={() => onCloseTab(name)} aria-label={`Close tab ${name}`}><X/></Button>}
+            </span>;
+          })}
+        </TabsList>
+      </Tabs>}
       <Badge variant="outline" className={`term-conn ${conn} ml-auto gap-1.5`} role="status"><StatusDot state={conn === 'ok' ? 'running' : 'asking'}/><span className="max-sm:sr-only">{conn === 'ok' ? 'Connected' : conn === 'wait' ? 'Connecting…' : 'Offline'}</span></Badge>
       {onFullWidth && <Button variant="ghost" size="icon-sm" onClick={onFullWidth} aria-label="Terminal full width" title="Terminal full width"><Maximize2/></Button>}
     </header>

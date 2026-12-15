@@ -233,6 +233,8 @@ export default function Shell({ hostRoot, home }) {
     if (!tabs) return;
     const onKey = (e) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      // Alt (Option on a Mac) types characters in text boxes; the terminal's own textarea still takes the shortcuts
+      if (e.target.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]') && !e.target.closest('.xterm')) return;
       const list = tabs.filter((t) => groupOf(t.kind) === 'side'), n = list.length;
       const on = activeTabs(readRoute()).side;
       const i = list.findIndex((t) => t.kind === on?.kind && t.id === on?.id);
@@ -395,6 +397,7 @@ export default function Shell({ hostRoot, home }) {
           {appId.startsWith('_')&&appId!==OVERVIEW&&<PrefectView id={appId} onOpen={openApp} nav={filesShown ? null : navFor}/>}
           {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={(text)=>{setShared({messages:[text]});newChat();}} secrets={appsData.secrets} onReload={appsData.reload} nav={filesShown ? null : navFor} onClose={()=>navigate({app:''},{replace:true})}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
+            sessions={sessions} tabs={narrow?addTab(tabs||[],{kind:'term',id:term}).filter((t)=>t.kind==='term').map((t)=>t.id):null} onSwitch={openSession} onCloseTab={(id)=>shutTab({kind:'term',id})}
             nav={filesShown ? null : navFor}
             goto={goto?.session===term?goto:null} onWent={()=>setGoto(null)} onGone={()=>gone(term)} toast={showToast}
             onShowFiles={()=>navigate(narrow?{path:currentFolder}:{term:'',...(showFiles?{}:{path:currentFolder})})}

@@ -94,6 +94,38 @@ await check('the title bar search opens the palette', async () => {
   await page.locator('[role=dialog] input').waitFor();
   await page.keyboard.press('Escape');
 });
+await check('Alt+[ typed in the message box stays there and does not switch tabs', async () => {
+  await go('?new=1');
+  await go(`?s=${session.id}`);
+  assert.ok((await strip('Side').getByRole('tab').count()) >= 2);
+  const box = page.locator('.chat-pane').getByRole('textbox', { name: 'Message' });
+  await box.click();
+  const url = page.url();
+  await page.keyboard.press('Alt+BracketLeft');
+  await page.waitForTimeout(500);
+  assert.equal(page.url(), url);
+  await box.fill('');
+});
+await check('phone: the terminal header switches between open terminals', async () => {
+  for (const name of ['wbphone1', 'wbphone2']) { await post(`/tmux/api/sessions/${name}`, null, 'DELETE'); await post('/tmux/api/sessions', { name, cwd: DOCS }); }
+  const phone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, storageState: await page.context().storageState() });
+  const p = await phone.newPage();
+  p.setDefaultTimeout(5000);
+  p.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await p.goto(`${BASE}/?term=wbphone1`); await p.locator('.xterm').waitFor();
+    await p.goto(`${BASE}/?term=wbphone2`); await p.locator('.xterm').waitFor();
+    const tabs = p.locator('.term-tabs [role=tab]');
+    await tabs.filter({ hasText: 'wbphone1' }).waitFor();
+    await tabs.filter({ hasText: 'wbphone2' }).waitFor();
+    assert.equal(await p.locator('[role=tablist][aria-label$=" tabs"]').count(), 0, 'no workbench strip on a phone');
+    await tabs.filter({ hasText: 'wbphone1' }).tap();
+    await p.waitForURL(/term=wbphone1/);
+  } finally {
+    await phone.close();
+    for (const name of ['wbphone1', 'wbphone2']) await post(`/tmux/api/sessions/${name}`, null, 'DELETE');
+  }
+});
 await check('below 1000px there are no tab strips', async () => {
   await page.setViewportSize({ width: 900, height: 800 });
   await go(`?s=${session.id}`);
