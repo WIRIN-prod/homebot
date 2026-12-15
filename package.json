@@ -13,6 +13,7 @@
     "self-hosted",
     "docker"
   ],
+  "license": "MIT",
   "private": true,
   "scripts": {
     "dev": "next dev",
