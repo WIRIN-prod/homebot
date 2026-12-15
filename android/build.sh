@@ -15,6 +15,18 @@ chmod 700 "$keys"
 [ -f "$keys/password" ] || (umask 077; openssl rand -hex 16 > "$keys/password")
 grep '^HOMEBOT_SITES=' "$env_file" | cut -d= -f2- | tr -d '"' | tr ',' '\n' | sed 's/^ *//;s/ *$//;s:/$::' | grep '^https://' > "$sites"
 docker exec ignis-caddy cat /data/caddy/pki/authorities/local/root.crt > "$cert" # the public certificate, not its key
+# Homebot's own Tailscale connection (tailnet/) as an Android library; Go and the NDK are cached in Docker volumes
+mkdir -p "$here/app/libs"
+docker run --rm -v "$here/tailnet":/src:ro -v "$here/app/libs":/out \
+  -v homebot-go:/opt/go -v homebot-gomod:/root/go/pkg/mod -v homebot-gocache:/root/.cache -v homebot-ndk:/opt/android-sdk-linux/ndk \
+  ghcr.io/cirruslabs/android-sdk:35 sh -ec "
+    [ -x /opt/go/bin/go ] || curl -fsSL https://go.dev/dl/go1.25.5.linux-amd64.tar.gz | tar -xz -C /opt/go --strip-components=1
+    export PATH=/opt/go/bin:/root/go/bin:\$PATH GOTOOLCHAIN=auto
+    [ -d \$ANDROID_HOME/ndk/27.2.12479018 ] || yes | sdkmanager 'ndk;27.2.12479018' >/dev/null
+    cp -r /src /build && cd /build
+    go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261210021432-8278c22f72ca golang.org/x/mobile/cmd/gobind@v0.0.0-20261210021432-8278c22f72ca
+    ANDROID_NDK_HOME=\$ANDROID_HOME/ndk/27.2.12479018 gomobile bind -target=android/arm64 -androidapi 29 -ldflags='-s -w' -o /out/tailnet.aar .
+    rm -f /out/tailnet-sources.jar; chown $(id -u):$(id -g) /out/tailnet.aar"
 version=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" "$here/app/build.gradle")
 KEY_PASSWORD=$(cat "$keys/password") docker run --rm -e KEY_PASSWORD \
   -v "$here":/src:ro -v "$out":/out -v "$keys":/keys -v homebot-gradle:/root/.gradle \
