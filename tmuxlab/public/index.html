@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#090d16">
+<title>tmuxlab</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 11a7 7 0 0014 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></g><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 19h2M19 14h2" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></g></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+    <symbol id="i-columns" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="m2 2 20 20M8.5 16.5a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.7M19 12.9a10 10 0 0 0-2.2-1.6M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8A15 15 0 0 0 11 5"/><path d="M12 20h.01"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-rows" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M4 12h12M12 7l5 5-5 5M20 5v14"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-diff" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5V15a3 3 0 0 0 3 3h6.5M18 15.5V9a3 3 0 0 0-3-3H8.5"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M18 9a6 6 0 0 1-6 6H6"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m5 8 4 4-4 4M12 17h7"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v6M12 15v6M3 12h6M15 12h6M5.6 5.6l4 4M14.4 14.4l4 4M18.4 5.6l-4 4M9.6 14.4l-4 4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
+    <symbol id="i-snippet" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol>
+  </defs>
+</svg>
+
+<!-- connect -->
+<section id="login" class="view" hidden>
+  <form id="login-form" class="login-card">
+    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="8" width="56" height="48" rx="6"/><path d="M4 44h56M32 8v36"/><path class="lit" d="M12 20l6 5-6 5"/></svg>
+    <h1 id="login-title">Connect to a machine</h1>
+    <p>Paste the link the server printed when it started, or enter the address and token.</p>
+    <label>Link or server address<input id="login-url" inputmode="url" placeholder="192.168.x.x:7681 or the full link" autocomplete="url" autocapitalize="off" spellcheck="false" required></label>
+    <label>Token
+      <span class="secret"><input id="login-token" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-describedby="login-token-h">
+        <button type="button" class="btn ghost icon sm" id="login-show" aria-label="Show token" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-eye"/></svg></button></span>
+      <span class="help" id="login-token-h">On the server: <code>cat ~/.config/tmuxlab/token</code></span></label>
+    <p id="login-err" class="err" role="alert"></p>
+    <button class="btn primary">Connect</button>
+    <button type="button" class="btn" id="login-scan" hidden><svg class="ico" aria-hidden="true"><use href="#i-qr"/></svg>Scan QR code</button>
+    <div class="saved" id="login-saved" hidden></div>
+  </form>
+</section>
+
+<!-- wall of sessions -->
+<section id="wall" class="view" hidden>
+  <!-- sidebar: machines (like a hosts list) and app sections; a drawer on phones -->
+  <aside class="nav" id="nav" aria-label="Machines and sections">
+    <div class="nav-h">
+      <svg class="mark sm" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="8" width="56" height="48" rx="6"/><path d="M4 44h56M32 8v36"/><path class="lit" d="M12 20l6 5-6 5"/></svg>
+      <b>tmuxlab</b>
+      <button class="btn ghost icon nav-collapse" id="btn-navmini" aria-label="Collapse the sidebar" aria-pressed="false" title="Collapse the sidebar"><svg class="ico" aria-hidden="true"><use href="#i-left"/></svg></button>
+    </div>
+    <div class="nav-sec">Machines</div>
+    <div id="machines" class="nav-list"></div>
+    <button class="nav-item" id="btn-addmachine" title="Add machine"><span class="tile ghost"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></span><span>Add machine</span></button>
+    <div class="nav-sec" id="nav-agents-h" hidden>Agents</div>
+    <div id="nav-agents" class="nav-list nav-agents" hidden></div>
+    <div class="nav-sec">Workspace</div>
+    <button class="nav-item" id="btn-palette" title="Jump to (Ctrl+K)"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg><span>Jump to…</span><kbd>Ctrl K</kbd></button>
+    <button class="nav-item" id="btn-logs" title="Search output"><svg class="ico" aria-hidden="true"><use href="#i-terminal"/></svg><span>Search output</span></button>
+    <button class="nav-item" id="btn-repos" title="Repos"><svg class="ico" aria-hidden="true"><use href="#i-branch"/></svg><span>Repos</span></button>
+    <button class="nav-item" id="btn-bcast" title="Send to several"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg><span>Send to several</span></button>
+    <button class="nav-item" id="btn-sched" title="Schedules"><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg><span>Schedules</span></button>
+    <button class="nav-item" id="btn-settings" title="Settings"><svg class="ico" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span></button>
+    <div class="nav-foot" id="stats"></div>
+  </aside>
+  <div class="scrim" id="nav-scrim" hidden></div>
+  <div class="main">
+  <header class="topbar">
+    <button class="btn ghost icon" id="btn-nav" aria-label="Open menu" aria-controls="nav" aria-expanded="false"><svg class="ico" aria-hidden="true"><use href="#i-menu"/></svg></button>
+    <button class="brand" id="machine" aria-haspopup="menu" title="Machine options"><span id="machine-name">tmuxlab</span><svg class="ico" aria-hidden="true"><use href="#i-down"/></svg></button>
+    <label class="search"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search sessions, folders, branches" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search sessions"></label>
+    <div class="actions">
+      <div class="seg view-sw" role="radiogroup" aria-label="Layout">
+        <button role="radio" data-v="list" aria-checked="true" aria-label="List" title="List"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg></button>
+        <button role="radio" data-v="grid" aria-checked="false" aria-label="Live previews" title="Live previews"><svg class="ico" aria-hidden="true"><use href="#i-grid"/></svg></button>
+      </div>
+      <button class="btn primary" id="btn-new"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg><span class="lbl">New session</span></button>
+    </div>
+  </header>
+  <div class="offline" id="offline" role="alert" hidden><svg class="ico" aria-hidden="true"><use href="#i-wifi-off"/></svg><span id="offline-msg">Can't reach this machine. Showing the last known state.</span><button class="btn sm" id="offline-retry">Retry</button></div>
+  <div class="restore" id="update" role="region" aria-label="App update" hidden>
+    <p><b id="up-title"></b><br><span class="muted small">Android asks before installing. Your machines and settings stay.</span></p>
+    <div class="row"><button class="btn sm primary" id="up-go">Update</button></div>
+  </div>
+  <div class="restore" id="restore" role="region" aria-label="Restore sessions" hidden>
+    <p><b id="rs-title"></b><br><span class="muted small" id="rs-list"></span></p>
+    <label class="check small"><input type="checkbox" id="rs-run" checked> Start their programs again (agents continue their last conversation)</label>
+    <div class="row"><button class="btn sm primary" id="rs-go">Restore sessions</button><button class="btn sm ghost" id="rs-no">Not now</button></div>
+  </div>
+  <div class="filters">
+    <div id="filters" role="tablist" aria-label="Show sessions">
+      <button role="tab" data-f="all" aria-selected="true">All</button>
+      <button role="tab" data-f="running" aria-selected="false">Running</button>
+      <button role="tab" data-f="waiting" aria-selected="false">Needs you</button>
+      <button role="tab" data-f="idle" aria-selected="false">Idle</button>
+    </div>
+    <span class="spacer"></span>
+    <button class="btn sm ghost" id="btn-project" aria-label="New project"><svg class="ico" aria-hidden="true"><use href="#i-folder"/></svg><span class="lbl">New project</span></button>
+  </div>
+  <main id="grid" class="grid"></main>
+  <div id="empty" class="empty" hidden>
+    <h2>No tmux sessions on this machine</h2>
+    <p>Start one with a shell, Claude, Codex or a test runner. It keeps running when you close this page.</p>
+    <button class="btn primary" data-new>New session</button>
+  </div>
+  <p id="noresults" class="empty muted" hidden>No sessions match your search.</p>
+  </div>
+  <button class="fab" id="fab" aria-label="New session"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+  <nav class="dock" id="dock" aria-label="Main">
+    <button type="button" data-dock="all" aria-current="true"><svg class="ico" aria-hidden="true"><use href="#i-terminal"/></svg>Sessions</button>
+    <button type="button" data-dock="waiting"><svg class="ico" aria-hidden="true"><use href="#i-bell"/></svg>Needs you<span class="badge" id="dock-n"></span></button>
+    <button type="button" data-dock="jump"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>Jump to</button>
+    <button type="button" data-dock="more" aria-controls="nav"><svg class="ico" aria-hidden="true"><use href="#i-menu"/></svg>More</button>
+  </nav>
+</section>
+
+<!-- terminal -->
+<section id="term" class="view" hidden>
+  <header class="stabbar">
+    <button class="btn ghost icon" id="btn-back" aria-label="Back to sessions"><svg class="ico" aria-hidden="true"><use href="#i-left"/></svg></button>
+    <span class="crumb" id="t-crumb"></span>
+    <nav class="stabs" id="t-stabs" aria-label="Open sessions"></nav>
+    <button class="btn ghost agents-btn" id="btn-agents" aria-controls="t-agents" aria-expanded="false" title="Every agent and what it's doing"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg><span class="lbl">Agents</span><span class="badge" id="t-agents-n" hidden></span></button>
+    <button class="btn ghost icon" id="btn-split" aria-label="Layout" title="Layout: views side by side, zoom, focus mode" aria-haspopup="menu"><svg class="ico" aria-hidden="true"><use href="#i-columns"/></svg></button>
+    <button class="btn ghost icon" id="btn-opensess" aria-label="Open another session" title="Open another session" aria-haspopup="menu"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+    <span class="conn" id="t-conn" role="status"><span class="sr-only" id="t-conn-l">Connecting</span></span>
+  </header>
+  <header class="termbar">
+    <nav class="tabs" id="t-tabs" aria-label="Windows"></nav>
+    <button class="btn ghost icon" id="btn-addwin" aria-label="New window" title="New window"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+  </header>
+  <div class="vhead" id="t-head">
+  <div class="wbar" id="t-wbar">
+    <div class="where wcmd" id="t-where" aria-label="Where this window runs"></div>
+    <div class="wacts">
+    <button class="btn sm" id="w-toggle"></button>
+    <button class="btn sm ghost ov" id="w-restart" title="Interrupt and rerun">Restart</button>
+    <button class="btn sm ghost" id="w-agent" aria-haspopup="menu" hidden></button>
+    <button class="btn sm ghost" id="w-ports" aria-haspopup="menu" title="Open a dev server from this session" hidden></button>
+    <button class="btn sm ghost branch" id="w-changes" title="Changes, commit and pull request" hidden></button>
+    <span class="sep ov keep" aria-hidden="true"></span>
+    <button class="btn sm ghost ov" id="w-panes" aria-haspopup="menu">Panes</button>
+    <button class="btn sm ghost icon ov keep" id="w-snip" aria-haspopup="menu" aria-label="Snippets" title="Run a saved command"><svg class="ico" aria-hidden="true"><use href="#i-snippet"/></svg></button>
+    <button class="btn sm ghost ov" id="attach" title="Upload a file or photo and type its path">Attach</button><input type="file" id="attach-file" multiple hidden>
+    <button class="btn sm ghost ov" id="mic" aria-pressed="false" title="Dictate into the terminal" hidden>Dictate</button>
+    <button class="btn sm ghost icon ov keep" id="w-find" aria-label="Find in output" title="Search and copy output"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg></button>
+    <button class="btn sm ghost icon ov keep" id="w-scroll" aria-label="Scroll back" title="Scroll back (tmux copy mode)"><svg class="ico" aria-hidden="true"><use href="#i-up"/></svg></button>
+    <span class="sep ov" aria-hidden="true"></span>
+    <button class="btn sm ghost icon ov" id="w-font-dec" aria-label="Smaller text">A−</button>
+    <button class="btn sm ghost icon ov" id="w-font-inc" aria-label="Larger text">A+</button>
+    <button class="btn sm ghost icon ov" id="w-kill" aria-label="Close window" title="Close window"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg></button>
+    <button class="btn sm ghost icon" id="w-more" aria-label="More actions" aria-haspopup="menu" title="More"><svg class="ico" aria-hidden="true"><use href="#i-more"/></svg></button>
+    </div>
+  </div>
+  <div class="pchips" id="t-panes" hidden></div>
+  <div class="ask bar" id="t-ask" hidden></div>
+  </div>
+  <div class="tmain">
+    <aside class="agents" id="t-agents" aria-label="Agents" hidden></aside>
+    <div class="terms" id="terms" data-n="1"></div>
+    <button class="btn sm unfocus" id="btn-unfocus" title="Show the toolbars again">Show toolbars</button>
+  </div>
+  <div class="keys" id="keys" role="toolbar" aria-label="Extra keys"></div>
+</section>
+
+<!-- new session / window -->
+<dialog id="dlg-new" class="sheet">
+  <form method="dialog" id="new-form">
+    <div class="row"><h2 id="new-title">New session</h2><span class="spacer"></span><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <label id="new-name-row">Name<input id="new-name" pattern="[\w.\-]{1,64}" placeholder="Named after the folder" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label id="new-project-row">Project<select id="new-project"></select></label>
+    <fieldset>
+      <legend>Start with</legend>
+      <div class="presets" id="new-presets"></div>
+    </fieldset>
+    <label>Folder
+      <div class="pathrow"><input id="new-cwd" placeholder="~" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="btn sm ghost" id="new-browse">Browse</button></div>
+    </label>
+    <div class="browser" id="browser" hidden></div>
+    <div class="recent" id="recent"></div>
+    <div class="wt" id="wt-row" hidden>
+      <label class="check"><input type="checkbox" id="wt-on"> Work on a new branch in its own folder <span class="muted">(git worktree, so agents don't collide)</span></label>
+      <input id="wt-branch" hidden autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Branch name">
+    </div>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button class="btn primary" id="new-go" value="ok">Start session</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- changes -->
+<dialog id="dlg-changes" class="sheet wide">
+  <div class="sheet-in">
+    <div class="row"><h2 id="ch-title">Changes</h2><span class="spacer"></span><button class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <p class="muted mono" id="ch-sub"></p>
+    <div class="ch-body" id="ch-body"></div>
+    <textarea id="ch-msg" rows="2" placeholder="Commit message" spellcheck="true" aria-label="Commit message"></textarea>
+    <div class="row wrap">
+      <button class="btn ghost danger" id="ch-wt" hidden>Remove worktree</button>
+      <span class="spacer"></span>
+      <button class="btn" id="ch-push">Push</button>
+      <button class="btn" id="ch-pr">Create pull request</button>
+      <button class="btn primary" id="ch-commit">Commit all</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- find & copy -->
+<dialog id="dlg-find" class="sheet wide find">
+  <div class="sheet-in">
+    <div class="row"><h2 id="find-title"></h2><span class="spacer"></span><button class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="row">
+      <input id="find-q" placeholder="Find in output" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Find in output">
+      <span class="muted nowrap" id="find-n"></span>
+      <button class="btn sm ghost" id="find-prev" aria-label="Previous match"><svg class="ico" aria-hidden="true"><use href="#i-up"/></svg></button>
+      <button class="btn sm ghost" id="find-next" aria-label="Next match"><svg class="ico" aria-hidden="true"><use href="#i-down"/></svg></button>
+      <button class="btn sm" id="find-copy">Copy</button>
+    </div>
+    <pre id="find-pre" class="find-pre"></pre>
+  </div>
+</dialog>
+
+<!-- schedules -->
+<dialog id="dlg-sched" class="sheet wide">
+  <div class="sheet-in">
+    <div class="row"><h2>Schedules</h2><span class="spacer"></span><button class="btn sm primary" id="sch-add">Add schedule</button><button class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <ul class="sch-list" id="sch-list"></ul>
+    <div class="sch-form" id="sch-form" hidden>
+      <label>Name<input id="sf-label" placeholder="Nightly tests" autocomplete="off"></label>
+      <div class="grid2">
+        <label>When<select id="sf-kind">
+          <option value="hourly">Every hour</option><option value="daily">Every day at</option><option value="weekdays">Weekdays at</option>
+          <option value="weekly">Every Monday at</option><option value="custom">Custom (cron)</option></select></label>
+        <label>Time<input type="time" id="sf-time"><input id="sf-cron" placeholder="*/30 * * * *" spellcheck="false" aria-label="Cron expression"></label>
+      </div>
+      <div class="grid2">
+        <label>Run<select id="sf-what"></select></label>
+        <label>In session<input id="sf-session" placeholder="scheduled" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      </div>
+      <input id="sf-cmd" placeholder="npm test" spellcheck="false" aria-label="Command">
+      <label>Folder<input id="sf-cwd" placeholder="~" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <div class="row">
+        <button class="btn ghost danger" id="sf-del">Delete</button>
+        <span class="spacer"></span>
+        <button class="btn ghost" id="sf-cancel">Cancel</button>
+        <button class="btn primary" id="sf-save">Save schedule</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- settings -->
+<dialog id="dlg-settings" class="sheet wide">
+  <form method="dialog" id="settings-form">
+    <div class="row"><h2>Settings</h2><span class="spacer"></span><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="row wrap"><p class="muted mono" id="set-server"></p><span class="spacer"></span><button type="button" class="btn sm" id="set-pair"><svg class="ico" aria-hidden="true"><use href="#i-qr"/></svg>Pair a phone</button></div>
+    <div class="seg" id="set-tabs" role="tablist">
+      <button type="button" role="tab" data-tab="alerts">Phone alerts</button>
+      <button type="button" role="tab" data-tab="launchers">Launchers</button>
+      <button type="button" role="tab" data-tab="snippets">Snippets</button>
+      <button type="button" role="tab" data-tab="stacks">Stacks</button>
+      <button type="button" role="tab" data-tab="look">Appearance</button>
+      <button type="button" role="tab" data-tab="devices">Devices</button>
+    </div>
+    <div data-pane="alerts" class="pane">
+      <p class="muted">Alerts go through <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a>. Install the ntfy app, subscribe to your topic, and the server pushes to your phone even when tmuxlab is closed. Anyone who knows a topic name can read it, so keep the random one.</p>
+      <label>Topic URL<div class="pathrow"><input id="al-url" placeholder="https://ntfy.sh/your-topic" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="btn sm" id="al-gen">New topic</button></div></label>
+      <a id="al-sub" class="muted small" target="_blank" rel="noopener" hidden>Open topic to subscribe</a>
+      <label class="check"><input type="checkbox" id="al-prompts"> An agent asks a question</label>
+      <label class="check"><input type="checkbox" id="al-quiet"> An agent goes quiet after working for <input type="number" id="al-secs" min="5" max="3600" class="num-in" aria-label="seconds"> s</label>
+      <label class="check"><input type="checkbox" id="al-finished"> A launched command finishes</label>
+      <label class="check"><input type="checkbox" id="al-machine"> This machine's disk or memory is over 90% full, or its CPU is busy for 5 minutes</label>
+      <label>Programs that count as agents<input id="al-agents" spellcheck="false" autocapitalize="off"></label>
+      <p class="muted small" id="al-actions">When an agent asks a question, the alert has an Open button that takes you to its session. It works while your phone can reach this machine.</p>
+      <div><button type="button" class="btn sm" id="al-test">Send test alert</button></div>
+    </div>
+    <div data-pane="launchers" class="pane" hidden>
+      <label>Launchers <span class="muted">(JSON: id, label, cmd, icon)</span><textarea id="set-presets" rows="14" spellcheck="false"></textarea></label>
+    </div>
+    <div data-pane="snippets" class="pane" hidden>
+      <p class="muted">Commands you run often. Pick one from Snippets in a terminal and it is typed and run in the focused pane. Every device connected to this machine shares the list. Write <code>{{name}}</code> for a value to fill in each time, e.g. <code>git checkout -b {{branch}}</code>.</p>
+      <ul id="snip-list" class="snip-list"></ul>
+      <div><button type="button" class="btn sm" id="snip-add"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add snippet</button></div>
+    </div>
+    <div data-pane="stacks" class="pane" hidden>
+      <label>Stacks <span class="muted">(JSON: id, label, icon, windows: [{preset or cmd, label, split: right|down}])</span><textarea id="set-stacks" rows="14" spellcheck="false"></textarea></label>
+    </div>
+    <div data-pane="look" class="pane" hidden>
+      <div class="grid2">
+        <label>Appearance<select id="set-ui"><option value="dark">Dark</option><option value="light">Light</option><option value="auto">Match system</option></select></label>
+        <label>Terminal theme<select id="set-theme"></select></label>
+        <label>Text size<input type="number" id="set-font" min="8" max="28"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="set-awake"> Keep the screen on while a terminal is open</label>
+      <label class="check"><input type="checkbox" id="set-notify"> Notify me when an agent needs me or finishes <span id="set-notify-note" class="muted"></span></label>
+      <label class="check"><input type="checkbox" id="set-sound"> Play a sound with those notifications</label>
+      <label class="check"><input type="checkbox" id="set-tmuxstatus"> Show tmux's own status bar in terminals</label>
+      <label class="check" id="vol-row" hidden><input type="checkbox" id="set-vol"> Volume buttons scroll the terminal (up and down)</label>
+    </div>
+    <div data-pane="devices" class="pane" hidden>
+      <p class="muted">Each phone, browser and view link has its own key. Remove one and it is signed out at once; the others keep working.</p>
+      <ul id="dev-list" class="dev-list"></ul>
+      <p class="muted small">The server token (printed when the server starts) only signs new devices in. If it may have leaked, make a new one: signed-in devices stay signed in, old links and QR codes stop working.</p>
+      <div><button type="button" class="btn sm danger" id="dev-rotate">New server token</button></div>
+    </div>
+    <p id="set-err" class="err" role="alert"></p>
+    <div class="row">
+      <button type="button" class="btn ghost danger" id="set-logout">Forget this machine</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="button" class="btn primary" id="set-save">Save settings</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- start or resume Claude Code / Codex -->
+<dialog id="dlg-agent" class="sheet" aria-labelledby="ag-title">
+  <form method="dialog" id="agent-form">
+    <div class="row"><h2 id="ag-title">Start an agent</h2><span class="spacer"></span><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="seg" id="ag-kind" role="tablist" aria-label="Agent">
+      <button type="button" role="tab" data-k="claude">Claude Code</button>
+      <button type="button" role="tab" data-k="codex">Codex</button>
+    </div>
+    <fieldset><legend>Conversation</legend><div class="convs" id="ag-convs" role="radiogroup"></div></fieldset>
+    <div class="grid2" id="ag-opts"></div>
+    <label class="check" id="ag-rc-row"><input type="checkbox" id="ag-rc"> Also control it from the Claude app (Remote Control)</label>
+    <label class="check" id="ag-fork-row" hidden><input type="checkbox" id="ag-fork"> Start a copy instead of continuing it</label>
+    <label class="check" id="ag-search-row" hidden><input type="checkbox" id="ag-search"> Allow web search</label>
+    <div class="cmdprev"><span class="muted small">Runs</span><code id="ag-cmd"></code></div>
+    <div class="seg" id="ag-where" role="radiogroup" aria-label="Where to run it">
+      <button type="button" role="radio" data-w="pane">In this window</button>
+      <button type="button" role="radio" data-w="window">In a new window</button>
+      <button type="button" role="radio" data-w="beside">Beside this one</button>
+    </div>
+    <label class="field"><span>First message <span class="muted">(optional)</span></span><textarea id="ag-first" rows="2" placeholder="What should it work on?"></textarea></label>
+    <p class="err" id="ag-err" role="alert"></p>
+    <div class="row end"><button type="button" class="btn ghost" data-close>Cancel</button><button type="button" class="btn primary" id="ag-go">Start</button></div>
+  </form>
+</dialog>
+
+<!-- pairing: this machine's link as a QR code, and a scanner for the login screen -->
+<dialog id="dlg-pair" class="sheet" aria-labelledby="pair-t">
+  <div class="sheet-in">
+    <div class="row"><h2 id="pair-t">Pair a phone</h2><span class="spacer"></span><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <p class="muted">Scan this with the tmuxlab app (Add machine › Scan QR code) or the phone's camera. Whoever scans it gets full access, so don't share screenshots of it. Each code is a new device you can remove in Settings › Devices.</p>
+    <div class="qr" id="pair-qr"></div>
+    <p class="mono small muted" id="pair-url"></p>
+  </div>
+</dialog>
+<dialog id="dlg-logs" class="sheet wide" aria-labelledby="lg-t">
+  <div class="sheet-in">
+    <div class="row"><h2 id="lg-t">Search output</h2><span class="spacer"></span><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <form id="lg-form" class="pathrow" role="search"><input id="lg-q" type="search" placeholder="Error text, a file name, a command…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search output"><button class="btn sm primary" id="lg-go">Search</button></form>
+    <p class="muted small" id="lg-note">Searches what every session printed: the last 5,000 lines of each pane, including sessions that have ended (kept 7 days).</p>
+    <div id="lg-body" aria-live="polite"></div>
+  </div>
+</dialog>
+<dialog id="dlg-repos" class="sheet wide" aria-labelledby="rp-t">
+  <div class="sheet-in">
+    <div class="row"><h2 id="rp-t">Repos</h2><span class="spacer"></span><button type="button" class="btn ghost icon" id="rp-refresh" aria-label="Refresh"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg></button><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <p class="muted small">Every repo your sessions work in, with each worktree: a branch checked out in its own folder, so several agents can work on separate tasks at once.</p>
+    <div id="rp-body"></div>
+  </div>
+</dialog>
+<dialog id="dlg-bcast" class="sheet" aria-labelledby="bc-t">
+  <form method="dialog" class="sheet-in" id="bc-form">
+    <div class="row"><h2 id="bc-t">Send to several sessions</h2><span class="spacer"></span><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <label>Message<textarea id="bc-text" rows="4" placeholder="e.g. run the tests and fix what fails" spellcheck="true"></textarea></label>
+    <fieldset class="bc-to"><legend>Send to <button type="button" class="btn sm ghost" id="bc-agents">Agents</button><button type="button" class="btn sm ghost" id="bc-all">All</button><button type="button" class="btn sm ghost" id="bc-none">None</button></legend>
+      <ul id="bc-list" class="bc-list"></ul>
+    </fieldset>
+    <label class="check"><input type="checkbox" id="bc-enter" checked> Press Enter after the message</label>
+    <p class="err" id="bc-err" role="alert"></p>
+    <div class="row"><span class="spacer"></span><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn primary" id="bc-go">Send</button></div>
+  </form>
+</dialog>
+<dialog id="dlg-share" class="sheet" aria-labelledby="share-t">
+  <div class="sheet-in">
+    <div class="row"><h2 id="share-t">Share a watch link</h2><span class="spacer"></span><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <p class="muted">Anyone with the link can watch <b id="share-s"></b> live but can't type or see other sessions. Remove it any time in Settings › Devices.</p>
+    <div class="seg" id="share-h" role="radiogroup" aria-label="Link lasts">
+      <button type="button" role="radio" data-h="1">1 hour</button><button type="button" role="radio" data-h="8" aria-checked="true">8 hours</button><button type="button" role="radio" data-h="24">1 day</button><button type="button" role="radio" data-h="168">1 week</button>
+    </div>
+    <div><button type="button" class="btn primary" id="share-go">Make link</button></div>
+    <div id="share-out" hidden>
+      <div class="pathrow"><input id="share-url" readonly class="mono" aria-label="Watch link"><button type="button" class="btn sm" id="share-copy">Copy</button></div>
+      <div class="qr" id="share-qr"></div>
+    </div>
+    <p class="err" id="share-err" role="alert"></p>
+  </div>
+</dialog>
+<dialog id="dlg-scan" class="sheet" aria-labelledby="scan-t">
+  <div class="sheet-in">
+    <div class="row"><h2 id="scan-t">Scan QR code</h2><span class="spacer"></span><button type="button" class="btn ghost icon" data-close aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <p class="muted">On the machine, open Settings › Pair a phone, or run <code>npm run pair</code> in the tmuxlab folder.</p>
+    <video id="scan-v" playsinline muted></video>
+    <p class="err" id="scan-err" role="alert"></p>
+  </div>
+</dialog>
+
+<!-- jump palette -->
+<dialog id="dlg-palette" class="palette">
+  <input id="pal-q" placeholder="Jump to session or window…" autocomplete="off" aria-label="Search sessions">
+  <ul id="pal-list" role="listbox"></ul>
+</dialog>
+
+<!-- in-app prompt / confirm -->
+<dialog id="dlg-ask" class="sheet ask-dlg" aria-labelledby="ask-t" aria-describedby="ask-m">
+  <form method="dialog" class="sheet-in" novalidate>
+    <h2 id="ask-t"></h2>
+    <p id="ask-m"></p>
+    <label id="ask-field"><span id="ask-l"></span><input id="ask-i" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="ask-h ask-e"><span class="help" id="ask-h"></span></label>
+    <p class="err" id="ask-e" role="alert"></p>
+    <div class="row end"><button type="button" class="btn ghost" id="ask-cancel" data-close>Cancel</button><button class="btn primary" value="ok" id="ask-ok">OK</button></div>
+  </form>
+</dialog>
+
+<div id="toasts" aria-live="polite"></div>
+
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="vendor/addon-web-links.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
