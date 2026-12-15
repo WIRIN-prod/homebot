@@ -209,7 +209,7 @@ public class MainActivity extends Activity {
     private void crashed(String text) {
         new AlertDialog.Builder(this)
                 .setTitle("Homebot's Tailscale connection failed")
-                .setMessage("Homebot opened without it, so use home Wi-Fi or the Tailscale app for now. It will try again next time.\n\n" + text)
+                .setMessage("Homebot opened without it, so join your home Wi-Fi for now. It will try again next time.\n\n" + text)
                 .setPositiveButton("Copy report", (d, w) -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Homebot report", text)))
                 .setNegativeButton("Close", null)
                 .show();
