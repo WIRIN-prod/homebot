@@ -169,17 +169,19 @@ await check('a closed session is reopened from History, ready to write in', asyn
   await row.waitFor({ state: 'detached', timeout: 8000 });
 });
 
+// below 1000px it is the phone: the lists are the Projects tab, and what opens is pushed over it
 for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 800 }, false], ['phone', { width: 390, height: 780 }, true]]) {
   const small = await open({ viewport, ...(phone ? { hasTouch: true, isMobile: true } : {}) });
-  const drawer = async () => { if (phone) await small.waitForTimeout(600); /* a closing drawer has gone */ if (phone && !(await side(small).isVisible())) await small.getByRole('button', { name: /^Toggle navigation/ }).first().click(); };
-  await check(`${label}: chat, then its project shows the files; closing returns to the chat`, async () => {
-    await home(small, `?s=${live}`);
-    await drawer();
-    await projectName(small, 'notes').click();
-    await shows(small, [[files(small), true], [chat(small), false]]);
+  const tab = (p) => p.locator('.phone-pager');
+  const pushed = (p) => p.locator('.phone-stack');
+  const inList = (p, name) => tab(p).locator(`.project[data-project="${name}"]`);
+  await check(`${label}: a project's name in the Projects tab pushes its files; Back returns to the tab`, async () => {
+    await home(small);
+    await inList(small, 'notes').locator('.project-name').click();
+    await shows(small, [[pushed(small).locator('.split-files'), true]]);
     await small.screenshot({ path: `${SHOTS}/nav-${phone ? 'phone' : 'narrow'}-files.png` });
-    await closeFiles(small);
-    await shows(small, [[files(small), false], [chat(small), true]]);
+    await small.goBack();
+    await shows(small, [[pushed(small).locator('.split-files'), false], [small.getByRole('navigation', { name: 'Tabs' }), true]]);
   });
   await check(`${label}: Show files in a chat works and closes`, async () => {
     await home(small, `?s=${live}`);
@@ -188,16 +190,12 @@ for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 
     await closeFiles(small);
     await shows(small, [[chat(small), true]]);
   });
-  await check(`${label}: from files, picking a session shows it`, async () => {
-    await home(small, '?path=');
-    await drawer();
-    await project(small, 'notes').locator('.chat-row', { hasText: 'live work' }).locator('.session-open').click();
-    await shows(small, [[chat(small), true], [files(small), false]]);
-    await drawer();
-    await projectName(small, 'notes').click();
-    await drawer();
-    await project(small, 'notes').locator('.chat-row', { hasText: 'live work' }).locator('.session-open').click();
-    await shows(small, [[chat(small), true], [files(small), false]]);
+  await check(`${label}: from the Projects tab, picking a session shows it alone`, async () => {
+    await home(small);
+    await inList(small, 'notes').locator('.chat-row', { hasText: 'live work' }).locator('.session-open').click();
+    await shows(small, [[pushed(small).locator('.chat-pane'), true], [files(small), false]]);
+    await pushed(small).getByRole('button', { name: 'Back', exact: true }).first().click();
+    await shows(small, [[pushed(small).locator('.chat-pane'), false]]);
   });
   await check(`${label}: the session panel closes, and Back undoes opening the files`, async () => {
     await home(small, `?s=${live}`);
@@ -212,7 +210,7 @@ for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 
   });
   await check(`${label}: the terminal's Files button leads back too`, async () => {
     await home(small, '?term=navterm');
-    await small.locator('[data-slot=sidebar-inset]').getByRole('button', { name: 'Files', exact: true }).click();
+    await pushed(small).getByRole('button', { name: 'Files', exact: true }).click();
     await shows(small, [[files(small), true]]);
     await closeFiles(small);
     await shows(small, [[term(small), true]]);

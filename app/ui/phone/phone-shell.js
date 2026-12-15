@@ -1,0 +1,49 @@
+'use client';
+
+// The phone below 1000px: four tabs in a bottom bar over a swipeable pager, and pushed screens on top that Back pops.
+// The route (the URL) says which tab and which screen; Shell owns it and builds what goes in them.
+import { useCallback } from 'react';
+import { ChevronLeft, Folder, LayoutGrid, Settings, Workflow } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import Pager from './pager';
+import Stack from './stack';
+
+export const TABS = ['projects', 'overview', 'apps', 'settings'];
+const LABEL = { projects: 'Projects', overview: 'Overview', apps: 'Apps', settings: 'Settings' };
+const ICON = { projects: Folder, overview: LayoutGrid, apps: Workflow, settings: Settings };
+const PUSHED = ['s', 'file', 'term', 'path', 'chat', 'app', 'new', 'memory', 'project', 'set'];
+
+// a screen opened with no tab named sits on the tab that owns it
+export const phoneTab = (route) => (TABS.includes(route.tab) ? route.tab : route.app ? 'apps' : route.chat || route.set ? 'settings' : 'projects');
+export const isPushed = (route) => PUSHED.some((key) => (key === 'path' ? route.path != null : !!route[key]));
+
+// the header of every pushed screen: back, a title, a small line under it, a ⋯ menu
+export function PhoneHeader({ title, sub, onBack, menu }) {
+  return <header className="flex h-12 shrink-0 items-center gap-1 border-b pr-2 pl-1">
+    <BackButton onBack={onBack}/>
+    <div className="min-w-0 flex-1">
+      <h1 className="truncate text-sm font-semibold">{title}</h1>
+      {sub && <p className="truncate text-[11px] text-muted-foreground">{sub}</p>}
+    </div>
+    {menu}
+  </header>;
+}
+
+export const BackButton = ({ onBack }) => <Button variant="ghost" size="icon-sm" className="shrink-0" onClick={onBack} aria-label="Back"><ChevronLeft/></Button>;
+
+export default function PhoneShell({ route, navigate, tabs, screen, screenKey }) { // onBack is Shell's, for the screens it builds
+  const tab = phoneTab(route);
+  const pushed = !!screen;
+  // a tab change replaces the entry, so Back never walks through tabs
+  const go = useCallback((to) => { if (to && to !== phoneTab(route)) navigate({ tab: to === 'projects' ? '' : to }, { replace: true }); }, [route, navigate]);
+  return <div className="phone relative flex h-dvh w-full flex-col overflow-hidden bg-background">
+    <Pager pages={TABS.map((id) => ({ id, label: LABEL[id], node: tabs[id] }))} active={tab} onSettle={go} locked={pushed}/>
+    <nav aria-label="Tabs" className={`grid h-[calc(56px+env(safe-area-inset-bottom))] shrink-0 grid-cols-4 border-t bg-sidebar pb-[env(safe-area-inset-bottom)] ${pushed ? 'invisible' : ''}`}>
+      {TABS.map((id) => { const Icon = ICON[id], on = id === tab; return <button key={id} type="button" onClick={() => go(id)} aria-current={on ? 'page' : undefined}
+        className={`flex flex-col items-center justify-center gap-1 text-[11px] ${on ? 'font-semibold text-sidebar-primary' : 'text-muted-foreground'}`}>
+        <Icon className="size-5" aria-hidden/>{LABEL[id]}
+      </button>; })}
+    </nav>
+    <Stack screen={screen} screenKey={screen ? screenKey : ''} back={route.back}/>
+  </div>;
+}

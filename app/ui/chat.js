@@ -333,7 +333,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   return <section className={`${side ? 'side-chat' : 'chat-pane'} flex size-full min-h-0 min-w-0 flex-col bg-background`} aria-label={side ? 'Side chat' : 'Chat'}>
     {!side && <header className="chat-head @container flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b py-1.5 pr-2 pl-3">
       {nav}
-      <Button variant="ghost" size="icon-sm" className={nav ? 'max-md:hidden' : ''} onClick={onBack} aria-label="Back to files"><ChevronLeft/></Button>
+      <Button variant="ghost" size="icon-sm" className={nav ? 'max-[999px]:hidden' : ''} onClick={onBack} aria-label="Back to files"><ChevronLeft/></Button>
       <AgentIcon className={`size-4 shrink-0 ${agentTone}`} aria-label={PROVIDERS[provider]}/>
       <div className="flex min-w-24 flex-1 items-baseline gap-2.5 @lg:min-w-48">
         <h1 className="max-w-full shrink-0 truncate text-base font-bold">{session?.name || past?.title || 'Past chat'}</h1>
