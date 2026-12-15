@@ -1,7 +1,7 @@
 'use client';
 
 // A project on the phone (?project=): its chats and terminals, or its folder, and a box at the bottom that starts a chat in it.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, ChevronRight } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -21,24 +21,25 @@ function NewChatBox({ project, onCreated }) {
   const [text, setText] = useState('');
   const [provider, setProvider] = useState('claude');
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false); // state lags a frame: two quick taps would start two chats
   const [error, setError] = useState('');
   useEffect(() => { try { const p = localStorage.getItem('homebot-new-agent'); if (PROVIDERS[p]) setProvider(p); } catch {} }, []);
   const other = Object.keys(PROVIDERS).find((p) => p !== provider);
   const Icon = AGENT_ICON[provider];
   async function send() {
     const words = text.trim();
-    if (!words || busy) return;
-    setBusy(true); setError('');
+    if (!words || sending.current) return;
+    sending.current = true; setBusy(true); setError('');
     let session;
     try {
       ({ session } = await agentApi('sessions', { provider, cwd: project.cwd, project: project.id }));
       await agentApi(`sessions/${session.id}/send`, { text: words });
     } catch (e) {
       if (session) await agentApi(`sessions/${session.id}/close`, {}).catch(() => {}); // nothing was said in it
-      setError(e.message); setBusy(false);
+      setError(e.message); setBusy(false); sending.current = false;
       return;
     }
-    setText(''); setBusy(false);
+    setText(''); setBusy(false); sending.current = false;
     onCreated(session.id);
   }
   return <div className="shrink-0 border-t p-2">
