@@ -1,8 +1,16 @@
-# Homebot Library
+# Homebot
 
-A private, read-only file library for browsing Markdown, code, configuration, text, and image files from a local folder. It pairs a small Next.js app with Caddy for HTTPS and runs as a Docker Compose stack.
+A self-hosted web OS for your home server: browse your files, chat with Claude Code and Codex, run terminals, and schedule small apps, all from one signed-in page on your own network. It is a Next.js app behind Caddy (HTTPS), run with Docker Compose, plus a small agent service on the host.
 
-## Features
+| Folder | What it is |
+|---|---|
+| `app/`, `components/`, `lib/` | The web app |
+| `agents/` | The host service that runs Claude Code, Codex and the Apps |
+| `prefect/` | The Prefect stack that runs and schedules the Apps |
+| `android/` | The Android app (build it yourself, see `android/README.md`) |
+| `tmuxlab/` | The terminal server Homebot's terminals run on |
+
+## Files
 
 - Browse folders on demand and search names across the mounted library.
 - Read Markdown with tables, task lists, local images, links, syntax-highlighted code blocks, and Mermaid diagrams.
@@ -56,7 +64,7 @@ A subagent appears as a card with its type, task, tool count, time and current a
 
 ## Terminal
 
-Homebot also runs terminals on the server, through a [tmuxlab](https://github.com/WIRIN-prod/tmuxlab) server on the same machine:
+Homebot also runs terminals on the server, through a tmuxlab server (`tmuxlab/` in this repository) on the same machine:
 
 - tmux sessions appear under their projects: start, rename, move and close them. They keep running when the page is closed.
 - **Terminal** on any folder, and a file beside a terminal on screens 1000px and wider. Drag the divider or focus it and use the arrow keys.
@@ -80,12 +88,22 @@ Setup: add to `.env`
 
 Caddy uses the host's network so each address gets its own certificate from the same local authority; Homebot itself listens only on `127.0.0.1:13000`.
 
-To go back to the file reader alone: check out the previous commit and run `docker compose up -d --build`.
+## Apps
+
+Small Python programs that the agents write for you, tested in a throwaway container before they are kept, then run on demand or on a schedule by Prefect. Their run history and logs show under **Apps** in the sidebar. Apps live in `~/.config/homebot/apps`. Start the Prefect stack with:
+
+```sh
+docker compose -f prefect/docker-compose.yml up -d
+```
+
+## Android
+
+An Android app that opens your Homebot, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See `android/README.md`.
 
 ## Requirements
 
 - Docker Engine and Docker Compose v2
-- A host directory to browse (the default is `/home/w1`). `DOCS_DIR=/` shows the whole server, read-only, except `/proc`, `/sys` and `/dev`. The reader runs as user id 1000, so anything that user can read, including keys and `.env` files, is then visible to whoever signs in
+- A host directory to browse, set with `DOCS_DIR` in `.env`. `DOCS_DIR=/` shows the whole server, read-only, except `/proc`, `/sys` and `/dev`. The reader runs as user id 1000, so anything that user can read, including keys and `.env` files, is then visible to whoever signs in
 - A local DNS or hosts-file entry for `homebot.local` pointing to the Docker host
 
 The Compose stack listens on port `18443` for HTTPS. Caddy creates a private local CA certificate, so clients must trust its root certificate to avoid browser certificate warnings. The first build downloads Node packages from npm.
@@ -95,8 +113,8 @@ The Compose stack listens on port `18443` for HTTPS. Caddy creates a private loc
 Clone the repository and enter it:
 
 ```sh
-git clone https://github.com/WIRIN-prod/homebot-library.git
-cd homebot-library
+git clone https://github.com/WIRIN-prod/homebot.git
+cd homebot
 ```
 
 Create local credentials, then start the stack:
@@ -105,7 +123,7 @@ Create local credentials, then start the stack:
 cp .env.example .env
 DOCS_PASSWORD="$(openssl rand -hex 24)"
 AUTH_SECRET="$(openssl rand -hex 32)"
-printf 'DOCS_PASSWORD=%s\nAUTH_SECRET=%s\n' "$DOCS_PASSWORD" "$AUTH_SECRET" > .env
+printf 'DOCS_PASSWORD=%s\nAUTH_SECRET=%s\nDOCS_DIR=%s\n' "$DOCS_PASSWORD" "$AUTH_SECRET" "$HOME" > .env
 chmod 600 .env
 docker compose up -d --build --remove-orphans
 ```
@@ -120,12 +138,7 @@ docker compose restart reader # restart the app
 docker compose down            # stop the stack; named Caddy data is retained
 ```
 
-To serve a different folder, change the bind mount in `docker-compose.yml`:
-
-```yaml
-volumes:
-  - /path/to/your/files:/docs:ro
-```
+To serve a different folder, change `DOCS_DIR` in `.env` and run `docker compose up -d` again.
 
 ## HTTPS setup
 
@@ -143,7 +156,7 @@ Markdown (`.md`, `.mdx`, `.rst`, and related formats), Mermaid diagrams, common 
 
 ## Security notes
 
-The reader is intended for a trusted home network. Anyone who knows the shared passphrase can read and download supported files under the mounted directory. The browser session is signed and stored in an HTTP-only, secure cookie that expires after 14 days. Use a unique passphrase and do not expose the port to the public internet without a stronger access-control layer.
+Homebot is meant for a trusted home network. Anyone who knows the shared passphrase can read every file under `DOCS_DIR` and, through the terminal and the agents, run commands on the host. The browser session is signed and stored in an HTTP-only, secure cookie that expires after 14 days. Use a unique passphrase and never expose Homebot to the internet. Report vulnerabilities as described in `SECURITY.md`.
 
 `.env`, runtime data, dependencies, and build output are excluded from Git. Do not commit secrets or private files.
 
@@ -160,4 +173,4 @@ The development server uses `/docs` as its library root; create a local `docs` d
 
 ## License
 
-No license has been granted. Public visibility of this repository does not grant permission to copy, modify, or redistribute its code.
+MIT, see `LICENSE`.
