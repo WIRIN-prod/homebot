@@ -98,7 +98,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
     return <Message className="msg-user group/msg" align="end"><MessageContent className="items-end gap-1">
       {files.length > 0 && <AttachmentGroup className="max-w-full">{files.map((f) => <Attachment key={f} size="xs" title={f}><AttachmentMedia><FileText/></AttachmentMedia><AttachmentContent><AttachmentTitle>{fileName(f)}</AttachmentTitle></AttachmentContent></Attachment>)}</AttachmentGroup>}
       {runs.map((r, i) => <ShellRun key={i} run={r}/>)}
-      {text && <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="rounded-[10px] rounded-br-sm bg-bubble! whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>}
+      {text && <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="chat-text rounded-[10px] rounded-br-sm bg-bubble! whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>}
       <div className="msg-actions flex justify-end">
         <Action label="Copy message" onClick={() => copy(text)}><Copy/></Action>
         {onEdit && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
@@ -107,7 +107,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
     </MessageContent></Message>;
   }
   if (item.kind === 'note') return <Marker className="msg-note text-xs"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
-  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="msg-actions flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
+  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="chat-text w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="msg-actions flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
   if (item.kind === 'thinking') return <Thinking item={item}/>;
   if (item.kind === 'task') return <Trace className={`msg-task ${item.status}`}>
     <TraceLine status={TRACE[item.status]} className="text-xs"><TraceIcon className="text-claude"><ListTodo/></TraceIcon><TraceTitle><b className="font-semibold">Task</b> {item.text}{item.output && <span className="text-muted-foreground">: {item.output}</span>}</TraceTitle></TraceLine>
@@ -119,7 +119,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
 function Ask({ ask, onAnswer }) {
   const [picked, setPicked] = useState({});
   const [other, setOther] = useState({});
-  if (ask.kind === 'permission') return <Card size="sm" className="chat-ask border-warning ring-warning" role="group" aria-label={ask.title}>
+  if (ask.kind === 'permission') return <Card size="sm" className="chat-ask border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardHeader><CardTitle>{ask.title}</CardTitle></CardHeader>
     {ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{ask.detail}</pre></CardContent>}
     <CardFooter className="flex-wrap gap-2">
@@ -129,7 +129,7 @@ function Ask({ ask, onAnswer }) {
     </CardFooter>
   </Card>;
   const answers = Object.fromEntries(ask.questions.map((q) => [q.key, other[q.key]?.trim() ? [other[q.key].trim()] : picked[q.key] || []]));
-  return <Card size="sm" className="chat-ask max-h-[50dvh]" role="group" aria-label={ask.title}>
+  return <Card size="sm" className="chat-ask max-h-[50dvh] border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardContent className="min-h-0 overflow-auto">
       <FieldGroup>
         {ask.questions.map((q) => <FieldSet key={q.key}>
