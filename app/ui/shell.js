@@ -20,7 +20,7 @@ import { SessionDialog, useSessions } from './sessions';
 import { hostPath } from '../../lib/terminal/api';
 import { Notices, useAgents } from './agents';
 import SideBar from './side-bar';
-import { addTab, closeTab } from '../../lib/terminal/tabs';
+import { addTab, closeTab, loadTabs, pruneTabs } from '../../lib/tabs';
 import ChatPane from './chat';
 import HomeScreen from './home';
 import { AppList, OVERVIEW, useApps } from './apps';
@@ -119,7 +119,7 @@ export default function Shell({ hostRoot, home }) {
 
   useEffect(() => {
     try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
-    try { setTabs(JSON.parse(localStorage.getItem('homebot-tabs') || '[]')); } catch { setTabs([]); }
+    try { setTabs(loadTabs(localStorage.getItem('homebot-tabs'))); } catch { setTabs([]); }
     setRoute(readRoute());
     try { native()?.setVolumeScroll(localStorage.getItem('homebot-volume') !== 'off'); } catch {}
     const onPop = () => setRoute(readRoute());
@@ -198,22 +198,23 @@ export default function Shell({ hostRoot, home }) {
     sessions.forEach((s) => seen.current.add(s.name));
   }, [sessions, loaded, error, term, gone]);
 
-  useEffect(() => { if (term && tabs) setTabs((old) => addTab(old, term)); }, [term, tabs === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (term && tabs) setTabs((old) => addTab(old, { kind: 'term', id: term })); }, [term, tabs === null]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (tabs) try { localStorage.setItem('homebot-tabs', JSON.stringify(tabs)); } catch {} }, [tabs]);
   // tabs of sessions that no longer exist
   useEffect(() => {
     if (!loaded || error || !tabs) return;
-    const live = tabs.filter((name) => name === term || sessions.some((s) => s.name === name));
+    const live = pruneTabs(tabs, { terms: sessions.map((s) => s.name), chats: tabs.filter((t) => t.kind === 's').map((t) => t.id), loaded }, term ? { kind: 'term', id: term } : null);
     if (live.length !== tabs.length) setTabs(live);
   }, [sessions]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shutTab = (name) => { const r = closeTab(tabs, name, term); setTabs(r.tabs); if (name === term) navigate({ term: r.next }); };
+  const shutTab = (name) => { const r = closeTab(tabs, { kind: 'term', id: name }, term ? { kind: 'term', id: term } : null); setTabs(r.tabs); if (name === term) navigate({ term: r.next ? r.next.id : '' }); };
   // Alt+1..9 jumps to a tab, Alt+[ and Alt+] step through them, from inside the terminal too (as in tmuxlab)
   useEffect(() => {
     if (!term || !tabs) return;
     const onKey = (e) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
-      const i = tabs.indexOf(term), n = tabs.length;
-      const to = /^Digit[1-9]$/.test(e.code) ? tabs[Number(e.code.slice(5)) - 1] : e.code === 'BracketRight' ? tabs[(i + 1) % n] : e.code === 'BracketLeft' ? tabs[(i - 1 + n) % n] : null;
+      const names = tabs.filter((t) => t.kind === 'term').map((t) => t.id);
+      const i = names.indexOf(term), n = names.length;
+      const to = /^Digit[1-9]$/.test(e.code) ? names[Number(e.code.slice(5)) - 1] : e.code === 'BracketRight' ? names[(i + 1) % n] : e.code === 'BracketLeft' ? names[(i - 1 + n) % n] : null;
       if (to) { e.preventDefault(); e.stopPropagation(); openSession(to); }
     };
     window.addEventListener('keydown', onKey, true);
@@ -348,7 +349,7 @@ export default function Shell({ hostRoot, home }) {
           {appId.startsWith('_')&&appId!==OVERVIEW&&<PrefectView id={appId} onOpen={openApp} nav={filesShown ? null : navFor}/>}
           {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={(text)=>{setShared({messages:[text]});newChat();}} secrets={appsData.secrets} onReload={appsData.reload} nav={filesShown ? null : navFor} onClose={()=>navigate({app:''},{replace:true})}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
-            sessions={sessions} tabs={addTab(tabs||[],term)} onSwitch={openSession} onCloseTab={shutTab}
+            sessions={sessions} tabs={addTab(tabs||[],{kind:'term',id:term}).filter((t)=>t.kind==='term').map((t)=>t.id)} onSwitch={openSession} onCloseTab={shutTab}
             nav={filesShown ? null : navFor}
             goto={goto?.session===term?goto:null} onWent={()=>setGoto(null)} onGone={()=>gone(term)} toast={showToast}
             onShowFiles={()=>navigate(narrow?{path:currentFolder}:{term:'',...(showFiles?{}:{path:currentFolder})})}
@@ -395,8 +396,8 @@ export default function Shell({ hostRoot, home }) {
     <SessionDialog dialog={dialog} hostRoot={hostRoot} projects={projects} onDone={(result)=>{
       setDialog(null); if(!result)return; refresh();
       if(result.type==='new')openSession(result.name);
-      if(result.type==='rename')setTabs((old)=>old.map((t)=>t===result.from?result.name:t));
-      if(result.type==='close')setTabs((old)=>old.filter((t)=>t!==result.from));
+      if(result.type==='rename')setTabs((old)=>old.map((t)=>t.kind==='term'&&t.id===result.from?{...t,id:result.name}:t));
+      if(result.type==='close')setTabs((old)=>old.filter((t)=>!(t.kind==='term'&&t.id===result.from)));
       if(result.type==='rename'&&term===result.from)navigate({term:result.name},{replace:true});
       if(result.type==='close'&&term===result.from)navigate({term:''},{replace:true});
     }}/>
