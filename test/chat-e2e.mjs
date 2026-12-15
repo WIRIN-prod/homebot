@@ -485,12 +485,15 @@ try {
   });
   const phone = await open({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
   await login(phone);
-  await check('phone: open a session from the drawer, nothing spills sideways', async () => {
-    await phone.locator('.home').waitFor({ timeout: 8000 }); // a phone starts on Home, with the lists one tap away
-    await phone.getByRole('button', { name: /^Toggle navigation/ }).click();
-    await side(phone).locator('.chat-row').first().waitFor({ timeout: 8000 });
+  await check('phone: open a session from its project, nothing spills sideways', async () => {
+    // a phone starts on the Projects tab; the project's screen lists its chats
+    const tab = phone.locator('.phone-pager section[aria-label=Projects]');
+    await tab.locator('.project-row').first().waitFor({ timeout: 8000 });
+    const notes = tab.locator('.project-row', { hasText: 'Notes' });
+    if (!await notes.count()) await tab.getByRole('button', { name: /^All projects/ }).click();
     await phone.screenshot({ path: `${SHOTS}/projects-phone.png` });
-    await side(phone).locator('.chat-row', { hasText: 'please run the tests' }).locator('.session-open').click();
+    await notes.first().click();
+    await phone.locator('.phone-stack .chat-row', { hasText: 'please run the tests' }).locator('.session-open').first().click();
     await said(phone, 'You chose Blue.');
     await phone.screenshot({ path: `${SHOTS}/controls-phone.png` });
     const middle = async (locator) => { const b = await locator.boundingBox(); return b.y + b.height / 2; };
@@ -501,7 +504,7 @@ try {
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const box = await pane(phone).getByLabel('Stop', { exact: true }).boundingBox();
     assert.ok(box.y + box.height <= 780 && box.x + box.width <= 390, 'composer is on screen');
-    assert.ok((await pane(phone).locator('.chat-head').boundingBox()).height <= 56, 'the header buttons stay on one line');
+    assert.ok((await pane(phone).locator('header').first().boundingBox()).height <= 56, 'the header stays on one line');
     await pane(phone).getByRole('button', { name: 'Deny' }).click();
     await said(phone, 'did not run it');
   });

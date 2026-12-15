@@ -406,7 +406,7 @@ export default function Shell({ hostRoot, home }) {
             onWhere={(where)=>navigate({new:where},{replace:true})}
             onCreated={async(id)=>{await workspace.refresh();navigate({s:id,new:''},{replace:true});}}/>}
           {(chatSession||past)&&<ChatPane key={sid||past} onMemory={(cwd)=>navigate({memory:cwd})} session={chatSession||null} chatId={past} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}
-            nav={paneNav}
+            nav={paneNav} phone={narrow} project={projects.find((p)=>p.id===chatSession?.project)?.label}
             onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
             onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
             onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}

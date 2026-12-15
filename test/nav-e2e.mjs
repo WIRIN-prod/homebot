@@ -191,9 +191,11 @@ for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 
     await small.goBack();
     await shows(small, [[pushed(small).locator('.project-screen'), false], [small.getByRole('navigation', { name: 'Tabs' }), true]]);
   });
+  // a phone chat keeps its header buttons in ⋯
+  const fromMenu = async (p, name) => { await chat(p).getByRole('button', { name: 'Chat options' }).click(); await p.getByRole('menuitem', { name }).click(); };
   await check(`${label}: Show files in a chat works and closes`, async () => {
     await home(small, `?s=${live}`);
-    await chat(small).getByRole('button', { name: 'Show files' }).click();
+    await fromMenu(small, 'Show files');
     await shows(small, [[files(small), true]]);
     await closeFiles(small);
     await shows(small, [[chat(small), true]]);
@@ -208,11 +210,11 @@ for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 
   });
   await check(`${label}: the session panel closes, and Back undoes opening the files`, async () => {
     await home(small, `?s=${live}`);
-    await chat(small).getByRole('button', { name: 'Session panel' }).click();
+    await fromMenu(small, 'Session panel');
     await small.locator('[role=dialog]').waitFor();
     await small.keyboard.press('Escape');
     await small.locator('[role=dialog]').waitFor({ state: 'detached' });
-    await chat(small).getByRole('button', { name: 'Show files' }).click();
+    await fromMenu(small, 'Show files');
     await shows(small, [[files(small), true]]);
     await small.goBack();
     await shows(small, [[chat(small), true], [files(small), false]]);

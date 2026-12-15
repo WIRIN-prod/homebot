@@ -209,6 +209,53 @@ await check('a row tapped right after a swipe keeps that tab under the screen, s
   } finally { await c.close(); }
 });
 
+await check('a chat shows the red 5-hour bar at the share left, with its label', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?s=${session.id}`);
+    const fiveBar = p.locator('.phone-stack .five-hour-bar');
+    await fiveBar.waitFor();
+    const got = await p.evaluate(() => fetch('/agents/api/usage?provider=claude').then((r) => r.json()));
+    const left = 100 - got.windows.find((w) => w.label === '5 hours').used;
+    const ratio = await fiveBar.evaluate((el) => el.querySelector('.five-hour-fill').getBoundingClientRect().width / el.querySelector('.five-hour-track').getBoundingClientRect().width);
+    assert.ok(Math.abs(ratio - left / 100) <= 0.02, `fill ${ratio} for ${left}% left`);
+    assert.match((await fiveBar.locator('.five-hour-label').textContent()).trim(), new RegExp(`^5h ${left}% left · resets `));
+    // directly under the chat's header
+    const [head, top] = await Promise.all([p.locator('.phone-stack .chat-pane header').first().boundingBox(), fiveBar.boundingBox()]);
+    assert.ok(Math.abs(top.y - (head.y + head.height)) <= 1, 'under the header');
+    await p.screenshot({ path: `${SHOTS}/phone-chat-bar.png` });
+  } finally { await c.close(); }
+});
+
+await check('⋯ → Usage opens the meters', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?s=${session.id}`);
+    await p.locator('.phone-stack .chat-pane').waitFor();
+    await p.locator('.phone-stack').getByRole('button', { name: 'Chat options' }).tap();
+    await p.getByRole('menuitem', { name: 'Usage' }).tap();
+    const sheet = p.getByRole('dialog', { name: 'Usage' });
+    await sheet.locator('.usage-window', { hasText: '5 hours' }).waitFor();
+    await sheet.locator('.usage-window', { hasText: 'Week' }).waitFor();
+    assert.match(await sheet.textContent(), /resets in/);
+    await sheet.getByRole('button', { name: 'Token history' }).waitFor();
+    await p.waitForTimeout(400); // the menu has faded and the sheet has slid up
+    await p.screenshot({ path: `${SHOTS}/phone-usage-sheet.png` });
+  } finally { await c.close(); }
+});
+
+await check('no bar when usage is unknown', async () => {
+  const [c, p] = await cold();
+  try {
+    await c.route('**/usage*', (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"Not found."}' }));
+    await p.goto(`${BASE}/?s=${session.id}`);
+    await p.locator('.phone-stack .chat-pane').waitFor();
+    await p.waitForTimeout(1500);
+    assert.equal(await p.locator('.five-hour-bar').count(), 0);
+    assert.doesNotMatch(await p.locator('.phone-stack').textContent(), /NaN/);
+  } finally { await c.close(); }
+});
+
 for (const s of (await post('/agents/api/workspace', undefined, 'GET')).sessions || []) await post(`/agents/api/sessions/${s.id}/close`, {});
 await post('/tmux/api/sessions/phterm', null, 'DELETE');
 await browser.close();
