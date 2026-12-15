@@ -6,6 +6,7 @@ A window onto your own Homebot. It tries every address in `HOMEBOT_SITES`, trust
 android/build.sh /path/to/.env      # needs Docker and the running ignis-caddy container; writes dist/homebot.apk beside the .env
 ```
 
+- **Away from home:** the app joins your tailnet by itself, so the Tailscale app needn't be on. The first time it opens, it asks you to **Sign in to Tailscale** with the account your server uses; come back to the app and sign in to Homebot with your passphrase as usual. It shows up in your Tailscale admin as `homebot-app`; turn off its key expiry there or you'll sign in again every few months. Only Homebot's tailnet addresses in `HOMEBOT_SITES` (`*.ts.net` or `100.x`) go through it. The Go code is in `tailnet/`, and `build.sh` builds it for 64-bit ARM phones only.
 - **Install:** open Homebot in the phone's browser, sign in, and choose **Get the Android app** in the sidebar (or copy the APK over). Needs Android 10 or newer.
 - **Notifications** when an agent needs you or finishes: tap **Also notify me outside this tab**. While Homebot runs, a "Homebot is connected" notification keeps it connected in the background; swipe Homebot away from recent apps (or tap Disconnect) to stop it.
 - **Attach** uses the phone's file and photo picker. **Downloads** are saved to Downloads.

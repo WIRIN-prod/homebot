@@ -21,3 +21,8 @@ android {
     buildTypes { release { signingConfig signingConfigs.release } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
+
+dependencies {
+    implementation files('libs/tailnet.aar') // built by build.sh from ../tailnet
+    implementation 'androidx.webkit:webkit:1.12.1' // sends the app's pages through that connection
+}

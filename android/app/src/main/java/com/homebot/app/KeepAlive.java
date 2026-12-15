@@ -13,6 +13,13 @@ import android.os.IBinder;
 /** Keeps the app's process, and so its page connections, alive in the background until the app is closed. */
 public class KeepAlive extends Service {
     static final String DISCONNECT = "disconnect";
+    static volatile boolean running;
+
+    @Override
+    public void onCreate() { super.onCreate(); running = true; }
+
+    @Override
+    public void onDestroy() { running = false; super.onDestroy(); }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
