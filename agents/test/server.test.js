@@ -148,3 +148,13 @@ test('push and pull are refused with nowhere to go, and pull while a chat works 
   assert.equal(busy.status, 409);
   assert.match(busy.body.error, /working in this folder/);
 });
+
+test('memory: only for folders a project or session uses', async () => {
+  const { call, close } = await start();
+  assert.equal((await call('/api/memory?cwd=' + encodeURIComponent('/etc'))).status, 404);
+  assert.equal((await call('/api/memory?cwd=' + encodeURIComponent('/tmp/../etc'))).status, 404);
+  await call('/api/projects', { projects: [{ id: 'p', label: 'P', cwd: os.tmpdir() }] });
+  const ok = await call('/api/memory?cwd=' + encodeURIComponent(os.tmpdir()));
+  assert.equal(ok.status, 200); assert.ok(Array.isArray(ok.body.memories));
+  close();
+});
