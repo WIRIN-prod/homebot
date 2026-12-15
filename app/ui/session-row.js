@@ -48,8 +48,9 @@ export function WaitingRow({ name, title, icon: Icon, tone, says, command, class
       <em className="blocked min-w-0 flex-1 truncate text-xs text-muted-foreground not-italic" title={typeof says === 'string' ? says : undefined}>{says}</em>
       {onRename && <Actions name={name} onRename={onRename} onClose={onClose}/>}
     </div>
-    <div className="flex h-6 items-center gap-1 pl-5.5">
-      <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground" title={command}>{command}</code>
+    <div className="flex min-h-6 items-start gap-1 pl-5.5">
+      {/* whole, never cut: the server lets the list answer only requests short enough to be read here */}
+      <code className="ask-detail max-h-24 min-w-0 flex-1 overflow-auto py-1 font-mono text-[12px] leading-4 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{command}</code>
       {children}
       <Button variant="ghost" size="icon-xs" onClick={onOpen} aria-label={`Open ${name}`} title="Open"><ChevronRight/></Button>
     </div>
