@@ -99,6 +99,7 @@ await check('Runs lists every Prefect flow run, Prefect-style, with a chart and 
 await check('a run opens on its logs, task runs and parameters', async () => {
   await page.locator('.runs-view .run-name', { hasText: 'quiet-lynx' }).click();
   const run = page.locator('.run-view');
+  await run.locator('.run-title', { hasText: 'quiet-lynx' }).waitFor(); // the title comes with the run's details: wait for it before reading
   assert.equal((await run.locator('.run-title').innerText()).trim(), 'quiet-lynx');
   assert.match(await run.locator('.run-logs').innerText(), /INFO[\s\S]*forecast sent to you/);
   await run.getByRole('tab', { name: 'Task Runs' }).click(); assert.match(await run.innerText(), /fetch[\s\S]*save/);

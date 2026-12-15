@@ -170,6 +170,19 @@ function Field({ name, spec, value, onChange }) {
 }
 const coerce = (spec, v) => (spec.type === 'integer' ? Math.trunc(Number(v)) : spec.type === 'number' ? Number(v) : spec.type === 'boolean' || spec.type === 'string' ? v : (() => { try { return JSON.parse(v); } catch { return v; } })());
 
+// the stored secrets every app can use; act(name, fn) runs a change, then reloads
+export function Secrets({ secrets, used = [], act }) {
+  const [sec_, setSec] = useState({});
+  return <section className="flex flex-col gap-2" aria-label="Secrets"><h3 className="text-sm font-medium">Secrets</h3>
+    <ul>{secrets.map((s) => <li key={s} className="flex items-center gap-2 py-1 text-sm"><span className="flex-1">{s}{used.includes(s) && <Badge variant="secondary" className="ml-2">used here</Badge>}</span>
+      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s}`} onClick={() => act('sec', () => agentApi('apps/secrets', { remove: true, name: s }))}><Trash2/></Button></li>)}</ul>
+    {!secrets.length && <p className="text-sm text-muted-foreground">None stored yet.</p>}
+    <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); act('sec', async () => { await agentApi('apps/secrets', { name: sec_.name, value: sec_.value }); setSec({}); }); }}>
+      <Input aria-label="Secret name" placeholder="name" value={sec_.name || ''} onChange={(e) => setSec({ ...sec_, name: e.target.value })}/>
+      <Input aria-label="Secret value" type="password" autoComplete="off" placeholder="value" value={sec_.value || ''} onChange={(e) => setSec({ ...sec_, value: e.target.value })}/>
+      <Button type="submit" variant="outline" disabled={!sec_.name || !sec_.value}><Plus data-icon="inline-start"/>Add</Button></form></section>;
+}
+
 export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) {
   const [app, setApp] = useState(null);
   const [last, setLast] = useState(null); // the newest finished run, in full
@@ -274,14 +287,7 @@ export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) 
               {Object.entries(schema).map(([name, spec]) => <Field key={name} name={name} spec={spec} value={values?.[name]} onChange={(v) => setValues({ ...values, [name]: v })}/>)}
               <Button className="w-fit" variant="outline" disabled={busy === 'settings'} onClick={() => act('settings', () => agentApi(`apps/${id}/settings`, { parameters: Object.fromEntries(Object.entries(schema).map(([k, spec]) => [k, coerce(spec, values[k])])) }))}>Save settings</Button></section>}
 
-            <section className="flex flex-col gap-2" aria-label="Secrets"><h3 className="text-sm font-medium">Secrets</h3>
-              <ul>{secrets.map((s) => <li key={s} className="flex items-center gap-2 py-1 text-sm"><span className="flex-1">{s}{(app.secrets || []).includes(s) && <Badge variant="secondary" className="ml-2">used here</Badge>}</span>
-                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s}`} onClick={() => act('sec', () => agentApi('apps/secrets', { remove: true, name: s }))}><Trash2/></Button></li>)}</ul>
-              {!secrets.length && <p className="text-sm text-muted-foreground">None stored yet.</p>}
-              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); act('sec', async () => { await agentApi('apps/secrets', { name: sec_.name, value: sec_.value }); setSec({}); }); }}>
-                <Input aria-label="Secret name" placeholder="name" value={sec_.name || ''} onChange={(e) => setSec({ ...sec_, name: e.target.value })}/>
-                <Input aria-label="Secret value" type="password" autoComplete="off" placeholder="value" value={sec_.value || ''} onChange={(e) => setSec({ ...sec_, value: e.target.value })}/>
-                <Button type="submit" variant="outline" disabled={!sec_.name || !sec_.value}><Plus data-icon="inline-start"/>Add</Button></form></section>
+            <Secrets secrets={secrets} used={app.secrets || []} act={act}/>
           </TabsContent>
 
           <TabsContent value="code" className="flex flex-col gap-2 pt-3">

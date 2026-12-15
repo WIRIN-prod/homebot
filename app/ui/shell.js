@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { Asterisk, Blocks, Brain, ChevronRight, Code2, FileText, Folder, FolderPlus, History, Home, LogOut, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X } from 'lucide-react';
+import { Asterisk, Blocks, Brain, ChevronRight, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -33,7 +33,8 @@ import { AppList, OVERVIEW, useApps } from './apps';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
 import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
-import PhoneShell, { BackButton, isPushed, phoneTab, tabInView } from './phone/phone-shell';
+import PhoneShell, { BackButton, isPushed, phoneTab, TabPage, tabInView } from './phone/phone-shell';
+import SettingsTab, { SettingsScreen } from './phone/settings-tab';
 import ProjectsTab from './phone/projects-tab';
 import ProjectScreen from './phone/project-screen';
 import { markSeen } from '../../lib/seen';
@@ -387,7 +388,7 @@ export default function Shell({ hostRoot, home }) {
   };
   panelKey.current = togglePanel;
   const commands = [['New chat', Plus, () => newChat()], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel]]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
-    ['Show memory', Brain, showMemory], ['Customize', Blocks, () => customize()], ['Toggle theme', SunMoon, toggleTheme]].filter(([label]) => !words || label.toLowerCase().includes(words));
+    ['Show memory', Brain, showMemory], ['Customize', Blocks, () => customize()], ['Toggle theme', SunMoon, toggleTheme], ...(narrow ? [['All files', Folder, () => navigate({ path: '' })]] : [])].filter(([label]) => !words || label.toLowerCase().includes(words));
 
   const chatList = <ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
@@ -427,24 +428,20 @@ export default function Shell({ hostRoot, home }) {
       : <Files path={rel} filePath="" hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={() => setHidden((h) => !h)} onSearch={openSearch} onOpened={opened} toast={showToast} actions={here}/>; }}
     onOpenChat={openChat} onOpenTerm={openSession} onGo={openAgent} onEditChat={setChatDialog} onEditTerm={setDialog} onFlag={flagSession} onAnswer={answer}
     onArrange={arrangeProject} onEditProject={setProjectDialog} onMemory={(cwd) => navigate({ memory: cwd })}/>;
-  const phoneRow = ([label, Icon, onClick]) => <SidebarMenuItem key={label}><SidebarMenuButton className="h-11 rounded-none px-4" onClick={onClick}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
-  // until the phone's own tabs land: today's lists, and the side sheet's other places as plain rows
   const phoneTabs = {
     projects: <ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })}/>,
     overview: <OverviewTab workspace={workspace} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}/>,
-    apps: appList,
-    settings: <div className="flex flex-col">
-      <h1 className="px-4 pt-4 pb-2 text-base font-bold">Settings</h1>
-      <SidebarMenu>{[['Search', Search, openSearch], ['New chat', Plus, () => newChat()], ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['All files', Folder, () => navigate({ path: '' })],
-        ['Customize', Blocks, () => customize()], ['Toggle theme', SunMoon, toggleTheme], ['Lock', LogOut, logout]].map(phoneRow)}</SidebarMenu>
-      {pastChats}
-    </div>,
+    // today's list, with 44px phone rows
+    apps: <TabPage title="Apps"><div className="[&_[data-slot=sidebar-group-label]]:px-4 [&_[data-slot=sidebar-menu-button]]:min-h-11 [&_[data-slot=sidebar-menu-button]]:px-4">{appList}</div></TabPage>,
+    settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,
   };
+  const settingsScreen = route.set && <SettingsScreen id={route.set} onBack={() => history.back()} history={pastChats} secrets={appsData.secrets} onSecrets={appsData.reload}
+    notify={agentList} theme={theme} onTheme={toggleTheme}/>;
 
   return <SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
     {narrow ? <PhoneShell route={route} navigate={navigate} tabs={phoneTabs} onBack={() => history.back()}
-      screen={showFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{filesPane}</div> : side ? <div className="flex min-h-0 flex-1 flex-col">{sidePane}</div> : route.project ? projectScreen : null}
-      screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : `project:${route.project}`}/> : <>
+      screen={showFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{filesPane}</div> : side ? <div className="flex min-h-0 flex-1 flex-col">{sidePane}</div> : route.project ? projectScreen : route.set ? settingsScreen : null}
+      screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${route.set}`}/> : <>
     <SideBar initialTab={appId ? 'apps' : 'chats'} moves={moves} atHome={atHome} onHome={() => navigate(HOME)} onNewChat={() => newChat()} waiting={agentList.waiting} notify={agentList} theme={theme} onTheme={toggleTheme} onLock={logout} onSearch={openSearch} onCustomize={customize}
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={chatList}

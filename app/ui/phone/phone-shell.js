@@ -36,7 +36,13 @@ export function PhoneHeader({ title, sub, onBack, menu }) {
   </header>;
 }
 
-export const BackButton = ({ onBack }) => <Button variant="ghost" size="icon-sm" className="shrink-0" onClick={onBack} aria-label="Back"><ChevronLeft/></Button>;
+// a tab's page: its title bar, and a scroller that never scrolls sideways (that would hold the tab swipe)
+export const TabPage = ({ title, children }) => <div className="flex min-h-0 flex-1 flex-col">
+  <header className="flex h-12 shrink-0 items-center border-b px-4"><h1 className="text-base font-bold">{title}</h1></header>
+  <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">{children}</div>
+</div>;
+
+export const BackButton =({ onBack }) => <Button variant="ghost" size="icon-sm" className="shrink-0" onClick={onBack} aria-label="Back"><ChevronLeft/></Button>;
 
 export default function PhoneShell({ route, navigate, tabs, screen, screenKey }) { // onBack is Shell's, for the screens it builds
   const tab = phoneTab(route);

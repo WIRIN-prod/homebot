@@ -315,6 +315,93 @@ await check('Overview never lists a working chat that needs nothing', async () =
   } finally { await c.close(); }
 });
 
+await check('every Settings row opens its screen and Back returns', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=settings`);
+    const tab = p.locator('.phone-pager section[aria-label=Settings]');
+    await tab.locator('.settings-row').first().waitFor();
+    const rows = [['Connectors', 'connectors', (s) => s.getByRole('button', { name: 'Add server' })],
+      ['Plugins & skills', 'plugins', (s) => s.getByRole('tab', { name: 'Skills' })],
+      ['Credentials', 'credentials', (s) => s.getByRole('textbox', { name: 'Secret name' })],
+      ['History', 'history', (s) => s.getByRole('textbox', { name: 'Find a past chat' })],
+      ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
+      ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],
+      ['About', 'about', (s) => s.getByText('Homebot', { exact: true })]];
+    assert.deepEqual(await tab.locator('.settings-row').evaluateAll((els) => els.map((e) => e.textContent.trim())), rows.map(([label]) => label));
+    await tab.getByRole('button', { name: 'Lock', exact: true }).waitFor(); // signs out: not pressed here
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+    await p.screenshot({ path: `${SHOTS}/phone-settings.png` });
+    for (const [label, key, inside] of rows) {
+      await tab.locator('.settings-row', { hasText: label }).tap();
+      await p.waitForFunction((k) => new URLSearchParams(location.search).get('set') === k, key, { timeout: 5000 });
+      const screen = p.locator('.phone-stack .phone-screen').last();
+      assert.equal((await screen.locator('header h1').innerText()).trim(), label);
+      await inside(screen).first().waitFor({ timeout: 8000 });
+      assert.equal(await bar(p).isVisible(), false, `${label} covers the tab bar`);
+      await p.goBack();
+      await p.waitForFunction(() => !/set=/.test(location.search), null, { timeout: 5000 });
+      await p.locator('.phone-stack .phone-screen').waitFor({ state: 'detached' });
+      assert.equal(await bar(p).getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-current'), 'page');
+    }
+    // Appearance switches the theme
+    await tab.locator('.settings-row', { hasText: 'Appearance' }).tap();
+    const pick = (name) => p.locator('.phone-stack').getByRole('button', { name, exact: true }).or(p.locator('.phone-stack').getByRole('radio', { name, exact: true })).first().tap();
+    await pick('Light');
+    await p.waitForFunction(() => !document.documentElement.classList.contains('dark'));
+    await pick('Dark');
+    await p.waitForFunction(() => document.documentElement.classList.contains('dark'));
+  } finally { await c.close(); }
+});
+
+await check('History lists past chats and opens one read-only', async () => {
+  const old = await chatIn('pocket', 'history chat');
+  await post(`/agents/api/sessions/${old.id}/send`, { text: 'many' });
+  await new Promise((r) => setTimeout(r, 1500));
+  const chat = (await post('/agents/api/workspace', undefined, 'GET')).sessions.find((s) => s.id === old.id)?.chat;
+  await post(`/agents/api/sessions/${old.id}/close`, {});
+  const title = (await post('/agents/api/chats', undefined, 'GET')).chats.find((x) => x.id === chat)?.title;
+  assert.ok(title, 'the closed chat is a past chat');
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=settings`);
+    await p.locator('.phone-pager section[aria-label=Settings] .settings-row', { hasText: 'History' }).tap();
+    const row = p.locator('.phone-stack .past-row', { hasText: title }).first();
+    await row.waitFor({ timeout: 8000 });
+    await row.tap();
+    await p.waitForFunction((id) => new URLSearchParams(location.search).get('chat') === id, chat, { timeout: 5000 });
+    const pane = p.locator('.phone-stack .chat-pane');
+    await pane.getByRole('button', { name: 'Reopen as session' }).waitFor({ timeout: 8000 });
+    assert.equal(await pane.locator('textarea').count(), 0, 'read-only: no message box');
+    await p.goBack();
+    await p.waitForFunction(() => /set=history/.test(location.search) && !/chat=/.test(location.search), null, { timeout: 5000 });
+    await p.locator('.phone-stack .past-row', { hasText: title }).first().waitFor();
+    await p.goBack();
+    await p.waitForFunction(() => !/set=/.test(location.search), null, { timeout: 5000 });
+    assert.equal(await bar(p).getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-current'), 'page');
+  } finally { await c.close(); }
+});
+
+await check('Apps tab opens an app as a pushed screen', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=apps`);
+    const tab = p.locator('.phone-pager section[aria-label=Apps]');
+    assert.equal((await tab.locator('header h1').innerText()).trim(), 'Apps');
+    await tab.locator('.app-overview-row').waitFor();
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+    await p.waitForTimeout(300);
+    await p.screenshot({ path: `${SHOTS}/phone-apps.png` });
+    await tab.locator('.app-overview-row').tap();
+    await p.waitForFunction(() => /app=_overview/.test(location.search), null, { timeout: 5000 });
+    await p.locator('.phone-stack .phone-screen').waitFor();
+    assert.equal(await bar(p).isVisible(), false, 'the app covers the tab bar');
+    await p.goBack();
+    await p.waitForFunction(() => !/app=/.test(location.search) && /tab=apps/.test(location.search), null, { timeout: 5000 });
+    await p.locator('.phone-stack .phone-screen').waitFor({ state: 'detached' });
+  } finally { await c.close(); }
+});
+
 for (const s of (await post('/agents/api/workspace', undefined, 'GET')).sessions || []) await post(`/agents/api/sessions/${s.id}/close`, {});
 await post('/tmux/api/sessions/phterm', null, 'DELETE');
 await browser.close();
