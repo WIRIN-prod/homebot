@@ -153,8 +153,8 @@ await check('a long request in a waiting row shows whole, at 1440 and at 390 wid
   try {
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
-      await go('');
-      const row = page.locator('.home .waiting-card', { hasText: 'bench chat' });
+      await go(width === 390 ? '?tab=overview' : ''); // a phone has no Home: its Overview tab lists what waits
+      const row = page.locator(width === 390 ? '.phone-pager section[aria-label=Overview] .waiting-card' : '.home .waiting-card', { hasText: 'bench chat' });
       await row.waitFor({ timeout: 8000 });
       const shown = await row.locator('.ask-detail').evaluate((el) => ({ text: el.textContent, clipped: el.scrollWidth > el.clientWidth }));
       assert.ok(shown.text.includes(RISKY), `${width}: the whole request is there`);

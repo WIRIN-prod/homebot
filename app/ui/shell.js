@@ -28,6 +28,7 @@ import StatusBar from './status-bar';
 import { useGit } from './git-bar';
 import ChatPane from './chat';
 import HomeScreen from './home';
+import OverviewTab from './phone/overview-tab';
 import { AppList, OVERVIEW, useApps } from './apps';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
@@ -430,8 +431,7 @@ export default function Shell({ hostRoot, home }) {
   // until the phone's own tabs land: today's lists, and the side sheet's other places as plain rows
   const phoneTabs = {
     projects: <ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })}/>,
-    overview: <HomeScreen hostRoot={hostRoot} workspace={workspace} terminals={{ sessions, error }} nav={null}
-      onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onArrange={arrangeProject} onFlag={flagSession} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer}/>,
+    overview: <OverviewTab workspace={workspace} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}/>,
     apps: appList,
     settings: <div className="flex flex-col">
       <h1 className="px-4 pt-4 pb-2 text-base font-bold">Settings</h1>

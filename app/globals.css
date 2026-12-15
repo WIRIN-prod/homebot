@@ -187,6 +187,8 @@ pre code.hljs { padding: 0; background: transparent; }
 .phone-pager { scroll-behavior: smooth; }
 .phone-pager :is(pre, table, .term-keys, .overflow-x-auto) { overscroll-behavior-x: contain; }
 .phone-pager .xterm { touch-action: pan-y; }
+/* a sideways drag the pager holds back (pager.js) must not turn into the browser's swipe back */
+html:has(.phone-pager) { overscroll-behavior-x: none; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   .phone-pager { scroll-behavior: auto; }

@@ -32,7 +32,8 @@ const cold = async (options = {}) => {
 const swipe = async (p, selector, dx) => {
   const box = await p.locator(selector).first().boundingBox();
   const cdp = await p.context().newCDPSession(p);
-  const x = Math.round(box.x + box.width / 2 - dx / 2), y = Math.round(box.y + Math.min(box.height / 2, 300));
+  // starts inside the element, however narrow it is
+  const x = Math.round(Math.min(Math.max(box.x + box.width / 2 - dx / 2, box.x + 20), box.x + box.width - 20)), y = Math.round(box.y + Math.min(box.height / 2, 300));
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
   for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (dx * i) / 10, y }] }); await p.waitForTimeout(16); }
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -253,6 +254,57 @@ await check('no bar when usage is unknown', async () => {
     await p.waitForTimeout(1500);
     assert.equal(await p.locator('.five-hour-bar').count(), 0);
     assert.doesNotMatch(await p.locator('.phone-stack').textContent(), /NaN/);
+  } finally { await c.close(); }
+});
+
+await check('Overview shows usage, a waiting request with Allow, and a finished chat', async () => {
+  const asker = await chatIn('pocket', 'overview asker');
+  await post(`/agents/api/sessions/${asker.id}/send`, { text: 'run' });
+  const finished = await chatIn('pocket', 'overview finished');
+  await post(`/agents/api/sessions/${finished.id}/send`, { text: 'many' });
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=overview`);
+    const tab = p.locator('.phone-pager section[aria-label=Overview]');
+    const row = tab.locator('.waiting-card', { hasText: 'overview asker' });
+    await row.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 10000 });
+    await tab.locator('.chat-row', { hasText: 'overview finished' }).waitFor();
+    await tab.locator('.usage-window', { hasText: '5 hours' }).waitFor();
+    assert.deepEqual(await tab.locator('h2').allTextContents(), ['Usage', 'Needs you', 'Finished']);
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+    await p.waitForTimeout(300);
+    await p.screenshot({ path: `${SHOTS}/phone-overview.png` });
+    // a sideways drag that starts in the request text stays on this tab, either way
+    await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', -300);
+    await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', 300);
+    assert.match(p.url(), /tab=overview/);
+    assert.ok(await p.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft - el.clientWidth) < 2; }), 'the pager still shows Overview');
+    // tapping the usage opens the sheet
+    await tab.getByRole('button', { name: 'Usage', exact: true }).tap();
+    await p.getByRole('dialog', { name: 'Usage' }).locator('.usage-window', { hasText: 'Week' }).waitFor();
+    await p.keyboard.press('Escape');
+    await p.getByRole('dialog', { name: 'Usage' }).waitFor({ state: 'detached' });
+    // Allow answers from the list; the finished chat opens when tapped
+    await row.getByRole('button', { name: 'Allow', exact: true }).tap();
+    await row.waitFor({ state: 'detached', timeout: 10000 }); // answered: it leaves Needs you
+    await tab.locator('.chat-row', { hasText: 'overview finished' }).locator('.session-open').tap();
+    await p.locator('.phone-stack .chat-pane').waitFor();
+    assert.match(p.url(), new RegExp(`s=${finished.id}`));
+  } finally { await c.close(); }
+});
+
+await check('Overview never lists a working chat that needs nothing', async () => {
+  const worker = await chatIn('pocket', 'overview worker');
+  await post(`/agents/api/sessions/${worker.id}/send`, { text: 'wait' }); // the stand-in keeps working
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=overview`);
+    const tab = p.locator('.phone-pager section[aria-label=Overview]');
+    await tab.locator('.usage-window').first().waitFor();
+    const state = async () => (await post('/agents/api/workspace', undefined, 'GET')).sessions.find((s) => s.id === worker.id)?.state;
+    assert.equal(await state(), 'working');
+    await p.waitForTimeout(3500); // a workspace poll that knows it is working
+    assert.equal(await tab.getByText('overview worker').count(), 0);
   } finally { await c.close(); }
 });
 
