@@ -7,7 +7,7 @@ android/build.sh /path/to/.env      # needs Docker and the running ignis-caddy c
 ```
 
 - **Install:** open Homebot in the phone's browser, sign in, and choose **Get the Android app** in the sidebar (or copy the APK over). Needs Android 10 or newer.
-- **Notifications** when an agent needs you or finishes: tap **Also notify me outside this tab**. They work while the app is open or recently in the background; Android may stop it later, and nothing arrives once it is closed.
+- **Notifications** when an agent needs you or finishes: tap **Also notify me outside this tab**. While Homebot runs, a "Homebot is connected" notification keeps it connected in the background; swipe Homebot away from recent apps (or tap Disconnect) to stop it.
 - **Attach** uses the phone's file and photo picker. **Downloads** are saved to Downloads.
 - **Share to Homebot:** in another app, share text or pictures and choose Homebot: they open in a new chat, ready to send.
 - **Volume keys** scroll the terminal, chat or file on screen; turn that off in the sidebar. **Back** closes a dialog or menu first.

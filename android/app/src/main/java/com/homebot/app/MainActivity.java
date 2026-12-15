@@ -83,6 +83,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (disconnecting(getIntent())) return;
         sites.addAll(lines("sites.txt"));
         volumeScript = String.join("\n", lines("volume.js"));
         backScript = String.join("\n", lines("back.js"));
@@ -133,8 +134,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (disconnecting(intent)) return;
         setIntent(intent);
         take(intent);
+    }
+
+    /** The notification's Disconnect button: stop the service and close the app. */
+    private boolean disconnecting(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(KeepAlive.DISCONNECT, false)) return false;
+        stopService(new Intent(this, KeepAlive.class));
+        finishAndRemoveTask();
+        return true;
     }
 
     /** Text and pictures shared from another app: opens a new chat with them, once a Homebot page is showing. */
@@ -416,6 +426,7 @@ public class MainActivity extends Activity {
         @Override
         public void onPageFinished(WebView view, String url) {
             pageReady = url != null && ours(Uri.parse(url));
+            if (pageReady) startForegroundService(new Intent(MainActivity.this, KeepAlive.class));
             deliver();
         }
 
@@ -443,7 +454,20 @@ public class MainActivity extends Activity {
         super.onResume();
         String current = site;
         if (current.isEmpty() || connecting) return;
-        background.execute(() -> { if (!answers(current)) runOnUiThread(this::connect); });
+        background.execute(() -> {
+            // one failed check is common while the network reconnects after doze
+            for (int i = 0; i < 4; i++) {
+                if (answers(current)) return;
+                if (i < 3) try { Thread.sleep(1500); } catch (InterruptedException e) { return; }
+            }
+            runOnUiThread(this::connect);
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isFinishing()) stopService(new Intent(this, KeepAlive.class));
+        super.onDestroy();
     }
 
     @Override

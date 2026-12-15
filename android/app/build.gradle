@@ -7,8 +7,8 @@ android {
         applicationId 'com.homebot.app' // not tmuxlab's id: the two install side by side
         minSdk 29 // Android 10: saving to Downloads needs no permission
         targetSdk 35
-        versionCode 10100 // major * 10000 + minor * 100 + patch; raise both for every build you hand out
-        versionName '1.1.0'
+        versionCode 10200 // major * 10000 + minor * 100 + patch; raise both for every build you hand out
+        versionName '1.2.0'
     }
     signingConfigs {
         release {
