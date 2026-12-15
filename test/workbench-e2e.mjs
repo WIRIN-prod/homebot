@@ -136,6 +136,42 @@ await check('below 1000px there are no tab strips', async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
+await check('a waiting chat is a compact row: Allow and Deny at most 24px tall', async () => {
+  await go('');
+  await post(`/agents/api/sessions/${session.id}/send`, { text: 'please run it' });
+  const row = page.locator('[data-sidebar=sidebar] .waiting-card', { hasText: 'bench chat' });
+  await row.waitFor({ timeout: 8000 });
+  for (const name of ['Allow', 'Deny']) assert.ok((await row.getByRole('button', { name, exact: true }).boundingBox()).height <= 24, `${name} is compact`);
+  assert.ok((await row.boundingBox()).height <= 60, 'two short lines, not a card');
+  await page.screenshot({ path: `${process.env.SHOTS || STAGE}/workbench-waiting.png` });
+  await row.getByRole('button', { name: 'Deny', exact: true }).click();
+  await row.waitFor({ state: 'detached', timeout: 8000 });
+});
+await check('Ctrl+` opens a terminal panel below the tab, typing runs there, Ctrl+` hides it', async () => {
+  await post('/tmux/api/sessions/wbpanel', null, 'DELETE');
+  await post('/tmux/api/sessions', { name: 'wbpanel', cwd: DOCS });
+  await page.evaluate(() => localStorage.setItem('homebot-panel', ''));
+  await go(`?s=${session.id}`);
+  await page.locator('.chat-pane').waitFor();
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Control+Backquote');
+  const panel = page.getByRole('region', { name: 'Panel', exact: true });
+  await panel.locator('.xterm').waitFor({ timeout: 8000 });
+  assert.ok((await panel.boundingBox()).y > (await page.locator('.chat-pane').boundingBox()).y, 'below the active tab');
+  await panel.locator('.term-conn.ok').waitFor({ timeout: 8000 });
+  await panel.locator('.xterm').click();
+  await page.keyboard.type('echo hi-$((40+2))');
+  await page.keyboard.press('Enter');
+  await panel.locator('.xterm-rows', { hasText: 'hi-42' }).waitFor({ timeout: 8000 });
+  await page.screenshot({ path: `${process.env.SHOTS || STAGE}/workbench-panel.png` });
+  await page.keyboard.press('Control+Backquote'); // inside the terminal it is the terminal's key
+  await panel.waitFor();
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Control+Backquote');
+  await panel.waitFor({ state: 'detached' });
+  await post('/tmux/api/sessions/wbpanel', null, 'DELETE');
+});
+
 // the staging agent service runs with the real HOME, so the memory folder is keyed by the /tmp stage path and removed afterwards
 const BODY = 'Wirin prefers terse answers about memory-e2e.';
 const MEMORY_DIR = `${homedir()}/.claude/projects/${DOCS.replace(/[^a-zA-Z0-9]/g, '-')}/memory`;

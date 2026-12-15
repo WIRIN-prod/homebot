@@ -48,7 +48,7 @@ export function SessionList({ sessions, active, onOpen, onGo, onRename, onClose 
     const said = agent && `${agent.agent} ${agent.state === 'blocked' ? 'needs you' : agent.state === 'done' ? 'is done' : `is ${STATE_LABEL[agent.state]}`}`;
     const open = () => (group === 'needs' && onGo ? onGo(agent) : onOpen(s.name)); // a tap goes to the one that is asking
     const common = { key: s.name, name: s.name, icon: SquareTerminal, tone: 'text-shell!', onOpen: open, onRename: () => onRename(s), onClose: () => onClose(s) };
-    if (group === 'needs') return <WaitingRow {...common} says={said} command={agent.line}><Button size="sm" variant="outline" onClick={open}>Open terminal</Button></WaitingRow>;
+    if (group === 'needs') return <WaitingRow {...common} says={said} command={agent.line}/>;
     return <SessionRow {...common} active={active === s.name} state={group === 'working' ? 'running' : agent?.state === 'done' ? 'finished' : ''}>
       {agent ? agent.line || said : win?.running ? win.cmd : `Terminal in ${folderName(win?.cwd)}`}
       {agent?.line && <span className="sr-only"> {said}</span>}

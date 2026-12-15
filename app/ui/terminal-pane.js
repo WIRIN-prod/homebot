@@ -14,7 +14,7 @@ const dotOf = (windows = []) => (windows.some((w) => (w.panes || []).some(asks))
 
 // goto: { window, pane } to show once connected, from the agent list or a notification
 // tabs: the open terminals' names, for a switcher where there is no workbench tab strip (phones); null hides it
-export default function TerminalPane({ session, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
+export default function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
   const host = useRef(null);
   const engine = useRef(null);
   const view = useRef(null);
@@ -37,6 +37,7 @@ export default function TerminalPane({ session, data, sessions, tabs, onSwitch, 
       if (disposed) return;
       engine.current = createTerminal(host.current, {
         session,
+        focus: autoFocus,
         fontSize: Number(localStorage.getItem('homebot-term-font')) || 13,
         getWindow: () => latest.current.win,
         onState: (state, retry = 0) => { setConn(state); setTries(retry); },
@@ -67,7 +68,7 @@ export default function TerminalPane({ session, data, sessions, tabs, onSwitch, 
   return <section className="term-pane flex size-full min-h-0 min-w-0 flex-col bg-neutral-900" aria-label={`Terminal ${session}`}>
     <header className="term-head flex h-12 shrink-0 items-center gap-2 border-b bg-background px-2">
       {nav}
-      <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>
+      {onShowFiles && <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>}
       {tabs && <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1">
         <TabsList className="term-tabs max-w-full justify-start overflow-x-auto no-scrollbar" aria-label="Open sessions">
           {tabs.map((name) => {

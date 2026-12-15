@@ -64,10 +64,9 @@ export function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
     says={<><span className="sr-only">needs you: </span>{wants(ask, PROVIDERS[s.provider])}</>}
     command={ask?.kind === 'question' ? s.line : ask?.detail}>
     {answerable && <>
-      <Button size="sm" disabled={sent === ask.id} onClick={() => answer('allow')}>Allow</Button>
-      <Button size="sm" variant="outline" disabled={sent === ask.id} onClick={() => answer('deny')}>Deny</Button>
+      <Button size="xs" disabled={sent === ask.id} onClick={() => answer('allow')}>Allow</Button>
+      <Button size="xs" variant="ghost" disabled={sent === ask.id} onClick={() => answer('deny')}>Deny</Button>
     </>}
-    <Button size="sm" variant={answerable ? 'ghost' : 'outline'} onClick={() => onOpen(s.id)}>Open chat</Button>
   </WaitingRow>;
 }
 
@@ -85,8 +84,8 @@ export function ChatRows({ sessions, active, now, onOpen, onEdit, onFlag }) {
 }
 
 function Group({ label, children, className }) {
-  return <SidebarGroup className="px-0 py-1">
-    <SidebarGroupLabel className="px-3.5 font-semibold">{label}</SidebarGroupLabel>
+  return <SidebarGroup className="px-0 py-0.5">
+    <SidebarGroupLabel className="h-[22px] rounded-none px-3.5 text-[11px] font-semibold">{label}</SidebarGroupLabel>
     <SidebarGroupContent><SidebarMenu className={className}>{children}</SidebarMenu></SidebarGroupContent>
   </SidebarGroup>;
 }
@@ -188,7 +187,7 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
     {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
     {terminals.error && <Alert role="status" className="mx-2.5 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
     {!loaded && !error && <SidebarMenu><SidebarMenuSkeleton/><SidebarMenuSkeleton/></SidebarMenu>}
-    {waiting.chats.length + waiting.shells.length > 0 && <Group label="Waiting for you" className="gap-2">
+    {waiting.chats.length + waiting.shells.length > 0 && <Group label="Waiting for you">
       {waiting.chats.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
       {shells(waiting.shells)}
     </Group>}

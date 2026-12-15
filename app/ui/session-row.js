@@ -1,7 +1,7 @@
 'use client';
 
 // A chat or terminal session in the list: open it, or rename and close it from the menu.
-import { MoreHorizontal, Pencil, Pin, X } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Pencil, Pin, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -39,17 +39,19 @@ export default function SessionRow({ name, title, active, state, says, icon: Ico
   </SidebarMenuItem>;
 }
 
-// a session that is waiting for you: what it asks, and the answers that can be given from the list
+// a session that is waiting for you, in two lines: who, then what it asks with the answers that can be given from the list
 export function WaitingRow({ name, title, icon: Icon, tone, says, command, className, onOpen, onRename, onClose, children }) {
-  return <SidebarMenuItem className={cn('session-row waiting-card group/row mx-2.5 flex flex-col gap-2 rounded-md border border-warning bg-warning/10 p-2.5', className)}>
-    <div className="flex items-center gap-1">
-      <SidebarMenuButton className="session-open h-auto min-w-0 flex-1 gap-3 p-0.5 font-semibold" title={title} onClick={onOpen}>
-        <Icon className={cn('shrink-0', tone)} aria-hidden="true"/><span className="truncate">{name}</span>
-      </SidebarMenuButton>
+  return <SidebarMenuItem className={cn('session-row waiting-card group/row flex flex-col py-0.5 pr-2 pl-3.5 hover:bg-sidebar-accent', className)}>
+    <div className="flex h-[22px] items-center gap-1.5">
+      <Icon className={cn('size-4 shrink-0', tone)} aria-hidden="true"/>
+      <SidebarMenuButton className="session-open h-[22px] w-auto min-w-0 shrink gap-0 p-0 hover:bg-transparent" title={title} onClick={onOpen}><span className="truncate">{name}</span></SidebarMenuButton>
+      <em className="blocked min-w-0 flex-1 truncate text-xs text-muted-foreground not-italic" title={typeof says === 'string' ? says : undefined}>{says}</em>
       {onRename && <Actions name={name} onRename={onRename} onClose={onClose}/>}
     </div>
-    <em className="blocked text-sm not-italic wrap-anywhere">{says}</em>
-    {command && <pre className="max-h-24 overflow-auto rounded-md bg-background px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{command}</pre>}
-    <div className="flex flex-wrap items-center gap-2">{children}</div>
+    <div className="flex h-6 items-center gap-1 pl-5.5">
+      <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground" title={command}>{command}</code>
+      {children}
+      <Button variant="ghost" size="icon-xs" onClick={onOpen} aria-label={`Open ${name}`} title="Open"><ChevronRight/></Button>
+    </div>
   </SidebarMenuItem>;
 }
