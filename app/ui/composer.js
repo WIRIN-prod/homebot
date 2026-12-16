@@ -64,7 +64,7 @@ function typing(text, caret, provider) {
   return file ? { kind: 'file', query: file[1], start: caret - file[1].length - 1 } : null;
 }
 
-export default function Composer({ session, provider, cwd, catalog, busy, canStop, canSteer, deciding, restore, onSend, onStop, onChange, extra }) {
+export default function Composer({ session, provider, cwd, catalog, busy, canStop, canSteer, deciding, answering, restore, onSend, onStop, onChange, extra }) {
   const [text, setText] = useState('');
   const [files, setFiles] = useState([]); // { key, name, path } — no path while uploading
   const [caret, setCaret] = useState(0);
@@ -174,7 +174,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
       </Attachment>)}
     </AttachmentGroup>}
     <InputGroup data-shell={shell || undefined} className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30 data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:border-destructive data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:ring-destructive/30">
-      <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
+      <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={answering ? 'Sending a message answers the question above' : busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(''); }}
         onSelect={(e) => setCaret(e.target.selectionStart)}
         onPaste={(e) => {
@@ -198,7 +198,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {busy && <InputGroupButton size="icon-sm" variant="secondary" onClick={onStop} disabled={!canStop} aria-label="Stop"><Square/></InputGroupButton>}
           {deciding && ready && <InputGroupButton size="sm" variant="outline" className="decline-with" onClick={() => send({ decline: true })} title="Say no to the waiting command, with this as the reason">Decline with this</InputGroupButton>}
-          {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={() => send()} disabled={!ready} aria-label={!busy ? 'Send' : canSteer ? 'Send into this reply' : 'Queue message'}
+          {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={() => send()} disabled={!ready} aria-label={!busy ? 'Send' : answering && !files.length ? 'Send as your answer' : canSteer ? 'Send into this reply' : 'Queue message'}
             title={!busy ? 'Send' : canSteer ? 'It reads this as soon as it can, in the reply that is running' : 'Send when this reply is done'}><ArrowUp/></InputGroupButton>}
         </span>
       </InputGroupAddon>

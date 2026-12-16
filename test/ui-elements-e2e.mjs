@@ -37,6 +37,8 @@ await check('the app page has a security policy that keeps pictures, fonts and r
 
 for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 900 } }], ['phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' }]]) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, ...options });
+  // the desktop runs in the light theme, the phone in the dark one (the app's default)
+  if (label === 'desktop') await context.addInitScript(() => localStorage.setItem('homebot-theme', 'light'));
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => errors.push(`${label}: ${e.message}`));
@@ -108,6 +110,80 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways page scroll');
     assert.ok(await pane.locator('[data-slot=message-scroller-viewport]').evaluate((v) => v.scrollWidth <= v.clientWidth), 'no sideways chat scroll');
     await page.screenshot({ path: `${SHOTS}/ui-elements-odd-${label}.png` });
+  });
+
+  // the act elements: they wait in the ask block above the box, answer once, and stay in the chat answered
+  const ask = pane.locator('.chat-ask');
+  const box = pane.getByRole('textbox', { name: 'Message' });
+  await check(`${label}: a choice waits, survives a reload, and a double tap answers it once`, async () => {
+    await box.fill('ask all');
+    await pane.getByLabel('Send', { exact: true }).click();
+    await ask.locator('.ui-choice').waitFor();
+    await ask.getByText('Waiting for your answer').waitFor();
+    assert.equal(await box.getAttribute('placeholder'), 'Sending a message answers the question above');
+    const [a, b] = await Promise.all(['GitHub', 'GitLab'].map((o) => ask.getByRole('button', { name: o, exact: true }).boundingBox()));
+    if (label === 'phone') assert.ok(b.y >= a.y + a.height - 1 && Math.abs(a.x - b.x) < 2, `choices stack on a phone: ${JSON.stringify([a, b])}`);
+    else assert.ok(Math.abs(a.y - b.y) < 2, 'choices sit side by side on a desktop');
+    await page.screenshot({ path: `${SHOTS}/ui-ask-waiting-${label}.png` });
+    await page.reload();
+    await ask.locator('.ui-choice').waitFor();
+    await ask.getByRole('button', { name: 'GitHub', exact: true }).dblclick();
+    await ask.locator('.ui-confirm').waitFor();
+    assert.equal(await pane.locator('.chat-error').count(), 0, 'no "already answered" error from the second tap');
+    await pane.locator('.ui-choice', { hasText: 'Answered: GitHub' }).waitFor();
+  });
+  await check(`${label}: confirm with its own label, then a form that needs its required field`, async () => {
+    await ask.locator('.ui-confirm').getByRole('button', { name: 'Delete', exact: true }).click();
+    const form = ask.locator('.ui-form');
+    await form.waitFor();
+    const submit = form.getByRole('button', { name: 'Send', exact: true });
+    assert.ok(await submit.isDisabled(), 'Submit waits for the required field');
+    await form.getByLabel('Name').fill('Robo');
+    assert.ok(await submit.isEnabled(), 'Submit is ready once Name is filled');
+    await page.screenshot({ path: `${SHOTS}/ui-ask-form-${label}.png` });
+    await submit.click();
+    const reply = pane.locator('.msg-agent', { hasText: 'You answered:' });
+    await reply.waitFor();
+    const text = await reply.innerText();
+    for (const part of ['"choice":["GitHub"]', '"confirmed":true', '"name":"Robo"', '"port":3000', '"git":true']) assert.ok(text.includes(part), `${part} in ${text}`);
+    assert.equal((text.match(/choice/g) || []).length, 1, 'the choice reached the model once');
+    await pane.locator('.ui-confirm', { hasText: 'Answered: Delete' }).waitFor();
+    await pane.locator('.ui-form', { hasText: 'Answered: Name: Robo' }).waitFor();
+    await pane.locator('.ui-form').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${SHOTS}/ui-ask-answered-${label}.png` });
+  });
+  await check(`${label}: answered elements still show answered after a reload, disabled`, async () => {
+    await page.reload();
+    await pane.locator('.ui-choice', { hasText: 'Answered: GitHub' }).waitFor();
+    await pane.locator('.ui-confirm', { hasText: 'Answered: Delete' }).waitFor();
+    await pane.locator('.ui-form', { hasText: 'Answered: Name: Robo' }).waitFor();
+    assert.ok(await pane.locator('.ui-choice').getByRole('button', { name: 'GitLab', exact: true }).isDisabled());
+    assert.ok(await pane.locator('.ui-confirm').getByRole('button', { name: 'Keep', exact: true }).isDisabled());
+    assert.equal(await ask.count(), 0);
+  });
+  await check(`${label}: typing answers a waiting choice, shown as your message; Stop leaves the next one not answered`, async () => {
+    await box.fill('ask all');
+    await pane.getByLabel('Send', { exact: true }).click();
+    await ask.locator('.ui-choice').waitFor();
+    await box.fill('Use Bitbucket instead');
+    await pane.getByLabel('Send as your answer').click();
+    await ask.locator('.ui-confirm').waitFor();
+    await pane.locator('.msg-user', { hasText: 'Use Bitbucket instead' }).waitFor();
+    await pane.locator('.ui-choice', { hasText: 'Answered: Use Bitbucket instead' }).waitFor();
+    await pane.getByLabel('Stop', { exact: true }).click();
+    await pane.locator('.ui-confirm', { hasText: 'Not answered' }).waitFor();
+    assert.equal(await ask.count(), 0);
+    await page.reload();
+    await pane.locator('.ui-confirm', { hasText: 'Not answered' }).waitFor();
+    await pane.locator('.msg-user', { hasText: 'Use Bitbucket instead' }).waitFor();
+  });
+  await check(`${label}: Claude's own question is drawn with the same choices`, async () => {
+    await box.fill('which colour');
+    await pane.getByLabel('Send', { exact: true }).click();
+    await ask.locator('.ui-choice').waitFor();
+    await ask.getByRole('button', { name: /Blue/ }).click();
+    await ask.getByRole('button', { name: 'Send answer' }).click();
+    await pane.locator('.msg-agent', { hasText: 'You chose Blue.' }).waitFor();
   });
   await context.close();
 }

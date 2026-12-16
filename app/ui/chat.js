@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
-import { FieldGroup, FieldLegend, FieldSet } from '@/components/ui/field';
+import { FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
 import { Message, MessageContent } from '@/components/ui/message';
@@ -21,7 +21,6 @@ import { MessageScroller, MessageScrollerButton, MessageScrollerContent, Message
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import Composer, { setDraft } from './composer';
 import GitBar from './git-bar';
@@ -31,6 +30,7 @@ import SessionPanel from './session-panel';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import { AgentCard, Steps, Thinking, Tool } from './steps';
 import { Element, ElementContext } from './elements';
+import { Choices } from './elements/choice-ask';
 import FileDrawer from './file-drawer';
 import { PhoneHeader } from './phone/phone-shell';
 import FiveHourBar from './phone/usage-bar';
@@ -123,34 +123,40 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
 function Ask({ ask, onAnswer }) {
   const [picked, setPicked] = useState({});
   const [other, setOther] = useState({});
-  // shortcut: a UI tool's question only waits here until its element is drawn (the next task)
-  if (ask.kind === 'ui') return <Card size="sm" className="chat-ask border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="status"><CardContent className="text-sm text-muted-foreground">Waiting for your answer</CardContent></Card>;
+  // answered once: a double tap or a second click waits for the first answer, and is let go only if that failed
+  const sent = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const answer = async (reply) => {
+    if (sent.current) return;
+    sent.current = true; setBusy(true);
+    if (!await onAnswer(reply)) { sent.current = false; setBusy(false); }
+  };
+  if (ask.kind === 'ui') return <Card size="sm" className="chat-ask max-h-[50dvh] border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label="A question for you">
+    <CardContent className="min-h-0 overflow-auto"><Element ui={ask} onAnswer={busy ? null : answer}/></CardContent>
+  </Card>;
   if (ask.kind === 'permission') return <Card size="sm" className="chat-ask border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardHeader><CardTitle>{ask.title}</CardTitle></CardHeader>
     {ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{ask.detail}</pre></CardContent>}
     <CardFooter className="flex-wrap gap-2">
-      <Button size="sm" onClick={() => onAnswer({ decision: 'allow' })}>Allow</Button>
-      {ask.canAlways && <Button size="sm" variant="outline" onClick={() => onAnswer({ decision: 'always' })}>Allow for session</Button>}
-      <Button size="sm" variant="ghost" onClick={() => onAnswer({ decision: 'deny' })}>Deny</Button>
+      <Button size="sm" disabled={busy} onClick={() => answer({ decision: 'allow' })}>Allow</Button>
+      {ask.canAlways && <Button size="sm" variant="outline" disabled={busy} onClick={() => answer({ decision: 'always' })}>Allow for session</Button>}
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => answer({ decision: 'deny' })}>Deny</Button>
     </CardFooter>
   </Card>;
   const answers = Object.fromEntries(ask.questions.map((q) => [q.key, other[q.key]?.trim() ? [other[q.key].trim()] : picked[q.key] || []]));
   return <Card size="sm" className="chat-ask max-h-[50dvh] border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardContent className="min-h-0 overflow-auto">
       <FieldGroup>
-        {ask.questions.map((q) => <FieldSet key={q.key}>
-          <FieldLegend variant="label">{q.question}</FieldLegend>
-          <ToggleGroup orientation="vertical" variant="outline" multiple={q.multiSelect} value={other[q.key]?.trim() ? [] : picked[q.key] || []} className="w-full"
-            onValueChange={(value) => { setOther((old) => ({ ...old, [q.key]: '' })); setPicked((old) => ({ ...old, [q.key]: value })); }}>
-            {q.options.map((o) => <ToggleGroupItem key={o.label} value={o.label} className="h-auto flex-col items-start gap-0 py-1.5 whitespace-normal"><span>{o.label}</span>{o.description && <span className="text-xs font-normal text-muted-foreground">{o.description}</span>}</ToggleGroupItem>)}
-          </ToggleGroup>
+        {ask.questions.map((q) => <div key={q.key} className="flex flex-col gap-2">
+          <Choices question={q.question} options={q.options} multiple={q.multiSelect} value={other[q.key]?.trim() ? [] : picked[q.key] || []} disabled={busy}
+            onValueChange={(value) => { setOther((old) => ({ ...old, [q.key]: '' })); setPicked((old) => ({ ...old, [q.key]: value })); }}/>
           <Input value={other[q.key] || ''} onChange={(e) => setOther((old) => ({ ...old, [q.key]: e.target.value }))} placeholder="Something else…" aria-label={`Your own answer: ${q.question}`}/>
-        </FieldSet>)}
+        </div>)}
       </FieldGroup>
     </CardContent>
     <CardFooter className="gap-2">
-      <Button size="sm" disabled={Object.values(answers).some((a) => !a.length)} onClick={() => onAnswer({ decision: 'allow', answers })}>Send answer</Button>
-      <Button size="sm" variant="ghost" onClick={() => onAnswer({ decision: 'deny' })}>Skip</Button>
+      <Button size="sm" disabled={busy || Object.values(answers).some((a) => !a.length)} onClick={() => answer({ decision: 'allow', answers })}>Send answer</Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => answer({ decision: 'deny' })}>Skip</Button>
     </CardFooter>
   </Card>;
 }
@@ -309,7 +315,8 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   const editable = session && !side && !working;
 
   const [AgentIcon, agentTone] = AGENTS[provider] || AGENTS.claude;
-  const rows = view ? transcript(view.items, thinking) : [];
+  // an ask element still running waits in the ask block (or is about to); once nothing runs, it was never answered
+  const rows = (view ? transcript(view.items, thinking) : []).flatMap((r) => (r.answer !== null ? [r] : working ? [] : [{ ...r, answer: { cancelled: true } }]));
   const links = useRef(null);
   links.current = (href) => {
     const { url, file } = linkTarget(hostRoot, href, cwd, home);
@@ -379,8 +386,8 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
             {view?.older && <Older key={view.older} onLoad={loadOlder}/>}
             {/* with a mouse a message's hidden buttons are themselves the gap to the next one */}
             {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id} className={['user', 'assistant'].includes(row.item?.kind) ? 'pointer-fine:mb-0!' : undefined}>
-              <Row deps={[...(row.ui ? [row.ui] : shownBy(row.steps || [row.item])), working && at === rows.length - 1, !!editable, id, cwd]}
-                render={() => row.ui ? <Element ui={row.ui}/> : row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
+              <Row deps={[...(row.ui ? [row.ui, JSON.stringify(row.answer)] : shownBy(row.steps || [row.item])), working && at === rows.length - 1, !!editable, id, cwd]}
+                render={() => row.answer ? <div className="chat-asked rounded-lg border bg-card px-3 py-2.5"><Element ui={row.ui} answer={row.answer}/></div> : row.ui ? <Element ui={row.ui}/> : row.said ? <Item item={row.item}/> : row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
             </MessageScrollerItem>)}
             {commands.ran.map((r, i) => <MessageScrollerItem key={`ran${i}`} messageId={`ran${i}`}><ShellRun run={{ ...r, output: `${r.output}${r.timedOut ? '\n[did not finish in a minute]' : r.exit ? `\n[exit ${r.exit}]` : ''}` }} note={`${PROVIDERS[provider]} sees this with your next message.`}/></MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}
@@ -409,7 +416,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
       {!side && cwd && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
-      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} restore={restore}
+      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={!!view?.asks.some((a) => a.kind === 'ui')} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}

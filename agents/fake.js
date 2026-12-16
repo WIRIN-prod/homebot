@@ -129,9 +129,9 @@ export function fakeProvider(name) {
             const call = { id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${tool}`, summary: tool, files: [], status: 'running', output: '', ui: { tool, data: UI_SAMPLES[tool] } };
             item(call);
             const reply = await ask({ kind: 'ui', tool, data: UI_SAMPLES[tool] }, abort.signal);
-            if (stopped) return;
             const output = reply.replied !== undefined ? `The user replied instead of using the element: ${JSON.stringify({ replied: reply.replied })}` : reply.text ?? 'The user did not answer.';
-            item({ ...call, status: 'ok', output });
+            item({ ...call, status: 'ok', output }); // a stop still gives the tool its result, as hub.ui does
+            if (stopped) return;
             got.push(output);
           }
           say(`You answered: ${got.join(' / ')}`);

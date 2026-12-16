@@ -7,8 +7,11 @@ import Diagram from './diagram';
 import DataTable from './data-table';
 import Chart from './chart';
 import InfoCard from './info-card';
+import ChoiceAsk from './choice-ask';
+import ConfirmAsk from './confirm-ask';
+import FormAsk from './form-ask';
 
-export const ELEMENTS = { show_image: ImageViewer, show_diagram: Diagram, show_table: DataTable, show_chart: Chart, show_card: InfoCard };
+export const ELEMENTS = { show_image: ImageViewer, show_diagram: Diagram, show_table: DataTable, show_chart: Chart, show_card: InfoCard, ask_choice: ChoiceAsk, ask_confirm: ConfirmAsk, ask_form: FormAsk };
 
 // what the chat lends its elements: where a picture loads from ({ url } | { link } | {}), opening a file, and its Markdown
 export const ElementContext = createContext({ image: () => ({}), open: () => null, markdown: (text) => text });
@@ -37,3 +40,9 @@ export function Element({ ui, answer, onAnswer }) {
 // elements check their own data: a wrong shape throws, and Guard shows the fallback
 export function need(ok) { if (!ok) throw new Error('This element’s data has the wrong shape.'); }
 export const list = (v) => (Array.isArray(v) ? v : []);
+
+// the line under an ask element. answer: undefined or null while it waits, else what lib/chat's askAnswer read; text: the answer in words
+export function AskStatus({ answer, text }) {
+  const said = !answer ? 'Waiting for your answer' : answer.cancelled ? 'Not answered' : `Answered: ${typeof answer.replied === 'string' ? answer.replied : text}`;
+  return <p className="ui-ask-status text-xs whitespace-pre-wrap wrap-anywhere text-muted-foreground" role="status">{said}</p>;
+}

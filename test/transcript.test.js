@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ago, imageSource, shortened, stepSummary, toolKind, transcript } from '../lib/chat.js';
+import { ago, askAnswer, imageSource, shortened, stepSummary, toolKind, transcript } from '../lib/chat.js';
 
 const user = (id) => ({ id, kind: 'user', text: id });
 const tool = (id, name = 'Bash', status = 'ok') => ({ id, kind: 'tool', name, status });
@@ -20,6 +20,20 @@ test('what a show tool drew follows its step, also from inside a fold; a refused
   const rows = transcript([user('u'), show('s1'), tool('a'), show('s2'), tool('b'), show('s3', 'error'), show('s4', 'running')], true);
   assert.deepEqual(rows.map((r) => [r.id, r.steps?.length || 0, !!r.ui]), [['u', 0, false], ['s1', 6, false], ['s1:ui', 0, true], ['s2:ui', 0, true]]);
   assert.deepEqual(transcript([user('u'), show('s')], true).map((r) => r.id), ['u', 's', 's:ui']);
+});
+
+test('an ask element stays with its answer; a typed reply also shows as the user\'s message; a refused call draws nothing', () => {
+  const asked = (id, status, output) => ({ ...tool(id, 'mcp__homebot__ask_choice', status), output, ui: { tool: 'ask_choice', data: {} } });
+  const rows = transcript([user('u'), asked('w', 'running', ''), asked('c', 'ok', '{"choice":["A"]}'), asked('r', 'ok', 'The user replied instead of using the element: {"replied":"no, B"}'),
+    asked('n', 'ok', 'The user did not answer.'), asked('e', 'error', 'question: Required')], true);
+  assert.deepEqual(rows.filter((r) => r.ui || r.id.endsWith(':said')).map((r) => [r.id, 'answer' in r ? r.answer : r.item.text]),
+    [['w:ui', null], ['c:ui', { choice: ['A'] }], ['r:ui', { replied: 'no, B' }], ['r:said', 'no, B'], ['n:ui', { cancelled: true }]]);
+  assert.equal(rows.find((r) => r.id === 'r:said').user, true);
+  // only known, typed fields come through
+  assert.deepEqual(askAnswer(asked('x', 'ok', '{"fields":{"a":"1","b":2,"c":true,"d":{"x":1}},"extra":1}')), { fields: { a: '1', b: 2, c: true } });
+  assert.deepEqual(askAnswer(asked('x', 'ok', '{"confirmed":"yes"}')), { cancelled: true });
+  assert.deepEqual(askAnswer(asked('x', 'ok', 'garbage')), { cancelled: true });
+  assert.deepEqual(askAnswer(asked('x', 'error', '[Request interrupted by user for tool use]')), { cancelled: true });
 });
 
 test('hidden thinking and empty replies leave no row', () => {
