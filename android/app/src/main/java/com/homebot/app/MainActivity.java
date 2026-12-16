@@ -86,6 +86,8 @@ public class MainActivity extends Activity {
     private volatile boolean volumeScroll = true; // the page's setting
     private ValueCallback<Uri[]> picked;           // the page waiting for chosen files
     private String site = "";          // the address on screen
+    private String opening;            // a tapped notification's path, until a Homebot page can load it
+    private static final String OPEN = "url";
     private boolean connecting;
     private final List<String> shares = new ArrayList<>(); // what was shared to Homebot, until a Homebot page is there to take it
     private boolean pageReady;
@@ -160,6 +162,7 @@ public class MainActivity extends Activity {
         }
         setContentView(root);
         take(getIntent());
+        opening = linkIn(getIntent());
         startTailnet();
         connect();
     }
@@ -276,6 +279,21 @@ public class MainActivity extends Activity {
         if (disconnecting(intent)) return;
         setIntent(intent);
         take(intent);
+        String path = linkIn(intent);
+        if (path == null) return;
+        // connected: load it on the site (and proxy route) already in use; otherwise connect() picks it up
+        if (!site.isEmpty() && !connecting && offline.getVisibility() != View.VISIBLE) web.loadUrl(site + path);
+        else opening = path;
+    }
+
+    /** A tapped notification's chat: its path and query, only if the link is on one of Homebot's sites; else null. */
+    private String linkIn(Intent intent) {
+        String url = intent == null ? null : intent.getStringExtra(OPEN);
+        if (url == null) return null;
+        Uri link = Uri.parse(url);
+        if (link.getScheme() == null || link.getAuthority() == null || !ours(link)) return null;
+        String path = link.getEncodedPath() == null || link.getEncodedPath().isEmpty() ? "/" : link.getEncodedPath();
+        return link.getEncodedQuery() == null ? path : path + "?" + link.getEncodedQuery();
     }
 
     /** The "connected" service, once a Homebot page shows: only while in front, as Android 12+ refuses it from the background. */
@@ -432,7 +450,8 @@ public class MainActivity extends Activity {
                 boolean through = answer.startsWith(VIA);
                 String found = through ? answer.substring(VIA.length()) : answer;
                 saved.edit().putString("site", found).apply();
-                String path = site.isEmpty() || web.getUrl() == null ? "/" : web.getUrl().substring(site.length());
+                String path = opening != null ? opening : site.isEmpty() || web.getUrl() == null ? "/" : web.getUrl().substring(site.length());
+                opening = null;
                 site = found;
                 tunneled = through;
                 offline.setVisibility(View.GONE);
@@ -479,14 +498,19 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void notify(String title, String body, String tag) {
+        public void notify(String title, String body, String tag) { notify(title, body, tag, null); } // a page before 1.3.1: tapping just opens the app
+
+        /** url: the chat to open when tapped; loaded only if it is on one of Homebot's sites. */
+        @JavascriptInterface
+        public void notify(String title, String body, String tag, String url) {
             if (!canNotify()) return;
             NotificationManager manager = getSystemService(NotificationManager.class);
             manager.createNotificationChannel(new NotificationChannel("agents", "Agents", NotificationManager.IMPORTANCE_HIGH));
             Intent open = new Intent(MainActivity.this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            if (url != null) open.putExtra(OPEN, url);
             manager.notify(tag, 1, new Notification.Builder(MainActivity.this, "agents")
                     .setSmallIcon(R.drawable.notice).setContentTitle(title).setContentText(body).setAutoCancel(true)
-                    .setContentIntent(PendingIntent.getActivity(MainActivity.this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                    .setContentIntent(PendingIntent.getActivity(MainActivity.this, java.util.Objects.hashCode(tag), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                     .build());
         }
     }

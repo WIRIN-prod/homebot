@@ -18,7 +18,7 @@ async function open(app) {
     window.HomebotNative = {
       version: () => version, canNotify: () => told.allowed,
       askNotify: () => { told.asked++; told.allowed = true; window.dispatchEvent(new Event('homebot-permission')); },
-      notify: (title, body, tag) => told.notices.push({ title, body, tag }),
+      notify: (title, body, tag, url) => told.notices.push({ title, body, tag, url }),
       setVolumeScroll: (on) => { told.volume = on; },
     };
   }, app);
@@ -78,10 +78,17 @@ try {
     assert.equal(await old.evaluate(asset('back.js')), true);
     await old.locator('[role=dialog]').waitFor({ state: 'detached' });
   });
-  await check('a finished agent is told to the phone, once allowed', async () => {
-    await side(old).getByRole('button', { name: 'Chats', exact: true }).click();
-    await side(old).getByRole('button', { name: 'Also notify me outside this tab' }).click();
-    assert.equal(await old.evaluate(() => window.told.asked), 1);
+  await check('in the app, notifications are on by default: permission is asked once, on first load', async () => {
+    const fresh = await open('1.3.1');
+    await signIn(fresh);
+    assert.equal(await fresh.evaluate(() => window.told.asked), 1);
+    assert.equal(await fresh.evaluate(() => localStorage.getItem('homebot-notify')), 'on');
+    await fresh.reload();
+    await fresh.locator('.home').waitFor({ timeout: 15000 });
+    assert.equal(await fresh.evaluate(() => window.told.asked), 0);
+    await fresh.context().close();
+  });
+  await check('a finished agent is told to the phone with its chat link, and the switch turns it off', async () => {
     const id = await old.evaluate((cwd) => fetch('/agents/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'claude', cwd }) }).then((r) => r.json()).then((r) => r.session.id), DOCS);
     await old.goto(`${BASE}/?s=${id}`);
     await old.evaluate(() => { window.told.allowed = true; Object.defineProperty(document, 'hidden', { get: () => true }); });
@@ -90,8 +97,16 @@ try {
     await pane.getByLabel('Send', { exact: true }).click();
     await old.waitForFunction(() => window.told.notices.length > 0, null, { timeout: 15000 });
     const [notice] = await old.evaluate(() => window.told.notices);
-    assert.match(notice.title, /needs you|finished/);
+    assert.match(notice.title, /^(Done|Needs you): /);
     assert.ok(notice.tag);
+    assert.equal(notice.url, `${BASE}/?s=${encodeURIComponent(id)}`);
+    await old.evaluate(() => localStorage.setItem('homebot-notify', 'off'));
+    await old.reload();
+    await old.evaluate(() => { window.told.allowed = true; Object.defineProperty(document, 'hidden', { get: () => true }); });
+    await pane.getByRole('textbox', { name: 'Message' }).fill('edit the note again');
+    await pane.getByLabel('Send', { exact: true }).click();
+    await old.waitForTimeout(8000);
+    assert.equal(await old.evaluate(() => window.told.notices.length), 0);
   });
   assert.deepEqual(errors, []);
 } finally {
