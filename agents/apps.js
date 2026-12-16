@@ -305,6 +305,27 @@ export function createApps({
       return () => clearInterval(timer);
     },
     tested: (code, requirements = '') => !!tested()[hashOf(code, requirements)],
+    // Tasks' flow: deployed from task-flow.py when it is missing or changed, then started for one task
+    async runTask(parameters, key) {
+      const id = 'homebot-task', target = path.join(dir, id);
+      const code = fs.readFileSync(new URL('./task-flow.py', import.meta.url), 'utf8');
+      const find = async () => ((await pf('/deployments/filter', { deployments: { tags: { all_: [id] } }, limit: 1 })) || [])[0];
+      let d = await find();
+      if (!d || read(path.join(target, 'main.py')) !== code) {
+        fs.mkdirSync(target, { recursive: true });
+        fs.writeFileSync(path.join(target, 'main.py'), code);
+        fs.writeFileSync(path.join(target, 'prefect.yaml'), JSON.stringify({ name: id, 'prefect-version': '3.0.0', // httpx and prefect are in the image
+          pull: [{ 'prefect.deployments.steps.set_working_directory': { directory: `/apps/${id}` } }],
+          deployments: [{ name: id, description: 'Runs the steps of a Homebot task', entrypoint: 'main.py:run', work_pool: { name: 'homebot' }, parameters: {}, schedules: [], tags: [id] }] }, null, 2));
+        const r = await exec('docker', ['exec', '-w', `/apps/${id}`, worker, 'prefect', '--no-prompt', 'deploy', '--all'], { timeout: 120_000 });
+        if (r.code) throw fail(502, `Deploying the task flow failed:\n${clip(r.out, 3000)}`);
+        d = await find();
+        if (!d) throw fail(502, 'The task flow was deployed but Prefect does not list it.');
+      }
+      await api_.setSecret('homebot-task-key', key); // every time, so a changed ASK_KEY reaches the flow
+      const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message: 'Task' } });
+      return { run: r.id };
+    },
   };
   return api_;
 }

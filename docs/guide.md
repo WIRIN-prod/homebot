@@ -96,6 +96,23 @@ Small Python programs that the agents write for you, tested in a throwaway conta
 docker compose -f prefect/docker-compose.yml up -d
 ```
 
+## Tasks
+
+A task is a piece of work on a project that goes through a workflow of steps, by default **Plan → Implement → Review → Publish**. Open **Apps → Tasks**, press **New task**, pick a project and describe the work.
+
+- The task gets its own git worktree and branch (`homebot/<name>`) next to the project. Every step works there.
+- Each step is its own chat, with its own agent, model, permissions, skills and instructions. The chat shows in the project like any other, so you can watch it, answer it or step in.
+- Steps leave notes for the next ones in `.task/<step>.md` inside the worktree, which git ignores. A step that writes `STATUS: failed` in its notes stops the task.
+- **Workflows** opens the editor. Drag from a step's right edge to another step to make it wait for the first. Steps with nothing between them run at the same time. Select a step to change its settings.
+- Publish runs with **Ask before acting** by default, so pushing and opening the pull request wait for your Allow.
+
+Prefect runs the workflow as the `homebot-task` flow, which Homebot deploys itself. The flow reaches Homebot through the ask endpoint, so add these to `~/.config/homebot/agents.env` and restart the agent service:
+
+```sh
+ASK_BIND=172.27.0.1   # the Prefect network's gateway
+ASK_KEY=…             # 16 or more random characters
+```
+
 ## Android
 
 An Android app that opens your Homebot, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See [`android/README.md`](../android/README.md).

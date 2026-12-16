@@ -52,6 +52,7 @@ export function fakeApps({ demo = false } = {}) {
   const apps = createApps({ dir, fetcher, exec });
   apps.watch = () => () => {};
   apps.guide = () => GUIDE;
+  apps.runTask = async () => ({ run: uuid() }); // nothing walks the steps here; tests call start and status themselves
   // one example, so the screen has something to show
   const demo_ = { id: 'weather', name: 'Morning weather', description: 'Fetches the forecast and sends it to you', code: 'from prefect import flow\n@flow\ndef run(city: str = "Delhi"):\n    return city\n', requirements: 'requests', cron: '0 7 * * *', timezone: 'Asia/Kolkata', parameters: { city: 'Delhi' }, secrets: ['weather-key'] };
   if (demo) { const f = { id: uuid(), name: 'run', created: now(), tags: [] }; flows.push(f); runs.push({ id: uuid(), name: 'quiet-lynx', flow_id: f.id, deployment_id: null, parameters: { n: 1 }, created: now(), start_time: now(), total_run_time: 4, state: { type: 'COMPLETED', name: 'Completed', message: '' } }); }
