@@ -33,6 +33,8 @@ export const UI_NAMES = new Set(Object.keys(SCHEMAS));
 const DATA_IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/]*={0,2})$/;
 // what a call needs beyond its schema: pictures only from files or small data: images
 function extra(tool, data) {
+  // all data: images in one call together, so the request fits the route's body limit
+  if (tool === 'show_image' && data.images.reduce((n, { src }) => n + (src.startsWith('data:') ? src.length : 0), 0) > MB2 * 4 / 3 + 1000) return 'data: images can be up to 2 MB in total per call. Send more calls, or use files from the chat folder.';
   if (tool === 'show_image') for (const { src } of data.images) {
     if (src.startsWith('data:')) {
       const m = DATA_IMAGE.exec(src);

@@ -141,4 +141,9 @@ test('POST /api/ui/<tool>: text for a good call, 400 with the limit for a bad on
   const big = await post('show_table', { columns: ['a'], rows: Array(51).fill(['x']) });
   assert.equal(big.status, 400); assert.match(big.body.error, /50/);
   assert.equal((await post('show_card', UI_SAMPLES.show_card, 'wrong-key-0123456789')).status, 401);
+  // a 1.5 MB picture gets through; two of them are refused with the limit, not "too long"
+  const png = (mb) => `data:image/png;base64,${'A'.repeat(Math.floor(mb * 1024 * 1024 / 3) * 4)}`;
+  assert.deepEqual(await post('show_image', { images: [{ src: png(1.5) }] }), { status: 200, body: { text: 'Shown to the user.' } });
+  const two = await post('show_image', { images: [{ src: png(1.5) }, { src: png(1.5) }] });
+  assert.equal(two.status, 400); assert.match(two.body.error, /2 MB/);
 });

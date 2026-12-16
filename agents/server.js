@@ -27,9 +27,9 @@ import { addWorktree, commitAll, createPullRequest, diffOf, pullBranch, pullRequ
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
-async function body(req) {
+async function body(req, limit = 1_000_000, tooLong = fail(413, 'That message is too long.')) {
   let text = '';
-  for await (const chunk of req) { text += chunk; if (text.length > 1_000_000) throw fail(413, 'That message is too long.'); }
+  for await (const chunk of req) { text += chunk; if (text.length > limit) throw tooLong; }
   try { return JSON.parse(text || '{}'); } catch { throw fail(400, 'Bad request.'); }
 }
 const message = (text) => { if (typeof text !== 'string' || !text.trim() || text.length > 100_000) throw fail(400, 'Write a message first.'); return text; };
@@ -124,7 +124,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     const ui = url.pathname.match(/^\/api\/ui\/(\w{1,40})$/);
     if (ui && post) { // the agent's UI tools
-      const b = await body(req);
+      const b = await body(req, 3_000_000, fail(400, 'data: images can be up to 2 MB in total per call. Send more calls, or use files from the chat folder.')); // room for 2 MB as base64; the model is told the limit
       return send(res, 200, { text: await hub.ui(String(b.term), ui[1], b.args && typeof b.args === 'object' ? b.args : {}) });
     }
     if (url.pathname === '/api/apps/tool' && post) { // the agent's app tools
