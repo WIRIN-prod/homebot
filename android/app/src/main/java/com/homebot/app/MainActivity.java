@@ -295,7 +295,7 @@ public class MainActivity extends Activity {
         // this activity is exported: any app could send this extra, so it only ever opens a chat or a terminal, nothing else
         String path = link.getEncodedPath() == null || link.getEncodedPath().isEmpty() ? "/" : link.getEncodedPath();
         String query = link.getEncodedQuery();
-        if (!"/".equals(path) || query == null || !query.matches("(s|term)=[A-Za-z0-9_.:%-]{1,200}")) return null;
+        if (!"/".equals(path) || query == null || !query.matches("(s|term)=[A-Za-z0-9_.:%!'()*~-]{1,200}")) return null;
         return "/?" + query;
     }
 
