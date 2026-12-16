@@ -193,6 +193,21 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     await choice.getByText('Answered: GitLab').waitFor();
     await pane.locator('.msg-agent', { hasText: 'You said: GitLab' }).waitFor();
   });
+  await check(`${label}: a tap while the agent works waits in the queue without its mark, and Stop puts the plain answer back in the box`, async () => {
+    await box.fill('ask choice and wait');
+    await pane.getByLabel('Send', { exact: true }).click();
+    const choice = pane.locator('.ui-choice').last();
+    await choice.getByText('Waiting for your answer').waitFor();
+    await choice.getByRole('button', { name: 'GitHub', exact: true }).click();
+    const queued = pane.locator('.queued');
+    await queued.waitFor();
+    assert.equal(await queued.locator('span').nth(1).innerText(), 'GitHub');
+    assert.ok(!(await pane.innerText()).includes('answer-to'), 'no mark anywhere in the chat');
+    assert.ok(await choice.getByRole('button', { name: 'GitLab', exact: true }).isDisabled(), 'a queued answer does not answer again');
+    await pane.getByLabel('Stop', { exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.chat-pane textarea[aria-label=Message]')?.value === 'GitHub');
+    await box.fill('');
+  });
   await check(`${label}: Claude's own question is still a waiting ask drawn with the same choices`, async () => {
     await box.fill('which colour');
     await pane.getByLabel('Send', { exact: true }).click();

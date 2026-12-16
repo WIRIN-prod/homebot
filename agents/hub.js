@@ -59,6 +59,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   let syncing = false;
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
   const enders = []; // told how each reply ended: refused for the usage limit, or not
+  const askless = []; // see noAsks
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
   const snapshot = (items, chat) => ({ type: 'snapshot', ...page(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
@@ -280,6 +281,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     info,
     use(lookup) { known = lookup; },
     onEnd(fn) { enders.push(fn); },
+    // chats where nobody answers an act element (a Tasks step): fn(key) says so
+    noAsks(fn) { askless.push(fn); },
     note(key, text) { const chat = live.get(key); if (chat) note(chat, text); },
     state(key) {
       const chat = live.get(key);
@@ -335,7 +338,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       chat.session.send(text, files);
       return known;
     },
-    async send(key, text, mode, files, { steer = false, decline = false } = {}) {
+    async send(key, text, mode, files, { steer = false, decline = false, answer = false } = {}) {
       const chat = await load(key);
       if (mode) chat.mode = mode;
       // "decline with this": the answer is no, and what you typed is the reason
@@ -343,7 +346,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (permission) { permission.resolve({ decision: 'deny', message: text }); askList(chat); return { queued: false, declined: true }; }
       // into the turn that is running, where the agent can take it up
       // Claude takes it into the turn that is running, as Claude Code does; Codex and a waiting question queue it
-      if (chat.provider === 'claude' && chat.working && !chat.asks.size && chat.session) {
+      // an act element's answer is not: Claude Code stores a steered message as an attachment, not as a user message, so it would not show as answered after a reload
+      if (chat.provider === 'claude' && chat.working && !chat.asks.size && chat.session && !answer) {
         chat.session.send(text, files);
         (chat.steered ||= []).push({ id: `q${++queued}`, text, files: files || [] }); // kept until the turn ends, in case the limit refuses it
         return { queued: false, steered: true };
@@ -457,6 +461,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     async ui(tid, tool, args) {
       const chat = [...live.values()].find((c) => c.tid === tid);
       if (!chat) throw fail(404, 'That chat is not running.');
+      if (tool.startsWith('ask_') && askless.some((f) => f(chat.key))) throw fail(400, 'Nobody answers questions in this chat: it is a step of a task, and the workflow moves on when your turn ends. Do not use the ask tools. Write the question in your notes or result instead, and make a sensible choice if you can.');
       let r = check(tool, args);
       if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads });
       if (r.error) throw fail(400, r.error);

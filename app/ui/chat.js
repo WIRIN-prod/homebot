@@ -279,7 +279,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   const stop = async () => {
     if (!id) return;
     const result = await act(`chats/${id}/stop`, {});
-    if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => q.text) }); // back into the box
+    if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => splitAnswer(q.text).text) }); // back into the box
   };
   const commands = useCommands({ provider, cwd, onCustomize, onDone: () => setCatalogRound((n) => n + 1) });
   // answers: the act element this message answers (its words are never a command)
@@ -442,7 +442,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       {(notice || commands.notice) && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice || notice}</MarkerContent></Marker>}
       {(error || commands.error) && <Alert variant="destructive" className="chat-error"><AlertDescription>{error || commands.error}</AlertDescription></Alert>}
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">
-        <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(q.text).text}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(splitAnswer(q.text).text).text}</span>
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
       {!side && cwd && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}

@@ -76,6 +76,9 @@ test('messages written while it replies wait their turn; Stop hands them back', 
   await wait();
   assert.equal((await ws.send(s.id, { text: 'and this' })).steered, true);
   await wait();
+  // an act element's answer waits for the turn to end instead: a steered message is not kept as a user message in Claude's transcript
+  assert.equal((await ws.send(s.id, { text: 'GitHub', answers: 't9' })).queued, true);
+  assert.deepEqual((await view(chat)).queue.map((q) => q.text), ['GitHub\n\n<answer-to>t9</answer-to>']);
   assert.deepEqual(await texts(chat), ['run it', 'after that', 'wait here', 'and this']);
   // Codex has no such door: it waits, and Stop hands it back
   const c = ws.createSession({ provider: 'codex', cwd: os.tmpdir() });

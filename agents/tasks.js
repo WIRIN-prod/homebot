@@ -77,6 +77,9 @@ export function createTasks({ workspace, hub, apps, addWorktree, file = path.joi
   const stepOf = (t, id) => { const s = t.steps[id]; if (!s) throw fail(404, 'No such step.'); return s; };
   const notes = (t, id) => path.join(t.cwd, NOTES, `${id}.md`);
 
+  // a step's chat has nobody to answer an act element, and its turn ending moves the workflow on
+  hub.noAsks?.((chat) => state.tasks.some((t) => Object.values(t.steps).some((s) => s.chat === chat)));
+
   // a step's chat finished a turn: that step is done, unless its notes say it failed
   hub.onEnd((chat, limit) => {
     if (limit) return; // the chat carries on by itself when the limit resets
@@ -98,6 +101,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, file = path.joi
       `This folder is the task's own git worktree, on branch ${t.branch}. Work only here.`,
       before.length ? `The steps before you left notes: ${before.join(', ')}. Read them first.` : 'You are the first step.',
       `When you finish, write what you did and anything the next steps need to ${NOTES}/${node.id}.md. If this step could not be done, put a line "STATUS: failed" in that file and say why.`,
+      'Nobody watches this chat during the task: do not use the ask_choice, ask_confirm or ask_form tools. Put any question in your notes instead.',
       node.skills.length ? `Use these skills: ${node.skills.map((s) => `/${s}`).join(' ')}` : '',
       `Your part:\n${node.prompt}`,
     ].filter(Boolean).join('\n\n');

@@ -30,6 +30,8 @@ export const TOOLS_UI = Object.entries(SCHEMAS).map(([name, [description, schema
 });
 export const UI_NAMES = new Set(Object.keys(SCHEMAS));
 // what an ask_* tool returns: the element is shown and the model's turn should end, since the answer arrives as the user's next message
+// the mark workspace.js puts last on a message an act element sent (lib/chat.js splitAnswer reads it on the page)
+export const unmarked = (text) => text.replace(/\n\n<answer-to>[\w.:-]{1,200}<\/answer-to>$/, '');
 export const ASKED = 'Shown to the user. Their answer will arrive as their next message. End your turn now.';
 
 // Mermaid fetches some things by itself even at its strict level (a shape's img: is loaded at once): a diagram may not

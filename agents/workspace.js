@@ -208,7 +208,7 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       let full = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
       // a message sent by an act element says which one, last, so the chat shows it answered also after a reload (read back by lib/chat.js splitAnswer)
       if (answers) full += `\n\n<answer-to>${answers}</answer-to>`;
-      if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline }); return { chat: s.chat, queued, ...more }; }
+      if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline, answer: !!answers }); return { chat: s.chat, queued, ...more }; }
       busy.add(id);
       try {
         const chat = await hub.create({ provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort });

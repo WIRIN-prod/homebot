@@ -1,6 +1,7 @@
 // A copy of each chat in Postgres, so opening one does not read its whole transcript again.
 // The agents' own files stay the source of truth: `version` says which state of them a copy was made from.
 import pg from 'pg';
+import { unmarked } from './ui-tools.js';
 
 const SCHEMA = `
   create table if not exists chats (key text primary key, provider text not null, cwd text not null, title text not null,
@@ -64,6 +65,7 @@ export function createStore(url) {
         if (seen.has(r.chat)) continue;
         let item;
         try { item = JSON.parse(r.body); } catch { continue; }
+        if (typeof item.text === 'string') item.text = unmarked(item.text); // an act element's answer is searched and shown without its mark
         const at = typeof item.text === 'string' && ['user', 'assistant'].includes(item.kind) ? item.text.toLowerCase().indexOf(q.toLowerCase()) : -1;
         if (at < 0) continue;
         const flat = (s) => s.replace(/\s+/g, ' ');

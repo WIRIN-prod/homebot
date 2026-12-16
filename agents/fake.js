@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ASKED, check, imagePaths } from './ui-tools.js';
+import { ASKED, check, imagePaths, unmarked } from './ui-tools.js';
 
 const DOT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 // a valid call for each UI tool, for the stand-in and the tests
@@ -15,9 +15,6 @@ export const UI_SAMPLES = {
   ask_form: { title: 'New project', fields: [{ name: 'name', label: 'Name', type: 'text', required: true }, { name: 'port', label: 'Port', type: 'number', default: 3000 },
     { name: 'kind', label: 'Kind', type: 'select', options: ['web', 'cli'] }, { name: 'git', label: 'Use git', type: 'toggle', default: true }] },
 };
-
-// it echoes what you said without the act element's mark (workspace.js adds it)
-const unmarked = (text) => text.replace(/\n\n<answer-to>[^<]*<\/answer-to>$/, '');
 
 // the `claude` and `codex` settings commands, against a pretend home
 export function fakeRun(home) {
@@ -92,6 +89,10 @@ export function fakeProvider(name) {
         for (const part of text.match(/[\s\S]{1,8}/g)) emit({ type: 'delta', id: key, text: part });
       };
       const run = async (text) => {
+        if (text === 'ask choice and wait') { // an element shown while the turn goes on, as a model that ignores "end your turn" would
+          item({ id: `t${++n}`, kind: 'tool', name: 'mcp__homebot__ask_choice', summary: 'ask_choice', files: [], status: 'ok', output: ASKED, ui: { tool: 'ask_choice', data: UI_SAMPLES.ask_choice } });
+          return;
+        }
         if (/wait/.test(text)) return;
         if (/exhaust/.test(text)) {
           if (/slowly/.test(text)) await new Promise((r) => setTimeout(r, 250));
