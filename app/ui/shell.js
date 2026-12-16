@@ -29,7 +29,7 @@ import { useGit } from './git-bar';
 import ChatPane from './chat';
 import HomeScreen from './home';
 import OverviewTab from './phone/overview-tab';
-import { AppList, OVERVIEW, useApps } from './apps';
+import { AppList, OVERVIEW, TASKS, useApps } from './apps';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
 import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
@@ -44,6 +44,7 @@ import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from 
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const MemoryPane = dynamic(() => import('./memory'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const AppPane = dynamic(() => import('./apps-screens').then((m) => m.AppPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
+const TasksPane = dynamic(() => import('./tasks').then((m) => m.TasksPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const PrefectView = dynamic(() => import('./prefect-views').then((m) => m.PrefectView), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const Customize = dynamic(() => import('./customize'), { ssr: false });
@@ -371,7 +372,7 @@ export default function Shell({ hostRoot, home }) {
   const groups = activeTabs(route);
   const tabTitle = (t) => (t.kind === 's' ? workspace.sessions.find((x) => x.id === t.id)?.name || 'Chat'
     : t.kind === 'chat' ? 'Past chat' : t.kind === 'new' ? 'New chat'
-      : t.kind === 'app' ? appsData.apps?.find((a) => a.id === t.id)?.name || (t.id === OVERVIEW ? 'Dashboard' : t.id.startsWith('_') ? 'Apps' : t.id)
+      : t.kind === 'app' ? appsData.apps?.find((a) => a.id === t.id)?.name || (t.id === OVERVIEW ? 'Dashboard' : t.id === TASKS ? 'Tasks' : t.id.startsWith('_') ? 'Apps' : t.id)
         : t.kind === 'memory' ? `Memory · ${baseName(t.id)}` : t.kind === 'path' ? baseName(t.id) || 'All files' : t.kind === 'file' ? baseName(t.id) : t.id);
   const needsYou = (t) => (t.kind === 's' ? workspace.sessions.find((x) => x.id === t.id)?.state === 'needs'
     : t.kind === 'term' && !!sessions.find((x) => x.name === t.id)?.windows.some((w) => (w.panes || []).some((p) => p.prompt || p.agent?.state === 'blocked')));
@@ -413,7 +414,8 @@ export default function Shell({ hostRoot, home }) {
             onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
             onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}
           {appId===OVERVIEW&&<AppsDashboard apps={appsData.apps} onOpen={openApp} nav={paneNav}/>}
-          {appId.startsWith('_')&&appId!==OVERVIEW&&<PrefectView id={appId} onOpen={openApp} nav={paneNav}/>}
+          {appId===TASKS&&<TasksPane nav={paneNav} projects={workspace.projects} onSession={(id)=>show('s',id)}/>}
+          {appId.startsWith('_')&&appId!==OVERVIEW&&appId!==TASKS&&<PrefectView id={appId} onOpen={openApp} nav={paneNav}/>}
           {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={(text)=>{setShared({messages:[text]});newChat();}} secrets={appsData.secrets} onReload={appsData.reload} nav={paneNav} onClose={()=>navigate({app:''},{replace:true})}/>}
           {route?.memory&&<MemoryPane key={route.memory} cwd={route.memory} nav={paneNav}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}

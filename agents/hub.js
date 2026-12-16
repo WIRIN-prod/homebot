@@ -59,7 +59,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const remember = (key, version, items) => { read.delete(key); read.set(key, { version, items }); if (read.size > 20) read.delete(read.keys().next().value); };
   let syncing = false;
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
-  let ended = () => {}; // told how each reply ended: refused for the usage limit, or not
+  const enders = []; // told how each reply ended: refused for the usage limit, or not
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
   const snapshot = (items, chat) => ({ type: 'snapshot', ...page(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
@@ -215,7 +215,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
             // a turn the usage limit refused never answered what was sent into it: it goes again when the chat continues
             const steered = chat.steered || []; chat.steered = [];
             if (limit && steered.length) { chat.queue.unshift(...steered); queueList(chat); }
-            ended(chat.key, limit);
+            for (const fn of enders) fn(chat.key, limit);
             // what is queued would only be refused too: it waits and follows the next reply
             if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
             if (!watchers.get(chat.key)?.size) { done.add(chat.key); if (!limit) tellPhone(chat, 'done', plain([...chat.items.values()].filter((i) => i.kind === 'agent' || i.kind === 'text').pop()?.text || '')); }
@@ -281,7 +281,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     providers: Object.keys(providers),
     info,
     use(lookup) { known = lookup; },
-    onEnd(fn) { ended = fn; },
+    onEnd(fn) { enders.push(fn); },
     note(key, text) { const chat = live.get(key); if (chat) note(chat, text); },
     state(key) {
       const chat = live.get(key);

@@ -20,6 +20,7 @@ import { latestBuild } from './build.js';
 import { shell } from './terminal.js';
 import { createApps } from './apps.js';
 import { listenAsk } from './ask.js';
+import { createTasks } from './tasks.js';
 import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { usageHistory } from './usage-history.js';
@@ -44,7 +45,7 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
@@ -170,6 +171,14 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
         if (parts[1] === 'delete') { await apps.remove(parts[0]); return send(res, 200, {}); }
       }
     }
+    if (url.pathname.startsWith('/api/tasks') && tasks) { // the Tasks screen
+      const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | ['workflows'] | [id, 'stop'] ...
+      if (get && !parts.length) return send(res, 200, tasks.view());
+      if (post && !parts.length) return send(res, 200, { task: await tasks.create(await body(req)) });
+      if (post && parts[0] === 'workflows') { const b = await body(req); if (b.remove) tasks.removeWorkflow(String(b.remove)); else tasks.saveWorkflow(b.workflow); return send(res, 200, tasks.view()); }
+      if (post && parts[1] === 'stop') { tasks.stop(parts[0]); return send(res, 200, {}); }
+      if (post && parts[1] === 'remove') { tasks.remove(parts[0]); return send(res, 200, {}); }
+    }
     if (url.pathname === '/api/schedules' && post) {
       const b = await body(req);
       if (b.remove) { workspace.removeSchedule(String(b.remove)); return send(res, 200, {}); }
@@ -259,8 +268,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
+  const tasks = createTasks({ workspace, hub, apps, addWorktree, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
   if (!fake) apps.watch(({ app, run }) => notify({ kind: 'failed', title: app, text: run.message }));
-  createServer({ hub, workspace, apps, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
-  const stopAsk = fake ? () => {} : listenAsk();
+  createServer({ hub, workspace, apps, tasks, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const stopAsk = fake ? () => {} : listenAsk({ tasks });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); process.exit(0); });
 }
