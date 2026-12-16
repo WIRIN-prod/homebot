@@ -2,7 +2,7 @@
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
 import { useEffect, useState } from 'react';
-import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Code2, Asterisk, FolderPlus, Workflow } from 'lucide-react';
+import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Code2, Asterisk, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -27,7 +27,7 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject, apps, onApps, initialTab = 'chats' }) {
+export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject, apps, onApps, onBoard, boardOpen, initialTab = 'chats' }) {
   const [tab, setTab] = useState(initialTab);
   const { isMobile } = useSidebar();
   const covered = atHome && !isMobile; // Home is what you are on, not the list beside it
@@ -43,6 +43,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, cha
           {rail('files')}
           {rail('history')}
           {rail('apps')}
+          <RailButton label="Board" icon={SquareKanban} active={boardOpen} onClick={onBoard}/>
           <RailButton label="Customize" icon={Blocks} className="max-md:hidden" onClick={() => onCustomize()}/>
           {rail('more', { short: 'More', className: 'md:mt-auto' })}
         </nav>

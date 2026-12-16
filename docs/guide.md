@@ -62,6 +62,8 @@ A subagent appears as a card with its type, task, tool count, time and current a
 
 **Customize** in the sidebar lists and changes what Claude and Codex can use. It runs `claude mcp`, `claude plugin` and `codex mcp`, so the app and a terminal share one set of settings. Variable values, header values and address paths are never sent to the browser. Open chats restart on the same conversation at their next message when MCP or plugin settings have changed (not while a background task runs). Note that `claude mcp add` without `-s user` applies only to the folder you run it in. Adding a server or installing a plugin runs code on this machine, with your rights. Browser sign-ins (OAuth) are still done in a terminal.
 
+**Memory and rules** (a project's ⋯ menu, the chat panel, or **Show memory** in the command palette) shows what the agents read for that project, and lets you edit it: your `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md`, the project's `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules/*.md` and `AGENTS.md`, your `~/.codex/AGENTS.md`, and Claude's auto memory for the project. **+** starts a new rule file or memory. Files are written only by name from that list, never through a symlink, and their text never goes into the browser's storage. Running chats keep what they read when they started.
+
 ## Terminal
 
 Homebot also runs terminals on the server, through a tmuxlab server (`tmuxlab/` in this repository) on the same machine:
@@ -96,17 +98,19 @@ Small Python programs that the agents write for you, tested in a throwaway conta
 docker compose -f prefect/docker-compose.yml up -d
 ```
 
-## Tasks
+## Board
 
-A task is a piece of work on a project that goes through a workflow of steps, by default **Plan → Implement → Review → Publish**. Open **Apps → Tasks**, press **New task**, pick a project and describe the work.
+The **Board** (its own button in the rail, its own tab on the phone) is a kanban board for planning work and handing it to the agents. You plan; the agents pick up what you move; you follow the cards instead of the chats.
 
-- The task gets its own git worktree and branch (`homebot/<name>`) next to the project. Every step works there.
-- Each step is its own chat, with its own agent, model, permissions, skills and instructions. The chat shows in the project like any other, so you can watch it, answer it or step in.
-- Steps leave notes for the next ones in `.task/<step>.md` inside the worktree, which git ignores. A step that writes `STATUS: failed` in its notes stops the task.
-- **Workflows** opens the editor. Drag from a step's right edge to another step to make it wait for the first. Steps with nothing between them run at the same time. Select a step to change its settings.
+- **Tickets** have a type, a title, a description (Markdown), story points, a priority and labels, and can sit inside another ticket. By default: an **Epic** holds **Features**, a Feature holds **Stories** and **Bugs**, and a Story or Bug holds **Tasks**. Story points are a relative size guess on 1, 2, 3, 5, 8, 13; a card shows how many of the tickets inside it are done and their points.
+- **Columns**: Backlog, To-do, Planning, Building, Review, Needs you, Done. New tickets land in the Backlog. Drag a card (or use **Move to** / **Start** on the ticket) into a working column and its workflow starts. Cards move by themselves while a workflow runs; a step that waits for you, asks for permission or fails sends the card to **Needs you**, and a finished run goes to **Done**. Moving a failed ticket back into a working column resumes it from the step that failed, in the same worktree.
+- **One ticket, one run**: a Story or Bug runs its workflow in its own git worktree and branch (`homebot/<n>-<title>`) next to the project, and the Publish step opens its pull request. A Task has no workflow of its own: the run of the ticket it is in works through it and ticks it off. An Epic or Feature runs **Break down**, which reads the code in the project folder and adds child tickets to the Backlog.
+- **The ticket holds everything**: each step's report (the plan first), the tickets inside it, the branch, the pull request link and the chat of every step, which shows in the project like any other chat.
+- **Agents add tickets too.** Every Claude and Codex chat in a project gets `ticket_list`, `ticket_create`, `ticket_update` and `ticket_report`. Tickets an agent makes are marked with a robot and always land in the Backlog for you to sort.
+- **Everything is a setting.** **Board settings** changes the columns (name, kind, order, a limit on how many steps work there at once, and whether the AI picks up what lands in a To-do or Backlog column), the ticket types (name, colour, which types they go inside, their workflow, whether they have points) and the point scale. **Workflows** opens the editor: each step is its own chat with its own agent, model, permissions, skills and instructions; it says which column its card sits in and can **wait for your OK** before it starts (by default Implement and Publish do). Drag from a step's right edge to another step to make it wait for the first; steps with nothing between them run at the same time.
 - Publish runs with **Ask before acting** by default, so pushing and opening the pull request wait for your Allow.
 
-Prefect runs the workflow as the `homebot-task` flow, which Homebot deploys itself. The flow reaches Homebot through the ask endpoint, so add these to `~/.config/homebot/agents.env` and restart the agent service:
+Prefect runs each ticket's workflow as the `homebot-task` flow, which Homebot deploys itself. The flow reaches Homebot through the ask endpoint, so add these to `~/.config/homebot/agents.env` and restart the agent service:
 
 ```sh
 ASK_BIND=172.27.0.1   # the Prefect network's gateway

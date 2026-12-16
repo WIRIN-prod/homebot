@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { Asterisk, Blocks, Brain, ChevronRight, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X } from 'lucide-react';
+import { Asterisk, Blocks, Brain, ChevronRight, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -372,13 +372,13 @@ export default function Shell({ hostRoot, home }) {
   const groups = activeTabs(route);
   const tabTitle = (t) => (t.kind === 's' ? workspace.sessions.find((x) => x.id === t.id)?.name || 'Chat'
     : t.kind === 'chat' ? 'Past chat' : t.kind === 'new' ? 'New chat'
-      : t.kind === 'app' ? appsData.apps?.find((a) => a.id === t.id)?.name || (t.id === OVERVIEW ? 'Dashboard' : t.id === TASKS ? 'Tasks' : t.id.startsWith('_') ? 'Apps' : t.id)
+      : t.kind === 'app' ? appsData.apps?.find((a) => a.id === t.id)?.name || (t.id === OVERVIEW ? 'Dashboard' : t.id === TASKS ? 'Board' : t.id.startsWith('_') ? 'Apps' : t.id)
         : t.kind === 'memory' ? `Memory · ${baseName(t.id)}` : t.kind === 'path' ? baseName(t.id) || 'All files' : t.kind === 'file' ? baseName(t.id) : t.id);
   const needsYou = (t) => (t.kind === 's' ? workspace.sessions.find((x) => x.id === t.id)?.state === 'needs'
     : t.kind === 'term' && !!sessions.find((x) => x.name === t.id)?.windows.some((w) => (w.panes || []).some((p) => p.prompt || p.agent?.state === 'blocked')));
   // tab strips only where both groups fit; a phone keeps one thing at a time
   const strip = (group) => !narrow && <TabStrip label={group === 'files' ? 'Files' : 'Side'} tabs={(tabs || []).filter((t) => groupOf(t.kind) === group)} active={groups[group]}
-    title={tabTitle} icon={(t) => TAB_ICON[t.kind]} attention={needsYou} onOpen={openTab} onClose={shutTab}/>;
+    title={tabTitle} icon={(t) => (t.kind === 'app' && t.id === TASKS ? SquareKanban : TAB_ICON[t.kind])} attention={needsYou} onOpen={openTab} onClose={shutTab}/>;
   const showMemory = () => { const cwd = chatSession?.cwd || projectFor(projects, hereOnDisk)?.cwd; if (cwd) navigate({ memory: cwd }); else showToast('Open a project or chat first'); };
   // the panel shows only where the workbench does, and only a session that is still open
   const panelOn = !narrow && !!panel && sessions.some((s) => s.name === panel);
@@ -435,6 +435,7 @@ export default function Shell({ hostRoot, home }) {
     overview: <OverviewTab workspace={workspace} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}/>,
     // today's list, with 44px phone rows
     apps: <TabPage title="Apps"><div className="[&_[data-slot=sidebar-group-label]]:px-4 [&_[data-slot=sidebar-menu-button]]:min-h-11 [&_[data-slot=sidebar-menu-button]]:px-4">{appList}</div></TabPage>,
+    board: <div className="flex min-h-0 flex-1 flex-col"><TasksPane projects={workspace.projects} onSession={(id) => show('s', id)}/></div>,
     settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,
   };
   const settingsScreen = route.set && <SettingsScreen id={route.set} onBack={() => history.back()} history={pastChats} secrets={appsData.secrets} onSecrets={appsData.reload}
@@ -449,6 +450,7 @@ export default function Shell({ hostRoot, home }) {
       chats={chatList}
       files={filesList}
       onApps={() => { if (!readRoute().app) openApp(OVERVIEW); }}
+      onBoard={() => openApp(TASKS)} boardOpen={appId === TASKS}
       apps={appList}
       history={pastChats}/>
 
