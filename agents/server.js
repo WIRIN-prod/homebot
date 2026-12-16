@@ -33,6 +33,8 @@ async function body(req, limit = 1_000_000, tooLong = fail(413, 'That message is
   for await (const chunk of req) { text += chunk; if (text.length > limit) throw tooLong; }
   try { return JSON.parse(text || '{}'); } catch { throw fail(400, 'Bad request.'); }
 }
+// the act element (its tool call id) a message answers, if it came from one
+const answers = (id) => { if (id === undefined) return undefined; if (typeof id !== 'string' || !/^[\w.:-]{1,200}$/.test(id)) throw fail(400, 'Bad answer.'); return id; };
 const message = (text) => { if (typeof text !== 'string' || !text.trim() || text.length > 100_000) throw fail(400, 'Write a message first.'); return text; };
 async function bytes(req, limit = 20_000_000) {
   const parts = [];
@@ -147,7 +149,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     const ui = url.pathname.match(/^\/api\/ui\/(\w{1,40})$/);
     if (ui && post) { // the agent's UI tools
       const b = await body(req, 3_000_000, fail(400, 'data: images can be up to 2 MB in total per call. Send more calls, or use files from the chat folder.')); // room for 2 MB as base64; the model is told the limit
-      return longPoll(res, b.askId, () => hub.ui(String(b.term), ui[1], b.args && typeof b.args === 'object' ? b.args : {}));
+      return send(res, 200, { text: await hub.ui(String(b.term), ui[1], b.args && typeof b.args === 'object' ? b.args : {}) }); // never waits: an ask_* answer comes as the next message
     }
     if (url.pathname === '/api/apps/tool' && post) { // the agent's app tools
       const b = await body(req);
@@ -195,7 +197,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (session && post) {
       const [, id, action] = session;
       const b = await body(req);
-      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files), steer: b.steer === true, decline: b.decline === true }));
+      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
       if (action === 'resume') {
         if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.');
         await workspace.resume(id, b.action);
@@ -232,13 +234,9 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       return send(res, 200, { result: await hub.control(id, b.action, b.args) ?? null });
     }
     if (action === 'answer') {
-      // an element's answer has no decision; the hub holds it to that element's options and fields
-      if (b.decision === undefined) hub.answer(id, String(b.askId), { choice: b.choice, confirmed: b.confirmed, fields: b.fields });
-      else {
-        if (!['allow', 'always', 'deny'].includes(b.decision)) throw fail(400, 'Bad answer.');
-        const answers = Object.fromEntries(Object.entries(b.answers || {}).filter(([, v]) => Array.isArray(v) && v.every((x) => typeof x === 'string')));
-        hub.answer(id, String(b.askId), { decision: b.decision, answers });
-      }
+      if (!['allow', 'always', 'deny'].includes(b.decision)) throw fail(400, 'Bad answer.');
+      const answers = Object.fromEntries(Object.entries(b.answers || {}).filter(([, v]) => Array.isArray(v) && v.every((x) => typeof x === 'string')));
+      hub.answer(id, String(b.askId), { decision: b.decision, answers });
     }
     send(res, 200, {});
   }

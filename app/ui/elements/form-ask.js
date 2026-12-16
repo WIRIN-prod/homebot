@@ -20,29 +20,26 @@ function fieldsOf(data) {
     return { name: f.name, label: typeof f.label === 'string' && f.label ? f.label : f.name, type: f.type, options, required: f.required === true, start };
   });
 }
-const shownValue = (f, v) => (f.type === 'toggle' ? (v ? 'Yes' : 'No') : String(v));
-
+// onAnswer(text) sends one "Label: value" line per filled field as your next message; null once the element is closed
 export default function FormAsk({ data, answer, onAnswer }) {
   const fields = fieldsOf(data);
   need(fields.length > 0);
   const id = useId();
   const [values, setValues] = useState(() => Object.fromEntries(fields.map((f) => [f.name, f.start])));
-  const given = answer?.fields;
-  const value = (f) => (given ? (Object.hasOwn(given, f.name) ? (f.type === 'toggle' ? given[f.name] === true : String(given[f.name])) : f.type === 'toggle' ? false : '') : values[f.name]);
+  const value = (f) => (answer ? f.start : values[f.name]); // closed, it looks the same before and after a reload
   const set = (name, v) => setValues((old) => ({ ...old, [name]: v }));
-  // what is sent: empty fields are left out, numbers as numbers
-  const out = {};
+  // what is sent, held to the fields: empty ones are left out, a required one, a bad number or an unknown option keeps Send off
+  const lines = [];
   let ready = true;
   for (const f of fields) {
     const v = values[f.name];
-    if (f.type === 'toggle') { out[f.name] = v; continue; }
-    if (v === '' || (f.type === 'text' && !v.trim())) { if (f.required) ready = false; continue; }
-    if (f.type === 'number' && !Number.isFinite(Number(v))) { ready = false; continue; }
-    out[f.name] = f.type === 'number' ? Number(v) : v;
+    if (f.type === 'toggle') { lines.push(`${f.label}: ${v ? 'Yes' : 'No'}`); continue; }
+    if (v === '' || !v.trim()) { if (f.required) ready = false; continue; }
+    if ((f.type === 'number' && !Number.isFinite(Number(v))) || (f.type === 'select' && !f.options.includes(v)) || v.length > 4000) { ready = false; continue; }
+    lines.push(`${f.label}: ${f.type === 'number' ? Number(v) : v}`);
   }
   const off = !onAnswer;
-  const said = given && fields.filter((f) => Object.hasOwn(given, f.name)).map((f) => `${f.label}: ${shownValue(f, given[f.name])}`).join(', ');
-  return <form className="ui-form flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ready && onAnswer) onAnswer({ fields: out }); }}>
+  return <form className="ui-form flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (ready && onAnswer) onAnswer(lines.join('\n')); }}>
     {typeof data.title === 'string' && <p className="text-sm font-medium wrap-anywhere">{data.title}</p>}
     <FieldGroup className="gap-3">
       {fields.map((f, i) => {
@@ -61,6 +58,6 @@ export default function FormAsk({ data, answer, onAnswer }) {
       })}
     </FieldGroup>
     {onAnswer && <Button type="submit" size="sm" className="self-start" disabled={!ready}>Send</Button>}
-    <AskStatus answer={answer} text={said}/>
+    <AskStatus answer={answer}/>
   </form>;
 }

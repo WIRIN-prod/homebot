@@ -16,10 +16,10 @@ const SCHEMAS = {
     z.strictObject({ type: z.enum(['bar', 'line', 'pie']), title: text.optional(), labels: z.array(label).max(50), series: z.array(z.strictObject({ name: label, values: z.array(z.number()).max(50) })).min(1).max(6) })],
   show_card: ['Show a short summary card: a title, a body (Markdown), facts, and links to files.',
     z.strictObject({ title: text, body: text.optional(), facts: z.array(z.strictObject({ label, value: text })).max(20).optional(), links: z.array(z.strictObject({ label, path: text })).max(10).optional() })],
-  ask_choice: ['Use ask_choice instead of listing options in text when you need the user to pick. Waits for the answer.',
+  ask_choice: ['Use ask_choice instead of listing options in text when you need the user to pick. It does not wait: end your turn after it, and the answer comes as the user’s next message.',
     z.strictObject({ question: text, options: z.array(label).min(2).max(8), multiple: z.boolean().optional(), other: z.boolean().optional() })],
-  ask_confirm: ['Ask the user a yes or no question with your own button labels. Waits for the answer.', z.strictObject({ question: text, detail: text.optional(), yes: label.optional(), no: label.optional() })],
-  ask_form: ['Ask for a few values at once in a small form (up to 6 fields). Waits for the answer.',
+  ask_confirm: ['Ask the user a yes or no question with your own button labels. It does not wait: end your turn after it, and the answer comes as the user’s next message.', z.strictObject({ question: text, detail: text.optional(), yes: label.optional(), no: label.optional() })],
+  ask_form: ['Ask for a few values at once in a small form (up to 6 fields). It does not wait: end your turn after it, and the answers come as the user’s next message, one “Label: value” line per field.',
     z.strictObject({ title: text.optional(), fields: z.array(z.strictObject({ name: z.string().min(1).max(100), label, type: z.enum(['text', 'number', 'select', 'toggle']), options: z.array(label).max(20).optional(),
       default: z.union([text, z.number(), z.boolean()]).optional(), required: z.boolean().optional() })).min(1).max(6) })],
 };
@@ -29,6 +29,8 @@ export const TOOLS_UI = Object.entries(SCHEMAS).map(([name, [description, schema
   return { name, description, inputSchema };
 });
 export const UI_NAMES = new Set(Object.keys(SCHEMAS));
+// what an ask_* tool returns: the element is shown and the model's turn should end, since the answer arrives as the user's next message
+export const ASKED = 'Shown to the user. Their answer will arrive as their next message. End your turn now.';
 
 // Mermaid fetches some things by itself even at its strict level (a shape's img: is loaded at once): a diagram may not
 // name anything outside it. Kept the same as OUTSIDE in lib/diagram.js, which the page checks again before drawing.
@@ -72,34 +74,4 @@ export function imagePaths(data, { cwd, uploads }) {
     images.push({ ...image, src: file });
   }
   return { data: { ...data, images } };
-}
-
-// an answer to an ask_* element, held to that element's own options and fields: { text } for the model, or { error }
-export function checkAnswer(tool, data, reply) {
-  const plain = (v) => typeof v === 'string' && v.trim() && v.length <= 4000;
-  if (tool === 'ask_choice') {
-    const c = reply.choice;
-    if (!Array.isArray(c) || !c.length || !c.every(plain) || new Set(c).size !== c.length) return { error: 'Pick an option.' };
-    if (c.length > 1 && !data.multiple) return { error: 'Pick only one option.' };
-    if (c.filter((x) => !data.options.includes(x)).length > (data.other ? 1 : 0)) return { error: 'That option was not offered.' };
-    return { text: JSON.stringify({ choice: c }) };
-  }
-  if (tool === 'ask_confirm') return typeof reply.confirmed === 'boolean' ? { text: JSON.stringify({ confirmed: reply.confirmed }) } : { error: 'Answer yes or no.' };
-  if (tool === 'ask_form') {
-    const given = reply.fields;
-    if (!given || typeof given !== 'object' || Array.isArray(given)) return { error: 'Fill in the form.' };
-    const known = new Map(data.fields.map((f) => [f.name, f]));
-    const stray = Object.keys(given).find((k) => !known.has(k));
-    if (stray) return { error: `The form has no field “${stray}”.` };
-    const fields = Object.create(null); // a field may be called __proto__ or constructor
-    for (const f of data.fields) {
-      const v = Object.hasOwn(given, f.name) ? given[f.name] : undefined;
-      if (v === undefined || v === null || v === '') { if (f.required) return { error: `“${f.name}” is required.` }; continue; }
-      const ok = { text: typeof v === 'string' && v.length <= 4000, number: typeof v === 'number' && Number.isFinite(v), select: f.options?.includes(v), toggle: typeof v === 'boolean' }[f.type];
-      if (!ok) return { error: `“${f.name}” is not a valid ${f.type === 'select' ? 'option' : f.type}.` };
-      fields[f.name] = v;
-    }
-    return { text: JSON.stringify({ fields }) };
-  }
-  return { error: 'That element does not take answers.' };
 }

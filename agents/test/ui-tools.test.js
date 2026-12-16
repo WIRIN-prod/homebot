@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TOOLS_UI, check, checkAnswer, imagePaths } from '../ui-tools.js';
+import { ASKED, TOOLS_UI, check, imagePaths } from '../ui-tools.js';
 import { UI_SAMPLES } from '../fake.js';
 import { claudeProvider } from '../claude.js';
 import { codexItem } from '../codex.js';
@@ -116,35 +116,18 @@ test('Codex: the same ui field on a homebot MCP call', () => {
 });
 
 // the shape is Codex app-server's McpToolCall (codex app-server generate-ts, v0.167.0) and real stored homebot calls in ~/.codex/sessions
-test('Codex: an MCP call keeps its result text; ask_* answers are never cut; a failed or stopped call is an error', () => {
+test('Codex: an MCP call keeps its result text; a failed or refused call is an error', () => {
   const call = (tool, extra) => codexItem({ type: 'mcpToolCall', id: 'c', server: 'homebot', tool, arguments: UI_SAMPLES[tool] || {}, ...extra });
-  const answered = call('ask_choice', { status: 'completed', result: { content: [{ type: 'text', text: '{"choice":["GitHub"]}' }], structuredContent: null, _meta: null }, error: null });
-  assert.equal(answered.status, 'ok');
-  assert.equal(answered.output, '{"choice":["GitHub"]}');
-  assert.deepEqual(answered.ui, { tool: 'ask_choice', data: UI_SAMPLES.ask_choice });
-  const long = `The user replied instead of using the element: ${JSON.stringify({ replied: 'y'.repeat(5000) })}`;
-  assert.equal(call('ask_choice', { status: 'completed', result: { content: [{ type: 'text', text: long }] } }).output, long);
+  const shown = call('ask_choice', { status: 'completed', result: { content: [{ type: 'text', text: ASKED }], structuredContent: null, _meta: null }, error: null });
+  assert.equal(shown.status, 'ok');
+  assert.equal(shown.output, ASKED);
+  assert.deepEqual(shown.ui, { tool: 'ask_choice', data: UI_SAMPLES.ask_choice });
   assert.match(call('terminal_read', { status: 'completed', result: { content: [{ type: 'text', text: 'z'.repeat(5000) }] } }).output, /\(cut\)$/);
-  const cancelled = call('ask_confirm', { status: 'completed', result: { content: [{ type: 'text', text: 'The user did not answer.' }] } });
-  assert.equal(cancelled.output, 'The user did not answer.');
   const failed = call('ask_confirm', { status: 'failed', result: null, error: { message: 'tool call error: tool call failed for `homebot/ask_confirm`\n\nCaused by:\n    Transport closed' } });
   assert.equal(failed.status, 'error');
   assert.match(failed.output, /Transport closed/);
   const refused = call('ask_choice', { status: 'completed', result: { content: [{ type: 'text', text: 'options: Too small' }], isError: true } });
   assert.equal(refused.status, 'error');
-});
-
-test('Claude: an ask_* answer is never cut, even a 5 KB typed reply', async () => {
-  const events = [];
-  const long = `The user replied instead of using the element: ${JSON.stringify({ replied: 'y'.repeat(5000) })}`;
-  const messages = [{ type: 'assistant', uuid: 'a', message: { id: 'm', content: [{ type: 'tool_use', id: 'tu1', name: 'mcp__homebot__ask_choice', input: UI_SAMPLES.ask_choice }, { type: 'tool_use', id: 'tu2', name: 'mcp__homebot__terminal_read', input: {} }] } },
-    { type: 'user', uuid: 'u', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: [{ type: 'text', text: long }] }, { type: 'tool_result', tool_use_id: 'tu2', content: 'z'.repeat(5000) }] } }];
-  const sdk = { query: () => ({ async *[Symbol.asyncIterator]() { yield* messages; }, close() {} }) };
-  await claudeProvider(sdk).open({ cwd: '/tmp', mode: 'ask', terminal: { script: 'x', url: 'u', key: 'k', term: 't' }, emit: (e) => events.push(e), ask: async () => ({}) });
-  await new Promise((r) => setTimeout(r, 20));
-  const last = (id) => events.filter((e) => e.type === 'item' && e.item.id === id).at(-1).item;
-  assert.equal(last('tu1').output, long);
-  assert.match(last('tu2').output, /\(cut\)$/);
 });
 
 test('hub.ui: show tools are checked against the chat folder and answered at once', async (t) => {
@@ -197,43 +180,6 @@ test('POST /api/ui/<tool>: text for a good call, 400 with the limit for a bad on
   assert.deepEqual(await post('show_image', { images: [{ src: png(1.5) }] }), { status: 200, body: { text: 'Shown to the user.' } });
   const two = await post('show_image', { images: [{ src: png(1.5) }, { src: png(1.5) }] });
   assert.equal(two.status, 400); assert.match(two.body.error, /2 MB/);
-});
-
-test('checkAnswer: only the element’s own options and fields get through', () => {
-  const choice = { question: 'q', options: ['A', 'B'] };
-  fails(checkAnswer('ask_choice', choice, { choice: ['C'] }));
-  fails(checkAnswer('ask_choice', choice, { choice: ['rm -rf'] }));
-  fails(checkAnswer('ask_choice', choice, { choice: [] }));
-  fails(checkAnswer('ask_choice', choice, { choice: 'A' }));
-  fails(checkAnswer('ask_choice', choice, { decision: 'allow' }));
-  assert.deepEqual(checkAnswer('ask_choice', choice, { choice: ['A'] }), { text: '{"choice":["A"]}' });
-  fails(checkAnswer('ask_choice', choice, { choice: ['A', 'B'] }), 'one');
-  assert.deepEqual(checkAnswer('ask_choice', { ...choice, multiple: true }, { choice: ['A', 'B'] }), { text: '{"choice":["A","B"]}' });
-  fails(checkAnswer('ask_choice', { ...choice, multiple: true }, { choice: ['A', 'A'] }));
-  // "Other" lets one typed answer through, only when offered
-  assert.deepEqual(checkAnswer('ask_choice', { ...choice, other: true }, { choice: ['Bitbucket'] }), { text: '{"choice":["Bitbucket"]}' });
-  fails(checkAnswer('ask_choice', { ...choice, other: true }, { choice: ['x'.repeat(4001)] }));
-
-  const confirm = { question: 'q' };
-  assert.deepEqual(checkAnswer('ask_confirm', confirm, { confirmed: false }), { text: '{"confirmed":false}' });
-  fails(checkAnswer('ask_confirm', confirm, { confirmed: 'yes' }));
-
-  const form = UI_SAMPLES.ask_form;
-  fails(checkAnswer('ask_form', form, { fields: { port: 80 } }), 'name');
-  fails(checkAnswer('ask_form', form, { fields: { name: '' } }), 'name');
-  fails(checkAnswer('ask_form', form, { fields: { name: 'x', port: 'eighty' } }), 'port');
-  fails(checkAnswer('ask_form', form, { fields: { name: 'x', kind: 'gui' } }), 'kind');
-  fails(checkAnswer('ask_form', form, { fields: { name: 'x', git: 'yes' } }), 'git');
-  fails(checkAnswer('ask_form', form, { fields: { name: 'x', evil: 1 } }), 'evil');
-  fails(checkAnswer('ask_form', form, { fields: { name: 'x'.repeat(4001) } }));
-  assert.deepEqual(checkAnswer('ask_form', form, { fields: { name: 'site', port: 8080, kind: 'web', git: false } }), { text: '{"fields":{"name":"site","port":8080,"kind":"web","git":false}}' });
-  fails(checkAnswer('show_table', UI_SAMPLES.show_table, {}));
-});
-
-test('a form answer never reads inherited keys: fields called constructor or __proto__ work', () => {
-  const data = { title: 'f', fields: [{ name: 'constructor', type: 'text' }, { name: '__proto__', type: 'text', required: true }] };
-  assert.equal(checkAnswer('ask_form', data, { fields: JSON.parse('{"__proto__":"x"}') }).text, '{"fields":{"__proto__":"x"}}');
-  assert.match(checkAnswer('ask_form', data, { fields: {} }).error, /required/);
 });
 
 test('the diagram source check is the same as the page’s', () => {

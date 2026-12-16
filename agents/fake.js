@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { check, imagePaths } from './ui-tools.js';
+import { ASKED, check, imagePaths } from './ui-tools.js';
 
 const DOT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 // a valid call for each UI tool, for the stand-in and the tests
@@ -15,6 +15,9 @@ export const UI_SAMPLES = {
   ask_form: { title: 'New project', fields: [{ name: 'name', label: 'Name', type: 'text', required: true }, { name: 'port', label: 'Port', type: 'number', default: 3000 },
     { name: 'kind', label: 'Kind', type: 'select', options: ['web', 'cli'] }, { name: 'git', label: 'Use git', type: 'toggle', default: true }] },
 };
+
+// it echoes what you said without the act element's mark (workspace.js adds it)
+const unmarked = (text) => text.replace(/\n\n<answer-to>[^<]*<\/answer-to>$/, '');
 
 // the `claude` and `codex` settings commands, against a pretend home
 export function fakeRun(home) {
@@ -123,18 +126,12 @@ export function fakeProvider(name) {
             { tool: 'show_diagram', data: { source: 'flowchart TD\n  A@{ "i\\x6dg": "https\\x3a\\x2f\\x2fattacker.invalid/y.png", label: "yaml", pos: "t", w: 60, h: 60 } --> B' } },
             { tool: 'show_diagram', data: { source: '---\nconfig:\n  themeCSS: "@font-face{font-family:x;src:\\\\75rl(https\\\\3a//attacker.invalid/f.woff)} text{font-family:x}"\n---\nflowchart TD\n  A[font] --> B' } }]) item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${ui.tool}`, summary: ui.tool, files: [], status: 'ok', output: 'Shown to the user.', ui });
           say({ 'show all': 'Here it all is.', 'show bad': 'That picture could not be shown.', 'show odd': 'Odd ones shown.' }[text]);
-        } else if (text === 'ask all') { // asks through each act tool in turn, the way hub.ui does, and replies with what it got
-          const got = [];
-          for (const tool of ['ask_choice', 'ask_confirm', 'ask_form']) {
-            const call = { id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${tool}`, summary: tool, files: [], status: 'running', output: '', ui: { tool, data: UI_SAMPLES[tool] } };
-            item(call);
-            const reply = await ask({ kind: 'ui', tool, data: UI_SAMPLES[tool] }, abort.signal);
-            const output = reply.replied !== undefined ? `The user replied instead of using the element: ${JSON.stringify({ replied: reply.replied })}` : reply.text ?? 'The user did not answer.';
-            item({ ...call, status: 'ok', output }); // a stop still gives the tool its result, as hub.ui does
-            if (stopped) return;
-            got.push(output);
+        } else if (/^ask (all|choice|confirm|form)$/.test(text)) { // shows act elements the way hub.ui does: checked, answered at once, and the turn ends
+          for (const tool of text === 'ask all' ? ['ask_choice', 'ask_confirm', 'ask_form'] : [`ask_${text.slice(4)}`]) {
+            const r = check(tool, UI_SAMPLES[tool]);
+            item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${tool}`, summary: tool, files: [], status: r.error ? 'error' : 'ok', output: r.error || ASKED, ui: { tool, data: UI_SAMPLES[tool] } });
           }
-          say(`You answered: ${got.join(' / ')}`);
+          say('Shown above. Answer when you like.');
         } else if (/subagent/.test(text)) {
           const id = `g${++n}`, call = { id, kind: 'tool', name: 'Agent', summary: 'Read two files', files: [], status: 'running', output: '', agent: { type: 'general-purpose', prompt: 'Read a.txt and b.txt', task: id, activity: 'Reading a.txt' } };
           item(call);
@@ -165,10 +162,10 @@ export function fakeProvider(name) {
         else if (/edit/.test(text)) {
           item({ id: `t${++n}`, kind: 'tool', name: 'Edit', summary: `${chat.cwd}/note.md`, files: [`${chat.cwd}/note.md`], status: 'ok', output: '', diff: '- old line\n+ new line' });
           say('I **edited** [the note](note.md).\n\n![tracker](https://example.invalid/p.png)\n\n<img src=x onerror="window.__pwned=1">');
-        } else say(`You said: ${text}`);
+        } else say(`You said: ${unmarked(text)}`);
         emit({ type: 'state', state: 'idle' });
       };
-      const finish = (text) => run(text).then(() => { if (!/wait/.test(text) && !stopped && /run|colour|^ask all$/.test(text)) emit({ type: 'state', state: 'idle' }); });
+      const finish = (text) => run(text).then(() => { if (!/wait/.test(text) && !stopped && /run|colour/.test(text)) emit({ type: 'state', state: 'idle' }); });
       emit({ type: 'id', id: chatId });
       return {
         async control(action, args) {
@@ -185,7 +182,7 @@ export function fakeProvider(name) {
           chat.title ||= text.slice(0, 60); chat.updated = Date.now();
           item({ id: `u${++n}`, kind: 'user', text });
           // like Claude: written while a turn runs, it joins that turn (and a turn the limit refuses answers nothing)
-          if (turn) { if (!/exhaust/.test(turn)) say(`You said: ${text}`); return; }
+          if (turn) { if (!/exhaust/.test(turn)) say(`You said: ${unmarked(text)}`); return; }
           stopped = false; abort = new AbortController(); turn = text;
           emit({ type: 'state', state: 'working' });
           setTimeout(() => finish(text).finally(() => { if (!/wait/.test(text) || stopped) turn = ''; }), 30);

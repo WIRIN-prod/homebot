@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ago, askAnswer, imageSource, shortened, stepSummary, toolKind, transcript } from '../lib/chat.js';
+import { ago, imageSource, splitAnswer, shortened, stepSummary, toolKind, transcript } from '../lib/chat.js';
 
 const user = (id) => ({ id, kind: 'user', text: id });
 const tool = (id, name = 'Bash', status = 'ok') => ({ id, kind: 'tool', name, status });
@@ -22,23 +22,24 @@ test('what a show tool drew follows its step, also from inside a fold; a refused
   assert.deepEqual(transcript([user('u'), show('s')], true).map((r) => r.id), ['u', 's', 's:ui']);
 });
 
-test('an ask element stays with its answer; a typed reply also shows as the user\'s message; a refused call draws nothing', () => {
-  const asked = (id, status, output) => ({ ...tool(id, 'mcp__homebot__ask_choice', status), output, ui: { tool: 'ask_choice', data: {} } });
-  const rows = transcript([user('u'), asked('w', 'running', ''), asked('c', 'ok', '{"choice":["A"]}'), asked('r', 'ok', 'The user replied instead of using the element: {"replied":"no, B"}'),
-    asked('n', 'ok', 'The user did not answer.'), asked('e', 'error', 'question: Required')], true);
-  assert.deepEqual(rows.filter((r) => r.ui || r.id.endsWith(':said')).map((r) => [r.id, 'answer' in r ? r.answer : r.item.text]),
-    [['w:ui', null], ['c:ui', { choice: ['A'] }], ['r:ui', { replied: 'no, B' }], ['r:said', 'no, B'], ['n:ui', { cancelled: true }]]);
-  assert.equal(rows.find((r) => r.id === 'r:said').user, true);
-  // only known, typed fields come through
-  assert.deepEqual(askAnswer(asked('x', 'ok', '{"fields":{"a":"1","b":2,"c":true,"d":{"x":1}},"extra":1}')), { fields: { a: '1', b: 2, c: true } });
-  assert.deepEqual(askAnswer(asked('x', 'ok', '{"confirmed":"yes"}')), { cancelled: true });
-  assert.deepEqual(askAnswer(asked('x', 'ok', 'garbage')), { cancelled: true });
-  assert.deepEqual(askAnswer(asked('x', 'error', '[Request interrupted by user for tool use]')), { cancelled: true });
-  // a Codex call that failed on the way (the one real failure on record), or that the service no longer knew
-  assert.deepEqual(askAnswer(asked('x', 'error', 'tool call error: tool call failed for `homebot/ask_choice`\n\nCaused by:\n    Transport closed')), { cancelled: true });
-  assert.deepEqual(askAnswer(asked('x', 'error', 'That question is no longer waiting (the agent service restarted). Ask again.')), { cancelled: true });
-  assert.deepEqual(askAnswer(asked('x', 'error', 'aborted')), { cancelled: true });
-  assert.equal(askAnswer(asked('x', 'error', 'options: Too small: expected array to have >=2 items')), undefined);
+test('an act element is open until the next message; that message answers it only if the element sent it (read from its mark)', () => {
+  const asked = (id, status = 'ok') => ({ ...tool(id, 'mcp__homebot__ask_choice', status), output: 'Shown to the user.', ui: { tool: 'ask_choice', data: {} } });
+  const said = (id, text) => ({ id, kind: 'user', text });
+  const state = (items) => transcript(items, true).filter((r) => r.ui).map((r) => [r.id, r.answer]);
+  // open; a refused or running call draws nothing
+  assert.deepEqual(state([user('u'), asked('a'), asked('e', 'error'), asked('w', 'running')]), [['a:ui', null]]);
+  // answered by the message it sent, which shows without its mark; an earlier open element is closed unanswered
+  const rows = transcript([user('u'), asked('a'), asked('b'), said('m', 'GitHub\n\n<answer-to>b</answer-to>')], true);
+  assert.deepEqual(rows.filter((r) => r.ui).map((r) => [r.id, r.answer]), [['a:ui', { none: true }], ['b:ui', { text: 'GitHub' }]]);
+  assert.equal(rows.at(-1).item.text, 'GitHub');
+  assert.equal(rows.at(-1).item.answers, 'b');
+  const items = [user('u'), asked('a'), said('m', 'GitHub\n\n<answer-to>a</answer-to>')];
+  assert.equal(transcript(items, true).at(-1).item, transcript(items, true).at(-1).item, 'the same object each time');
+  // a typed message, even with the same words, does not answer it
+  assert.deepEqual(state([user('u'), asked('a'), said('m', 'GitHub')]), [['a:ui', { none: true }]]);
+  // the mark only counts at the very end
+  assert.deepEqual(splitAnswer('x\n\n<answer-to>a</answer-to> more'), { text: 'x\n\n<answer-to>a</answer-to> more', answers: '' });
+  assert.deepEqual(splitAnswer('Name: a\nPort: 1\n\n<answer-to>toolu_01:x.y-z</answer-to>'), { text: 'Name: a\nPort: 1', answers: 'toolu_01:x.y-z' });
 });
 
 test('hidden thinking and empty replies leave no row', () => {

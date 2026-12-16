@@ -1,6 +1,6 @@
 'use client';
 
-// ask_choice: a question with 2–8 options. One pick answers with a tap; several picks, or your own words, go with Send.
+// ask_choice: a question with 2–8 options. One pick answers with a tap; several picks, or your own words, go with Send, as your next message.
 // Claude's own questions draw with the same Choices.
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -24,6 +24,7 @@ export function Choices({ question, options, multiple, value, onValueChange, dis
   </FieldSet>;
 }
 
+// onAnswer(text) sends the answer as your next message and says whether that went through; it is null once the element is closed
 export default function ChoiceAsk({ data, answer, onAnswer }) {
   need(typeof data.question === 'string');
   const options = [...new Set(list(data.options).filter((o) => typeof o === 'string'))];
@@ -31,19 +32,20 @@ export default function ChoiceAsk({ data, answer, onAnswer }) {
   const multiple = data.multiple === true;
   const [picked, setPicked] = useState([]);
   const [other, setOther] = useState('');
-  const shown = answer?.choice ? answer.choice.filter((c) => options.includes(c)) : picked;
-  const own = other.trim();
+  const own = other.trim().slice(0, 4000);
+  // only offered options get through, plus your own words where "Other" is offered
+  const send = (choice) => Promise.resolve(onAnswer?.(choice.join(', '))).then((ok) => { if (ok === false) setPicked([]); }); // failed: tap again
   const pick = (value) => {
-    setPicked(value);
-    // one tap answers; if that failed, the pick is let go so the same option can be tapped again
-    if (!multiple && value.length) Promise.resolve(onAnswer({ choice: value })).then((ok) => { if (ok === false) setPicked([]); });
+    const valid = value.filter((v) => options.includes(v));
+    setPicked(valid);
+    if (!multiple && valid.length === 1) send(valid); // one tap answers
   };
   const ready = multiple ? picked.length + (own ? 1 : 0) > 0 : !!own;
-  return <Choices question={data.question} options={options.map((label) => ({ label }))} multiple={multiple} value={shown} onValueChange={pick} disabled={!onAnswer}>
+  return <Choices question={data.question} options={options.map((label) => ({ label }))} multiple={multiple} value={answer ? [] : picked} onValueChange={pick} disabled={!onAnswer}>
     {onAnswer && (data.other === true || multiple) && <div className="flex gap-2">
       {data.other === true && <Input value={other} onChange={(e) => setOther(e.target.value)} placeholder="Something else…" aria-label={`Your own answer: ${data.question}`} maxLength={4000} className="min-w-0 flex-1"/>}
-      {ready && <Button size="sm" className="shrink-0" onClick={() => onAnswer({ choice: multiple ? [...picked, ...(own ? [own] : [])] : [own] })}>Send</Button>}
+      {ready && <Button size="sm" className="shrink-0" onClick={() => send(multiple ? [...picked, ...(own && data.other === true ? [own] : [])] : [own])}>Send</Button>}
     </div>}
-    <AskStatus answer={answer} text={answer?.choice?.join(', ')}/>
+    <AskStatus answer={answer}/>
   </Choices>;
 }

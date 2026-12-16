@@ -18,10 +18,9 @@ export function codexItem(i) {
   if (i.type === 'commandExecution') return tool('Run', i.command, [], i.aggregatedOutput || '', !!i.exitCode);
   if (i.type === 'fileChange') return tool('Edit files', i.changes.map((c) => c.path).join(', '), i.changes.map((c) => c.path), '', false, i.changes.map((c) => c.diff).join('\n'));
   if (i.type === 'mcpToolCall') {
-    // the result is MCP content blocks; an ask_* answer is kept whole (checkAnswer and hub.ui bound it), so the page can read it
+    // the result is MCP content blocks; a call the service refused (isError) is a failed step, so the page draws no element for it
     const text = i.error?.message || (i.result?.content || []).map((c) => c?.text || '').join('\n');
-    const ui = i.server === 'homebot' && UI_NAMES.has(i.tool);
-    return { ...tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], text, !!i.error || i.result?.isError === true), ...(ui && i.tool.startsWith('ask_') ? { output: text } : {}), ...(ui ? { ui: { tool: i.tool, data: i.arguments ?? {} } } : {}) };
+    return { ...tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], text, !!i.error || i.result?.isError === true), ...(i.server === 'homebot' && UI_NAMES.has(i.tool) ? { ui: { tool: i.tool, data: i.arguments ?? {} } } : {}) };
   }
   if (i.type === 'webSearch') return tool('Web search', i.query || '');
   return null;

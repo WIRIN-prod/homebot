@@ -41,8 +41,8 @@ export function Element({ ui, answer, onAnswer }) {
 export function need(ok) { if (!ok) throw new Error('This element’s data has the wrong shape.'); }
 export const list = (v) => (Array.isArray(v) ? v : []);
 
-// the line under an ask element. answer: undefined or null while it waits, else what lib/chat's askAnswer read; text: the answer in words
-export function AskStatus({ answer, text }) {
-  const said = !answer ? 'Waiting for your answer' : answer.cancelled ? 'Not answered' : `Answered: ${typeof answer.replied === 'string' ? answer.replied : text}`;
+// the line under an ask element. answer: null while it is open, { text } when your next message came from it, { none: true } when it did not
+export function AskStatus({ answer }) {
+  const said = !answer ? 'Waiting for your answer' : typeof answer.text === 'string' ? `Answered: ${answer.text}` : 'Not answered';
   return <p className="ui-ask-status text-xs whitespace-pre-wrap wrap-anywhere text-muted-foreground" role="status">{said}</p>;
 }

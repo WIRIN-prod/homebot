@@ -22,6 +22,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
+import { cn } from 'cn';
 import Composer, { setDraft } from './composer';
 import GitBar from './git-bar';
 import { useCommands } from './use-commands';
@@ -35,7 +36,7 @@ import FileDrawer from './file-drawer';
 import { PhoneHeader } from './phone/phone-shell';
 import FiveHourBar from './phone/usage-bar';
 import UsageSheet from './phone/usage-sheet';
-import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitBash } from '../../lib/chat';
+import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash } from '../../lib/chat';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'] };
 // sending always takes you to the bottom, wherever you were reading
@@ -133,9 +134,6 @@ function Ask({ ask, onAnswer }) {
     if (!ok) { sent.current = false; setBusy(false); }
     return ok;
   };
-  if (ask.kind === 'ui') return <Card size="sm" className="chat-ask max-h-[50dvh] border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label="A question for you">
-    <CardContent className="min-h-0 overflow-auto"><Element ui={ask} onAnswer={busy ? null : answer}/></CardContent>
-  </Card>;
   if (ask.kind === 'permission') return <Card size="sm" className="chat-ask border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardHeader><CardTitle>{ask.title}</CardTitle></CardHeader>
     {ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{ask.detail}</pre></CardContent>}
@@ -161,6 +159,23 @@ function Ask({ ask, onAnswer }) {
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => answer({ decision: 'deny' })}>Skip</Button>
     </CardFooter>
   </Card>;
+}
+
+// an ask_* element in the chat: open (answer null) until you send a message. A tap sends its answer once, as your message;
+// a failed send leaves it open for another tap. onSend: null where you cannot write, or while that answer waits in the queue
+function Act({ ui, answer, onSend }) {
+  const sent = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const send = async (text) => {
+    if (sent.current) return true;
+    sent.current = true; setBusy(true);
+    const ok = !!await onSend(text);
+    if (!ok) { sent.current = false; setBusy(false); }
+    return ok;
+  };
+  return <div className={cn('chat-asked rounded-lg border bg-card px-3 py-2.5', !answer && 'border-l-2 border-l-primary')}>
+    <Element ui={ui} answer={answer} onAnswer={answer || busy || !onSend ? null : send}/>
+  </div>;
 }
 
 // session: an open one (you can write), or null for a past chat; past: that chat's details when known
@@ -267,14 +282,15 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => q.text) }); // back into the box
   };
   const commands = useCommands({ provider, cwd, onCustomize, onDone: () => setCatalogRound((n) => n + 1) });
-  async function send({ text, files, steer, decline }) {
-    const ours = commands.run(text, files);
+  // answers: the act element this message answers (its words are never a command)
+  async function send({ text, files, steer, decline, answers }) {
+    const ours = !answers && commands.run(text, files);
     if (ours) { setError(''); return ours; }
-    text = commands.take(text);
+    if (!answers) text = commands.take(text);
     const shown = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
     if (!working) setSending(shown);
     setSent((n) => n + 1);
-    const sent = await act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}) });
+    const sent = await act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}), ...(answers ? { answers } : {}) });
     if (!sent) { setSending(''); return false; }
     setStarted(sent.chat);
     if (view) setSending(''); // already listening: the message arrives as an event
@@ -325,8 +341,12 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   const editable = session && !side && !working;
 
   const [AgentIcon, agentTone] = AGENTS[provider] || AGENTS.claude;
-  // an ask element still running waits in the ask block (or is about to); once nothing runs, it was never answered
-  const rows = (view ? transcript(view.items, thinking) : []).flatMap((r) => (r.answer !== null ? [r] : working ? [] : [{ ...r, answer: { cancelled: true } }]));
+  const rows = view ? transcript(view.items, thinking) : [];
+  // an answer waiting in the queue (sent while the agent works) keeps its element from answering again
+  const queued = new Set((view?.queue || []).map((q) => splitAnswer(q.text).answers));
+  const sendRef = useRef(send);
+  sendRef.current = send; // a row is redrawn only when its data changes, so it calls the newest send through this
+  const answerWith = (act) => (text) => sendRef.current({ text, files: [], answers: act });
   const links = useRef(null);
   links.current = (href) => {
     const { url, file } = linkTarget(hostRoot, href, cwd, home);
@@ -396,8 +416,8 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
             {view?.older && <Older key={view.older} onLoad={loadOlder}/>}
             {/* with a mouse a message's hidden buttons are themselves the gap to the next one */}
             {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id} className={['user', 'assistant'].includes(row.item?.kind) ? 'pointer-fine:mb-0!' : undefined}>
-              <Row deps={[...(row.ui ? [row.ui, JSON.stringify(row.answer)] : shownBy(row.steps || [row.item])), working && at === rows.length - 1, !!editable, id, cwd]}
-                render={() => row.answer ? <div className="chat-asked rounded-lg border bg-card px-3 py-2.5"><Element ui={row.ui} answer={row.answer}/></div> : row.ui ? <Element ui={row.ui}/> : row.said ? <Item item={row.item}/> : row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
+              <Row deps={[...(row.ui ? [row.ui, JSON.stringify(row.answer), queued.has(row.act)] : shownBy(row.steps || [row.item])), working && at === rows.length - 1, !!editable, id, cwd, !!session]}
+                render={() => row.act ? <Act ui={row.ui} answer={row.answer} onSend={session && !queued.has(row.act) ? answerWith(row.act) : null}/> : row.ui ? <Element ui={row.ui}/> : row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
             </MessageScrollerItem>)}
             {commands.ran.map((r, i) => <MessageScrollerItem key={`ran${i}`} messageId={`ran${i}`}><ShellRun run={{ ...r, output: `${r.output}${r.timedOut ? '\n[did not finish in a minute]' : r.exit ? `\n[exit ${r.exit}]` : ''}` }} note={`${PROVIDERS[provider]} sees this with your next message.`}/></MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}
@@ -426,7 +446,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
       {!side && cwd && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
-      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={!!view?.asks.some((a) => a.kind === 'ui')} restore={restore}
+      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}

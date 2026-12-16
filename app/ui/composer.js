@@ -198,7 +198,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {busy && <InputGroupButton size="icon-sm" variant="secondary" onClick={onStop} disabled={!canStop} aria-label="Stop"><Square/></InputGroupButton>}
           {deciding && ready && <InputGroupButton size="sm" variant="outline" className="decline-with" onClick={() => send({ decline: true })} title="Say no to the waiting command, with this as the reason">Decline with this</InputGroupButton>}
-          {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={() => send()} disabled={!ready} aria-label={!busy ? 'Send' : answering && !files.length ? 'Send as your answer' : canSteer ? 'Send into this reply' : 'Queue message'}
+          {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={() => send()} disabled={!ready} aria-label={!busy ? 'Send' : canSteer ? 'Send into this reply' : 'Queue message'}
             title={!busy ? 'Send' : canSteer ? 'It reads this as soon as it can, in the reply that is running' : 'Send when this reply is done'}><ArrowUp/></InputGroupButton>}
         </span>
       </InputGroupAddon>

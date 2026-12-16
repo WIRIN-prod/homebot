@@ -1,4 +1,4 @@
-// The ask_* UI tools: they wait for the user's answer, validated and taken once, and long waits never time out.
+// The ask_* UI tools return at once (the answer comes as the user's next message); terminal_run with ask: true still waits without timing out.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,12 +9,12 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import { createHub } from '../hub.js';
 import { fakeProvider, UI_SAMPLES } from '../fake.js';
+import { ASKED, TOOLS_UI } from '../ui-tools.js';
 import { createServer } from '../server.js';
 import { createWorkspace } from '../workspace.js';
 import { homebotServer } from '../codex.js';
 
 const KEY = 'test-key-0123456789';
-const PICK = { question: 'Where should it go?', options: ['GitHub', 'GitLab'] }; // no "Other" box: only these two
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
 async function setup(t, options = {}) {
@@ -26,65 +26,23 @@ async function setup(t, options = {}) {
   return { hub, chat, tid: hub.terminalId(chat), asks };
 }
 
-test('ask_choice waits, takes a valid answer once, and refuses others', async (t) => {
-  const { hub, chat, tid, asks } = await setup(t);
-  let done = false;
-  const pending = hub.ui(tid, 'ask_choice', PICK).finally(() => { done = true; });
-  await tick();
-  const [ask] = await asks();
-  assert.deepEqual(ask, { id: ask.id, kind: 'ui', tool: 'ask_choice', data: PICK });
-  // the reload case: a fresh subscribe still lists it
-  assert.equal((await asks())[0].id, ask.id);
-  assert.throws(() => hub.answer(chat, ask.id, { choice: ['rm -rf'] }), (e) => e.status === 400);
-  assert.throws(() => hub.answer(chat, ask.id, { decision: 'allow' }), (e) => e.status === 400);
-  await tick();
-  assert.equal(done, false, 'a refused answer does not reach the model');
-  hub.answer(chat, ask.id, { choice: ['GitHub'] });
-  assert.equal(await pending, '{"choice":["GitHub"]}');
-  assert.throws(() => hub.answer(chat, ask.id, { choice: ['GitLab'] }), (e) => e.status === 409);
-  assert.deepEqual(await asks(), []);
-});
-
-test('typing a message while it waits answers it with the text', async (t) => {
-  const { hub, chat, tid, asks } = await setup(t);
-  const pending = hub.ui(tid, 'ask_confirm', UI_SAMPLES.ask_confirm);
-  await tick();
-  assert.deepEqual(await hub.send(chat, 'Only the logs, please'), { queued: false, replied: true });
-  const text = await pending;
-  assert.match(text, /The user replied instead of using the element/);
-  assert.match(text, /\{"replied":"Only the logs, please"\}/);
-  assert.deepEqual(await asks(), []);
-});
-
-test('a very long typed reply is capped where it becomes the answer, and stays valid JSON', async (t) => {
-  const { hub, chat, tid } = await setup(t);
-  const pending = hub.ui(tid, 'ask_choice', UI_SAMPLES.ask_choice);
-  await tick();
-  await hub.send(chat, 'x'.repeat(30_000));
-  const { replied } = JSON.parse((await pending).replace('The user replied instead of using the element: ', ''));
-  assert.ok(replied.length <= 20_010 && replied.endsWith('… (cut)'), `${replied.length}`);
-});
-
-test('stop cancels it: the model hears the user did not answer', async (t) => {
-  const { hub, chat, tid } = await setup(t);
-  const pending = hub.ui(tid, 'ask_form', UI_SAMPLES.ask_form);
-  await tick();
-  hub.stop(chat);
-  assert.equal(await pending, 'The user did not answer.');
-});
-
-test('the phone hears the element’s own question', async (t) => {
+test('ask_* tools are checked, return at once with "end your turn", and leave nothing waiting', async (t) => {
   const sent = [];
-  const { hub, tid } = await setup(t, { notify: (m) => sent.push(m) });
-  hub.ui(tid, 'ask_choice', UI_SAMPLES.ask_choice);
-  hub.ui(tid, 'ask_form', UI_SAMPLES.ask_form);
-  await tick();
-  assert.deepEqual(sent.filter((m) => m.kind === 'needs').map((m) => m.text), ['Where should it go?', 'New project']);
+  const { hub, tid, asks } = await setup(t, { notify: (m) => sent.push(m) });
+  for (const tool of ['ask_choice', 'ask_confirm', 'ask_form']) assert.equal(await hub.ui(tid, tool, UI_SAMPLES[tool]), ASKED);
+  assert.match(ASKED, /next message/); assert.match(ASKED, /End your turn/);
+  await assert.rejects(hub.ui(tid, 'ask_choice', { question: 'q', options: ['only one'] }), (e) => e.status === 400);
+  await assert.rejects(hub.ui(tid, 'ask_form', { fields: [{ name: 'k', label: 'K', type: 'select' }] }), (e) => e.status === 400 && /needs options/.test(e.message));
+  assert.deepEqual(await asks(), []);
+  assert.deepEqual(sent.filter((m) => m.kind === 'needs'), []);
+});
+
+test('the tool descriptions tell the model to stop after an act tool', () => {
+  for (const name of ['ask_choice', 'ask_confirm', 'ask_form']) assert.match(TOOLS_UI.find((x) => x.name === name).description, /end your turn/i);
 });
 
 async function serve(t, hub, options = {}) {
-  const workspace = hub.view ? createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ui-ask-')), 'workspace.json') }) : {};
-  const server = createServer({ hub, workspace, key: KEY, ...options });
+  const server = createServer({ hub, workspace: {}, key: KEY, ...options });
   let requests = 0;
   server.on('request', () => { requests++; });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -97,31 +55,30 @@ async function serve(t, hub, options = {}) {
   return { base, call, requests: () => requests };
 }
 
-test('POST answer: a crafted option is refused with 400, a good one goes once, again is 409', async (t) => {
-  const { hub, chat, tid, asks } = await setup(t);
-  const s = await serve(t, hub);
-  const pending = s.call('/api/ui/ask_choice', { term: tid, args: PICK });
+test('send: a message from an act element carries its mark last; a bad mark is refused; an answer without a decision is refused', async (t) => {
+  const hub = createHub({ claude: fakeProvider('claude') }, { idleMs: 60_000, cacheMs: 0 });
+  t.after(() => hub.close());
+  const s = await serve(t, hub, { workspace: createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ui-ask-')), 'workspace.json') }) });
+  const { session } = (await s.call('/api/sessions', { provider: 'claude', cwd: os.tmpdir() })).body;
+  assert.equal((await s.call(`/api/sessions/${session.id}/send`, { text: 'ask choice' })).status, 200);
   await tick(100);
-  const [ask] = await asks();
-  assert.equal((await s.call(`/api/chats/${chat}/answer`, { askId: ask.id, choice: ['rm -rf'] })).status, 400);
-  assert.equal((await s.call(`/api/chats/${chat}/answer`, { askId: ask.id, decision: 'allow' })).status, 400);
-  assert.equal((await s.call(`/api/chats/${chat}/answer`, { askId: ask.id, choice: ['GitLab'] })).status, 200);
-  assert.deepEqual(await pending, { status: 200, body: { text: '{"choice":["GitLab"]}' } });
-  assert.equal((await s.call(`/api/chats/${chat}/answer`, { askId: ask.id, choice: ['GitLab'] })).status, 409);
-});
-
-test('fake: "ask all" asks a choice, a confirm and a form, and replies with what it got', async (t) => {
-  const { hub } = await setup(t);
-  const chat = await hub.create({ provider: 'claude', cwd: os.tmpdir(), text: 'ask all', mode: 'ask' });
-  const next = async () => { for (let i = 0; i < 50; i++) { let snap; (await hub.subscribe(chat, (e) => { snap ||= e; }))(); if (snap.asks.length) return snap.asks[0]; await tick(20); } throw new Error('no ask'); };
-  const a = await next(); assert.equal(a.tool, 'ask_choice'); hub.answer(chat, a.id, { choice: ['GitHub'] });
-  const b = await next(); assert.equal(b.tool, 'ask_confirm'); hub.answer(chat, b.id, { confirmed: true });
-  const c = await next(); assert.equal(c.tool, 'ask_form'); hub.answer(chat, c.id, { fields: { name: 'site' } });
+  const { chat } = (await s.call(`/api/sessions/${session.id}/send`, { text: 'GitHub', answers: 't2' })).body;
+  assert.equal((await s.call(`/api/sessions/${session.id}/send`, { text: 'x', answers: 'a b</answer-to>' })).status, 400);
+  assert.equal((await s.call(`/api/chats/${chat}/answer`, { askId: 'ask1', choice: ['GitHub'] })).status, 400);
   await tick(100);
   let snap; (await hub.subscribe(chat, (e) => { snap ||= e; }))();
-  const last = snap.items.filter((i) => i.kind === 'assistant').at(-1).text;
-  assert.match(last, /GitHub/); assert.match(last, /"confirmed":true/); assert.match(last, /"name":"site"/);
-  assert.deepEqual(snap.items.filter((i) => i.ui).map((i) => [i.ui.tool, i.status]), [['ask_choice', 'ok'], ['ask_confirm', 'ok'], ['ask_form', 'ok']]);
+  assert.deepEqual(snap.items.filter((i) => i.kind === 'user').map((i) => i.text), ['ask choice', 'GitHub\n\n<answer-to>t2</answer-to>']);
+  assert.equal(snap.items.findLast((i) => i.kind === 'assistant').text, 'You said: GitHub');
+});
+
+test('fake: "ask all" shows a choice, a confirm and a form at once and ends its turn', async (t) => {
+  const { hub } = await setup(t);
+  const chat = await hub.create({ provider: 'claude', cwd: os.tmpdir(), text: 'ask all', mode: 'ask' });
+  await tick(150);
+  let snap; (await hub.subscribe(chat, (e) => { snap ||= e; }))();
+  assert.deepEqual(snap.items.filter((i) => i.ui).map((i) => [i.ui.tool, i.status, i.output]), [['ask_choice', 'ok', ASKED], ['ask_confirm', 'ok', ASKED], ['ask_form', 'ok', ASKED]]);
+  assert.deepEqual(snap.asks, []);
+  assert.equal(snap.state, 'idle');
 });
 
 // the tool server against a service that answers "still waiting" every 50 ms
@@ -137,20 +94,18 @@ async function mcp(t, base) {
 test('long-poll: a call answered after 200 ms returns the answer, not "waiting", and starts once', async (t) => {
   const started = [];
   const later = (text) => new Promise((r) => setTimeout(() => r(text), 200));
-  const hub = { ui: (term, tool) => { started.push(tool); return later('{"confirmed":true}'); }, terminal: (term, op, o) => { started.push(o.command); return later('ok\n[exit 0]'); } };
+  const hub = { terminal: (term, op, o) => { started.push(o.command); return later('ok\n[exit 0]'); } };
   const s = await serve(t, hub, { poll: 50 });
   const call = await mcp(t, s.base);
-  const r = await call('ask_confirm', UI_SAMPLES.ask_confirm);
-  assert.deepEqual(r.result.content, [{ type: 'text', text: '{"confirmed":true}' }]);
-  assert.ok(s.requests() >= 3, `polled ${s.requests()} times`);
   const run = await call('terminal_run', { command: 'echo hi', ask: true });
   assert.deepEqual(run.result.content, [{ type: 'text', text: 'ok\n[exit 0]' }]);
-  assert.deepEqual(started, ['ask_confirm', 'echo hi']);
+  assert.ok(s.requests() >= 3, `polled ${s.requests()} times`);
+  assert.deepEqual(started, ['echo hi']);
 });
 
 test('long-poll: an unknown wait (the service restarted) is an error, not a hang', async (t) => {
-  const s = await serve(t, { ui: () => new Promise(() => {}) }, { poll: 50 });
-  const r = await s.call('/api/ui/ask_confirm', { term: 'hb-test', askId: 'w999' });
+  const s = await serve(t, { terminal: () => new Promise(() => {}) }, { poll: 50 });
+  const r = await s.call('/api/terminal/run', { term: 'hb-test', askId: 'w999' });
   assert.equal(r.status, 404);
   assert.match(r.body.error, /no longer waiting/);
 });

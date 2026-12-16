@@ -112,103 +112,95 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     await page.screenshot({ path: `${SHOTS}/ui-elements-odd-${label}.png` });
   });
 
-  // the act elements: they wait in the ask block above the box, answer once, and stay in the chat answered
-  const ask = pane.locator('.chat-ask');
+  // the act elements: open in the chat until the next message you send; a tap sends the answer as that message
   const box = pane.getByRole('textbox', { name: 'Message' });
-  await check(`${label}: a choice waits, survives a reload, and a double tap answers it once`, async () => {
-    await box.fill('ask all');
+  const said = (text) => page.evaluate((t) => [...document.querySelectorAll('.chat-pane .msg-user .chat-text')].filter((b) => b.innerText.trim() === t).length, text);
+  const replies = (text) => pane.locator('.msg-agent', { hasText: text }).count();
+  const ask = async (text, sel) => {
+    await box.fill(text);
     await pane.getByLabel('Send', { exact: true }).click();
-    await ask.locator('.ui-choice').waitFor();
-    await ask.getByText('Waiting for your answer').waitFor();
+    const el = pane.locator(sel).last();
+    await el.getByText('Waiting for your answer').waitFor();
+    await pane.locator('.msg-agent', { hasText: 'Shown above' }).last().waitFor(); // the turn ended: the tool did not wait
+    return el;
+  };
+  await check(`${label}: a choice stays open, survives a reload, and a double tap sends one message`, async () => {
+    let choice = await ask('ask choice', '.ui-choice');
     assert.equal(await box.getAttribute('placeholder'), 'Sending a message answers the question above');
-    const [a, b] = await Promise.all(['GitHub', 'GitLab'].map((o) => ask.getByRole('button', { name: o, exact: true }).boundingBox()));
+    const [a, b] = await Promise.all(['GitHub', 'GitLab'].map((o) => choice.getByRole('button', { name: o, exact: true }).boundingBox()));
     if (label === 'phone') assert.ok(b.y >= a.y + a.height - 1 && Math.abs(a.x - b.x) < 2, `choices stack on a phone: ${JSON.stringify([a, b])}`);
     else assert.ok(Math.abs(a.y - b.y) < 2, 'choices sit side by side on a desktop');
-    await page.screenshot({ path: `${SHOTS}/ui-ask-waiting-${label}.png` });
+    await choice.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${SHOTS}/ui-ask-open-${label}.png` });
     await page.reload();
-    await ask.locator('.ui-choice').waitFor();
-    await ask.getByRole('button', { name: 'GitHub', exact: true }).dblclick();
-    await ask.locator('.ui-confirm').waitFor();
-    assert.equal(await pane.locator('.chat-error').count(), 0, 'no "already answered" error from the second tap');
-    await pane.locator('.ui-choice', { hasText: 'Answered: GitHub' }).waitFor();
+    choice = pane.locator('.ui-choice').last();
+    await choice.getByText('Waiting for your answer').waitFor();
+    await choice.getByRole('button', { name: 'GitHub', exact: true }).dblclick();
+    await pane.locator('.msg-agent', { hasText: 'You said: GitHub' }).waitFor();
+    await choice.getByText('Answered: GitHub').waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await said('GitHub'), 1, 'one message from the double tap');
+    assert.equal(await replies('You said: GitHub'), 1);
+    assert.ok(await choice.getByRole('button', { name: 'GitLab', exact: true }).isDisabled(), 'closed');
+    assert.notEqual(await box.getAttribute('placeholder'), 'Sending a message answers the question above');
   });
-  await check(`${label}: confirm with its own label, then a form that needs its required field`, async () => {
-    await ask.locator('.ui-confirm').getByRole('button', { name: 'Delete', exact: true }).click();
-    const form = ask.locator('.ui-form');
-    await form.waitFor();
+  await check(`${label}: confirm sends its own label; a form keeps Send off until its required field is filled`, async () => {
+    const confirm = await ask('ask confirm', '.ui-confirm');
+    await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+    await pane.locator('.msg-agent', { hasText: 'You said: Delete' }).waitFor();
+    await confirm.getByText('Answered: Delete').waitFor();
+    const form = await ask('ask form', '.ui-form');
     const submit = form.getByRole('button', { name: 'Send', exact: true });
-    assert.ok(await submit.isDisabled(), 'Submit waits for the required field');
+    assert.ok(await submit.isDisabled(), 'Send waits for the required field');
     await form.getByLabel('Name').fill('Robo');
-    assert.ok(await submit.isEnabled(), 'Submit is ready once Name is filled');
-    await page.screenshot({ path: `${SHOTS}/ui-ask-form-${label}.png` });
+    assert.ok(await submit.isEnabled(), 'Send is ready once Name is filled');
     await submit.click();
-    const reply = pane.locator('.msg-agent', { hasText: 'You answered:' });
-    await reply.waitFor();
-    const text = await reply.innerText();
-    for (const part of ['"choice":["GitHub"]', '"confirmed":true', '"name":"Robo"', '"port":3000', '"git":true']) assert.ok(text.includes(part), `${part} in ${text}`);
-    assert.equal((text.match(/choice/g) || []).length, 1, 'the choice reached the model once');
-    await pane.locator('.ui-confirm', { hasText: 'Answered: Delete' }).waitFor();
-    await pane.locator('.ui-form', { hasText: 'Answered: Name: Robo' }).waitFor();
-    await pane.locator('.ui-form').scrollIntoViewIfNeeded();
+    await form.getByText('Answered: Name: Robo').waitFor();
+    const reply = await pane.locator('.msg-agent', { hasText: 'You said: Name: Robo' }).innerText();
+    for (const part of ['Name: Robo', 'Port: 3000', 'Use git: Yes']) assert.ok(reply.includes(part), `${part} in ${reply}`);
+    assert.equal(await said('Name: Robo\nPort: 3000\nUse git: Yes'), 1);
+    await form.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${SHOTS}/ui-ask-answered-${label}.png` });
   });
-  await check(`${label}: answered elements still show answered after a reload, disabled`, async () => {
+  await check(`${label}: answered elements show answered after a reload, disabled`, async () => {
     await page.reload();
     await pane.locator('.ui-choice', { hasText: 'Answered: GitHub' }).waitFor();
     await pane.locator('.ui-confirm', { hasText: 'Answered: Delete' }).waitFor();
     await pane.locator('.ui-form', { hasText: 'Answered: Name: Robo' }).waitFor();
-    assert.ok(await pane.locator('.ui-choice').getByRole('button', { name: 'GitLab', exact: true }).isDisabled());
-    assert.ok(await pane.locator('.ui-confirm').getByRole('button', { name: 'Keep', exact: true }).isDisabled());
-    assert.equal(await ask.count(), 0);
+    assert.ok(await pane.locator('.ui-choice').last().getByRole('button', { name: 'GitLab', exact: true }).isDisabled());
+    assert.ok(await pane.locator('.ui-confirm').last().getByRole('button', { name: 'Keep', exact: true }).isDisabled());
+    assert.equal(await pane.locator('.ui-form').last().getByRole('button', { name: 'Send', exact: true }).count(), 0);
   });
-  await check(`${label}: typing answers a waiting choice, shown as your message; Stop leaves the next one not answered`, async () => {
-    await box.fill('ask all');
-    await pane.getByLabel('Send', { exact: true }).click();
-    await ask.locator('.ui-choice').waitFor();
+  await check(`${label}: typing something else closes the element as not answered, also after a reload`, async () => {
+    const choice = await ask('ask choice', '.ui-choice');
     await box.fill('Use Bitbucket instead');
-    await pane.getByLabel('Send as your answer').click();
-    await ask.locator('.ui-confirm').waitFor();
-    await pane.locator('.msg-user', { hasText: 'Use Bitbucket instead' }).waitFor();
-    await pane.locator('.ui-choice', { hasText: 'Answered: Use Bitbucket instead' }).waitFor();
-    await pane.getByLabel('Stop', { exact: true }).click();
-    await pane.locator('.ui-confirm', { hasText: 'Not answered' }).waitFor();
-    assert.equal(await ask.count(), 0);
+    await pane.getByLabel('Send', { exact: true }).click();
+    await pane.locator('.msg-agent', { hasText: 'You said: Use Bitbucket instead' }).waitFor();
+    await choice.getByText('Not answered').waitFor();
+    assert.ok(await choice.getByRole('button', { name: 'GitHub', exact: true }).isDisabled());
     await page.reload();
-    await pane.locator('.ui-confirm', { hasText: 'Not answered' }).waitFor();
-    await pane.locator('.msg-user', { hasText: 'Use Bitbucket instead' }).waitFor();
+    await pane.locator('.ui-choice').last().getByText('Not answered').waitFor();
   });
-  await check(`${label}: Claude's own question is drawn with the same choices`, async () => {
+  await check(`${label}: a failed send leaves the element open, and one more tap sends it`, async () => {
+    const choice = await ask('ask choice', '.ui-choice');
+    const sends = '**/agents/api/sessions/*/send';
+    await page.route(sends, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Try that again"}' }), { times: 1 });
+    const gitlab = choice.getByRole('button', { name: 'GitLab', exact: true });
+    await gitlab.click();
+    await pane.locator('.chat-error', { hasText: 'Try that again' }).waitFor();
+    await choice.getByText('Waiting for your answer').waitFor();
+    await gitlab.click();
+    await choice.getByText('Answered: GitLab').waitFor();
+    await pane.locator('.msg-agent', { hasText: 'You said: GitLab' }).waitFor();
+  });
+  await check(`${label}: Claude's own question is still a waiting ask drawn with the same choices`, async () => {
     await box.fill('which colour');
     await pane.getByLabel('Send', { exact: true }).click();
-    await ask.locator('.ui-choice').waitFor();
-    await ask.getByRole('button', { name: /Blue/ }).click();
-    await ask.getByRole('button', { name: 'Send answer' }).click();
+    const waiting = pane.locator('.chat-ask');
+    await waiting.locator('.ui-choice').waitFor();
+    await waiting.getByRole('button', { name: /Blue/ }).click();
+    await waiting.getByRole('button', { name: 'Send answer' }).click();
     await pane.locator('.msg-agent', { hasText: 'You chose Blue.' }).waitFor();
-  });
-  await check(`${label}: a failed tap can be tapped again; a tap that lost to a typed reply shows no error`, async () => {
-    await box.fill('ask all');
-    await pane.getByLabel('Send', { exact: true }).click();
-    await ask.locator('.ui-choice').waitFor();
-    const answers = '**/agents/api/chats/*/answer';
-    let failOnce = true;
-    await page.route(answers, (route) => { if (!failOnce) return route.continue(); failOnce = false; return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Try that again"}' }); });
-    const github = ask.getByRole('button', { name: 'GitHub', exact: true });
-    await github.click();
-    await pane.locator('.chat-error', { hasText: 'Try that again' }).waitFor();
-    await github.click();
-    await ask.locator('.ui-confirm').waitFor();
-    await pane.locator('.ui-choice', { hasText: 'Answered: GitHub' }).last().waitFor();
-    await page.unroute(answers);
-    // the typed reply lands first, then the tap's answer finds the question gone
-    await page.route(answers, async (route) => { await post(`/agents/api/sessions/${session.id}/send`, { text: 'typed first' }); await route.continue(); });
-    await ask.locator('.ui-confirm').getByRole('button', { name: 'Delete', exact: true }).click();
-    await pane.locator('.ui-confirm', { hasText: 'Answered: typed first' }).waitFor();
-    await ask.locator('.ui-form').waitFor();
-    await page.waitForTimeout(500);
-    assert.equal(await pane.locator('.chat-error').count(), 0, 'no "no longer waiting" error');
-    await page.unroute(answers);
-    await pane.getByLabel('Stop', { exact: true }).click();
-    await pane.locator('.ui-form', { hasText: 'Not answered' }).last().waitFor();
   });
   await context.close();
 }
