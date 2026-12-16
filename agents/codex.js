@@ -4,6 +4,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import { fingerprint } from './config.js';
 import { clip, imageFiles, terminalEnv } from './claude.js';
+import { UI_NAMES } from './ui-tools.js';
 
 const POLICY = { ask: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' }, edits: { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, read: { approvalPolicy: 'on-request', sandbox: 'read-only' } };
 const STATUS = { inProgress: 'running', completed: 'ok', failed: 'error', declined: 'error' };
@@ -16,7 +17,11 @@ export function codexItem(i) {
   const tool = (name, summary, files = [], output = '', failed = false, diff = '') => ({ id: i.id, kind: 'tool', name, summary: clip(summary, 300), files, status: failed ? 'error' : STATUS[i.status] || 'ok', output: clip(output), ...(diff ? { diff: clip(diff, 8000) } : {}) });
   if (i.type === 'commandExecution') return tool('Run', i.command, [], i.aggregatedOutput || '', !!i.exitCode);
   if (i.type === 'fileChange') return tool('Edit files', i.changes.map((c) => c.path).join(', '), i.changes.map((c) => c.path), '', false, i.changes.map((c) => c.diff).join('\n'));
-  if (i.type === 'mcpToolCall') return tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], i.error?.message || '', !!i.error);
+  if (i.type === 'mcpToolCall') {
+    // the result is MCP content blocks; a call the service refused (isError) is a failed step, so the page draws no element for it
+    const text = i.error?.message || (i.result?.content || []).map((c) => c?.text || '').join('\n');
+    return { ...tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], text, !!i.error || i.result?.isError === true), ...(i.server === 'homebot' && UI_NAMES.has(i.tool) ? { ui: { tool: i.tool, data: i.arguments ?? {} } } : {}) };
+  }
   if (i.type === 'webSearch') return tool('Web search', i.query || '');
   return null;
 }
@@ -66,6 +71,9 @@ export function codexLimits(answer) {
   return [answer?.rateLimits?.primary, answer?.rateLimits?.secondary].filter(Boolean)
     .map((w) => ({ label: named(w.windowDurationMins), used: Math.round(w.usedPercent), resets: w.resetsAt ? w.resetsAt * 1000 : null }));
 }
+
+// Homebot's tool server for Codex; a tool waiting for the person may take long, and Codex would cut it at 60 s
+export const homebotServer = (terminal) => ({ command: process.execPath, args: [terminal.script], env: terminalEnv(terminal), default_tools_approval_mode: 'approve', tool_timeout_sec: 86400 });
 
 export function codexProvider(server = rpc()) {
   return {
@@ -119,7 +127,7 @@ export function codexProvider(server = rpc()) {
     },
     async open({ id, cwd, mode, model, effort, terminal, emit, ask }) {
       const params = { ...POLICY[mode], ...(model ? { model } : {}),
-        ...(terminal ? { config: { mcp_servers: { homebot: { command: process.execPath, args: [terminal.script], env: terminalEnv(terminal), default_tools_approval_mode: 'approve' } } } } : {}) };
+        ...(terminal ? { config: { mcp_servers: { homebot: homebotServer(terminal) } } } : {}) };
       const opened = await (id ? server.call('thread/resume', { threadId: id, ...params, excludeTurns: true }) : server.call('thread/start', { cwd, ...params }))
         .catch((e) => { throw /active writer/.test(e.message) ? new Error('This conversation is open somewhere else, such as a terminal. Close it there first.') : e; });
       const threadId = opened.thread.id;

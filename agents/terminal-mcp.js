@@ -1,5 +1,6 @@
-// The two terminal tools, as a stdio MCP server both Claude and Codex can start. It only forwards to the agent service.
+// Homebot's own tools (terminal, apps, UI elements), as a stdio MCP server both Claude and Codex can start. It only forwards to the agent service.
 import readline from 'node:readline';
+import { TOOLS_UI, UI_NAMES } from './ui-tools.js';
 
 const { HOMEBOT_AGENTS: url, HOMEBOT_KEY: key, HOMEBOT_TERM: term } = process.env;
 const TOOLS = [
@@ -23,19 +24,22 @@ const APP_TOOLS = {
   secret_list: ['Names of the secrets the user has stored (values are never shown).', obj({})],
 };
 for (const [name, [description, inputSchema]] of Object.entries(APP_TOOLS)) TOOLS.push({ name, description, inputSchema });
+TOOLS.push(...TOOLS_UI);
 
-async function call(name, args) {
-  if (APP_TOOLS[name]) {
-    const response = await fetch(`${url}/api/apps/tool`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ term, tool: name === 'secret_list' ? 'secrets' : name.slice(4), args }) });
+// a call that waits for the person comes back as "still waiting" every minute; ask again (without the arguments) until it is answered
+async function post(route, payload) {
+  for (let askId; ;) {
+    const response = await fetch(`${url}/api/${route}`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(askId ? { term, askId } : payload) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    return data.text;
+    if (!data.waiting) return data.text;
+    askId = data.askId;
   }
-  const response = await fetch(`${url}/api/terminal/${name === 'terminal_run' ? 'run' : 'read'}`, {
-    method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ term, ...args }) });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-  return data.text;
+}
+function call(name, args) {
+  if (UI_NAMES.has(name)) return post(`ui/${name}`, { term, args });
+  if (APP_TOOLS[name]) return post('apps/tool', { term, tool: name === 'secret_list' ? 'secrets' : name.slice(4), args });
+  return post(`terminal/${name === 'terminal_run' ? 'run' : 'read'}`, { term, ...args });
 }
 
 const reply = (id, result, error) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result }) })}\n`);

@@ -24,15 +24,19 @@ function Status({ status }) {
 
 // the agent's own bookkeeping tools, said as what they did
 const PLAIN = { TodoWrite: 'Updated the plan', TaskCreate: 'Added a task', TaskUpdate: 'Updated a task', ExitPlanMode: 'Proposed a plan' };
+// Homebot's UI tools, by tool name (Claude says mcp__homebot__show_table, Codex "homebot: show_table")
+const SHOWED = { show_image: 'Showed pictures', show_diagram: 'Showed a diagram', show_table: 'Showed a table', show_chart: 'Showed a chart', show_card: 'Showed a card',
+  ask_choice: 'Asked you to choose', ask_confirm: 'Asked you to confirm', ask_form: 'Asked you to fill in a form' };
 
 export function Tool({ item, cwd, onFile, relFor }) {
   const [Icon, tone] = KINDS[toolKind(item.name)];
+  const plain = PLAIN[item.name] || SHOWED[item.ui?.tool];
   return <Trace className={`msg-tool ${item.status}`}>
     <TraceCollapsible>
       <TraceCollapsibleTrigger className={ROW}>
         <TraceLine status={item.status === 'running' ? 'running' : undefined} className="min-w-0 flex-1 text-xs">
           <TraceIcon className={tone}><Icon/></TraceIcon>
-          <TraceTitle>{PLAIN[item.name] ? <b className="font-semibold text-accent-foreground">{PLAIN[item.name]}</b> : <><b className="font-semibold text-accent-foreground">{item.name}</b> <span title={item.summary}>{shortened(item.summary, cwd)}</span></>}</TraceTitle>
+          <TraceTitle>{plain ? <b className="font-semibold text-accent-foreground">{plain}</b> : <><b className="font-semibold text-accent-foreground">{item.name}</b> <span title={item.summary}>{shortened(item.summary, cwd)}</span></>}</TraceTitle>
         </TraceLine>
         <Status status={item.status}/>
       </TraceCollapsibleTrigger>

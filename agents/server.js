@@ -28,11 +28,13 @@ import { addWorktree, commitAll, createPullRequest, diffOf, pullBranch, pullRequ
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
-async function body(req) {
+async function body(req, limit = 1_000_000, tooLong = fail(413, 'That message is too long.')) {
   let text = '';
-  for await (const chunk of req) { text += chunk; if (text.length > 1_000_000) throw fail(413, 'That message is too long.'); }
+  for await (const chunk of req) { text += chunk; if (text.length > limit) throw tooLong; }
   try { return JSON.parse(text || '{}'); } catch { throw fail(400, 'Bad request.'); }
 }
+// the act element (its tool call id) a message answers, if it came from one
+const answers = (id) => { if (id === undefined) return undefined; if (typeof id !== 'string' || !/^[\w.:-]{1,200}$/.test(id)) throw fail(400, 'Bad answer.'); return id; };
 const message = (text) => { if (typeof text !== 'string' || !text.trim() || text.length > 100_000) throw fail(400, 'Write a message first.'); return text; };
 async function bytes(req, limit = 20_000_000) {
   const parts = [];
@@ -45,10 +47,31 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, home = os.homedir() }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
+
+  // a tool call that waits for the person answers "still waiting" after `poll`, and the tool server asks again with the same askId,
+  // so no fetch or MCP client in between ever sees a request with no answer for minutes
+  const waits = new Map();
+  async function longPoll(res, askId, start) {
+    let w = askId && waits.get(askId);
+    if (askId && !w) throw fail(404, 'That question is no longer waiting (the agent service restarted). Ask again.');
+    if (!w) {
+      askId = crypto.randomUUID(); // never reused, not even after a restart, so no poll can pick up another chat's answer
+      w = { result: start().then((text) => ({ text }), (error) => ({ error })) };
+      waits.set(askId, w);
+      w.result.then(() => setTimeout(() => waits.delete(askId), 600_000).unref()); // an answer nobody came back for is dropped
+    }
+    let timer;
+    const r = await Promise.race([w.result, new Promise((resolve) => { timer = setTimeout(resolve, poll); })]);
+    clearTimeout(timer);
+    if (!r) return send(res, 200, { waiting: true, askId });
+    waits.delete(askId);
+    if (r.error) throw r.error;
+    send(res, 200, { text: r.text });
+  }
 
   // the folders you work in, for what is set up per project
   const folders = () => { const w = workspace.view(); return [...new Set([...w.projects, ...w.sessions].map((x) => x.cwd).filter((c) => c && isFolder(c)))]; };
@@ -121,11 +144,16 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if ((url.pathname === '/api/terminal/run' || url.pathname === '/api/terminal/read') && post) { // the agent's terminal tools
       const b = await body(req);
-      return send(res, 200, { text: await hub.terminal(String(b.term), url.pathname.slice(14), { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }) });
+      return longPoll(res, b.askId, () => hub.terminal(String(b.term), url.pathname.slice(14), { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }));
+    }
+    const ui = url.pathname.match(/^\/api\/ui\/(\w{1,40})$/);
+    if (ui && post) { // the agent's UI tools
+      const b = await body(req, 3_000_000, fail(400, 'data: images can be up to 2 MB in total per call. Send more calls, or use files from the chat folder.')); // room for 2 MB as base64; the model is told the limit
+      return send(res, 200, { text: await hub.ui(String(b.term), ui[1], b.args && typeof b.args === 'object' ? b.args : {}) }); // never waits: an ask_* answer comes as the next message
     }
     if (url.pathname === '/api/apps/tool' && post) { // the agent's app tools
       const b = await body(req);
-      return send(res, 200, { text: await hub.appTool(String(b.term), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) });
+      return longPoll(res, b.askId, () => hub.appTool(String(b.term), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}));
     }
     if (url.pathname.startsWith('/api/apps') && apps) { // the Apps screen
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | [id] | [id, 'run'] ...
@@ -169,7 +197,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (session && post) {
       const [, id, action] = session;
       const b = await body(req);
-      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files), steer: b.steer === true, decline: b.decline === true }));
+      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
       if (action === 'resume') {
         if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.');
         await workspace.resume(id, b.action);

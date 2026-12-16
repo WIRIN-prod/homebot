@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, Gauge, History, ListTodo, PanelRight, Pencil, RotateCcw, X } from 'lucide-react';
+import { Check, ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, Gauge, History, ListTodo, PanelRight, Pencil, RotateCcw, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
-import { FieldGroup, FieldLegend, FieldSet } from '@/components/ui/field';
+import { FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
 import { Message, MessageContent } from '@/components/ui/message';
@@ -21,8 +21,8 @@ import { MessageScroller, MessageScrollerButton, MessageScrollerContent, Message
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
+import { cn } from 'cn';
 import Composer, { setDraft } from './composer';
 import GitBar from './git-bar';
 import { useCommands } from './use-commands';
@@ -30,11 +30,13 @@ import { AGENT_ICON } from './projects';
 import SessionPanel from './session-panel';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import { AgentCard, Steps, Thinking, Tool } from './steps';
+import { Element, ElementContext } from './elements';
+import { Choices } from './elements/choice-ask';
 import FileDrawer from './file-drawer';
 import { PhoneHeader } from './phone/phone-shell';
 import FiveHourBar from './phone/usage-bar';
 import UsageSheet from './phone/usage-sheet';
-import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitBash } from '../../lib/chat';
+import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash } from '../../lib/chat';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'] };
 // sending always takes you to the bottom, wherever you were reading
@@ -122,34 +124,61 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
 function Ask({ ask, onAnswer }) {
   const [picked, setPicked] = useState({});
   const [other, setOther] = useState({});
+  // answered once: a double tap or a second click waits for the first answer, and is let go only if that failed
+  const sent = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const answer = async (reply) => {
+    if (sent.current) return;
+    sent.current = true; setBusy(true);
+    const ok = !!await onAnswer(reply);
+    if (!ok) { sent.current = false; setBusy(false); }
+    return ok;
+  };
   if (ask.kind === 'permission') return <Card size="sm" className="chat-ask border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardHeader><CardTitle>{ask.title}</CardTitle></CardHeader>
     {ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{ask.detail}</pre></CardContent>}
     <CardFooter className="flex-wrap gap-2">
-      <Button size="sm" onClick={() => onAnswer({ decision: 'allow' })}>Allow</Button>
-      {ask.canAlways && <Button size="sm" variant="outline" onClick={() => onAnswer({ decision: 'always' })}>Allow for session</Button>}
-      <Button size="sm" variant="ghost" onClick={() => onAnswer({ decision: 'deny' })}>Deny</Button>
+      <Button size="sm" disabled={busy} onClick={() => answer({ decision: 'allow' })}>Allow</Button>
+      {ask.canAlways && <Button size="sm" variant="outline" disabled={busy} onClick={() => answer({ decision: 'always' })}>Allow for session</Button>}
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => answer({ decision: 'deny' })}>Deny</Button>
     </CardFooter>
   </Card>;
   const answers = Object.fromEntries(ask.questions.map((q) => [q.key, other[q.key]?.trim() ? [other[q.key].trim()] : picked[q.key] || []]));
   return <Card size="sm" className="chat-ask max-h-[50dvh] border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardContent className="min-h-0 overflow-auto">
       <FieldGroup>
-        {ask.questions.map((q) => <FieldSet key={q.key}>
-          <FieldLegend variant="label">{q.question}</FieldLegend>
-          <ToggleGroup orientation="vertical" variant="outline" multiple={q.multiSelect} value={other[q.key]?.trim() ? [] : picked[q.key] || []} className="w-full"
-            onValueChange={(value) => { setOther((old) => ({ ...old, [q.key]: '' })); setPicked((old) => ({ ...old, [q.key]: value })); }}>
-            {q.options.map((o) => <ToggleGroupItem key={o.label} value={o.label} className="h-auto flex-col items-start gap-0 py-1.5 whitespace-normal"><span>{o.label}</span>{o.description && <span className="text-xs font-normal text-muted-foreground">{o.description}</span>}</ToggleGroupItem>)}
-          </ToggleGroup>
+        {ask.questions.map((q) => <div key={q.key} className="flex flex-col gap-2">
+          <Choices question={q.question} options={q.options} multiple={q.multiSelect} value={other[q.key]?.trim() ? [] : picked[q.key] || []} disabled={busy}
+            onValueChange={(value) => { setOther((old) => ({ ...old, [q.key]: '' })); setPicked((old) => ({ ...old, [q.key]: value })); }}/>
           <Input value={other[q.key] || ''} onChange={(e) => setOther((old) => ({ ...old, [q.key]: e.target.value }))} placeholder="Something else…" aria-label={`Your own answer: ${q.question}`}/>
-        </FieldSet>)}
+        </div>)}
       </FieldGroup>
     </CardContent>
     <CardFooter className="gap-2">
-      <Button size="sm" disabled={Object.values(answers).some((a) => !a.length)} onClick={() => onAnswer({ decision: 'allow', answers })}>Send answer</Button>
-      <Button size="sm" variant="ghost" onClick={() => onAnswer({ decision: 'deny' })}>Skip</Button>
+      <Button size="sm" disabled={busy || Object.values(answers).some((a) => !a.length)} onClick={() => answer({ decision: 'allow', answers })}>Send answer</Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => answer({ decision: 'deny' })}>Skip</Button>
     </CardFooter>
   </Card>;
+}
+
+// an ask_* element in the chat: open (answer null) until you send a message. A tap sends its answer once, as your message;
+// a failed send leaves it open for another tap. onSend: null where you cannot write, or while that answer waits in the queue
+function Act({ ui, answer, onSend }) {
+  const sent = useRef(false);
+  const [busy, setBusy] = useState(false);
+  // its queued answer was taken back (Stop, or removed): open again
+  const waited = useRef(!onSend);
+  useEffect(() => { if (waited.current && onSend && !answer) { sent.current = false; setBusy(false); } waited.current = !onSend; }, [onSend, answer]);
+  const send = async (text) => {
+    if (sent.current) return true;
+    sent.current = true; setBusy(true);
+    const ok = !!await onSend(text);
+    if (!ok) { sent.current = false; setBusy(false); }
+    return ok;
+  };
+  return <div className={cn('chat-asked rounded-lg border bg-card px-3 py-2.5', !answer && 'border-l-2 border-l-primary')}>
+    <Element ui={ui} answer={answer} onAnswer={answer || busy || !onSend ? null : send}/>
+  </div>;
 }
 
 // session: an open one (you can write), or null for a past chat; past: that chat's details when known
@@ -241,21 +270,30 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     setError('');
     try { return (await agentApi(path, body)) || true; } catch (e) { setError(e.message); return false; }
   };
+  // a tap that lost a race (a typed reply, another tab) finds the question already answered: that is no error
+  const answerAsk = async (ask, reply) => {
+    setError('');
+    try { return (await agentApi(`chats/${id}/answer`, { askId: ask.id, ...reply })) || true; } catch (e) {
+      if ((e.status === 404 && /no longer waiting/.test(e.message)) || (e.status === 409 && /already answered/.test(e.message))) return true;
+      setError(e.message); return false;
+    }
+  };
   const working = !!sending || view?.state === 'working' || !!view?.asks.length || restarting;
   const stop = async () => {
     if (!id) return;
     const result = await act(`chats/${id}/stop`, {});
-    if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => q.text) }); // back into the box
+    if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => splitAnswer(q.text).text) }); // back into the box
   };
   const commands = useCommands({ provider, cwd, onCustomize, onDone: () => setCatalogRound((n) => n + 1) });
-  async function send({ text, files, steer, decline }) {
-    const ours = commands.run(text, files);
+  // answers: the act element this message answers (its words are never a command)
+  async function send({ text, files, steer, decline, answers }) {
+    const ours = !answers && commands.run(text, files);
     if (ours) { setError(''); return ours; }
-    text = commands.take(text);
+    if (!answers) text = commands.take(text);
     const shown = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
     if (!working) setSending(shown);
     setSent((n) => n + 1);
-    const sent = await act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}) });
+    const sent = await act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}), ...(answers ? { answers } : {}) });
     if (!sent) { setSending(''); return false; }
     setStarted(sent.chat);
     if (view) setSending(''); // already listening: the message arrives as an event
@@ -307,12 +345,19 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
 
   const [AgentIcon, agentTone] = AGENTS[provider] || AGENTS.claude;
   const rows = view ? transcript(view.items, thinking) : [];
+  const turn = rows.findLastIndex((r) => r.user); // the last turn starts after this row; its fold is live while working
+  // an answer waiting in the queue (sent while the agent works) keeps its element from answering again
+  const queued = new Set((view?.queue || []).map((q) => splitAnswer(q.text).answers));
+  const sendRef = useRef(send);
+  sendRef.current = send; // a row is redrawn only when its data changes, so it calls the newest send through this
+  const answerWith = (act) => (text) => sendRef.current({ text, files: [], answers: act });
   const links = useRef(null);
   links.current = (href) => {
     const { url, file } = linkTarget(hostRoot, href, cwd, home);
     return file ? { open: () => setPeek(file) } : { url };
   };
   const markdown = useMemo(() => markdownFor((href) => links.current(href)), []);
+  const lent = useMemo(() => ({ image: (src) => imageSource(hostRoot, src, cwd), open: (file) => openFile(file), markdown: (text) => <Markdown text={text} cwd={cwd} components={markdown}/> }), [hostRoot, cwd, markdown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const items = view?.items || [];
   const inside = insideOf(items);
@@ -362,6 +407,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     <div className="flex min-h-0 flex-1">
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="relative flex min-h-0 flex-1 flex-col">
+    <ElementContext value={lent}>
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <Follow when={sent}/>
       <MessageScroller className="min-h-0 flex-1">
@@ -374,8 +420,8 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
             {view?.older && <Older key={view.older} onLoad={loadOlder}/>}
             {/* with a mouse a message's hidden buttons are themselves the gap to the next one */}
             {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id} className={['user', 'assistant'].includes(row.item?.kind) ? 'pointer-fine:mb-0!' : undefined}>
-              <Row deps={[...shownBy(row.steps || [row.item]), working && at === rows.length - 1, !!editable, id, cwd]}
-                render={() => row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
+              <Row deps={[...(row.ui ? [row.ui, JSON.stringify(row.answer), queued.has(row.act)] : shownBy(row.steps || [row.item])), working && (row.steps ? at > turn : at === rows.length - 1), !!editable, id, cwd, !!session]}
+                render={() => row.act ? <Act ui={row.ui} answer={row.answer} onSend={session && !queued.has(row.act) ? answerWith(row.act) : null}/> : row.ui ? <Element ui={row.ui}/> : row.steps ? <Steps items={row.steps} live={working && at > turn} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
             </MessageScrollerItem>)}
             {commands.ran.map((r, i) => <MessageScrollerItem key={`ran${i}`} messageId={`ran${i}`}><ShellRun run={{ ...r, output: `${r.output}${r.timedOut ? '\n[did not finish in a minute]' : r.exit ? `\n[exit ${r.exit}]` : ''}` }} note={`${PROVIDERS[provider]} sees this with your next message.`}/></MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}
@@ -386,9 +432,10 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <MessageScrollerButton/>
       </MessageScroller>
     </MessageScrollerProvider>
+    </ElementContext>
     </div>
     <div className="mx-auto flex w-full max-w-[calc(50%+24rem)] shrink-0 flex-col gap-2 p-3 pt-0">
-      {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => act(`chats/${id}/answer`, { askId: ask.id, ...reply })}/>)}
+      {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => answerAsk(ask, reply)}/>)}
       {session?.resume && <Alert className="chat-resume flex flex-wrap items-center gap-2">
         <AlertDescription className="min-w-48 flex-1">Usage limit reached. This chat continues by itself in {resetsIn(session.resume.at, Date.now())}, at {new Date(session.resume.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.</AlertDescription>
         <div className="flex gap-2">
@@ -399,11 +446,11 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       {(notice || commands.notice) && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice || notice}</MarkerContent></Marker>}
       {(error || commands.error) && <Alert variant="destructive" className="chat-error"><AlertDescription>{error || commands.error}</AlertDescription></Alert>}
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">
-        <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(q.text).text}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(splitAnswer(q.text).text).text}</span>
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
       {!side && cwd && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
-      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} restore={restore}
+      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}

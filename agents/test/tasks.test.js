@@ -100,3 +100,17 @@ test('the gateway passes the flow\'s calls to tasks, only with the key', async (
   assert.equal((await post('/task/status', { task: 't_0000000000', step: 'plan' })).status, 404);
   assert.equal((await post('/task/remove', { task: task.id })).status, 404);
 });
+
+test('a step cannot use the ask tools (nobody answers, and its turn ending moves on); it is told so, and other chats still can', async (t) => {
+  const { tasks, hub, workspace } = setup(t);
+  const task = await tasks.create({ project: 'p', title: 'Ask', text: 'Pick one.', workflow: 'software-factory' });
+  await tasks.start(task.id, 'plan');
+  const chat = tasks.view().tasks[0].steps.plan.chat;
+  await assert.rejects(hub.ui(hub.terminalId(chat), 'ask_choice', { question: 'q', options: ['a', 'b'] }), (e) => e.status === 400 && /notes/.test(e.message));
+  assert.equal(await hub.ui(hub.terminalId(chat), 'show_card', { title: 'fine' }), 'Shown to the user.');
+  let snap; (await hub.subscribe(chat, (e) => { snap ||= e; }))();
+  assert.match(snap.items.find((i) => i.kind === 'user').text, /do not use the ask_choice/);
+  const s = workspace.createSession({ provider: 'claude', cwd: os.tmpdir() });
+  const { chat: other } = await workspace.send(s.id, { text: 'hello' });
+  assert.match(await hub.ui(hub.terminalId(other), 'ask_choice', { question: 'q', options: ['a', 'b'] }), /End your turn/);
+});

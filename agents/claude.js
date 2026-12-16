@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fingerprint } from './config.js';
+import { UI_NAMES } from './ui-tools.js';
 
 export const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}\n… (cut)` : s);
 const textOf = (content) => (typeof content === 'string' ? content : (content || []).map((c) => c.text || '').join('\n'));
@@ -27,6 +28,8 @@ function extras(name, input = {}) {
   if (name === 'TaskCreate') return { todo: { subject: input.subject } };
   if (name === 'TaskUpdate') return { todo: { id: String(input.taskId), status: input.status, subject: input.subject } };
   if (name === 'ExitPlanMode') return { plan: clip(String(input.plan || '')) };
+  const ui = name.startsWith('mcp__homebot__') && name.slice(14);
+  if (UI_NAMES.has(ui)) return { ui: { tool: ui, data: input } }; // the page draws it
   return {};
 }
 
@@ -256,7 +259,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
       const q = query({ prompt: input(), options: { ...base(cwd), ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-        ...(terminal ? { mcpServers: { homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv(terminal) } }, allowedTools: ['terminal_run', 'terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list'].map((n) => `mcp__homebot__${n}`) } : {}),
+        ...(terminal ? { mcpServers: { homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv(terminal) } }, allowedTools: ['terminal_run', 'terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', ...UI_NAMES].map((n) => `mcp__homebot__${n}`) } : {}),
         permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
         extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}) } });
       const read = claudeReader(emit);

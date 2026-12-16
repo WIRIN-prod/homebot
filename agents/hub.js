@@ -1,6 +1,7 @@
 // The live chats. Providers own the history; this only holds what is running or waiting for you.
 import { fail } from './check.js';
 import * as realTerminal from './terminal.js';
+import { ASKED, check, imagePaths } from './ui-tools.js';
 
 const PAGE = 100; // messages and steps sent to a screen at a time
 const KEEP_INSIDE = 200; // and of each subagent's own
@@ -51,12 +52,14 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   };
   const live = new Map(), watchers = new Map(), done = new Set();
   let asks = 0, queued = 0;
+  const answered = new Set(); // ask ids that got their answer, so a second one is told so
   const catalogs = new Map(), usages = new Map();
   const read = new Map(); // the last chats shown, newest last
   const remember = (key, version, items) => { read.delete(key); read.set(key, { version, items }); if (read.size > 20) read.delete(read.keys().next().value); };
   let syncing = false;
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
   const enders = []; // told how each reply ended: refused for the usage limit, or not
+  const askless = []; // see noAsks
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
   const snapshot = (items, chat) => ({ type: 'snapshot', ...page(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
@@ -278,6 +281,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     info,
     use(lookup) { known = lookup; },
     onEnd(fn) { enders.push(fn); },
+    // chats where nobody answers an act element (a Tasks step): fn(key) says so
+    noAsks(fn) { askless.push(fn); },
     note(key, text) { const chat = live.get(key); if (chat) note(chat, text); },
     state(key) {
       const chat = live.get(key);
@@ -333,7 +338,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       chat.session.send(text, files);
       return known;
     },
-    async send(key, text, mode, files, { steer = false, decline = false } = {}) {
+    async send(key, text, mode, files, { steer = false, decline = false, answer = false } = {}) {
       const chat = await load(key);
       if (mode) chat.mode = mode;
       // "decline with this": the answer is no, and what you typed is the reason
@@ -341,7 +346,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (permission) { permission.resolve({ decision: 'deny', message: text }); askList(chat); return { queued: false, declined: true }; }
       // into the turn that is running, where the agent can take it up
       // Claude takes it into the turn that is running, as Claude Code does; Codex and a waiting question queue it
-      if (chat.provider === 'claude' && chat.working && !chat.asks.size && chat.session) {
+      // an act element's answer is not: Claude Code stores a steered message as an attachment, not as a user message, so it would not show as answered after a reload
+      if (chat.provider === 'claude' && chat.working && !chat.asks.size && chat.session && !answer) {
         chat.session.send(text, files);
         (chat.steered ||= []).push({ id: `q${++queued}`, text, files: files || [] }); // kept until the turn ends, in case the limit refuses it
         return { queued: false, steered: true };
@@ -451,6 +457,17 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (r.status === 'waiting') return `${r.screen}\n[Waiting for the user to type a secret in the terminal “${tid}”. Tell them, then call terminal_read once they have.]`;
       return `${r.screen}\n[Still running after a minute. Call terminal_read to check on it.]`;
     },
+    // the UI tools: a show_* call is checked (pictures must sit in the chat folder or uploads) and the page draws it from the tool call
+    async ui(tid, tool, args) {
+      const chat = [...live.values()].find((c) => c.tid === tid);
+      if (!chat) throw fail(404, 'That chat is not running.');
+      if (tool.startsWith('ask_') && askless.some((f) => f(chat.key))) throw fail(400, 'Nobody answers questions in this chat: it is a step of a task, and the workflow moves on when your turn ends. Do not use the ask tools. Write the question in your notes or result instead, and make a sensible choice if you can.');
+      let r = check(tool, args);
+      if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads });
+      if (r.error) throw fail(400, r.error);
+      // an ask_* element does not wait: the page sends the answer as the user's next message
+      return tool.startsWith('ask_') ? ASKED : 'Shown to the user.';
+    },
     // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode
     async appTool(tid, tool, a = {}) {
       const chat = [...live.values()].find((c) => c.tid === tid);
@@ -484,7 +501,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     answer(key, askId, reply) {
       const chat = live.get(key);
       const waiting = chat?.asks.get(askId);
-      if (!waiting) throw fail(404, 'That question is no longer waiting.');
+      if (!waiting) throw answered.has(askId) ? fail(409, 'That question was already answered.') : fail(404, 'That question is no longer waiting.');
+      if (!['allow', 'always', 'deny'].includes(reply.decision)) throw fail(400, 'Bad answer.');
+      answered.add(askId);
       waiting.resolve(reply);
       askList(chat);
     },

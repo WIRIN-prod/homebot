@@ -199,14 +199,16 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       if (mode !== undefined && s.chat) hub.setMode?.(s.chat, mode);
       return s;
     },
-    async send(id, { text, mode, files = [], steer = false, decline = false }) {
+    async send(id, { text, mode, files = [], steer = false, decline = false, answers }) {
       const s = get(id);
       if (busy.has(id)) throw fail(409, 'It is still starting.');
       if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); }
       // writing yourself takes over from the wait
       if (s.resume) { delete s.resume; s.tries = 0; save(); }
-      const full = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
-      if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline }); return { chat: s.chat, queued, ...more }; }
+      let full = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
+      // a message sent by an act element says which one, last, so the chat shows it answered also after a reload (read back by lib/chat.js splitAnswer)
+      if (answers) full += `\n\n<answer-to>${answers}</answer-to>`;
+      if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline, answer: !!answers }); return { chat: s.chat, queued, ...more }; }
       busy.add(id);
       try {
         const chat = await hub.create({ provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort });

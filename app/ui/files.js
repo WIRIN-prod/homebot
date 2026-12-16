@@ -18,6 +18,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Toggle } from '@/components/ui/toggle';
+import { OUTSIDE, svgOutside } from '../../lib/diagram';
 
 hljs.registerLanguage('dockerfile', dockerfile);
 hljs.registerLanguage('powershell', powershell);
@@ -55,13 +56,15 @@ function CodeViewer({ content, filename }) {
   return <pre className="source-code"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }}/></pre>;
 }
 
-function MermaidBlock({ source, theme }) {
+// strict: a diagram the model sent, whose source is checked too; your own files rely on the page's policy and the drawing check
+export function MermaidBlock({ source, theme, strict = false }) {
   const node = useRef(null);
   const rawId = useId();
   const [error, setError] = useState('');
   useEffect(() => {
     let cancelled = false;
     setError('');
+    if (strict && OUTSIDE.test(source)) { setError('it points outside itself (an img: shape, a web address, url(), settings or a click)'); return; }
     (async () => {
       try {
         const { default: mermaid } = await import('mermaid');
@@ -75,11 +78,14 @@ function MermaidBlock({ source, theme }) {
         });
         const id = `homebot-diagram-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
         const rendered = await mermaid.render(id, source);
+        // checked before it is shown: parsing it as a separate document runs and loads nothing
+        const wrong = svgOutside(new DOMParser().parseFromString(rendered.svg, 'text/html'));
+        if (wrong) throw new Error(`the drawing has ${wrong}, which could load something from outside`);
         if (!cancelled && node.current) node.current.innerHTML = rendered.svg;
       } catch (e) { if (!cancelled) setError(e.message || 'This diagram could not be rendered.'); }
     })();
     return () => { cancelled = true; if (node.current) node.current.replaceChildren(); };
-  }, [source, theme, rawId]);
+  }, [source, theme, rawId, strict]);
   return <div className="mermaid-wrap">{error?<><div className="p-3 text-xs text-destructive">Diagram source could not be rendered: {error}</div><CodeViewer content={source} filename="diagram.mmd"/></>:<div ref={node} className="mermaid-diagram"/>}</div>;
 }
 
