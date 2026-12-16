@@ -178,3 +178,9 @@ test('checkAnswer: only the element’s own options and fields get through', () 
   assert.deepEqual(checkAnswer('ask_form', form, { fields: { name: 'site', port: 8080, kind: 'web', git: false } }), { text: '{"fields":{"name":"site","port":8080,"kind":"web","git":false}}' });
   fails(checkAnswer('show_table', UI_SAMPLES.show_table, {}));
 });
+
+test('a form answer never reads inherited keys: fields called constructor or __proto__ work', () => {
+  const data = { title: 'f', fields: [{ name: 'constructor', type: 'text' }, { name: '__proto__', type: 'text', required: true }] };
+  assert.equal(checkAnswer('ask_form', data, { fields: JSON.parse('{"__proto__":"x"}') }).text, '{"fields":{"__proto__":"x"}}');
+  assert.match(checkAnswer('ask_form', data, { fields: {} }).error, /required/);
+});

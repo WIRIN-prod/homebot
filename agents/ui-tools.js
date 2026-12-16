@@ -87,9 +87,9 @@ export function checkAnswer(tool, data, reply) {
     const known = new Map(data.fields.map((f) => [f.name, f]));
     const stray = Object.keys(given).find((k) => !known.has(k));
     if (stray) return { error: `The form has no field “${stray}”.` };
-    const fields = {};
+    const fields = Object.create(null); // a field may be called __proto__ or constructor
     for (const f of data.fields) {
-      const v = given[f.name];
+      const v = Object.hasOwn(given, f.name) ? given[f.name] : undefined;
       if (v === undefined || v === null || v === '') { if (f.required) return { error: `“${f.name}” is required.` }; continue; }
       const ok = { text: typeof v === 'string' && v.length <= 4000, number: typeof v === 'number' && Number.isFinite(v), select: f.options?.includes(v), toggle: typeof v === 'boolean' }[f.type];
       if (!ok) return { error: `“${f.name}” is not a valid ${f.type === 'select' ? 'option' : f.type}.` };

@@ -52,12 +52,11 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
   // a tool call that waits for the person answers "still waiting" after `poll`, and the tool server asks again with the same askId,
   // so no fetch or MCP client in between ever sees a request with no answer for minutes
   const waits = new Map();
-  let waited = 0;
   async function longPoll(res, askId, start) {
     let w = askId && waits.get(askId);
     if (askId && !w) throw fail(404, 'That question is no longer waiting (the agent service restarted). Ask again.');
     if (!w) {
-      askId = `w${++waited}`;
+      askId = crypto.randomUUID(); // never reused, not even after a restart, so no poll can pick up another chat's answer
       w = { result: start().then((text) => ({ text }), (error) => ({ error })) };
       waits.set(askId, w);
       w.result.then(() => setTimeout(() => waits.delete(askId), 600_000).unref()); // an answer nobody came back for is dropped
