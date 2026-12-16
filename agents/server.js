@@ -15,7 +15,7 @@ import { createStore } from './store.js';
 import { readHistory } from './history-worker.js';
 import { fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
-import { readMemory } from './memory.js';
+import { readMemory, writeMemory } from './memory.js';
 import { latestBuild } from './build.js';
 import { shell } from './terminal.js';
 import { createApps } from './apps.js';
@@ -120,6 +120,14 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (![...w.projects, ...w.sessions].some((x) => x.cwd && path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
       return send(res, 200, await readMemory(home, cwd));
     }
+    if (url.pathname === '/api/memory' && post) { // edit a memory or a rule file, by name from the list above
+      const b = await body(req);
+      const cwd = path.resolve(String(b.cwd || '/'));
+      const w = workspace.view();
+      if (![...w.projects, ...w.sessions].some((x) => x.cwd && path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
+      await writeMemory(home, cwd, { file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, remove: b.remove === true });
+      return send(res, 200, await readMemory(home, cwd));
+    }
     if (url.pathname === '/api/diff' && get) return send(res, 200, await diffOf(folder(url.searchParams.get('cwd')), url.searchParams.get('source') || 'uncommitted', url.searchParams.get('sha') || ''));
     if (url.pathname === '/api/git/message' && post) return send(res, 200, { message: await suggestMessage(folder((await body(req)).cwd)) });
     if (url.pathname === '/api/git/commit' && post) { const b = await body(req); await commitAll(folder(b.cwd), b.message); return send(res, 200, await repo(b.cwd)); }
@@ -155,6 +163,10 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       const b = await body(req);
       return longPoll(res, b.askId, () => hub.appTool(String(b.term), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}));
     }
+    if (url.pathname === '/api/tickets/tool' && post && tasks) { // the agent's ticket tools
+      const b = await body(req);
+      return send(res, 200, { text: await tasks.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) });
+    }
     if (url.pathname.startsWith('/api/apps') && apps) { // the Apps screen
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | [id] | [id, 'run'] ...
       if (!post && !parts.length) return send(res, 200, { apps: await apps.list(), secrets: await apps.secrets() });
@@ -176,10 +188,18 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname.startsWith('/api/tasks') && tasks) { // the Tasks screen
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | ['workflows'] | [id, 'stop'] ...
       if (get && !parts.length) return send(res, 200, tasks.view());
-      if (post && !parts.length) return send(res, 200, { task: await tasks.create(await body(req)) });
+      if (get && parts.length === 1) return send(res, 200, tasks.detail(parts[0]));
+      if (post && !parts.length) return send(res, 200, { task: await tasks.add(await body(req)) });
       if (post && parts[0] === 'workflows') { const b = await body(req); if (b.remove) tasks.removeWorkflow(String(b.remove)); else tasks.saveWorkflow(b.workflow); return send(res, 200, tasks.view()); }
-      if (post && parts[1] === 'stop') { tasks.stop(parts[0]); return send(res, 200, {}); }
-      if (post && parts[1] === 'remove') { tasks.remove(parts[0]); return send(res, 200, {}); }
+      if (post && parts[0] === 'board') { tasks.saveBoard((await body(req)).board); return send(res, 200, tasks.view()); }
+      if (post && parts.length === 2) {
+        const b = await body(req);
+        if (parts[1] === 'edit') return send(res, 200, { task: tasks.edit(parts[0], b.fields && typeof b.fields === 'object' ? b.fields : {}) });
+        if (parts[1] === 'move') return send(res, 200, { task: await tasks.move(parts[0], String(b.column || '')) });
+        if (parts[1] === 'approve') return send(res, 200, await tasks.approve(parts[0], String(b.step || '')));
+        if (parts[1] === 'stop') { tasks.stop(parts[0]); return send(res, 200, {}); }
+        if (parts[1] === 'remove') { tasks.remove(parts[0]); return send(res, 200, {}); }
+      }
     }
     if (url.pathname === '/api/schedules' && post) {
       const b = await body(req);
