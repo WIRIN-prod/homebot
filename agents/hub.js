@@ -5,6 +5,7 @@ import { check, checkAnswer, imagePaths } from './ui-tools.js';
 
 const PAGE = 100; // messages and steps sent to a screen at a time
 const KEEP_INSIDE = 200; // and of each subagent's own
+const REPLY_MAX = 20_000; // a typed reply to a waiting element, as the model gets it
 const ASK_IN_LIST = 500; // a longer request is only answered in the chat, where all of it shows
 const GONE = 'The original chat was deleted, so this copy can only be read.';
 
@@ -466,7 +467,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (r.error) throw fail(400, r.error);
       if (!tool.startsWith('ask_')) return 'Shown to the user.';
       const reply = await raise(chat, { kind: 'ui', tool, data: r.data });
-      if (reply.replied !== undefined) return `The user replied instead of using the element: ${JSON.stringify({ replied: reply.replied })}`;
+      // a typed message may be up to 100,000 characters; as an element's answer it is cut inside the JSON, which stays readable
+      if (reply.replied !== undefined) return `The user replied instead of using the element: ${JSON.stringify({ replied: reply.replied.length > REPLY_MAX ? `${reply.replied.slice(0, REPLY_MAX)} … (cut)` : reply.replied })}`;
       return reply.text ?? 'The user did not answer.';
     },
     // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode

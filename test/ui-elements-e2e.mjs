@@ -185,6 +185,31 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     await ask.getByRole('button', { name: 'Send answer' }).click();
     await pane.locator('.msg-agent', { hasText: 'You chose Blue.' }).waitFor();
   });
+  await check(`${label}: a failed tap can be tapped again; a tap that lost to a typed reply shows no error`, async () => {
+    await box.fill('ask all');
+    await pane.getByLabel('Send', { exact: true }).click();
+    await ask.locator('.ui-choice').waitFor();
+    const answers = '**/agents/api/chats/*/answer';
+    let failOnce = true;
+    await page.route(answers, (route) => { if (!failOnce) return route.continue(); failOnce = false; return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Try that again"}' }); });
+    const github = ask.getByRole('button', { name: 'GitHub', exact: true });
+    await github.click();
+    await pane.locator('.chat-error', { hasText: 'Try that again' }).waitFor();
+    await github.click();
+    await ask.locator('.ui-confirm').waitFor();
+    await pane.locator('.ui-choice', { hasText: 'Answered: GitHub' }).last().waitFor();
+    await page.unroute(answers);
+    // the typed reply lands first, then the tap's answer finds the question gone
+    await page.route(answers, async (route) => { await post(`/agents/api/sessions/${session.id}/send`, { text: 'typed first' }); await route.continue(); });
+    await ask.locator('.ui-confirm').getByRole('button', { name: 'Delete', exact: true }).click();
+    await pane.locator('.ui-confirm', { hasText: 'Answered: typed first' }).waitFor();
+    await ask.locator('.ui-form').waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await pane.locator('.chat-error').count(), 0, 'no "no longer waiting" error');
+    await page.unroute(answers);
+    await pane.getByLabel('Stop', { exact: true }).click();
+    await pane.locator('.ui-form', { hasText: 'Not answered' }).last().waitFor();
+  });
   await context.close();
 }
 await check('no page errors and nothing loaded from elsewhere', async () => {

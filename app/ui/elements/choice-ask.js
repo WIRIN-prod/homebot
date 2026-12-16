@@ -35,7 +35,8 @@ export default function ChoiceAsk({ data, answer, onAnswer }) {
   const own = other.trim();
   const pick = (value) => {
     setPicked(value);
-    if (!multiple && value.length) onAnswer({ choice: value }); // one tap answers
+    // one tap answers; if that failed, the pick is let go so the same option can be tapped again
+    if (!multiple && value.length) Promise.resolve(onAnswer({ choice: value })).then((ok) => { if (ok === false) setPicked([]); });
   };
   const ready = multiple ? picked.length + (own ? 1 : 0) > 0 : !!own;
   return <Choices question={data.question} options={options.map((label) => ({ label }))} multiple={multiple} value={shown} onValueChange={pick} disabled={!onAnswer}>

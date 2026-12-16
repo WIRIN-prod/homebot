@@ -56,6 +56,15 @@ test('typing a message while it waits answers it with the text', async (t) => {
   assert.deepEqual(await asks(), []);
 });
 
+test('a very long typed reply is capped where it becomes the answer, and stays valid JSON', async (t) => {
+  const { hub, chat, tid } = await setup(t);
+  const pending = hub.ui(tid, 'ask_choice', UI_SAMPLES.ask_choice);
+  await tick();
+  await hub.send(chat, 'x'.repeat(30_000));
+  const { replied } = JSON.parse((await pending).replace('The user replied instead of using the element: ', ''));
+  assert.ok(replied.length <= 20_010 && replied.endsWith('… (cut)'), `${replied.length}`);
+});
+
 test('stop cancels it: the model hears the user did not answer', async (t) => {
   const { hub, chat, tid } = await setup(t);
   const pending = hub.ui(tid, 'ask_form', UI_SAMPLES.ask_form);

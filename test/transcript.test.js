@@ -34,6 +34,11 @@ test('an ask element stays with its answer; a typed reply also shows as the user
   assert.deepEqual(askAnswer(asked('x', 'ok', '{"confirmed":"yes"}')), { cancelled: true });
   assert.deepEqual(askAnswer(asked('x', 'ok', 'garbage')), { cancelled: true });
   assert.deepEqual(askAnswer(asked('x', 'error', '[Request interrupted by user for tool use]')), { cancelled: true });
+  // a Codex call that failed on the way (the one real failure on record), or that the service no longer knew
+  assert.deepEqual(askAnswer(asked('x', 'error', 'tool call error: tool call failed for `homebot/ask_choice`\n\nCaused by:\n    Transport closed')), { cancelled: true });
+  assert.deepEqual(askAnswer(asked('x', 'error', 'That question is no longer waiting (the agent service restarted). Ask again.')), { cancelled: true });
+  assert.deepEqual(askAnswer(asked('x', 'error', 'aborted')), { cancelled: true });
+  assert.equal(askAnswer(asked('x', 'error', 'options: Too small: expected array to have >=2 items')), undefined);
 });
 
 test('hidden thinking and empty replies leave no row', () => {

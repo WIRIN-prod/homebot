@@ -129,7 +129,9 @@ function Ask({ ask, onAnswer }) {
   const answer = async (reply) => {
     if (sent.current) return;
     sent.current = true; setBusy(true);
-    if (!await onAnswer(reply)) { sent.current = false; setBusy(false); }
+    const ok = !!await onAnswer(reply);
+    if (!ok) { sent.current = false; setBusy(false); }
+    return ok;
   };
   if (ask.kind === 'ui') return <Card size="sm" className="chat-ask max-h-[50dvh] border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label="A question for you">
     <CardContent className="min-h-0 overflow-auto"><Element ui={ask} onAnswer={busy ? null : answer}/></CardContent>
@@ -249,6 +251,14 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   const act = async (path, body) => {
     setError('');
     try { return (await agentApi(path, body)) || true; } catch (e) { setError(e.message); return false; }
+  };
+  // a tap that lost a race (a typed reply, another tab) finds the question already answered: that is no error
+  const answerAsk = async (ask, reply) => {
+    setError('');
+    try { return (await agentApi(`chats/${id}/answer`, { askId: ask.id, ...reply })) || true; } catch (e) {
+      if ((e.status === 404 && /no longer waiting/.test(e.message)) || (e.status === 409 && /already answered/.test(e.message))) return true;
+      setError(e.message); return false;
+    }
   };
   const working = !!sending || view?.state === 'working' || !!view?.asks.length || restarting;
   const stop = async () => {
@@ -401,7 +411,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     </ElementContext>
     </div>
     <div className="mx-auto flex w-full max-w-[calc(50%+24rem)] shrink-0 flex-col gap-2 p-3 pt-0">
-      {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => act(`chats/${id}/answer`, { askId: ask.id, ...reply })}/>)}
+      {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => answerAsk(ask, reply)}/>)}
       {session?.resume && <Alert className="chat-resume flex flex-wrap items-center gap-2">
         <AlertDescription className="min-w-48 flex-1">Usage limit reached. This chat continues by itself in {resetsIn(session.resume.at, Date.now())}, at {new Date(session.resume.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.</AlertDescription>
         <div className="flex gap-2">

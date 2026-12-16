@@ -115,6 +115,38 @@ test('Codex: the same ui field on a homebot MCP call', () => {
   assert.equal(codexItem({ type: 'mcpToolCall', id: 'c', server: 'other', tool: 'show_chart', arguments: data, status: 'completed' }).ui, undefined);
 });
 
+// the shape is Codex app-server's McpToolCall (codex app-server generate-ts, v0.167.0) and real stored homebot calls in ~/.codex/sessions
+test('Codex: an MCP call keeps its result text; ask_* answers are never cut; a failed or stopped call is an error', () => {
+  const call = (tool, extra) => codexItem({ type: 'mcpToolCall', id: 'c', server: 'homebot', tool, arguments: UI_SAMPLES[tool] || {}, ...extra });
+  const answered = call('ask_choice', { status: 'completed', result: { content: [{ type: 'text', text: '{"choice":["GitHub"]}' }], structuredContent: null, _meta: null }, error: null });
+  assert.equal(answered.status, 'ok');
+  assert.equal(answered.output, '{"choice":["GitHub"]}');
+  assert.deepEqual(answered.ui, { tool: 'ask_choice', data: UI_SAMPLES.ask_choice });
+  const long = `The user replied instead of using the element: ${JSON.stringify({ replied: 'y'.repeat(5000) })}`;
+  assert.equal(call('ask_choice', { status: 'completed', result: { content: [{ type: 'text', text: long }] } }).output, long);
+  assert.match(call('terminal_read', { status: 'completed', result: { content: [{ type: 'text', text: 'z'.repeat(5000) }] } }).output, /\(cut\)$/);
+  const cancelled = call('ask_confirm', { status: 'completed', result: { content: [{ type: 'text', text: 'The user did not answer.' }] } });
+  assert.equal(cancelled.output, 'The user did not answer.');
+  const failed = call('ask_confirm', { status: 'failed', result: null, error: { message: 'tool call error: tool call failed for `homebot/ask_confirm`\n\nCaused by:\n    Transport closed' } });
+  assert.equal(failed.status, 'error');
+  assert.match(failed.output, /Transport closed/);
+  const refused = call('ask_choice', { status: 'completed', result: { content: [{ type: 'text', text: 'options: Too small' }], isError: true } });
+  assert.equal(refused.status, 'error');
+});
+
+test('Claude: an ask_* answer is never cut, even a 5 KB typed reply', async () => {
+  const events = [];
+  const long = `The user replied instead of using the element: ${JSON.stringify({ replied: 'y'.repeat(5000) })}`;
+  const messages = [{ type: 'assistant', uuid: 'a', message: { id: 'm', content: [{ type: 'tool_use', id: 'tu1', name: 'mcp__homebot__ask_choice', input: UI_SAMPLES.ask_choice }, { type: 'tool_use', id: 'tu2', name: 'mcp__homebot__terminal_read', input: {} }] } },
+    { type: 'user', uuid: 'u', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: [{ type: 'text', text: long }] }, { type: 'tool_result', tool_use_id: 'tu2', content: 'z'.repeat(5000) }] } }];
+  const sdk = { query: () => ({ async *[Symbol.asyncIterator]() { yield* messages; }, close() {} }) };
+  await claudeProvider(sdk).open({ cwd: '/tmp', mode: 'ask', terminal: { script: 'x', url: 'u', key: 'k', term: 't' }, emit: (e) => events.push(e), ask: async () => ({}) });
+  await new Promise((r) => setTimeout(r, 20));
+  const last = (id) => events.filter((e) => e.type === 'item' && e.item.id === id).at(-1).item;
+  assert.equal(last('tu1').output, long);
+  assert.match(last('tu2').output, /\(cut\)$/);
+});
+
 test('hub.ui: show tools are checked against the chat folder and answered at once', async (t) => {
   const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ui-hub-')));
   fs.writeFileSync(path.join(cwd, 'a.png'), 'png');

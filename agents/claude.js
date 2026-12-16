@@ -118,7 +118,9 @@ export function claudeReader(emit) {
         if (c.type === 'tool_result' && tools.has(c.tool_use_id)) {
           const run = [...runs.values()].find((r) => r.agent === c.tool_use_id);
           if (run?.background && !run.done) return; // only launched: its notification says how it ended
-          const tool = { ...tools.get(c.tool_use_id), status: c.is_error ? 'error' : 'ok', output: clip(textOf(c.content)) };
+          const was = tools.get(c.tool_use_id), text = textOf(c.content);
+          // an ask_* answer is kept whole (checkAnswer and hub.ui bound it): cut, its JSON could not be read back
+          const tool = { ...was, status: c.is_error ? 'error' : 'ok', output: was.ui?.tool?.startsWith('ask_') ? text : clip(text) };
           tools.set(tool.id, tool);
           item(tool);
         }
