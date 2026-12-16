@@ -16,3 +16,7 @@ Owner requests not yet built, in the order agreed. Each one gets its own design 
    - The evaluation was against Crush, Goose, Aider, OpenHands and the custom-URL options of the existing Claude and Codex harnesses. OpenCode was the best fit: MIT license, JS SDK with an event stream and permission replies, 75+ providers.
 4. **Apps rework** (from the phone design, 2026-12-15). Decide what each part of Apps shows and does when opened, for phone and desktop.
 5. **Keep watching after the app is swiped away** (from the phone design, 2026-12-15). While an agent is working, the Android service polls the server itself and posts the "Done" notification after the page is gone.
+6. **Expensive first message after a usage reset** (owner, 2026-12-16, deferred). After a 5-hour reset the prompt cache is cold, so the first message re-sends the whole conversation. Compacting after the reset doesn't help, because it reads the full history too. Two ideas:
+   - compact just before the limit while the cache is warm;
+   - (owner's preferred idea) start a new session at each reset.
+   The open problem is carrying over what the task was. Figure out later.
