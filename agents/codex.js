@@ -68,6 +68,9 @@ export function codexLimits(answer) {
     .map((w) => ({ label: named(w.windowDurationMins), used: Math.round(w.usedPercent), resets: w.resetsAt ? w.resetsAt * 1000 : null }));
 }
 
+// Homebot's tool server for Codex; a tool waiting for the person may take long, and Codex would cut it at 60 s
+export const homebotServer = (terminal) => ({ command: process.execPath, args: [terminal.script], env: terminalEnv(terminal), default_tools_approval_mode: 'approve', tool_timeout_sec: 86400 });
+
 export function codexProvider(server = rpc()) {
   return {
     fingerprint: (cwd) => fingerprint(os.homedir(), 'codex', cwd),
@@ -120,7 +123,7 @@ export function codexProvider(server = rpc()) {
     },
     async open({ id, cwd, mode, model, effort, terminal, emit, ask }) {
       const params = { ...POLICY[mode], ...(model ? { model } : {}),
-        ...(terminal ? { config: { mcp_servers: { homebot: { command: process.execPath, args: [terminal.script], env: terminalEnv(terminal), default_tools_approval_mode: 'approve' } } } } : {}) };
+        ...(terminal ? { config: { mcp_servers: { homebot: homebotServer(terminal) } } } : {}) };
       const opened = await (id ? server.call('thread/resume', { threadId: id, ...params, excludeTurns: true }) : server.call('thread/start', { cwd, ...params }))
         .catch((e) => { throw /active writer/.test(e.message) ? new Error('This conversation is open somewhere else, such as a terminal. Close it there first.') : e; });
       const threadId = opened.thread.id;

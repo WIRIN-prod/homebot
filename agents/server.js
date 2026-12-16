@@ -44,10 +44,32 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, home = os.homedir() }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
+
+  // a tool call that waits for the person answers "still waiting" after `poll`, and the tool server asks again with the same askId,
+  // so no fetch or MCP client in between ever sees a request with no answer for minutes
+  const waits = new Map();
+  let waited = 0;
+  async function longPoll(res, askId, start) {
+    let w = askId && waits.get(askId);
+    if (askId && !w) throw fail(404, 'That question is no longer waiting (the agent service restarted). Ask again.');
+    if (!w) {
+      askId = `w${++waited}`;
+      w = { result: start().then((text) => ({ text }), (error) => ({ error })) };
+      waits.set(askId, w);
+      w.result.then(() => setTimeout(() => waits.delete(askId), 600_000).unref()); // an answer nobody came back for is dropped
+    }
+    let timer;
+    const r = await Promise.race([w.result, new Promise((resolve) => { timer = setTimeout(resolve, poll); })]);
+    clearTimeout(timer);
+    if (!r) return send(res, 200, { waiting: true, askId });
+    waits.delete(askId);
+    if (r.error) throw r.error;
+    send(res, 200, { text: r.text });
+  }
 
   // the folders you work in, for what is set up per project
   const folders = () => { const w = workspace.view(); return [...new Set([...w.projects, ...w.sessions].map((x) => x.cwd).filter((c) => c && isFolder(c)))]; };
@@ -120,16 +142,16 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if ((url.pathname === '/api/terminal/run' || url.pathname === '/api/terminal/read') && post) { // the agent's terminal tools
       const b = await body(req);
-      return send(res, 200, { text: await hub.terminal(String(b.term), url.pathname.slice(14), { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }) });
+      return longPoll(res, b.askId, () => hub.terminal(String(b.term), url.pathname.slice(14), { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }));
     }
     const ui = url.pathname.match(/^\/api\/ui\/(\w{1,40})$/);
     if (ui && post) { // the agent's UI tools
       const b = await body(req, 3_000_000, fail(400, 'data: images can be up to 2 MB in total per call. Send more calls, or use files from the chat folder.')); // room for 2 MB as base64; the model is told the limit
-      return send(res, 200, { text: await hub.ui(String(b.term), ui[1], b.args && typeof b.args === 'object' ? b.args : {}) });
+      return longPoll(res, b.askId, () => hub.ui(String(b.term), ui[1], b.args && typeof b.args === 'object' ? b.args : {}));
     }
     if (url.pathname === '/api/apps/tool' && post) { // the agent's app tools
       const b = await body(req);
-      return send(res, 200, { text: await hub.appTool(String(b.term), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) });
+      return longPoll(res, b.askId, () => hub.appTool(String(b.term), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}));
     }
     if (url.pathname.startsWith('/api/apps') && apps) { // the Apps screen
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | [id] | [id, 'run'] ...
@@ -202,9 +224,13 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       return send(res, 200, { result: await hub.control(id, b.action, b.args) ?? null });
     }
     if (action === 'answer') {
-      if (!['allow', 'always', 'deny'].includes(b.decision)) throw fail(400, 'Bad answer.');
-      const answers = Object.fromEntries(Object.entries(b.answers || {}).filter(([, v]) => Array.isArray(v) && v.every((x) => typeof x === 'string')));
-      hub.answer(id, String(b.askId), { decision: b.decision, answers });
+      // an element's answer has no decision; the hub holds it to that element's options and fields
+      if (b.decision === undefined) hub.answer(id, String(b.askId), { choice: b.choice, confirmed: b.confirmed, fields: b.fields });
+      else {
+        if (!['allow', 'always', 'deny'].includes(b.decision)) throw fail(400, 'Bad answer.');
+        const answers = Object.fromEntries(Object.entries(b.answers || {}).filter(([, v]) => Array.isArray(v) && v.every((x) => typeof x === 'string')));
+        hub.answer(id, String(b.askId), { decision: b.decision, answers });
+      }
     }
     send(res, 200, {});
   }

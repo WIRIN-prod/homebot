@@ -69,3 +69,33 @@ export function imagePaths(data, { cwd, uploads }) {
   }
   return { data: { ...data, images } };
 }
+
+// an answer to an ask_* element, held to that element's own options and fields: { text } for the model, or { error }
+export function checkAnswer(tool, data, reply) {
+  const plain = (v) => typeof v === 'string' && v.trim() && v.length <= 4000;
+  if (tool === 'ask_choice') {
+    const c = reply.choice;
+    if (!Array.isArray(c) || !c.length || !c.every(plain) || new Set(c).size !== c.length) return { error: 'Pick an option.' };
+    if (c.length > 1 && !data.multiple) return { error: 'Pick only one option.' };
+    if (c.filter((x) => !data.options.includes(x)).length > (data.other ? 1 : 0)) return { error: 'That option was not offered.' };
+    return { text: JSON.stringify({ choice: c }) };
+  }
+  if (tool === 'ask_confirm') return typeof reply.confirmed === 'boolean' ? { text: JSON.stringify({ confirmed: reply.confirmed }) } : { error: 'Answer yes or no.' };
+  if (tool === 'ask_form') {
+    const given = reply.fields;
+    if (!given || typeof given !== 'object' || Array.isArray(given)) return { error: 'Fill in the form.' };
+    const known = new Map(data.fields.map((f) => [f.name, f]));
+    const stray = Object.keys(given).find((k) => !known.has(k));
+    if (stray) return { error: `The form has no field “${stray}”.` };
+    const fields = {};
+    for (const f of data.fields) {
+      const v = given[f.name];
+      if (v === undefined || v === null || v === '') { if (f.required) return { error: `“${f.name}” is required.` }; continue; }
+      const ok = { text: typeof v === 'string' && v.length <= 4000, number: typeof v === 'number' && Number.isFinite(v), select: f.options?.includes(v), toggle: typeof v === 'boolean' }[f.type];
+      if (!ok) return { error: `“${f.name}” is not a valid ${f.type === 'select' ? 'option' : f.type}.` };
+      fields[f.name] = v;
+    }
+    return { text: JSON.stringify({ fields }) };
+  }
+  return { error: 'That element does not take answers.' };
+}

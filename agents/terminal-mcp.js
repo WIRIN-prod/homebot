@@ -26,18 +26,20 @@ const APP_TOOLS = {
 for (const [name, [description, inputSchema]] of Object.entries(APP_TOOLS)) TOOLS.push({ name, description, inputSchema });
 TOOLS.push(...TOOLS_UI);
 
-async function call(name, args) {
-  if (APP_TOOLS[name] || UI_NAMES.has(name)) {
-    const response = await fetch(`${url}/api/${UI_NAMES.has(name) ? `ui/${name}` : 'apps/tool'}`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ term, tool: name === 'secret_list' ? 'secrets' : name.slice(4), args }) });
+// a call that waits for the person comes back as "still waiting" every minute; ask again (without the arguments) until it is answered
+async function post(route, payload) {
+  for (let askId; ;) {
+    const response = await fetch(`${url}/api/${route}`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(askId ? { term, askId } : payload) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    return data.text;
+    if (!data.waiting) return data.text;
+    askId = data.askId;
   }
-  const response = await fetch(`${url}/api/terminal/${name === 'terminal_run' ? 'run' : 'read'}`, {
-    method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ term, ...args }) });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-  return data.text;
+}
+function call(name, args) {
+  if (UI_NAMES.has(name)) return post(`ui/${name}`, { term, args });
+  if (APP_TOOLS[name]) return post('apps/tool', { term, tool: name === 'secret_list' ? 'secrets' : name.slice(4), args });
+  return post(`terminal/${name === 'terminal_run' ? 'run' : 'read'}`, { term, ...args });
 }
 
 const reply = (id, result, error) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result }) })}\n`);

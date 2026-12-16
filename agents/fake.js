@@ -108,6 +108,18 @@ export function fakeProvider(name) {
             item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${tool}`, summary: tool, files: [], status: r.error ? 'error' : 'ok', output: r.error || 'Shown to the user.', ui: { tool, data } });
           }
           say(text === 'show all' ? 'Here it all is.' : 'That picture could not be shown.');
+        } else if (text === 'ask all') { // asks through each act tool in turn, the way hub.ui does, and replies with what it got
+          const got = [];
+          for (const tool of ['ask_choice', 'ask_confirm', 'ask_form']) {
+            const call = { id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${tool}`, summary: tool, files: [], status: 'running', output: '', ui: { tool, data: UI_SAMPLES[tool] } };
+            item(call);
+            const reply = await ask({ kind: 'ui', tool, data: UI_SAMPLES[tool] }, abort.signal);
+            if (stopped) return;
+            const output = reply.replied !== undefined ? `The user replied instead of using the element: ${JSON.stringify({ replied: reply.replied })}` : reply.text ?? 'The user did not answer.';
+            item({ ...call, status: 'ok', output });
+            got.push(output);
+          }
+          say(`You answered: ${got.join(' / ')}`);
         } else if (/subagent/.test(text)) {
           const id = `g${++n}`, call = { id, kind: 'tool', name: 'Agent', summary: 'Read two files', files: [], status: 'running', output: '', agent: { type: 'general-purpose', prompt: 'Read a.txt and b.txt', task: id, activity: 'Reading a.txt' } };
           item(call);
@@ -141,7 +153,7 @@ export function fakeProvider(name) {
         } else say(`You said: ${text}`);
         emit({ type: 'state', state: 'idle' });
       };
-      const finish = (text) => run(text).then(() => { if (!/wait/.test(text) && !stopped && /run|colour/.test(text)) emit({ type: 'state', state: 'idle' }); });
+      const finish = (text) => run(text).then(() => { if (!/wait/.test(text) && !stopped && /run|colour|^ask all$/.test(text)) emit({ type: 'state', state: 'idle' }); });
       emit({ type: 'id', id: chatId });
       return {
         async control(action, args) {

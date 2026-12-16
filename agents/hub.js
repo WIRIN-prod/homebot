@@ -1,7 +1,7 @@
 // The live chats. Providers own the history; this only holds what is running or waiting for you.
 import { fail } from './check.js';
 import * as realTerminal from './terminal.js';
-import { check, imagePaths } from './ui-tools.js';
+import { check, checkAnswer, imagePaths } from './ui-tools.js';
 
 const PAGE = 100; // messages and steps sent to a screen at a time
 const KEEP_INSIDE = 200; // and of each subagent's own
@@ -52,6 +52,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   };
   const live = new Map(), watchers = new Map(), done = new Set();
   let asks = 0, queued = 0;
+  const answered = new Set(); // ask ids that got their answer, so a second one is told so
   const catalogs = new Map(), usages = new Map();
   const read = new Map(); // the last chats shown, newest last
   const remember = (key, version, items) => { read.delete(key); read.set(key, { version, items }); if (read.size > 20) read.delete(read.keys().next().value); };
@@ -128,9 +129,10 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       chat.asks.set(id, { ask: { ...ask, id }, resolve: answer });
       signal?.addEventListener('abort', () => { answer({ decision: 'deny' }); askList(chat); }, { once: true });
       askList(chat);
-      tellPhone(chat, 'needs', ask.kind === 'question' ? (ask.questions?.[0]?.question || ask.title) : `${ask.title} ${ask.detail || ''}`.trim());
+      tellPhone(chat, 'needs', ask.kind === 'question' ? (ask.questions?.[0]?.question || ask.title) : ask.kind === 'ui' ? asked(ask) : `${ask.title} ${ask.detail || ''}`.trim());
     });
   }
+  const asked = (ask) => ask.data.question || ask.data.title || 'A question is waiting';
   // a message to your phone; never allowed to break the chat
   const tellPhone = (chat, kind, text) => { try { Promise.resolve(notify?.({ kind, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat', text })).catch(() => {}); } catch {} };
   const queueList = (chat) => tell(chat.key, { type: 'queue', queue: chat.queue });
@@ -285,8 +287,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!chat) return { state: done.has(key) ? 'done' : 'idle', line: '' };
       const asking = chat.asks.values().next().value?.ask;
       const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text && !i.parent);
-      const ask = asking && (({ id, kind, title, detail = '' }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }) }))(asking);
-      return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
+      const ask = asking && (({ id, kind, title, detail = '' }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }) }))(asking.kind === 'ui' ? { ...asking, title: asked(asking) } : asking);
+      return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || (asking?.kind === 'ui' ? asked(asking) : asking?.detail) || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
     },
     // the newest thing the agent said, for showing where a chat stands without opening it
     async last(key) {
@@ -340,6 +342,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       // "decline with this": the answer is no, and what you typed is the reason
       const permission = decline && [...chat.asks.values()].find((a) => a.ask.kind === 'permission');
       if (permission) { permission.resolve({ decision: 'deny', message: text }); askList(chat); return { queued: false, declined: true }; }
+      // the same for an element waiting for an answer: what you typed is the answer (a message with files waits in the queue instead, so they are not lost)
+      const element = !files?.length && [...chat.asks.values()].find((a) => a.ask.kind === 'ui');
+      if (element) { element.resolve({ replied: text }); askList(chat); return { queued: false, replied: true }; }
       // into the turn that is running, where the agent can take it up
       // Claude takes it into the turn that is running, as Claude Code does; Codex and a waiting question queue it
       if (chat.provider === 'claude' && chat.working && !chat.asks.size && chat.session) {
@@ -457,10 +462,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const chat = [...live.values()].find((c) => c.tid === tid);
       if (!chat) throw fail(404, 'That chat is not running.');
       let r = check(tool, args);
-      if (!r.error && tool.startsWith('ask_')) r = { error: 'Asking through elements is not available yet.' };
       if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads });
       if (r.error) throw fail(400, r.error);
-      return 'Shown to the user.';
+      if (!tool.startsWith('ask_')) return 'Shown to the user.';
+      const reply = await raise(chat, { kind: 'ui', tool, data: r.data });
+      if (reply.replied !== undefined) return `The user replied instead of using the element: ${JSON.stringify({ replied: reply.replied })}`;
+      return reply.text ?? 'The user did not answer.';
     },
     // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode
     async appTool(tid, tool, a = {}) {
@@ -495,7 +502,14 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     answer(key, askId, reply) {
       const chat = live.get(key);
       const waiting = chat?.asks.get(askId);
-      if (!waiting) throw fail(404, 'That question is no longer waiting.');
+      if (!waiting) throw answered.has(askId) ? fail(409, 'That question was already answered.') : fail(404, 'That question is no longer waiting.');
+      const { kind, tool, data } = waiting.ask;
+      if (kind === 'ui') {
+        const r = checkAnswer(tool, data, reply);
+        if (r.error) throw fail(400, r.error);
+        reply = { text: r.text };
+      } else if (!['allow', 'always', 'deny'].includes(reply.decision)) throw fail(400, 'Bad answer.');
+      answered.add(askId);
       waiting.resolve(reply);
       askList(chat);
     },

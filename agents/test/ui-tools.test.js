@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TOOLS_UI, check, imagePaths } from '../ui-tools.js';
+import { TOOLS_UI, check, checkAnswer, imagePaths } from '../ui-tools.js';
 import { UI_SAMPLES } from '../fake.js';
 import { claudeProvider } from '../claude.js';
 import { codexItem } from '../codex.js';
@@ -146,4 +146,35 @@ test('POST /api/ui/<tool>: text for a good call, 400 with the limit for a bad on
   assert.deepEqual(await post('show_image', { images: [{ src: png(1.5) }] }), { status: 200, body: { text: 'Shown to the user.' } });
   const two = await post('show_image', { images: [{ src: png(1.5) }, { src: png(1.5) }] });
   assert.equal(two.status, 400); assert.match(two.body.error, /2 MB/);
+});
+
+test('checkAnswer: only the element’s own options and fields get through', () => {
+  const choice = { question: 'q', options: ['A', 'B'] };
+  fails(checkAnswer('ask_choice', choice, { choice: ['C'] }));
+  fails(checkAnswer('ask_choice', choice, { choice: ['rm -rf'] }));
+  fails(checkAnswer('ask_choice', choice, { choice: [] }));
+  fails(checkAnswer('ask_choice', choice, { choice: 'A' }));
+  fails(checkAnswer('ask_choice', choice, { decision: 'allow' }));
+  assert.deepEqual(checkAnswer('ask_choice', choice, { choice: ['A'] }), { text: '{"choice":["A"]}' });
+  fails(checkAnswer('ask_choice', choice, { choice: ['A', 'B'] }), 'one');
+  assert.deepEqual(checkAnswer('ask_choice', { ...choice, multiple: true }, { choice: ['A', 'B'] }), { text: '{"choice":["A","B"]}' });
+  fails(checkAnswer('ask_choice', { ...choice, multiple: true }, { choice: ['A', 'A'] }));
+  // "Other" lets one typed answer through, only when offered
+  assert.deepEqual(checkAnswer('ask_choice', { ...choice, other: true }, { choice: ['Bitbucket'] }), { text: '{"choice":["Bitbucket"]}' });
+  fails(checkAnswer('ask_choice', { ...choice, other: true }, { choice: ['x'.repeat(4001)] }));
+
+  const confirm = { question: 'q' };
+  assert.deepEqual(checkAnswer('ask_confirm', confirm, { confirmed: false }), { text: '{"confirmed":false}' });
+  fails(checkAnswer('ask_confirm', confirm, { confirmed: 'yes' }));
+
+  const form = UI_SAMPLES.ask_form;
+  fails(checkAnswer('ask_form', form, { fields: { port: 80 } }), 'name');
+  fails(checkAnswer('ask_form', form, { fields: { name: '' } }), 'name');
+  fails(checkAnswer('ask_form', form, { fields: { name: 'x', port: 'eighty' } }), 'port');
+  fails(checkAnswer('ask_form', form, { fields: { name: 'x', kind: 'gui' } }), 'kind');
+  fails(checkAnswer('ask_form', form, { fields: { name: 'x', git: 'yes' } }), 'git');
+  fails(checkAnswer('ask_form', form, { fields: { name: 'x', evil: 1 } }), 'evil');
+  fails(checkAnswer('ask_form', form, { fields: { name: 'x'.repeat(4001) } }));
+  assert.deepEqual(checkAnswer('ask_form', form, { fields: { name: 'site', port: 8080, kind: 'web', git: false } }), { text: '{"fields":{"name":"site","port":8080,"kind":"web","git":false}}' });
+  fails(checkAnswer('show_table', UI_SAMPLES.show_table, {}));
 });
