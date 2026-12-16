@@ -55,6 +55,10 @@ function CodeViewer({ content, filename }) {
   return <pre className="source-code"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }}/></pre>;
 }
 
+// Mermaid loads some things by itself even at its strict level (a shape's img: at once), and the page has no img-src
+// policy: a diagram that names anything outside itself is shown as source. Same as OUTSIDE in agents/ui-tools.js.
+const OUTSIDE = /\bimg\s*:|:\/\/|["'(\s]\/\/|url\s*\(|image-set|@import|%%\{|\bhref\b|^\s*click\s/im;
+
 export function MermaidBlock({ source, theme }) {
   const node = useRef(null);
   const rawId = useId();
@@ -62,6 +66,7 @@ export function MermaidBlock({ source, theme }) {
   useEffect(() => {
     let cancelled = false;
     setError('');
+    if (OUTSIDE.test(source)) { setError('it points outside itself (an img: shape, a web address, url(), a link or a click)'); return; }
     (async () => {
       try {
         const { default: mermaid } = await import('mermaid');

@@ -9,18 +9,18 @@ const MB2 = 2 * 1024 * 1024;
 
 const SCHEMAS = {
   show_image: ['Show pictures in the chat. src is a file in the chat folder or uploads, or a data:image/(png|jpeg|gif|webp);base64 URL up to 2 MB. Put web images in the text as links.',
-    z.object({ images: z.array(z.object({ src: z.string().min(1).max(Math.ceil(MB2 / 3) * 4 + 40), caption: text.optional() })).min(1).max(12) })],
-  show_diagram: ['Draw a Mermaid diagram in the chat instead of describing it in text.', z.object({ source: z.string().min(1).max(20000), title: text.optional() })],
-  show_table: ['Show a table in the chat instead of a Markdown table.', z.object({ columns: z.array(label).min(1).max(10), rows: z.array(z.array(z.union([text, z.number()])).max(10)).max(50), caption: text.optional() })],
+    z.strictObject({ images: z.array(z.strictObject({ src: z.string().min(1).max(Math.ceil(MB2 / 3) * 4 + 40), caption: text.optional() })).min(1).max(12) })],
+  show_diagram: ['Draw a Mermaid diagram in the chat instead of describing it in text.', z.strictObject({ source: z.string().min(1).max(20000), title: text.optional() })],
+  show_table: ['Show a table in the chat instead of a Markdown table.', z.strictObject({ columns: z.array(label).min(1).max(10), rows: z.array(z.array(z.union([text, z.number()])).max(10)).max(50), caption: text.optional() })],
   show_chart: ['Show a bar, line or pie chart. labels name the points; each series has one value per label.',
-    z.object({ type: z.enum(['bar', 'line', 'pie']), title: text.optional(), labels: z.array(label).max(50), series: z.array(z.object({ name: label, values: z.array(z.number()).max(50) })).min(1).max(6) })],
+    z.strictObject({ type: z.enum(['bar', 'line', 'pie']), title: text.optional(), labels: z.array(label).max(50), series: z.array(z.strictObject({ name: label, values: z.array(z.number()).max(50) })).min(1).max(6) })],
   show_card: ['Show a short summary card: a title, a body (Markdown), facts, and links to files.',
-    z.object({ title: text, body: text.optional(), facts: z.array(z.object({ label, value: text })).max(20).optional(), links: z.array(z.object({ label, path: text })).max(10).optional() })],
+    z.strictObject({ title: text, body: text.optional(), facts: z.array(z.strictObject({ label, value: text })).max(20).optional(), links: z.array(z.strictObject({ label, path: text })).max(10).optional() })],
   ask_choice: ['Use ask_choice instead of listing options in text when you need the user to pick. Waits for the answer.',
-    z.object({ question: text, options: z.array(label).min(2).max(8), multiple: z.boolean().optional(), other: z.boolean().optional() })],
-  ask_confirm: ['Ask the user a yes or no question with your own button labels. Waits for the answer.', z.object({ question: text, detail: text.optional(), yes: label.optional(), no: label.optional() })],
+    z.strictObject({ question: text, options: z.array(label).min(2).max(8), multiple: z.boolean().optional(), other: z.boolean().optional() })],
+  ask_confirm: ['Ask the user a yes or no question with your own button labels. Waits for the answer.', z.strictObject({ question: text, detail: text.optional(), yes: label.optional(), no: label.optional() })],
   ask_form: ['Ask for a few values at once in a small form (up to 6 fields). Waits for the answer.',
-    z.object({ title: text.optional(), fields: z.array(z.object({ name: z.string().min(1).max(100), label, type: z.enum(['text', 'number', 'select', 'toggle']), options: z.array(label).max(20).optional(),
+    z.strictObject({ title: text.optional(), fields: z.array(z.strictObject({ name: z.string().min(1).max(100), label, type: z.enum(['text', 'number', 'select', 'toggle']), options: z.array(label).max(20).optional(),
       default: z.union([text, z.number(), z.boolean()]).optional(), required: z.boolean().optional() })).min(1).max(6) })],
 };
 
@@ -30,6 +30,9 @@ export const TOOLS_UI = Object.entries(SCHEMAS).map(([name, [description, schema
 });
 export const UI_NAMES = new Set(Object.keys(SCHEMAS));
 
+// Mermaid fetches some things by itself even at its strict level (a shape's img: is loaded at once): a diagram may not
+// name anything outside it. Kept the same as OUTSIDE in app/ui/files.js, which checks again before drawing.
+const OUTSIDE = /\bimg\s*:|:\/\/|["'(\s]\/\/|url\s*\(|image-set|@import|%%\{|\bhref\b|^\s*click\s/im;
 const DATA_IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/]*={0,2})$/;
 // what a call needs beyond its schema: pictures only from files or small data: images
 function extra(tool, data) {
@@ -43,6 +46,7 @@ function extra(tool, data) {
     } else if (/^[a-z][\w+.-]*:/i.test(src)) return 'Images must be files in the chat folder or uploads, or data: images. Put web images in your text as links.';
     else if (src.length > 4000) return 'An image path can be up to 4000 characters.';
   }
+  if (tool === 'show_diagram' && OUTSIDE.test(data.source)) return 'A diagram cannot point outside itself: no img: shapes, web addresses, url(), image-set, @import, %%{ }%% settings, href or click lines.';
   if (tool === 'ask_form') for (const f of data.fields) if (f.type === 'select' && !(f.options?.length >= 1)) return `The select field “${f.name}” needs options.`;
   return '';
 }

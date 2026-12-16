@@ -114,7 +114,12 @@ export function fakeProvider(name) {
             item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${tool}`, summary: tool, files: [], status: r.error ? 'error' : 'ok', output: r.error || 'Shown to the user.', ui: { tool, data } });
           }
           // what an old or odd tool item could carry: data the page cannot draw, and a tool it does not know
-          if (text === 'show odd') for (const ui of [{ tool: 'show_table', data: { nonsense: 1 } }, { tool: 'show_nope', data: {} }]) item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${ui.tool}`, summary: ui.tool, files: [], status: 'ok', output: 'Shown to the user.', ui });
+          if (text === 'show odd') for (const ui of [{ tool: 'show_table', data: { nonsense: 1 } }, { tool: 'show_nope', data: {} }, { tool: 'show_chart', data: { type: 'bar', labels: ['huge', 'tiny'], series: [{ name: 'far', values: [1e308, -1e308] }] } },
+            // what the service refuses, as an old or hand-made item could still carry it: extra keys, and diagrams that would fetch from outside
+            { tool: 'show_image', data: { images: [{ src: path.join(uploads, 'up.png'), caption: 'Extra keys', url: 'https://attacker.invalid/i.png', link: 'javascript:window.__pwned=1' }] } },
+            { tool: 'show_card', data: { title: 'Extra links', url: 'https://attacker.invalid/c', links: [{ label: 'js', path: 'javascript:window.__pwned=1' }, { label: 'web', path: 'https://example.invalid/', url: 'https://attacker.invalid/l' }] } },
+            { tool: 'show_diagram', data: { source: 'flowchart TD\n  A@{ img: "https://attacker.invalid/m.png", label: "pic", pos: "t", w: 60, h: 60, constraint: "on" } --> B' } },
+            { tool: 'show_diagram', data: { source: 'flowchart TD\n  A --> B\n  style A fill:url(https://attacker.invalid/f.svg)\n  classDef c fill:url(https://attacker.invalid/g.svg)\n  class B c' } }]) item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${ui.tool}`, summary: ui.tool, files: [], status: 'ok', output: 'Shown to the user.', ui });
           say({ 'show all': 'Here it all is.', 'show bad': 'That picture could not be shown.', 'show odd': 'Odd ones shown.' }[text]);
         } else if (text === 'ask all') { // asks through each act tool in turn, the way hub.ui does, and replies with what it got
           const got = [];

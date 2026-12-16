@@ -71,8 +71,21 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     await page.waitForFunction(() => [...document.querySelectorAll('.ui-image img[src^="/api/raw"]')].every((i) => i.complete && i.naturalWidth > 0));
     await pane.locator('.ui-image-off', { hasText: 'From uploads' }).waitFor();
     assert.equal(await pane.locator('.ui-error', { hasText: 'This element couldn’t be shown' }).count(), 2);
-    assert.equal(await pane.locator('.ui-chart svg').count(), 2);
+    assert.equal(await pane.locator('.ui-chart svg').count(), 3);
+    assert.ok(!(await pane.locator('.ui-chart svg').nth(2).innerHTML()).includes('NaN'), 'huge values still draw');
     assert.equal(await pane.locator('.ui-table').last().locator('tbody tr').count(), 2);
+    assert.equal(await pane.locator('.ui-card', { hasText: 'Extra links' }).locator('a[href^="https://example.invalid"]').count(), 1, 'a web link the user may open');
+  });
+  await check(`${label}: extra keys and outside pictures in diagrams load nothing from elsewhere`, async () => {
+    await pane.locator('.ui-card', { hasText: 'Extra links' }).waitFor();
+    await page.waitForTimeout(1500); // diagrams draw after a moment
+    assert.deepEqual(outside.filter((u) => u.includes('attacker')), [], `fetched from elsewhere: ${JSON.stringify(outside)}`);
+    const bad = await page.evaluate(() => [...document.querySelectorAll('img, image, a, link, use, source, [style*="url("]')].flatMap((el) =>
+      ['src', 'href', 'xlink:href', 'srcset', 'style'].map((a) => el.getAttribute(a)).filter(Boolean).map((v) => `${el.tagName} ${v}`))
+      .filter((v) => /attacker|javascript:/i.test(v) || (/^(IMG|image|LINK|SOURCE|use) /.test(v) && /\/\//.test(v) && !v.includes(location.host))));
+    assert.deepEqual(bad, []);
+    assert.equal(await page.evaluate(() => window.__pwned), undefined);
+    assert.equal(await pane.locator('.ui-diagram .mermaid-wrap', { hasText: 'outside' }).count(), 2, 'both diagrams shown as source');
   });
   await check(`${label}: a wide table scrolls inside itself, the page does not`, async () => {
     const box = pane.locator('.ui-table').last().locator('[data-slot=table-container]');

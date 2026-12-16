@@ -7,7 +7,9 @@ import { need } from './index';
 const COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--muted-foreground)'];
 const W = 420, H = 220, L = 44, R = 8, T = 10, B = 26;
 const num = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+// values past ±1e15 are drawn at that edge, so the axis maths never overflows to NaN
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+const clamp = (v) => Math.max(-1e15, Math.min(1e15, v));
 const short = (s) => (s.length > 10 ? `${s.slice(0, 9)}…` : s);
 
 function Pie({ labels, values }) {
@@ -56,7 +58,7 @@ function Axes({ type, labels, series, n }) {
 export default function Chart({ data }) {
   need(['bar', 'line', 'pie'].includes(data.type) && Array.isArray(data.series) && data.series.every((s) => Array.isArray(s?.values)));
   const labels = Array.isArray(data.labels) ? data.labels.map(String) : [];
-  const series = data.series.map((s) => ({ name: String(s.name ?? ''), values: s.values }));
+  const series = data.series.map((s) => ({ name: typeof s.name === 'string' ? s.name : '', values: s.values.map((v) => (finite(v) ? clamp(v) : null)) }));
   const pie = data.type === 'pie';
   const n = Math.max(labels.length, ...series.map((s) => s.values.length), 1);
   const keys = pie ? labels.slice(0, series[0]?.values.length ?? 0) : series.map((s) => s.name);

@@ -42,6 +42,22 @@ test('limits are enforced and named', () => {
   fails(check('show_table', null));
 });
 
+test('keys a tool does not have are refused at every level, by name', () => {
+  fails(check('show_image', { images: [{ src: 'a.png', url: 'https://attacker.invalid/x.png' }] }), 'url');
+  fails(check('show_image', { images: [{ src: 'a.png' }], link: 'javascript:alert(1)' }), 'link');
+  fails(check('show_card', { title: 't', links: [{ label: 'l', path: 'a.md', href: 'https://x.invalid' }] }), 'href');
+  fails(check('show_chart', { type: 'bar', labels: [], series: [{ name: 's', values: [1], color: 'red' }] }), 'color');
+  fails(check('ask_form', { fields: [{ name: 'f', label: 'L', type: 'text', html: '<b>' }] }), 'html');
+});
+
+test('a diagram cannot point outside: no picture shapes, web addresses, url(), links or clicks', () => {
+  assert.ok(check('show_diagram', { source: 'flowchart TD\n  A[Click here, see the docs] --> B' }).data);
+  for (const source of ['flowchart TD\n  A@{ img: "https://attacker.invalid/m.png", label: "x" }', 'flowchart TD\n  A@{ img: "//attacker.invalid/m.png" }',
+    'flowchart TD\n  A --> B\n  style A fill:url(/x.svg)', 'flowchart TD\n  A\n  classDef c fill:url(#g)', 'flowchart TD\n  A\n  click A "https://x.invalid"',
+    'flowchart TD\n  A\n  click A call f()', 'flowchart TD\n  A[see http://x.invalid]', "%%{init: {'themeCSS': '@import \"x.css\";'}}%%\nflowchart TD\n  A",
+    'flowchart TD\n  A\n  style A background:image-set("x.png" 1x)', 'flowchart TD\n  A["<a href=x>y</a>"]']) fails(check('show_diagram', { source }), 'outside');
+});
+
 test('images: only data: pictures up to 2 MB, never web or other data: types', () => {
   const b64 = (n) => Buffer.alloc(n).toString('base64');
   assert.ok(check('show_image', { images: [{ src: `data:image/png;base64,${b64(1000)}` }] }).data);

@@ -10,7 +10,8 @@ export default function ImageViewer({ data }) {
   const { image } = useContext(ElementContext);
   const [open, setOpen] = useState(null);
   need(Array.isArray(data.images) && data.images.every((i) => typeof i?.src === 'string'));
-  const shown = data.images.map((i) => ({ ...i, ...image(i.src), name: i.src.startsWith('data:') ? 'picture' : i.src.split('/').pop() }));
+  // only known fields, type-checked: a stored item is the model's raw input and may carry keys of its own
+  const shown = data.images.map(({ src, caption }) => ({ caption: typeof caption === 'string' ? caption : '', ...image(src), name: src.startsWith('data:') ? 'picture' : src.split('/').pop() }));
   return <div className="flex flex-wrap gap-2">
     {shown.map((i, at) => <figure key={at} className="flex max-w-full flex-col gap-1">
       {i.url

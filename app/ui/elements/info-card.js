@@ -10,7 +10,13 @@ import { ElementContext, list, need } from './index';
 export default function InfoCard({ data }) {
   const { open, markdown } = useContext(ElementContext);
   need(typeof data.title === 'string');
-  const facts = list(data.facts), links = list(data.links).map((l) => ({ label: String(l?.label ?? ''), go: typeof l?.path === 'string' && open(l.path) }));
+  // a link is a library file (opened here) or a web page the user may open; any other scheme is only its label
+  const links = list(data.links).map((l) => {
+    const path = typeof l?.path === 'string' ? l.path : '', label = typeof l?.label === 'string' ? l.label : path;
+    if (/^https?:\/\//i.test(path)) return { label, web: path };
+    return { label, go: !/^[a-z][\w+.-]*:/i.test(path) && path && open(path) };
+  });
+  const facts = list(data.facts);
   return <Card size="sm" className="ui-card shadow-none">
     <CardHeader><CardTitle>{data.title}</CardTitle></CardHeader>
     {(data.body || facts.length > 0) && <CardContent className="flex flex-col gap-2">
@@ -20,7 +26,7 @@ export default function InfoCard({ data }) {
       </dl>}
     </CardContent>}
     {links.length > 0 && <CardFooter className="flex-wrap gap-2">
-      {links.map((l, i) => l.go
+      {links.map((l, i) => l.web ? <a key={i} href={l.web} target="_blank" rel="noopener noreferrer" className="text-xs text-link hover:underline">{l.label}</a> : l.go
         ? <Button key={i} variant="outline" size="xs" onClick={l.go}><FileText data-icon="inline-start"/>{l.label}</Button>
         : <span key={i} className="text-xs text-muted-foreground">{l.label}</span>)}
     </CardFooter>}
