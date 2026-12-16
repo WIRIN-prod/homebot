@@ -30,11 +30,12 @@ import { AGENT_ICON } from './projects';
 import SessionPanel from './session-panel';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import { AgentCard, Steps, Thinking, Tool } from './steps';
+import { Element, ElementContext } from './elements';
 import FileDrawer from './file-drawer';
 import { PhoneHeader } from './phone/phone-shell';
 import FiveHourBar from './phone/usage-bar';
 import UsageSheet from './phone/usage-sheet';
-import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitBash } from '../../lib/chat';
+import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitBash } from '../../lib/chat';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'] };
 // sending always takes you to the bottom, wherever you were reading
@@ -122,6 +123,8 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
 function Ask({ ask, onAnswer }) {
   const [picked, setPicked] = useState({});
   const [other, setOther] = useState({});
+  // shortcut: a UI tool's question only waits here until its element is drawn (the next task)
+  if (ask.kind === 'ui') return <Card size="sm" className="chat-ask border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="status"><CardContent className="text-sm text-muted-foreground">Waiting for your answer</CardContent></Card>;
   if (ask.kind === 'permission') return <Card size="sm" className="chat-ask border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardHeader><CardTitle>{ask.title}</CardTitle></CardHeader>
     {ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{ask.detail}</pre></CardContent>}
@@ -313,6 +316,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     return file ? { open: () => setPeek(file) } : { url };
   };
   const markdown = useMemo(() => markdownFor((href) => links.current(href)), []);
+  const lent = useMemo(() => ({ image: (src) => imageSource(hostRoot, src, cwd), open: (file) => openFile(file), markdown: (text) => <Markdown text={text} cwd={cwd} components={markdown}/> }), [hostRoot, cwd, markdown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const items = view?.items || [];
   const inside = insideOf(items);
@@ -362,6 +366,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     <div className="flex min-h-0 flex-1">
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="relative flex min-h-0 flex-1 flex-col">
+    <ElementContext value={lent}>
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <Follow when={sent}/>
       <MessageScroller className="min-h-0 flex-1">
@@ -374,8 +379,8 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
             {view?.older && <Older key={view.older} onLoad={loadOlder}/>}
             {/* with a mouse a message's hidden buttons are themselves the gap to the next one */}
             {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id} className={['user', 'assistant'].includes(row.item?.kind) ? 'pointer-fine:mb-0!' : undefined}>
-              <Row deps={[...shownBy(row.steps || [row.item]), working && at === rows.length - 1, !!editable, id, cwd]}
-                render={() => row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
+              <Row deps={[...(row.ui ? [row.ui] : shownBy(row.steps || [row.item])), working && at === rows.length - 1, !!editable, id, cwd]}
+                render={() => row.ui ? <Element ui={row.ui}/> : row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
             </MessageScrollerItem>)}
             {commands.ran.map((r, i) => <MessageScrollerItem key={`ran${i}`} messageId={`ran${i}`}><ShellRun run={{ ...r, output: `${r.output}${r.timedOut ? '\n[did not finish in a minute]' : r.exit ? `\n[exit ${r.exit}]` : ''}` }} note={`${PROVIDERS[provider]} sees this with your next message.`}/></MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}
@@ -386,6 +391,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <MessageScrollerButton/>
       </MessageScroller>
     </MessageScrollerProvider>
+    </ElementContext>
     </div>
     <div className="mx-auto flex w-full max-w-[calc(50%+24rem)] shrink-0 flex-col gap-2 p-3 pt-0">
       {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => act(`chats/${id}/answer`, { askId: ask.id, ...reply })}/>)}

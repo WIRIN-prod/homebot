@@ -100,14 +100,22 @@ export function fakeProvider(name) {
           for (let k = 1; k <= 150; k++) item({ id: `fl${++n}`, kind: 'assistant', text: `flood line ${k}.` });
           return emit({ type: 'state', state: 'idle' });
         }
-        if (/^show (all|bad)$/.test(text)) { // calls the show tools, checked as the service checks them
-          const calls = text === 'show all' ? Object.keys(UI_SAMPLES).filter((t) => t.startsWith('show_')).map((t) => [t, UI_SAMPLES[t]]) : [['show_image', { images: [{ src: '../../etc/passwd' }] }]];
+        if (/^show (all|bad|odd)$/.test(text)) { // calls the show tools, checked as the service checks them
+          const wide = Array.from({ length: 10 }, (_, k) => `Column number ${k + 1}`);
+          const calls = text === 'show all' ? Object.keys(UI_SAMPLES).filter((t) => t.startsWith('show_')).map((t) => [t, UI_SAMPLES[t]])
+            : text === 'show bad' ? [['show_image', { images: [{ src: '../../etc/passwd' }] }]]
+            // a picture file in the folder and one in uploads, a wide table and a chart with uneven lengths
+            : [['show_image', { images: [{ src: 'dot.png', caption: 'From the folder' }, { src: path.join(uploads, 'up.png'), caption: 'From uploads' }] }],
+              ['show_table', { columns: wide, rows: [wide.map((c) => `${c} value that is long`), ['short row']] }],
+              ['show_chart', { type: 'line', labels: ['a', 'b', 'c', 'd'], series: [{ name: 'few', values: [3, -1] }, { name: 'many', values: [1, 2, 3, 4, 5, 6] }] }]];
           for (const [tool, data] of calls) {
             let r = check(tool, data);
             if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads });
             item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${tool}`, summary: tool, files: [], status: r.error ? 'error' : 'ok', output: r.error || 'Shown to the user.', ui: { tool, data } });
           }
-          say(text === 'show all' ? 'Here it all is.' : 'That picture could not be shown.');
+          // what an old or odd tool item could carry: data the page cannot draw, and a tool it does not know
+          if (text === 'show odd') for (const ui of [{ tool: 'show_table', data: { nonsense: 1 } }, { tool: 'show_nope', data: {} }]) item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${ui.tool}`, summary: ui.tool, files: [], status: 'ok', output: 'Shown to the user.', ui });
+          say({ 'show all': 'Here it all is.', 'show bad': 'That picture could not be shown.', 'show odd': 'Odd ones shown.' }[text]);
         } else if (text === 'ask all') { // asks through each act tool in turn, the way hub.ui does, and replies with what it got
           const got = [];
           for (const tool of ['ask_choice', 'ask_confirm', 'ask_form']) {

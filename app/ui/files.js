@@ -55,7 +55,7 @@ function CodeViewer({ content, filename }) {
   return <pre className="source-code"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }}/></pre>;
 }
 
-function MermaidBlock({ source, theme }) {
+export function MermaidBlock({ source, theme }) {
   const node = useRef(null);
   const rawId = useId();
   const [error, setError] = useState('');

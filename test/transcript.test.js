@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ago, shortened, stepSummary, toolKind, transcript } from '../lib/chat.js';
+import { ago, imageSource, shortened, stepSummary, toolKind, transcript } from '../lib/chat.js';
 
 const user = (id) => ({ id, kind: 'user', text: id });
 const tool = (id, name = 'Bash', status = 'ok') => ({ id, kind: 'tool', name, status });
@@ -13,6 +13,13 @@ test('three or more steps in a row fold into one row, and each reply is marked o
   // the same file twice is one file
   assert.equal(stepSummary([{ ...tool('1', 'Read'), files: ['a'] }, { ...tool('2', 'Read'), files: ['a'] }, tool('3', 'Grep')]), 'Read a file, searched');
   assert.equal(stepSummary([{ id: 'h', kind: 'thinking' }]), '1 step');
+});
+
+test('what a show tool drew follows its step, also from inside a fold; a refused one draws nothing', () => {
+  const show = (id, status = 'ok') => ({ ...tool(id, 'mcp__homebot__show_table', status), ui: { tool: 'show_table', data: {} } });
+  const rows = transcript([user('u'), show('s1'), tool('a'), show('s2'), tool('b'), show('s3', 'error'), show('s4', 'running')], true);
+  assert.deepEqual(rows.map((r) => [r.id, r.steps?.length || 0, !!r.ui]), [['u', 0, false], ['s1', 6, false], ['s1:ui', 0, true], ['s2:ui', 0, true]]);
+  assert.deepEqual(transcript([user('u'), show('s')], true).map((r) => r.id), ['u', 's', 's:ui']);
 });
 
 test('hidden thinking and empty replies leave no row', () => {
@@ -32,4 +39,14 @@ test('how long ago, in one short word', () => {
   const now = 1e12;
   assert.deepEqual([0, 20_000, 120_000, 3 * 3_600_000, 50 * 3_600_000].map((d) => ago(now - d, now)), ['now', 'now', '2m', '3h', '2d']);
   assert.equal(ago(undefined, now), '');
+});
+
+test('a picture loads only from a data: image or a library file; a web picture is a link', () => {
+  assert.deepEqual(imageSource('/docs', 'img/a.png', '/docs/p'), { url: '/api/raw?path=p%2Fimg%2Fa.png' });
+  assert.deepEqual(imageSource('/docs', '/home/me/homebot-uploads/x.png', '/docs/p'), {});
+  assert.deepEqual(imageSource('/docs', '../../etc/passwd', '/docs/p'), {});
+  assert.deepEqual(imageSource('/docs', 'data:image/png;base64,AAAA'), { url: 'data:image/png;base64,AAAA' });
+  assert.deepEqual(imageSource('/docs', 'data:image/svg+xml;base64,AAAA'), {});
+  assert.deepEqual(imageSource('/docs', 'https://example.com/a.png'), { link: 'https://example.com/a.png' });
+  assert.deepEqual(imageSource('/docs', 'javascript:alert(1)'), {});
 });
