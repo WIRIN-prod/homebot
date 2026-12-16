@@ -1,5 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { check, imagePaths } from './ui-tools.js';
+
+const DOT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+// a valid call for each UI tool, for the stand-in and the tests
+export const UI_SAMPLES = {
+  show_image: { images: [{ src: DOT, caption: 'One red dot' }, { src: DOT }] },
+  show_diagram: { source: 'graph TD\n  A[Page] --> B[Agents]\n  B --> C[Model]', title: 'How it fits' },
+  show_table: { columns: ['Name', 'Size', 'Kind'], rows: [['app.js', 1200, 'code'], ['README.md', 300, 'text'], ['logo.png', 5400, 'image']], caption: 'Files' },
+  show_chart: { type: 'bar', title: 'Runs per day', labels: ['Mon', 'Tue', 'Wed'], series: [{ name: 'ok', values: [4, 6, 5] }, { name: 'failed', values: [1, 0, 2] }] },
+  show_card: { title: 'Build finished', body: 'All **checks** passed.', facts: [{ label: 'Time', value: '42 s' }], links: [{ label: 'Notes', path: 'note.md' }] },
+  ask_choice: { question: 'Where should it go?', options: ['GitHub', 'GitLab'], other: true },
+  ask_confirm: { question: 'Delete the old build?', detail: 'It is 2 GB.', yes: 'Delete', no: 'Keep' },
+  ask_form: { title: 'New project', fields: [{ name: 'name', label: 'Name', type: 'text', required: true }, { name: 'port', label: 'Port', type: 'number', default: 3000 },
+    { name: 'kind', label: 'Kind', type: 'select', options: ['web', 'cli'] }, { name: 'git', label: 'Use git', type: 'toggle', default: true }] },
+};
 
 // the `claude` and `codex` settings commands, against a pretend home
 export function fakeRun(home) {
@@ -61,7 +76,7 @@ export function fakeProvider(name) {
     },
     async version(id) { const c = chats.get(id); return c ? `${c.updated}:${JSON.stringify([...c.items.values()]).length}` : ''; },
     async history(id) { return [...(chats.get(id)?.items.values() || [])]; },
-    async open({ id, cwd, emit, ask }) {
+    async open({ id, cwd, uploads, emit, ask }) {
       const chatId = id || `${name}-${Date.now().toString(36)}-${++n}`;
       const chat = chats.get(chatId) || blank(chatId, cwd);
       chats.set(chatId, chat);
@@ -85,7 +100,15 @@ export function fakeProvider(name) {
           for (let k = 1; k <= 150; k++) item({ id: `fl${++n}`, kind: 'assistant', text: `flood line ${k}.` });
           return emit({ type: 'state', state: 'idle' });
         }
-        if (/subagent/.test(text)) {
+        if (/^show (all|bad)$/.test(text)) { // calls the show tools, checked as the service checks them
+          const calls = text === 'show all' ? Object.keys(UI_SAMPLES).filter((t) => t.startsWith('show_')).map((t) => [t, UI_SAMPLES[t]]) : [['show_image', { images: [{ src: '../../etc/passwd' }] }]];
+          for (const [tool, data] of calls) {
+            let r = check(tool, data);
+            if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads });
+            item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${tool}`, summary: tool, files: [], status: r.error ? 'error' : 'ok', output: r.error || 'Shown to the user.', ui: { tool, data } });
+          }
+          say(text === 'show all' ? 'Here it all is.' : 'That picture could not be shown.');
+        } else if (/subagent/.test(text)) {
           const id = `g${++n}`, call = { id, kind: 'tool', name: 'Agent', summary: 'Read two files', files: [], status: 'running', output: '', agent: { type: 'general-purpose', prompt: 'Read a.txt and b.txt', task: id, activity: 'Reading a.txt' } };
           item(call);
           item({ id: `g${++n}`, kind: 'tool', name: 'Read', summary: `${chat.cwd}/a.txt`, files: [], status: 'ok', output: 'alpha', parent: id });

@@ -1,6 +1,7 @@
 // The live chats. Providers own the history; this only holds what is running or waiting for you.
 import { fail } from './check.js';
 import * as realTerminal from './terminal.js';
+import { check, imagePaths } from './ui-tools.js';
 
 const PAGE = 100; // messages and steps sent to a screen at a time
 const KEEP_INSIDE = 200; // and of each subagent's own
@@ -450,6 +451,16 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (r.status === 'done') return `${r.screen}\n[exit ${r.exit}]`;
       if (r.status === 'waiting') return `${r.screen}\n[Waiting for the user to type a secret in the terminal “${tid}”. Tell them, then call terminal_read once they have.]`;
       return `${r.screen}\n[Still running after a minute. Call terminal_read to check on it.]`;
+    },
+    // the UI tools: a show_* call is checked (pictures must sit in the chat folder or uploads) and the page draws it from the tool call
+    async ui(tid, tool, args) {
+      const chat = [...live.values()].find((c) => c.tid === tid);
+      if (!chat) throw fail(404, 'That chat is not running.');
+      let r = check(tool, args);
+      if (!r.error && tool.startsWith('ask_')) r = { error: 'Asking through elements is not available yet.' };
+      if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads });
+      if (r.error) throw fail(400, r.error);
+      return 'Shown to the user.';
     },
     // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode
     async appTool(tid, tool, a = {}) {

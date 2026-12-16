@@ -122,6 +122,11 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       const b = await body(req);
       return send(res, 200, { text: await hub.terminal(String(b.term), url.pathname.slice(14), { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }) });
     }
+    const ui = url.pathname.match(/^\/api\/ui\/(\w{1,40})$/);
+    if (ui && post) { // the agent's UI tools
+      const b = await body(req);
+      return send(res, 200, { text: await hub.ui(String(b.term), ui[1], b.args && typeof b.args === 'object' ? b.args : {}) });
+    }
     if (url.pathname === '/api/apps/tool' && post) { // the agent's app tools
       const b = await body(req);
       return send(res, 200, { text: await hub.appTool(String(b.term), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) });

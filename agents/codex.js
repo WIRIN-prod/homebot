@@ -4,6 +4,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import { fingerprint } from './config.js';
 import { clip, imageFiles, terminalEnv } from './claude.js';
+import { UI_NAMES } from './ui-tools.js';
 
 const POLICY = { ask: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' }, edits: { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, read: { approvalPolicy: 'on-request', sandbox: 'read-only' } };
 const STATUS = { inProgress: 'running', completed: 'ok', failed: 'error', declined: 'error' };
@@ -16,7 +17,7 @@ export function codexItem(i) {
   const tool = (name, summary, files = [], output = '', failed = false, diff = '') => ({ id: i.id, kind: 'tool', name, summary: clip(summary, 300), files, status: failed ? 'error' : STATUS[i.status] || 'ok', output: clip(output), ...(diff ? { diff: clip(diff, 8000) } : {}) });
   if (i.type === 'commandExecution') return tool('Run', i.command, [], i.aggregatedOutput || '', !!i.exitCode);
   if (i.type === 'fileChange') return tool('Edit files', i.changes.map((c) => c.path).join(', '), i.changes.map((c) => c.path), '', false, i.changes.map((c) => c.diff).join('\n'));
-  if (i.type === 'mcpToolCall') return tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], i.error?.message || '', !!i.error);
+  if (i.type === 'mcpToolCall') return { ...tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], i.error?.message || '', !!i.error), ...(i.server === 'homebot' && UI_NAMES.has(i.tool) ? { ui: { tool: i.tool, data: i.arguments ?? {} } } : {}) };
   if (i.type === 'webSearch') return tool('Web search', i.query || '');
   return null;
 }
