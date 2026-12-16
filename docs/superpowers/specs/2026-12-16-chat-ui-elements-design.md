@@ -145,3 +145,19 @@ The owner's rule: **Homebot writes the components (shadcn), and the model only f
 - Show tools return "Shown to the user." at once. Act tools wait, with no time limit, until answered, cancelled or the chat stops.
 - The UI tools go wherever Homebot's tool server already goes, and never ask for permission.
 - Charts may use Recharts if the shadcn chart component needs it. That's the only possible new dependency, and only with a size check.
+
+## Change, 2026-12-16 (owner): act elements don't make the tool wait
+
+The owner replaced the wait-and-answer design for `ask_choice`, `ask_confirm` and `ask_form`. The new rule:
+
+- **The tool doesn't wait.** An act tool checks its data and returns right away. The model is told the element is shown, that the user's answer arrives as their next message, and that it should end its turn now.
+- **The element stays open** until the user sends any message in that chat.
+- **Tapping or submitting sends the answer as a normal user message**, e.g. "GitHub", or one line per form field. It shows as the user's bubble and starts the model's next turn, the same as typing it.
+- **Any other message closes the element.** An element followed by a later user message is closed: it shows "Answered: ‹answer›" when that message came from the element, otherwise "Not answered". A reload shows the same state, worked out from the stored chat.
+- **Nothing to cancel.** The `ui` hub ask kind, the long-poll wait for UI tools and the "The user did not answer." result are no longer needed for act tools. Stop, restart and model switches don't affect an open element. The long-poll and timeout fixes for `terminal_run` with `ask: true` stay.
+- **Unchanged:**
+  - Claude's own `AskUserQuestion` still works as a waiting ask, drawn with the same `ChoiceAsk`.
+  - The answer is still checked against the element's options and fields before it is sent.
+  - The anti-goal holds: an element never answers by itself, and answers at most once.
+
+This replaces the "Act tools" bullets under Design, the "Typing instead of tapping" and "Timeouts" constraints as they apply to act tools, and the "An act element answers itself" anti-goal's cancel paths.
