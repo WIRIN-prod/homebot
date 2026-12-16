@@ -5,7 +5,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Background, Controls, Handle, Position, ReactFlow, ReactFlowProvider } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useTheme } from 'next-themes';
 import { ListChecks, Plus, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -52,8 +51,8 @@ function StepNode({ data }) {
 const TYPES = { step: StepNode };
 
 function Graph({ wf, states = null, selected = '', onSelect, onChange }) {
-  const { resolvedTheme } = useTheme();
   const editable = !!onChange;
+  const dark = document.documentElement.classList.contains('dark') ? 'dark' : 'light'; // the pane polls, so a theme switch shows within seconds
   const nodes = useMemo(() => wf.nodes.map((n) => ({ id: n.id, type: 'step', position: { x: n.x, y: n.y }, selected: n.id === selected, data: { node: n, state: states?.[n.id]?.live?.state === 'needs' ? 'needs' : states?.[n.id]?.state, selected: n.id === selected } })), [wf, states, selected]);
   const edges = useMemo(() => wf.edges.map((e) => ({ id: `${e.from}>${e.to}`, source: e.from, target: e.to, animated: states?.[e.from]?.state === 'done' && states?.[e.to]?.state === 'running' })), [wf, states]);
   const onNodesChange = (changes) => {
@@ -69,7 +68,7 @@ function Graph({ wf, states = null, selected = '', onSelect, onChange }) {
     if (gone.size) onChange({ ...wf, edges: wf.edges.filter((e) => !gone.has(`${e.from}>${e.to}`)) });
   };
   return <div className="h-72 min-h-0 overflow-hidden rounded-lg border md:h-96">
-    <ReactFlow nodes={nodes} edges={edges} nodeTypes={TYPES} colorMode={resolvedTheme === 'dark' ? 'dark' : 'light'} fitView proOptions={{ hideAttribution: true }}
+    <ReactFlow nodes={nodes} edges={edges} nodeTypes={TYPES} colorMode={dark} fitView proOptions={{ hideAttribution: true }}
       nodesDraggable={editable} nodesConnectable={editable} elementsSelectable deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
       onNodeClick={(_, n) => onSelect?.(n.id)} onPaneClick={() => onSelect?.('')}
       onNodesChange={editable ? onNodesChange : undefined} onEdgesChange={editable ? onEdgesChange : undefined}
