@@ -78,6 +78,9 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
   await check(`${label}: a refused picture shows the error in its step and no image`, async () => {
     await send('show bad', 'That picture could not be shown.');
     assert.equal(await pane.locator('.ui-image').count(), 2);
+    // the turn's fold closes when it ends and says what failed; open it
+    const fold = pane.locator('.msg-steps > button[aria-expanded="false"]', { hasText: '1 failed' }).last();
+    await fold.click();
     await pane.locator('.msg-tool.error [data-slot=trace-collapsible-trigger]').last().click();
     assert.match(await pane.locator('.msg-tool.error pre').last().innerText(), /Image not found/);
   });

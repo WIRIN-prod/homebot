@@ -33,6 +33,11 @@ const tab = (page, name) => side(page).getByRole('button', { name, exact: true }
 const row = (page, text) => side(page).locator('.chat-row', { hasText: text });
 const project = (page, name) => side(page).locator('.project', { has: page.locator('.project-name', { hasText: new RegExp(`^${name}`) }) });
 const said = (page, text) => pane(page).locator('.msg-agent', { hasText: text }).last().waitFor({ timeout: 8000 });
+// the turn's steps fold closes when the turn ends; open it again
+const unfoldSteps = async (page) => {
+  await page.waitForFunction(() => [...document.querySelectorAll('.chat-pane .msg-steps > button[aria-expanded]')].at(-1)?.getAttribute('aria-expanded') === 'false', null, { timeout: 8000 });
+  await pane(page).locator('.msg-steps > button[aria-expanded]').last().click();
+};
 const send = async (page, text) => { await pane(page).getByRole('textbox', { name: 'Message' }).fill(text); await pane(page).getByLabel('Send', { exact: true }).click(); };
 
 try {
@@ -82,6 +87,7 @@ try {
     await page.screenshot({ path: `${SHOTS}/chat-ask.png` });
     await pane(page).getByRole('button', { name: 'Allow', exact: true }).click();
     await said(page, 'All done.');
+    await unfoldSteps(page);
     await pane(page).locator('.msg-tool [data-slot=trace-collapsible-trigger]').click();
     assert.match(await pane(page).locator('.msg-tool pre').innerText(), /8 passed/);
   });
@@ -305,11 +311,13 @@ try {
   await check('thinking, tasks and diffs; context meter', async () => {
     await send(page, 'think about it');
     await said(page, 'Thought about it.');
+    await unfoldSteps(page);
     await pane(page).locator('.msg-thinking').waitFor();
     await pane(page).locator('.msg-task').getByRole('button', { name: 'Stop task' }).click();
     await pane(page).locator('.msg-task', { hasText: 'stopped' }).waitFor({ timeout: 8000 });
     await send(page, 'edit the note again');
     await said(page, 'edited');
+    await unfoldSteps(page);
     await pane(page).locator('.msg-tool [data-slot=trace-collapsible-trigger]').last().click();
     await pane(page).locator('.diff', { hasText: '+ new line' }).waitFor();
     await pane(page).locator('.context-meter', { hasText: '20%' }).click();

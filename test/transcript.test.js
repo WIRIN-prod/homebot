@@ -5,21 +5,35 @@ import { ago, imageSource, splitAnswer, shortened, stepSummary, toolKind, transc
 const user = (id) => ({ id, kind: 'user', text: id });
 const tool = (id, name = 'Bash', status = 'ok') => ({ id, kind: 'tool', name, status });
 
-test('three or more steps in a row fold into one row, and each reply is marked once', () => {
-  const rows = transcript([user('u1'), tool('a'), { id: 'h', kind: 'thinking', text: 'hm' }, tool('b', 'Read'), { id: 't', kind: 'assistant', text: 'done' }, user('u2'), tool('c'), tool('d')], true);
-  assert.deepEqual(rows.map((r) => [r.id, r.reply, r.steps?.length || 0]), [['u1', false, 0], ['a', true, 3], ['t', false, 0], ['u2', false, 0], ['c', true, 0], ['d', false, 0]]);
-  assert.equal(stepSummary(rows[1].steps), 'Ran a command, read a file');
+const text = (id) => ({ id, kind: 'assistant', text: id });
+const show = (id, status = 'ok') => ({ ...tool(id, 'mcp__homebot__show_table', status), ui: { tool: 'show_table', data: {} } });
+const shape = (rows) => rows.map((r) => r.steps ? `steps(${r.steps.map((i) => i.id)})` : r.ui ? `ui(${r.id})` : r.id);
+
+test('every step of a turn folds into one row at its start; text and elements keep their order', () => {
+  const rows = transcript([user('u'), text('t1'), tool('a'), text('t2'), show('s'), tool('b'), text('t3')], true);
+  assert.deepEqual(shape(rows), ['u', 'steps(a,s,b)', 't1', 't2', 'ui(s:ui)', 't3']);
   assert.equal(stepSummary([tool('1'), tool('2'), tool('3', 'Edit')]), 'Ran 2 commands, edited a file');
   // the same file twice is one file
   assert.equal(stepSummary([{ ...tool('1', 'Read'), files: ['a'] }, { ...tool('2', 'Read'), files: ['a'] }, tool('3', 'Grep')]), 'Read a file, searched');
   assert.equal(stepSummary([{ id: 'h', kind: 'thinking' }]), '1 step');
 });
 
-test('what a show tool drew follows its step, also from inside a fold; a refused one draws nothing', () => {
-  const show = (id, status = 'ok') => ({ ...tool(id, 'mcp__homebot__show_table', status), ui: { tool: 'show_table', data: {} } });
+test('one tool still folds; thinking folds with it; two turns give two folds', () => {
+  assert.deepEqual(shape(transcript([user('u'), tool('a'), text('t')], true)), ['u', 'steps(a)', 't']);
+  const rows = transcript([user('u1'), tool('a'), { id: 'h', kind: 'thinking', text: 'hm' }, text('t'), tool('b', 'Read'), user('u2'), text('r'), tool('c'), tool('d')], true);
+  assert.deepEqual(shape(rows), ['u1', 'steps(a,h,b)', 't', 'u2', 'steps(c,d)', 'r']);
+  assert.equal(stepSummary(rows[1].steps), 'Ran a command, read a file');
+});
+
+test('subagents, tasks and notes stay in view, in place; a chat that starts mid-turn folds at the top', () => {
+  const agent = { ...tool('g', 'Task'), agent: { type: 'general-purpose' } };
+  const rows = transcript([tool('a'), text('t'), user('u'), { id: 'n', kind: 'note', text: 'Model switched' }, tool('b'), agent, { id: 'k', kind: 'task', text: 'x' }, text('r'), tool('c')], true);
+  assert.deepEqual(shape(rows), ['steps(a)', 't', 'u', 'steps(b,c)', 'n', 'g', 'k', 'r']);
+});
+
+test('what a show tool drew stays in place; a refused one draws nothing', () => {
   const rows = transcript([user('u'), show('s1'), tool('a'), show('s2'), tool('b'), show('s3', 'error'), show('s4', 'running')], true);
-  assert.deepEqual(rows.map((r) => [r.id, r.steps?.length || 0, !!r.ui]), [['u', 0, false], ['s1', 6, false], ['s1:ui', 0, true], ['s2:ui', 0, true]]);
-  assert.deepEqual(transcript([user('u'), show('s')], true).map((r) => r.id), ['u', 's', 's:ui']);
+  assert.deepEqual(shape(rows), ['u', 'steps(s1,a,s2,b,s3,s4)', 'ui(s1:ui)', 'ui(s2:ui)']);
 });
 
 test('an act element is open until the next message; that message answers it only if the element sent it (read from its mark)', () => {
@@ -44,7 +58,7 @@ test('an act element is open until the next message; that message answers it onl
 
 test('hidden thinking and empty replies leave no row', () => {
   const rows = transcript([user('u'), { id: 'h', kind: 'thinking', text: 'hm' }, { id: 'e', kind: 'assistant', text: '' }, tool('a')], false);
-  assert.deepEqual(rows.map((r) => [r.id, r.reply]), [['u', false], ['a', true]]);
+  assert.deepEqual(shape(rows), ['u', 'steps(a)']);
 });
 
 test('paths are shown from the folder, or from home', () => {
