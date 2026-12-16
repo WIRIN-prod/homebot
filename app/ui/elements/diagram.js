@@ -10,6 +10,6 @@ export default function Diagram({ data }) {
   const theme = typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light';
   return <figure className="ui-diagram flex min-w-0 flex-col gap-1 [&_.mermaid-wrap]:my-0">
     {data.title && <figcaption className="text-sm font-semibold">{String(data.title)}</figcaption>}
-    <MermaidBlock source={data.source} theme={theme}/>
+    <MermaidBlock source={data.source} theme={theme} strict/>
   </figure>;
 }

@@ -56,14 +56,15 @@ function CodeViewer({ content, filename }) {
   return <pre className="source-code"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }}/></pre>;
 }
 
-export function MermaidBlock({ source, theme }) {
+// strict: a diagram the model sent, whose source is checked too; your own files rely on the page's policy and the drawing check
+export function MermaidBlock({ source, theme, strict = false }) {
   const node = useRef(null);
   const rawId = useId();
   const [error, setError] = useState('');
   useEffect(() => {
     let cancelled = false;
     setError('');
-    if (OUTSIDE.test(source)) { setError('it points outside itself (an img: shape, a web address, url(), settings or a click)'); return; }
+    if (strict && OUTSIDE.test(source)) { setError('it points outside itself (an img: shape, a web address, url(), settings or a click)'); return; }
     (async () => {
       try {
         const { default: mermaid } = await import('mermaid');
@@ -84,7 +85,7 @@ export function MermaidBlock({ source, theme }) {
       } catch (e) { if (!cancelled) setError(e.message || 'This diagram could not be rendered.'); }
     })();
     return () => { cancelled = true; if (node.current) node.current.replaceChildren(); };
-  }, [source, theme, rawId]);
+  }, [source, theme, rawId, strict]);
   return <div className="mermaid-wrap">{error?<><div className="p-3 text-xs text-destructive">Diagram source could not be rendered: {error}</div><CodeViewer content={source} filename="diagram.mmd"/></>:<div ref={node} className="mermaid-diagram"/>}</div>;
 }
 

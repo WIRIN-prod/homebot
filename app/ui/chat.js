@@ -166,6 +166,9 @@ function Ask({ ask, onAnswer }) {
 function Act({ ui, answer, onSend }) {
   const sent = useRef(false);
   const [busy, setBusy] = useState(false);
+  // its queued answer was taken back (Stop, or removed): open again
+  const waited = useRef(!onSend);
+  useEffect(() => { if (waited.current && onSend && !answer) { sent.current = false; setBusy(false); } waited.current = !onSend; }, [onSend, answer]);
   const send = async (text) => {
     if (sent.current) return true;
     sent.current = true; setBusy(true);

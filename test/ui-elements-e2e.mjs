@@ -210,6 +210,10 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     await pane.getByLabel('Stop', { exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.chat-pane textarea[aria-label=Message]')?.value === 'GitHub');
     await box.fill('');
+    // the answer was taken back, so the question can be answered again with a tap
+    await page.waitForFunction(() => { const b = [...document.querySelectorAll('.chat-pane .ui-choice')].pop()?.querySelectorAll('button'); return b && [...b].some((x) => x.textContent.trim() === 'GitLab' && !x.disabled); });
+    await choice.getByRole('button', { name: 'GitLab', exact: true }).click();
+    await choice.getByText('Answered: GitLab').waitFor();
   });
   await check(`${label}: Claude's own question is still a waiting ask drawn with the same choices`, async () => {
     await box.fill('which colour');
