@@ -153,8 +153,8 @@ await check('a long request in a waiting row shows whole, at 1440 and at 390 wid
   try {
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
-      await go('');
-      const row = page.locator('.home .waiting-card', { hasText: 'bench chat' });
+      await go(width === 390 ? '?tab=overview' : ''); // a phone has no Home: its Overview tab lists what waits
+      const row = page.locator(width === 390 ? '.phone-pager section[aria-label=Overview] .waiting-card' : '.home .waiting-card', { hasText: 'bench chat' });
       await row.waitFor({ timeout: 8000 });
       const shown = await row.locator('.ask-detail').evaluate((el) => ({ text: el.textContent, clipped: el.scrollWidth > el.clientWidth }));
       assert.ok(shown.text.includes(RISKY), `${width}: the whole request is there`);
@@ -235,25 +235,27 @@ try {
   });
 } finally { rmSync(MEMORY_DIR, { recursive: true, force: true }); rmSync(BARE, { recursive: true, force: true }); }
 
-await check('phone pages share one 150ms fade; reduced motion and dialogs follow', async () => {
+await check('phone screens slide in and Back slides them out; reduced motion and dialogs follow', async () => {
   const phone = async (reducedMotion) => {
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 800 }, reducedMotion, storageState: await page.context().storageState() });
     const p = await ctx.newPage(); p.setDefaultTimeout(5000); return [ctx, p];
   };
-  const anim = (p) => p.evaluate(() => [...document.querySelectorAll('.page-in')].filter((e) => e.offsetParent).map((e) => { const c = getComputedStyle(e); return [c.animationName, c.animationDuration]; }));
   const [ctx, p] = await phone('no-preference');
   // tag the first message box and terminal the moment they appear, to see them swapped out by the narrow flip
   await p.addInitScript(() => new MutationObserver(() => document.querySelectorAll('.xterm, .chat-pane textarea').forEach((e) => { if (!e.dataset.first) e.dataset.first = '1'; })).observe(document, { childList: true, subtree: true }));
-  const name = () => p.evaluate(() => { const e = [...document.querySelectorAll('.page-in')].find((x) => x.offsetParent); return e && [getComputedStyle(e).animationName, getComputedStyle(e).animationDuration]; });
+  const name = () => p.evaluate(() => { const e = document.querySelector('.phone-stack .push-in'); return e && [getComputedStyle(e).animationName, getComputedStyle(e).animationDuration]; });
   await p.goto(`${BASE}/?s=${session.id}`); await p.waitForTimeout(700);
   await p.locator('.chat-pane').waitFor();
-  // in-app page changes: chat -> files -> a file, each replays the fade
-  await p.evaluate(() => { window.__fades = 0; document.addEventListener('animationstart', (e) => { if (e.animationName === 'page-in') window.__fades++; }, true); });
-  await p.getByRole('button', { name: 'Show files' }).click(); await p.waitForTimeout(500);
-  assert.equal(await p.evaluate(() => window.__fades), 1, 'chat -> files fades once');
-  assert.deepEqual(await name(), ['page-in', '0.15s']);
-  await p.getByText('README.md', { exact: true }).first().click(); await p.waitForTimeout(500);
-  assert.equal(await p.evaluate(() => window.__fades), 2, 'folder -> file fades again');
+  // in-app screen changes: chat -> files -> a file each slide in once; Back slides the file out
+  await p.evaluate(() => { window.__moves = []; document.addEventListener('animationstart', (e) => { if (/^(push-in|pop-out)$/.test(e.animationName)) window.__moves.push(e.animationName); }, true); });
+  await p.getByRole('button', { name: 'Chat options' }).click(); await p.getByRole('menuitem', { name: 'Show files' }).click(); await p.waitForTimeout(500); // a phone chat keeps it in ⋯
+  assert.deepEqual(await p.evaluate(() => window.__moves), ['push-in'], 'chat -> files slides in once');
+  assert.deepEqual(await name(), ['push-in', '0.22s']);
+  await p.locator('.phone-stack').getByText('README.md', { exact: true }).first().click(); await p.waitForTimeout(500);
+  assert.deepEqual(await p.evaluate(() => window.__moves), ['push-in', 'push-in'], 'folder -> file slides in again');
+  await p.goBack(); await p.waitForTimeout(500);
+  assert.deepEqual(await p.evaluate(() => window.__moves), ['push-in', 'push-in', 'pop-out'], 'Back slides the file out');
+  await p.locator('.phone-stack .pop-out').waitFor({ state: 'detached' });
   // a terminal opened by load is not remounted by the narrow flip
   await p.goto(`${BASE}/?term=wbterm`); await p.locator('.xterm').waitFor(); await p.waitForTimeout(1500);
   assert.equal(await p.locator('.xterm[data-first]').count(), 1, 'terminal kept after load');
@@ -277,10 +279,32 @@ await check('phone pages share one 150ms fade; reduced motion and dialogs follow
   await page.keyboard.press('Escape');
   await ctx.close();
   const [rctx, rp] = await phone('reduce');
-  await rp.goto(`${BASE}/?file=README.md`); await rp.waitForTimeout(500);
-  const ms = await rp.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.page-in')).animationDuration) * 1000);
+  await rp.goto(`${BASE}/?path=`); await rp.waitForTimeout(500);
+  await rp.locator('.phone-stack').getByText('README.md', { exact: true }).first().click();
+  const ms = await rp.locator('.phone-stack .push-in').evaluate((e) => parseFloat(getComputedStyle(e).animationDuration) * 1000);
   assert.ok(ms <= 0.01, `duration ${ms}ms`);
   await rctx.close();
+});
+
+await check('narrowing to a phone keeps the chat as a pushed screen, and widening brings the tabs back; so does a reload at 1440', async () => {
+  await go(`?file=README.md`);
+  await go(`?s=${session.id}`);
+  await tab('Side', 'bench chat').waitFor();
+  const box = (where) => page.locator(`${where} .chat-pane`).getByRole('textbox', { name: 'Message' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('[role=tablist][aria-label$=" tabs"]').count(), 0, 'no tab strip');
+    assert.ok(await box('.phone-stack').isVisible(), 'chat still shown, as a pushed screen');
+    assert.equal(await page.locator('.chat-pane').count(), 1, 'one chat, not a second copy');
+    assert.equal(await page.locator('footer[aria-label="Status"]').count(), 0, 'no status bar on a phone');
+    assert.equal(await page.getByRole('navigation', { name: 'Tabs' }).isVisible(), false, 'the screen covers the tab bar');
+  } finally { await page.setViewportSize({ width: 1440, height: 900 }); }
+  await tab('Side', 'bench chat').waitFor();
+  assert.equal(await page.locator('.chat-pane').count(), 1);
+  await page.reload();
+  await tab('Side', 'bench chat').waitFor();
+  assert.ok((await page.evaluate(() => localStorage.getItem('homebot-tabs'))).includes('README.md'), 'the file tab is kept');
 });
 
 await post(`/agents/api/sessions/${session.id}/close`, {});

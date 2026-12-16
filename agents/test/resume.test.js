@@ -127,3 +127,23 @@ test('gives up after ten tries in a row', async (t) => {
   assert.equal(session().resume, undefined);
   assert.equal(session().tries, 10);
 });
+
+test('a turn Claude starts by itself (a background task finished) that the limit refuses still waits for the reset', async (t) => {
+  const fake = fakeProvider('claude');
+  let emitNow;
+  const claude = { ...fake, open: async (o) => { emitNow = o.emit; return fake.open(o); } };
+  const s = setup(t, { claude });
+  const { id } = s.ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
+  await s.ws.send(id, { text: 'hello' });
+  await wait();
+  assert.equal(s.session().resume, undefined);
+  // refused before any reply streamed, so it never said "working"
+  emitNow({ type: 'limit', resets: Date.now() + HOUR });
+  emitNow({ type: 'state', state: 'idle' });
+  await wait();
+  assert.ok(s.session().resume, 'the chat waits for the limit, so the popup shows now');
+  // and the next message you write is not answered with that old limit
+  await s.ws.send(id, { text: 'hello again' });
+  await wait();
+  assert.equal(s.session().resume, undefined);
+});

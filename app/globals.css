@@ -177,8 +177,19 @@ pre code.hljs { padding: 0; background: transparent; }
 /* on a phone the lists are a whole screen, not a drawer over part of one */
 [data-mobile="true"][data-sidebar="sidebar"] { width: 100% !important; max-width: none; }
 
-/* one motion style: 150ms ease-out, shared by popups, sheets and phone page changes */
+/* one motion style: 150ms ease-out, shared by popups and sheets; a phone's pushed screens slide in 220ms on the same curve */
 :root { --motion: 150ms; --ease: cubic-bezier(0.2, 0, 0, 1); }
-@keyframes page-in { from { opacity: 0; } to { opacity: 1; } }
-.page-in { animation: page-in var(--motion) var(--ease); }
-@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+@keyframes push-in { from { transform: translateX(100%); } }
+@keyframes pop-out { to { transform: translateX(100%); } }
+.push-in { animation: push-in 220ms var(--ease); }
+.pop-out { animation: pop-out 220ms var(--ease) forwards; }
+/* tabs: a tap scrolls smoothly; what scrolls sideways itself keeps its swipe, and the terminal keeps its touches */
+.phone-pager { scroll-behavior: smooth; }
+.phone-pager :is(pre, table, .term-keys, .overflow-x-auto) { overscroll-behavior-x: contain; }
+.phone-pager .xterm { touch-action: pan-y; }
+/* a sideways drag the pager holds back (pager.js) must not turn into the browser's swipe back */
+html:has(.phone-pager) { overscroll-behavior-x: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .phone-pager { scroll-behavior: auto; }
+}

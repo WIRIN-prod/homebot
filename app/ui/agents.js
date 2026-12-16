@@ -9,6 +9,7 @@ import StatusDot from './status-dot';
 import { agentNews, listAgents } from '../../lib/terminal/agents';
 import { agentsOf } from '../../lib/chat';
 import { native } from '../../lib/app';
+import { headline as appHeadline, notifyOn } from '../../lib/notify';
 
 // the Android app has no Notification API; it shows them itself
 const permission = () => {
@@ -35,7 +36,11 @@ function beep(kind) {
 async function tellSystem(n, open) {
   if (permission() !== 'granted' || (!document.hidden && document.hasFocus())) return;
   const app = native();
-  if (app) return app.notify(headline(n), n.line.slice(0, 140), n.key);
+  if (app) {
+    // the chat's own link, so tapping the notification opens it
+    const url = new URL(n.chat ? `/?s=${encodeURIComponent(n.key)}` : `/?term=${encodeURIComponent(n.session)}`, location.href).href;
+    try { return app.notify(appHeadline(n), n.line.slice(0, 140), n.key, url); } catch { return app.notify(appHeadline(n), n.line.slice(0, 140), n.key); } // an app before 1.3.1 has only the 3-argument form
+  }
   const options = { body: n.line.slice(0, 140), tag: n.key, data: { key: n.key, session: n.session } };
   const worker = await navigator.serviceWorker?.getRegistration().catch(() => null);
   if (worker) return worker.showNotification(headline(n), options).catch(() => {});
@@ -67,7 +72,13 @@ export function useAgents({ sessions, chats, loaded, term, onOpen }) {
   };
 
   useEffect(() => {
-    try { setOn(localStorage.getItem('homebot-notify') !== 'off'); } catch {}
+    try {
+      const stored = localStorage.getItem('homebot-notify'), app = native();
+      // in the Android app they are on by default: ask for the permission once, on first load
+      if (app && stored === null) { localStorage.setItem('homebot-notify', 'on'); app.askNotify(); }
+      // a browser's in-page notices stay on unless turned off; its system ones wait for the permission (the opt-in)
+      setOn(app ? notifyOn({ inApp: true, stored }) : stored !== 'off');
+    } catch {}
     setAsked(permission());
     // a tapped system notification
     const tapped = (e) => {

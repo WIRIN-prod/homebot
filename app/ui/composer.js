@@ -173,7 +173,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <AttachmentActions><AttachmentAction aria-label={`Remove ${f.name}`} onClick={() => setFiles((old) => old.filter((x) => x.key !== f.key))}><X/></AttachmentAction></AttachmentActions>
       </Attachment>)}
     </AttachmentGroup>}
-    <InputGroup data-shell={shell || undefined} className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30">
+    <InputGroup data-shell={shell || undefined} className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30 data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:border-destructive data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:ring-destructive/30">
       <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(''); }}
         onSelect={(e) => setCaret(e.target.selectionStart)}
@@ -189,7 +189,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         {canDictate && <InputGroupButton size="icon-sm" className={cn(listening && 'text-destructive')} onClick={dictate} aria-pressed={listening} aria-label={listening ? 'Stop dictating' : 'Dictate'} title={listening ? 'Stop dictating' : 'Speak your message'}><Mic/></InputGroupButton>}
         {!extra?.side && <>
           <Select value={session.mode} onValueChange={(mode) => onChange({ mode })} items={modes.map(([value, label]) => ({ value, label }))}>
-            <SelectTrigger size="sm" className="min-w-0 shrink" aria-label="Permissions" title="Applies right away, also to the reply that is running"><SelectValue/></SelectTrigger>
+            <SelectTrigger size="sm" className="min-w-0 shrink" aria-label="Permissions" title="Applies right away, also to the reply that is running"><SelectValue className="block! truncate"/></SelectTrigger>
             <SelectContent><SelectGroup>{modes.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent>
           </Select>
           <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>

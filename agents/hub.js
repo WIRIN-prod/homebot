@@ -201,7 +201,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         if (event.type === 'item') chat.items.set(event.item.id, { ...event.item });
         if (event.type === 'delta') { const it = chat.items.get(event.id); if (!it) return; it.text += event.text; }
         if (event.type === 'state') {
-          const finished = chat.working && event.state === 'idle';
+          // a turn the limit refused before it streamed (one Claude started by itself) never said working, but it ended too
+          const finished = (chat.working || !!chat.limit) && event.state === 'idle';
           chat.working = event.state === 'working';
           if (finished) {
             settle(chat); askList(chat);

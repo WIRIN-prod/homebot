@@ -37,12 +37,10 @@ export function useUsage(provider, turn) {
 
 const SHORT = { '5 hours': '5h', Week: 'wk' };
 
-// turn: changes when a reply finishes, which is when the numbers move. compact: one line ("5h 32% · wk 15%") that opens the meters.
-export default function UsageBar({ provider, turn, compact }) {
-  const { got, now } = useUsage(provider, turn);
-  if (!got) return null;
+// the meters themselves: one per window, with how much is left and when it resets
+export function Meters({ provider, got, now, compact }) {
   const windows = windowsOf(got, now);
-  const meters = <aside className={compact ? 'usage flex flex-col gap-2 p-2 text-xs text-muted-foreground' : STRIP} aria-label={`${PROVIDERS[provider]} usage`}>
+  return <aside className={compact ? 'usage flex flex-col gap-2 p-2 text-xs text-muted-foreground' : STRIP} aria-label={`${PROVIDERS[provider]} usage`}>
     {got.error ? <p className="min-w-0 truncate" title={got.error}>{got.error}</p>
       : !windows.length ? <p>This account reports no limits.</p>
         : windows.map((w) => <div key={w.label} className="usage-window" title={w.resets ? `Resets in ${resetsIn(w.resets, now)}, ${clock(w.resets)}` : undefined}>
@@ -52,6 +50,14 @@ export default function UsageBar({ provider, turn, compact }) {
           </Progress>
         </div>)}
   </aside>;
+}
+
+// turn: changes when a reply finishes, which is when the numbers move. compact: one line ("5h 32% · wk 15%") that opens the meters.
+export default function UsageBar({ provider, turn, compact }) {
+  const { got, now } = useUsage(provider, turn);
+  if (!got) return null;
+  const windows = windowsOf(got, now);
+  const meters = <Meters provider={provider} got={got} now={now} compact={compact}/>;
   if (!compact) return meters;
   const low = windows.some((w) => w.left <= 20);
   return <DropdownMenu>

@@ -335,20 +335,20 @@ try {
     await page.locator('.new-chat').getByText('dot.png').waitFor();
     assert.equal(await page.evaluate(() => window.__share.length), 0, 'taken once');
   });
-  await check('phone: Home first, the menu opens the lists, nothing spills sideways', async () => {
+  await check('phone: the Overview tab stands in for Home, a new chat has its git details, nothing spills sideways', async () => {
     const phone = await open({ width: 390, height: 780 }, { hasTouch: true, isMobile: true });
-    await phone.locator('.home .home-project').first().waitFor();
     const wide = () => phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    await phone.getByRole('navigation', { name: 'Tabs' }).getByRole('button', { name: 'Overview', exact: true }).tap();
+    await phone.waitForURL(/tab=overview/);
+    await phone.locator('.phone-pager section[aria-label=Overview] .usage-window').first().waitFor();
     assert.ok(await wide());
     await phone.screenshot({ path: `${SHOTS}/home-phone.png` });
-    await phone.locator('.home').getByRole('button', { name: 'New chat' }).click();
-    await phone.locator('.new-chat .git-bar').waitFor();
+    await phone.goto(`${BASE}/?new=1`);
+    await phone.locator('.phone-stack .new-chat .git-bar').waitFor();
     assert.ok(await wide());
     await phone.screenshot({ path: `${SHOTS}/new-chat-phone.png` });
-    await phone.getByRole('button', { name: /^Toggle navigation/ }).click();
-    await phone.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'Home', exact: true }).click();
-    await phone.locator('.home').waitFor();
-    await phone.locator('[data-sidebar="sidebar"]').waitFor({ state: 'hidden' });
+    await phone.goBack();
+    await phone.locator('.phone-pager section[aria-label=Overview]').waitFor();
   });
   assert.deepEqual(errors, [], 'page errors');
   console.log('all home checks passed');

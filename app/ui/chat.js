@@ -5,12 +5,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, History, ListTodo, PanelRight, Pencil, RotateCcw, X } from 'lucide-react';
+import { ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, Gauge, History, ListTodo, PanelRight, Pencil, RotateCcw, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { FieldGroup, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -30,6 +31,9 @@ import SessionPanel from './session-panel';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import { AgentCard, Steps, Thinking, Tool } from './steps';
 import FileDrawer from './file-drawer';
+import { PhoneHeader } from './phone/phone-shell';
+import FiveHourBar from './phone/usage-bar';
+import UsageSheet from './phone/usage-sheet';
 import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitBash } from '../../lib/chat';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'] };
@@ -173,7 +177,7 @@ function Older({ onLoad }) {
   return <Button ref={here} variant="ghost" size="sm" className="older-messages self-center" disabled={busy} onClick={() => load.current()}>{busy ? 'Loading…' : 'Show older messages'}</Button>;
 }
 
-export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side }) {
+export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, phone, project }) {
   const [view, setView] = useState(null);
   const [started, setStarted] = useState('');
   const [error, setError] = useState('');
@@ -193,6 +197,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   const [roomy, setRoomy] = useState(true);
   const [round, setRound] = useState(0);
   const [notice, setNotice] = useState('');
+  const [usage, setUsage] = useState(false); // the phone's Usage sheet
   // settings are shown as soon as they are picked; the session list catches up
   const [picked, setPicked] = useState({});
   const current = session && { ...session, ...picked };
@@ -331,9 +336,19 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     onReview={() => setPanel('changes')} onCompact={() => act(`chats/${id}/control`, { action: 'compact' })}/>;
 
   return <section className={`${side ? 'side-chat' : 'chat-pane'} flex size-full min-h-0 min-w-0 flex-col bg-background`} aria-label={side ? 'Side chat' : 'Chat'}>
-    {!side && <header className="chat-head @container flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b py-1.5 pr-2 pl-3">
+    {!side && phone && <>
+      <PhoneHeader title={session?.name || past?.title || 'Past chat'} sub={project || shortened(cwd, '')} onBack={() => history.back()}
+        menu={<ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onReload={reloadSkills} onRestart={restart} live={!!session}
+          extra={<>
+            {onShowFiles && <DropdownMenuItem onClick={onShowFiles}><FilesIcon/>Show files</DropdownMenuItem>}
+            <DropdownMenuItem onClick={() => showPanel(true)}><PanelRight/>Session panel</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setUsage(true)}><Gauge/>Usage</DropdownMenuItem>
+          </>}/>}/>
+      <FiveHourBar provider={provider} turn={round}/>
+    </>}
+    {!side && !phone && <header className="chat-head @container flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b py-1.5 pr-2 pl-3">
       {nav}
-      <Button variant="ghost" size="icon-sm" className={nav ? 'max-md:hidden' : ''} onClick={onBack} aria-label="Back to files"><ChevronLeft/></Button>
+      <Button variant="ghost" size="icon-sm" className={nav ? 'max-[999px]:hidden' : ''} onClick={onBack} aria-label="Back to files"><ChevronLeft/></Button>
       <AgentIcon className={`size-4 shrink-0 ${agentTone}`} aria-label={PROVIDERS[provider]}/>
       <div className="flex min-w-24 flex-1 items-baseline gap-2.5 @lg:min-w-48">
         <h1 className="max-w-full shrink-0 truncate text-base font-bold">{session?.name || past?.title || 'Past chat'}</h1>
@@ -407,6 +422,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       </SheetContent>
     </Sheet>}
     <FileDrawer target={peek} onClose={() => setPeek(null)}/>
+    {phone && <UsageSheet open={usage} onClose={() => setUsage(false)} providers={[provider]}/>}
     {session && !side && <>
       <ContextDialog chatId={id} open={panel === 'context'} onClose={() => setPanel('')}/>
       <McpDialog chatId={id} open={panel === 'mcp'} onClose={() => setPanel('')} onRestart={restart}/>
