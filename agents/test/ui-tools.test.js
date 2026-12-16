@@ -51,11 +51,14 @@ test('keys a tool does not have are refused at every level, by name', () => {
 });
 
 test('a diagram cannot point outside: no picture shapes, web addresses, url(), links or clicks', () => {
-  assert.ok(check('show_diagram', { source: 'flowchart TD\n  A[Click here, see the docs] --> B' }).data);
+  for (const source of ['flowchart TD\n  A[Click here, see the docs] --> B', 'flowchart TD\n  A[the href attribute] --> B["a // comment"]']) assert.ok(check('show_diagram', { source }).data, source);
   for (const source of ['flowchart TD\n  A@{ img: "https://attacker.invalid/m.png", label: "x" }', 'flowchart TD\n  A@{ img: "//attacker.invalid/m.png" }',
     'flowchart TD\n  A --> B\n  style A fill:url(/x.svg)', 'flowchart TD\n  A\n  classDef c fill:url(#g)', 'flowchart TD\n  A\n  click A "https://x.invalid"',
     'flowchart TD\n  A\n  click A call f()', 'flowchart TD\n  A[see http://x.invalid]', "%%{init: {'themeCSS': '@import \"x.css\";'}}%%\nflowchart TD\n  A",
-    'flowchart TD\n  A\n  style A background:image-set("x.png" 1x)', 'flowchart TD\n  A["<a href=x>y</a>"]']) fails(check('show_diagram', { source }), 'outside');
+    'flowchart TD\n  A\n  style A background:image-set("x.png" 1x)',
+    // escapes hide words from a plain text check: YAML in a shape, CSS in frontmatter settings
+    'flowchart TD\n  A@{ "i\\x6dg": "https\\x3a\\x2f\\x2fattacker.invalid/m.png", label: "x" } --> B',
+    '---\nconfig:\n  themeCSS: "@font-face{font-family:x;src:\\\\75rl(https\\\\3a//attacker.invalid/f.woff)} text{font-family:x}"\n---\nflowchart TD\n  A --> B']) fails(check('show_diagram', { source }), 'outside');
 });
 
 test('images: only data: pictures up to 2 MB, never web or other data: types', () => {
@@ -199,4 +202,9 @@ test('a form answer never reads inherited keys: fields called constructor or __p
   const data = { title: 'f', fields: [{ name: 'constructor', type: 'text' }, { name: '__proto__', type: 'text', required: true }] };
   assert.equal(checkAnswer('ask_form', data, { fields: JSON.parse('{"__proto__":"x"}') }).text, '{"fields":{"__proto__":"x"}}');
   assert.match(checkAnswer('ask_form', data, { fields: {} }).error, /required/);
+});
+
+test('the diagram source check is the same as the page’s', () => {
+  const pick = (file, at) => fs.readFileSync(new URL(file, import.meta.url), 'utf8').split('\n').find((l) => l.startsWith(at)).slice(at.length);
+  assert.equal(pick('../ui-tools.js', 'const OUTSIDE = '), pick('../../lib/diagram.js', 'export const OUTSIDE = '));
 });

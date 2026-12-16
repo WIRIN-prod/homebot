@@ -31,8 +31,8 @@ export const TOOLS_UI = Object.entries(SCHEMAS).map(([name, [description, schema
 export const UI_NAMES = new Set(Object.keys(SCHEMAS));
 
 // Mermaid fetches some things by itself even at its strict level (a shape's img: is loaded at once): a diagram may not
-// name anything outside it. Kept the same as OUTSIDE in app/ui/files.js, which checks again before drawing.
-const OUTSIDE = /\bimg\s*:|:\/\/|["'(\s]\/\/|url\s*\(|image-set|@import|%%\{|\bhref\b|^\s*click\s/im;
+// name anything outside it. Kept the same as OUTSIDE in lib/diagram.js, which the page checks again before drawing.
+const OUTSIDE = /\bimg["']?\s*:|\?\s*["']?img\b|@\{[\s\S]*?(\bimg\b|\\)|:\/\/|url\s*\(|image-set|@import|@font-face|themeCSS|%%\{|^\s*config\s*:|^\s*(style|classDef|linkStyle)\b[^\n]*\\|^\s*click\s/im;
 const DATA_IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/]*={0,2})$/;
 // what a call needs beyond its schema: pictures only from files or small data: images
 function extra(tool, data) {
@@ -46,7 +46,7 @@ function extra(tool, data) {
     } else if (/^[a-z][\w+.-]*:/i.test(src)) return 'Images must be files in the chat folder or uploads, or data: images. Put web images in your text as links.';
     else if (src.length > 4000) return 'An image path can be up to 4000 characters.';
   }
-  if (tool === 'show_diagram' && OUTSIDE.test(data.source)) return 'A diagram cannot point outside itself: no img: shapes, web addresses, url(), image-set, @import, %%{ }%% settings, href or click lines.';
+  if (tool === 'show_diagram' && OUTSIDE.test(data.source)) return 'A diagram cannot point outside itself: no img: shapes, escapes in shape data or style lines, web addresses, url(), image-set, @import, @font-face, themeCSS, %%{ }%% or frontmatter config: settings, or click lines.';
   if (tool === 'ask_form') for (const f of data.fields) if (f.type === 'select' && !(f.options?.length >= 1)) return `The select field “${f.name}” needs options.`;
   return '';
 }

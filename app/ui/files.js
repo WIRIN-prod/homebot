@@ -18,6 +18,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Toggle } from '@/components/ui/toggle';
+import { OUTSIDE, svgOutside } from '../../lib/diagram';
 
 hljs.registerLanguage('dockerfile', dockerfile);
 hljs.registerLanguage('powershell', powershell);
@@ -55,10 +56,6 @@ function CodeViewer({ content, filename }) {
   return <pre className="source-code"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }}/></pre>;
 }
 
-// Mermaid loads some things by itself even at its strict level (a shape's img: at once), and the page has no img-src
-// policy: a diagram that names anything outside itself is shown as source. Same as OUTSIDE in agents/ui-tools.js.
-const OUTSIDE = /\bimg\s*:|:\/\/|["'(\s]\/\/|url\s*\(|image-set|@import|%%\{|\bhref\b|^\s*click\s/im;
-
 export function MermaidBlock({ source, theme }) {
   const node = useRef(null);
   const rawId = useId();
@@ -66,7 +63,7 @@ export function MermaidBlock({ source, theme }) {
   useEffect(() => {
     let cancelled = false;
     setError('');
-    if (OUTSIDE.test(source)) { setError('it points outside itself (an img: shape, a web address, url(), a link or a click)'); return; }
+    if (OUTSIDE.test(source)) { setError('it points outside itself (an img: shape, a web address, url(), settings or a click)'); return; }
     (async () => {
       try {
         const { default: mermaid } = await import('mermaid');
@@ -80,6 +77,9 @@ export function MermaidBlock({ source, theme }) {
         });
         const id = `homebot-diagram-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
         const rendered = await mermaid.render(id, source);
+        // checked before it is shown: parsing it as a separate document runs and loads nothing
+        const wrong = svgOutside(new DOMParser().parseFromString(rendered.svg, 'text/html'));
+        if (wrong) throw new Error(`the drawing has ${wrong}, which could load something from outside`);
         if (!cancelled && node.current) node.current.innerHTML = rendered.svg;
       } catch (e) { if (!cancelled) setError(e.message || 'This diagram could not be rendered.'); }
     })();

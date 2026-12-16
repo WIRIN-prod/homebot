@@ -4,9 +4,11 @@ const nextConfig = {
   poweredByHeader: false,
   compress: true,
   serverExternalPackages: ['highlight.js'],
-  // pages only: /api/asset and /api/raw set their own sandbox policy
+  // the one app page (/api/asset, /api/raw and /api/page set their own policies). Pictures, fonts, media and requests
+  // stay on the site, whatever the model's text or a diagram asks for. No script-src: Next's own inline scripts need it open.
   async headers() {
-    return [{ source: '/', headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'self'; frame-src 'self' blob:" }] }];
+    return [{ source: '/', headers: [{ key: 'Content-Security-Policy', value: ["frame-ancestors 'self'", "frame-src 'self' blob:", "img-src 'self' data: blob:", "font-src 'self' data:",
+      "media-src 'self' data: blob:", "connect-src 'self'", "style-src 'self' 'unsafe-inline'", "object-src 'none'", "base-uri 'self'"].join('; ') }] }];
   },
 };
 

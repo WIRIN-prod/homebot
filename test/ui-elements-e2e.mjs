@@ -20,6 +20,21 @@ const check = async (name, fn) => {
   catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.stack.split('\n').slice(0, 4).join(' | ')); }
 };
 
+await check('the app page has a security policy that keeps pictures, fonts and requests on the site', async () => {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const page = await context.newPage();
+  const policy = (await page.goto(BASE)).headers()['content-security-policy'] || '';
+  for (const part of ["img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self'", "object-src 'none'", "base-uri 'self'", "frame-ancestors 'self'"]) assert.ok(policy.includes(part), `${part} in: ${policy}`);
+  // the browser itself refuses an outside picture, whatever drew it
+  const refused = await page.evaluate(() => new Promise((done) => {
+    document.addEventListener('securitypolicyviolation', (e) => done(`${e.effectiveDirective} ${e.blockedURI}`));
+    new Image().src = 'https://attacker.invalid/csp.png';
+    setTimeout(() => done('not refused'), 2000);
+  }));
+  assert.equal(refused, 'img-src https://attacker.invalid/csp.png');
+  await context.close();
+});
+
 for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 900 } }], ['phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' }]]) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, ...options });
   const page = await context.newPage();
@@ -85,7 +100,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
       .filter((v) => /attacker|javascript:/i.test(v) || (/^(IMG|image|LINK|SOURCE|use) /.test(v) && /\/\//.test(v) && !v.includes(location.host))));
     assert.deepEqual(bad, []);
     assert.equal(await page.evaluate(() => window.__pwned), undefined);
-    assert.equal(await pane.locator('.ui-diagram .mermaid-wrap', { hasText: 'outside' }).count(), 2, 'both diagrams shown as source');
+    assert.equal(await pane.locator('.ui-diagram .mermaid-wrap', { hasText: 'outside' }).count(), 4, 'every such diagram shown as source');
   });
   await check(`${label}: a wide table scrolls inside itself, the page does not`, async () => {
     const box = pane.locator('.ui-table').last().locator('[data-slot=table-container]');

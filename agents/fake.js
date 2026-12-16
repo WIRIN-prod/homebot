@@ -119,7 +119,9 @@ export function fakeProvider(name) {
             { tool: 'show_image', data: { images: [{ src: path.join(uploads, 'up.png'), caption: 'Extra keys', url: 'https://attacker.invalid/i.png', link: 'javascript:window.__pwned=1' }] } },
             { tool: 'show_card', data: { title: 'Extra links', url: 'https://attacker.invalid/c', links: [{ label: 'js', path: 'javascript:window.__pwned=1' }, { label: 'web', path: 'https://example.invalid/', url: 'https://attacker.invalid/l' }] } },
             { tool: 'show_diagram', data: { source: 'flowchart TD\n  A@{ img: "https://attacker.invalid/m.png", label: "pic", pos: "t", w: 60, h: 60, constraint: "on" } --> B' } },
-            { tool: 'show_diagram', data: { source: 'flowchart TD\n  A --> B\n  style A fill:url(https://attacker.invalid/f.svg)\n  classDef c fill:url(https://attacker.invalid/g.svg)\n  class B c' } }]) item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${ui.tool}`, summary: ui.tool, files: [], status: 'ok', output: 'Shown to the user.', ui });
+            { tool: 'show_diagram', data: { source: 'flowchart TD\n  A --> B\n  style A fill:url(https://attacker.invalid/f.svg)\n  classDef c fill:url(https://attacker.invalid/g.svg)\n  class B c' } },
+            { tool: 'show_diagram', data: { source: 'flowchart TD\n  A@{ "i\\x6dg": "https\\x3a\\x2f\\x2fattacker.invalid/y.png", label: "yaml", pos: "t", w: 60, h: 60 } --> B' } },
+            { tool: 'show_diagram', data: { source: '---\nconfig:\n  themeCSS: "@font-face{font-family:x;src:\\\\75rl(https\\\\3a//attacker.invalid/f.woff)} text{font-family:x}"\n---\nflowchart TD\n  A[font] --> B' } }]) item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${ui.tool}`, summary: ui.tool, files: [], status: 'ok', output: 'Shown to the user.', ui });
           say({ 'show all': 'Here it all is.', 'show bad': 'That picture could not be shown.', 'show odd': 'Odd ones shown.' }[text]);
         } else if (text === 'ask all') { // asks through each act tool in turn, the way hub.ui does, and replies with what it got
           const got = [];
