@@ -13,8 +13,8 @@ import { fakeProvider } from '../fake.js';
 const KEY = 'test-key-0123456789';
 async function start() {
   const hub = createHub({ claude: fakeProvider('claude'), codex: fakeProvider('codex') });
-  const workspace = createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'srv-')), 'workspace.json') });
   const notices = createNotices();
+  const workspace = createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'srv-')), 'workspace.json'), notices });
   const server = createServer({ hub, workspace, notices, key: KEY });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -69,6 +69,28 @@ test('the workspace carries the notices', async (t) => {
   const [notice] = (await s.call('/api/workspace')).body.notices;
   assert.equal(notice.title, 'App failed: weather');
   assert.equal(notice.url, '/?app=weather');
+});
+
+test('the Android app asks for what is new by itself: ready to post, without kinds that are off or answered questions', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  assert.equal((await s.call('/api/notices', null, '')).status, 401);
+  const look = async (q = '') => (await s.call(`/api/notices${q}`)).body;
+  assert.deepEqual(await look(), { last: 0, notices: [] });
+  s.notices.add({ kind: 'failed', title: 'App failed: weather', text: 'x'.repeat(200), url: '/?app=weather' });
+  const { last } = await look();
+  assert.deepEqual(await look(), { last, notices: [] }, 'what was there before its first look is not news');
+  assert.deepEqual(await look('?after=0&off='), { last, notices: [{ id: last, channel: 'apps', title: 'App failed: weather', text: 'x'.repeat(140), tag: `notice:${last}`, url: '/?app=weather' }] });
+  assert.deepEqual(await look('?after=0&off=usage,apps'), { last, notices: [] });
+  assert.deepEqual(await look(`?after=${last}`), { last, notices: [] });
+
+  const { sid, id } = await s.open('claude', 'please run the tests');
+  const view = await s.watch(id, (v) => v.asks.length);
+  const asked = (await look(`?after=${last}`)).notices;
+  assert.deepEqual(asked.map((n) => [n.channel, n.tag, n.url]), [['needs_you', sid, `/?s=${sid}`]]);
+  await s.call(`/api/chats/${id}/answer`, { askId: view.asks[0].id, decision: 'allow' });
+  await s.watch(id, (v) => v.state === 'idle');
+  assert.deepEqual((await look(`?after=${last}`)).notices.map((n) => n.channel), ['finished']);
 });
 
 test('a chat asks before acting, waits for the answer, then finishes', async (t) => {

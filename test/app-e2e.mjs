@@ -14,12 +14,17 @@ const check = async (name, fn) => { await fn(); console.log('ok -', name); };
 async function open(app) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 860 } });
   if (app) await context.addInitScript((version) => {
-    const told = (window.told = { notices: [], asked: 0, volume: null, allowed: false });
+    const told = (window.told = { notices: [], asked: 0, volume: null, allowed: false, shown: -1 });
     window.HomebotNative = {
       version: () => version, canNotify: () => told.allowed,
       askNotify: () => { told.asked++; told.allowed = true; window.dispatchEvent(new Event('homebot-permission')); },
       notify: (title, body, tag, url) => told.notices.push({ title, body, tag, url }),
-      ...(version === '1.3.3' && { notifyAs: (channel, title, body, tag, url) => told.notices.push({ channel, title, body, tag, url }) }),
+      ...(version >= '1.3.3' && { notifyAs: (channel, title, body, tag, url) => told.notices.push({ channel, title, body, tag, url }) }),
+      // KeepAlive.java's side: the choices it was given, and the newest notice either side has shown
+      ...(version >= '1.4.0' && {
+        watch: (on, off) => { told.watch = { on, off }; },
+        noticed: (id) => { const before = told.shown; told.shown = Math.max(before, id); return before; },
+      }),
       setVolumeScroll: (on) => { told.volume = on; },
     };
   }, app);
@@ -171,6 +176,34 @@ try {
     await hide(phone);
     await phone.waitForTimeout(5000);
     assert.equal(await phone.evaluate(() => window.told.notices.length), 0);
+    await phone.context().close();
+  });
+  await check('the app knows this device\'s choices, and what it showed by itself is not shown again by the page', async () => {
+    const phone = await open('1.4.0');
+    const watching = (on, off) => phone.waitForFunction(([a, b]) => window.told.watch?.on === a && window.told.watch.off === b, [on, off], { timeout: 15000 });
+    await signIn(phone);
+    await watching(true, '');
+    await phone.waitForFunction(() => window.told.shown >= 0);
+    await settings(phone);
+    await side(phone).getByRole('switch', { name: 'Usage restored' }).click();
+    await watching(true, 'usage');
+    await phone.reload();
+    await watching(true, 'usage');
+    await hide(phone);
+    await phone.waitForFunction(() => window.told.shown >= 0);
+    // what the service does: asks, marks, posts
+    const look = (after) => phone.evaluate((a) => fetch(`/agents/api/notices?off=usage&after=${a}`).then((r) => r.json()), after);
+    const before = await phone.evaluate(() => window.told.shown);
+    await phone.evaluate(() => { window.told.shown = Number.MAX_SAFE_INTEGER; }); // the app is always first
+    assert.equal(await failRun(phone), 200);
+    let found;
+    for (let i = 0; i < 20 && !found?.notices.length; i++) { found = await look(before); await phone.waitForTimeout(500); }
+    assert.deepEqual(found.notices.map((n) => [n.channel, n.title, n.url]), [['apps', 'App failed: weather', '/?app=weather']]);
+    await phone.waitForTimeout(5000);
+    assert.equal(await phone.evaluate(() => window.told.notices.length), 0);
+    await settings(phone);
+    await side(phone).getByRole('button', { name: 'Lock library' }).click();
+    await watching(false, '');
     await phone.context().close();
   });
   await check('in a browser: older notices stay away, a new one shows as a toast and opens the app', async () => {

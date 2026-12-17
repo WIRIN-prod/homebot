@@ -11,6 +11,7 @@ import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -28,6 +29,7 @@ import android.graphics.Bitmap;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
@@ -73,6 +75,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import tailnet.Tailnet;
 
@@ -88,11 +91,11 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> picked;           // the page waiting for chosen files
     private String site = "";          // the address on screen
     private String opening;            // a tapped notification's path, until a Homebot page can load it
-    private static final String OPEN = "url";
+    static final String OPEN = "url";
     private boolean connecting;
     private final List<String> shares = new ArrayList<>(); // what was shared to Homebot, until a Homebot page is there to take it
     private boolean pageReady;
-    private boolean resumed;
+    static volatile boolean resumed; // in front: the page tells you things itself, so KeepAlive needn't
     private volatile boolean retrying; // one onResume check at a time
     private static final int MOST_SHARED = 15 * 1024 * 1024; // per file
     private WebView web;
@@ -103,19 +106,19 @@ public class MainActivity extends Activity {
     // Homebot's own way onto your tailnet, so the Tailscale app needn't be on: a proxy port once started
     // static: tsnet lives as long as the process, which can outlast this activity (KeepAlive), and Go can't start it twice
     private static volatile int tunnelPort;
-    private static volatile boolean tailnetOn; // started (or starting) in this process
-    private static boolean tailnetTried; // UI thread only
+    static volatile boolean tailnetOn; // started (or starting) in this process
+    private static volatile boolean tailnetTried;
     private boolean tunneled; // the site on screen is reached through it
-    private static final String VIA = "tailnet ";
+    static final String VIA = "tailnet ";
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (disconnecting(getIntent())) return;
         channels();
-        sites.addAll(lines("sites.txt"));
-        volumeScript = String.join("\n", lines("volume.js"));
-        backScript = String.join("\n", lines("back.js"));
+        sites.addAll(lines(this, "sites.txt"));
+        volumeScript = String.join("\n", lines(this, "volume.js"));
+        backScript = String.join("\n", lines(this, "back.js"));
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BACKGROUND);
@@ -165,7 +168,7 @@ public class MainActivity extends Activity {
         setContentView(root);
         take(getIntent());
         opening = linkIn(getIntent());
-        startTailnet();
+        startTailnet(getApplicationContext(), sites, (text) -> runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) crashed(text); }));
         connect();
     }
 
@@ -187,7 +190,10 @@ public class MainActivity extends Activity {
         manager.createNotificationChannel(channel);
     }
 
-    private static boolean onTailnet(String site) {
+    /** What the app remembers, shared with KeepAlive. The name is the one getPreferences used before 1.4.0. */
+    static SharedPreferences saved(Context context) { return context.getSharedPreferences("MainActivity", MODE_PRIVATE); }
+
+    static boolean onTailnet(String site) {
         String host = Uri.parse(site).getHost();
         if (host == null) return false;
         if (host.endsWith(".ts.net")) return true;
@@ -196,7 +202,8 @@ public class MainActivity extends Activity {
         try { int second = Integer.parseInt(parts[1]); return second >= 64 && second < 128; } catch (NumberFormatException e) { return false; } // 100.64.0.0/10
     }
 
-    private void startTailnet() {
+    /** crashed: shows why it failed; null when there is no screen to show it on, and then a later call may try again. */
+    static void startTailnet(Context context, List<String> sites, Consumer<String> crashed) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return; // older WebView: the Tailscale app it is
         StringBuilder allowed = new StringBuilder();
         for (String each : sites) {
@@ -205,32 +212,34 @@ public class MainActivity extends Activity {
             allowed.append(url.getHost()).append(':').append(url.getPort() < 0 ? 443 : url.getPort()).append('\n');
         }
         if (allowed.length() == 0 || tailnetTried) return; // already running (or failed) in this process: reuse it
-        tailnetTried = true;
         // a crash in the Go part takes the whole app down: if the last start never got past it, skip it this time and say why
-        SharedPreferences saved = getPreferences(MODE_PRIVATE);
-        File report = new File(getFilesDir(), "tailnet-crash.txt");
-        if (saved.getBoolean("tailnetStarting", false)) {
+        SharedPreferences saved = saved(context);
+        File report = new File(context.getFilesDir(), "tailnet-crash.txt");
+        boolean failed = saved.getBoolean("tailnetStarting", false);
+        if (failed && crashed == null) return; // left for the next time Homebot is opened
+        tailnetTried = true;
+        if (failed) {
             saved.edit().putBoolean("tailnetStarting", false).commit();
             String text;
             try { text = new String(Files.readAllBytes(report.toPath()), StandardCharsets.UTF_8); } catch (IOException e) { text = ""; }
-            crashed(text.isEmpty() ? "(no report: it crashed before it could write one)" : text);
+            crashed.accept(text.isEmpty() ? "(no report: it crashed before it could write one)" : text);
             return;
         }
         saved.edit().putBoolean("tailnetStarting", true).commit(); // commit, not apply: it must be on disk before a crash
         tailnetOn = true;
-        background.execute(() -> {
+        new Thread(() -> {
             try {
                 Tailnet.crashLog(report.getPath());
                 Tailnet.setInterfaces(interfaces());
-                tunnelPort = (int) Tailnet.start(getFilesDir() + "/tailnet", allowed.toString());
+                tunnelPort = (int) Tailnet.start(context.getFilesDir() + "/tailnet", allowed.toString());
             } catch (Throwable e) { // Throwable: a library that won't load is an Error, and would crash the app
                 tailnetOn = false;
-                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) crashed(android.util.Log.getStackTraceString(e)); });
+                if (crashed != null) crashed.accept(android.util.Log.getStackTraceString(e)); else tailnetTried = false;
             }
             // shortcut: only crashes in the first 20 s are noticed, enough for start-up; a later one just restarts the app
             // main looper, not the WebView: it must still run if this activity is gone by then
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> saved.edit().putBoolean("tailnetStarting", false).apply(), 20000);
-        });
+        }).start();
     }
 
     private void crashed(String text) {
@@ -258,7 +267,10 @@ public class MainActivity extends Activity {
         return out.toString();
     }
 
-    private Proxy tunnel() {
+    /** Tells Homebot's Tailscale connection which networks the phone is on now. */
+    static void networkChanged() { if (tunnelPort > 0) Tailnet.setInterfaces(interfaces()); }
+
+    static Proxy tunnel() {
         return new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", tunnelPort));
     }
 
@@ -268,7 +280,7 @@ public class MainActivity extends Activity {
 
     /** Until the app has joined your tailnet once, signing in to Tailscale comes first: the sign-in address, else "". */
     private String needsLogin() {
-        SharedPreferences saved = getPreferences(MODE_PRIVATE);
+        SharedPreferences saved = saved(this);
         if (saved.getBoolean("tailnetIn", false)) return "";
         try {
             for (int i = 0; i < 40 && tailnetOn; i++) { // up to 12 s for Tailscale to say which
@@ -284,7 +296,7 @@ public class MainActivity extends Activity {
     }
 
     // up to 15 s for Homebot's Tailscale connection; false at once when it needs you to sign in
-    private boolean tunnelReady() throws InterruptedException {
+    static boolean tunnelReady() throws InterruptedException {
         for (int i = 0; i < 50; i++) {
             if (tunnelPort > 0 && Tailnet.ready()) return true;
             if (tunnelPort > 0 && !Tailnet.loginURL().isEmpty()) return false;
@@ -400,9 +412,9 @@ public class MainActivity extends Activity {
         shares.clear();
     }
 
-    private List<String> lines(String asset) {
+    static List<String> lines(Context context, String asset) {
         List<String> out = new ArrayList<>();
-        try (BufferedReader in = new BufferedReader(new InputStreamReader(getAssets().open(asset), StandardCharsets.UTF_8))) {
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(context.getAssets().open(asset), StandardCharsets.UTF_8))) {
             for (String line = in.readLine(); line != null; line = in.readLine()) if (!line.trim().isEmpty()) out.add(line);
         } catch (IOException e) {
             throw new IllegalStateException("missing " + asset, e);
@@ -446,7 +458,7 @@ public class MainActivity extends Activity {
         if (connecting) return;
         connecting = true;
         show("Looking for Homebot…", false);
-        SharedPreferences saved = getPreferences(MODE_PRIVATE);
+        SharedPreferences saved = saved(this);
         String last = saved.getString("site", "");
         background.execute(() -> {
             if (!needsLogin().isEmpty()) {
@@ -461,6 +473,7 @@ public class MainActivity extends Activity {
             String login = tunnelPort > 0 ? Tailnet.loginURL() : "";
             runOnUiThread(() -> {
                 connecting = false;
+                if (isDestroyed()) return;
                 if (answer.isEmpty()) {
                     if (!login.isEmpty()) {
                         show("Can't reach Homebot.\n\nSign in to Tailscale once and Homebot reaches your server from anywhere, without the Tailscale app. Or join your home Wi-Fi.", true);
@@ -531,15 +544,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void notifyAs(String kind, String title, String body, String tag, String url) {
             if (!canNotify()) return;
-            NotificationManager manager = getSystemService(NotificationManager.class);
-            String channel = manager.getNotificationChannel(kind) == null ? "finished" : kind; // Android drops one without a channel
-            Intent open = new Intent(MainActivity.this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            if (url != null) open.putExtra(OPEN, url);
-            manager.notify(tag, 1, new Notification.Builder(MainActivity.this, channel)
-                    .setSmallIcon(R.drawable.notice).setContentTitle(title).setContentText(body).setAutoCancel(true)
-                    .setContentIntent(PendingIntent.getActivity(MainActivity.this, java.util.Objects.hashCode(tag), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
-                    .build());
+            KeepAlive.post(MainActivity.this, kind, title, body, tag, url);
         }
+
+        /** Since 1.4.0: which notifications you want, for when the page is closed. See KeepAlive.watch and noticed. */
+        @JavascriptInterface
+        public void watch(boolean on, String off) { KeepAlive.watch(MainActivity.this, on, off); }
+
+        @JavascriptInterface
+        public long noticed(long id) { return KeepAlive.noticed(MainActivity.this, id); }
     }
 
     @Override
@@ -680,7 +693,7 @@ public class MainActivity extends Activity {
         keepAlive();
         String current = site;
         if (connecting || retrying || isFinishing()) return;
-        if (tunnelPort > 0) background.execute(() -> Tailnet.setInterfaces(interfaces())); // the network may have changed
+        background.execute(MainActivity::networkChanged);
         // back from signing in to Tailscale (or anywhere) with nothing on screen: look again
         if (current.isEmpty() || offline.getVisibility() == View.VISIBLE) {
             if (retry.getVisibility() == View.VISIBLE || signIn.getVisibility() == View.VISIBLE) connect();
@@ -704,9 +717,13 @@ public class MainActivity extends Activity {
         });
     }
 
+    // the process lives on (KeepAlive): without this the closed page would go on running, and notify beside a new one
     @Override
     protected void onDestroy() {
-        if (isFinishing()) stopService(new Intent(this, KeepAlive.class));
+        if (web != null) {
+            ((ViewGroup) web.getParent()).removeView(web);
+            web.destroy();
+        }
         super.onDestroy();
     }
 

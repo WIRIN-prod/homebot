@@ -1,4 +1,4 @@
-// What the page should tell you, besides terminals and tickets changing state. The page polls this list and shows each notice once per device.
+// What the page and the Android app should tell you, besides terminals changing state. Both poll this list and show each notice once per device.
 // shortcut: in memory, so a restart drops what no device has fetched yet; keep it in a file if that starts to matter.
 export function createNotices({ limit = 50, now = Date.now } = {}) {
   let list = [], last = 0;

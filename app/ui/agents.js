@@ -10,7 +10,7 @@ import StatusDot from './status-dot';
 import { agentNews, listAgents } from '../../lib/terminal/agents';
 import { agentsOf } from '../../lib/chat';
 import { native } from '../../lib/app';
-import { KINDS, channelOf, current, headline as appHeadline, notifyOn, unshown, wanted } from '../../lib/notify';
+import { KINDS, channelOf, current, headline as appHeadline, notifyOn, tagOf, unshown, wanted } from '../../lib/notify';
 
 // the Android app has no Notification API; it shows them itself
 const permission = () => {
@@ -106,11 +106,15 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
     navigator.serviceWorker?.addEventListener('message', tapped);
     return () => { window.removeEventListener('homebot-permission', answered); navigator.serviceWorker?.removeEventListener('message', tapped); };
   }, []);
+  // the Android app looks for notices itself while the page is closed or asleep (since 1.4.0): it needs this device's choices
+  useEffect(() => {
+    try { native()?.watch?.(notifyOn({ inApp: true, stored: localStorage.getItem('homebot-notify') }), localStorage.getItem('homebot-notify-off') || ''); } catch {}
+  }, [on, off]);
   useEffect(() => { if (asked === 'granted' && !native()) navigator.serviceWorker?.register('/sw.js').catch(() => {}); }, [asked]);
 
   useEffect(() => {
     if (!loaded) return;
-    const step = agentNews(seen.current, agents.filter((a) => !/^s_/.test(a.key))); // chats come as the service's notices, below
+    const step = agentNews(seen.current, agents.filter((a) => !/^[st]_/.test(a.key))); // chats and tickets come as the service's notices, below
     seen.current = step.seen;
     const watching = watched(latest.current.term);
     const fresh = step.news.filter((n) => n.session !== watching && wanted(latest.current, n)).map((n) => ({ ...n, id: `${n.key}:${n.kind}:${n.since}` }));
@@ -128,12 +132,14 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
       const last = localStorage.getItem('homebot-notice');
       step = unshown(last === null ? null : Number(last), news);
       localStorage.setItem('homebot-notice', step.last);
+      const shown = native()?.noticed?.(step.last); // the newest one the app has posted by itself; from now on it skips these
+      if (shown) step.fresh = step.fresh.filter((n) => n.id > shown);
     } catch { return; }
     const first = !looked.current;
     looked.current = true;
     const { agents, term } = latest.current;
     // how a chat already was when the page opened is not news: its row shows it
-    const fresh = step.fresh.filter((n) => wanted(latest.current, n) && !(first && n.session)).map((n) => ({ ...n, key: n.session || `notice:${n.id}`, line: n.text }))
+    const fresh = step.fresh.filter((n) => wanted(latest.current, n) && !(first && n.session)).map((n) => ({ ...n, key: tagOf(n), line: n.text }))
       .filter((n) => current(n, agents, watched(term)));
     if (!fresh.length) return;
     fresh.forEach((n) => tellSystem(n, latest.current.onOpen));

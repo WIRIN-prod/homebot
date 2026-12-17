@@ -440,6 +440,10 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     return p.id;
   };
 
+  const standing = () => state.tasks.filter((t) => t.steps).map((t) => ({ id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' }));
+  const needy = (list) => new Set(list.filter((x) => x.state === 'needs').map((x) => x.id));
+  let needing = needy(standing()); // what already waited when the service started is not news
+
   const api = {
     view() {
       return { board: state.board, workflows: state.workflows, tasks: state.tasks.map(brief), ready: !!(homebot && key) };
@@ -452,8 +456,13 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     stateOf,
     // a chat of some ticket's run: it is reached from the ticket and left out of the chat lists
     owns: (chat) => !!ticketOfChat(chat),
-    // tickets as the page wants them: one that starts needing you is news. Reaching Done is a notice of its own (tellDone).
-    news: () => state.tasks.filter((t) => t.steps).map((t) => ({ id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' })),
+    // tickets as the page wants them. One that started needing you since the last call gets its notice here: pages and apps call this every few seconds.
+    news() {
+      const list = standing();
+      for (const x of list) if (x.state === 'needs' && !needing.has(x.id)) notices?.add({ kind: 'blocked', title: `Needs you: ${x.name}`, text: x.line, url: `/?s=${x.id}`, session: x.id });
+      needing = needy(list);
+      return list;
+    },
     saveWorkflow(wf) {
       const clean = checkWorkflow(wf, hub.providers);
       const at = state.workflows.findIndex((w) => w.id === clean.id);

@@ -375,6 +375,20 @@ test('a finished run says its ticket is done, once; the tickets it worked throug
   assert.equal(done().length, 2, 'it was already there');
 });
 
+test('a ticket that starts needing you is told once each time, with its link', async (t) => {
+  const { tasks, notices } = setup(t);
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning');
+  await tasks.start(s.id, 'plan');
+  const asked = () => { tasks.news(); return notices.list().filter((n) => n.kind === 'blocked'); };
+  assert.deepEqual(asked(), []);
+  const { chat } = card(tasks, s.id).steps.plan;
+  await tool(tasks, chat, 'ticket_ask', { questions: [{ question: 'Red or blue?', options: ['Red', 'Blue'] }] });
+  await until(() => card(tasks, s.id).steps.plan.state === 'asking');
+  assert.deepEqual(asked().map((n) => [n.title, n.url, n.session]), [[`Needs you: #1 ${s.title}`, `/?s=${s.id}`, s.id]]);
+  assert.equal(asked().length, 1);
+});
+
 test('a card you drag to Done is told once each time it gets there, also inside a parent that is not running', async (t) => {
   const { tasks, done } = setup(t);
   const s = await story(tasks);

@@ -24,6 +24,7 @@ import { createTasks } from './tasks.js';
 import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { createNotices } from './notices.js';
+import { forApp } from '../lib/notify.js';
 import { usageHistory } from './usage-history.js';
 import { addWorktree, commitAll, createPullRequest, diffOf, pullBranch, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
 
@@ -107,6 +108,11 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/workspace' && get) { // the chats of a ticket's run come apart from yours
       const w = workspace.view();
       return send(res, 200, { ...w, sessions: w.sessions.filter((s) => !s.ticket), steps: w.sessions.filter((s) => s.ticket), tickets: tasks?.news() || [], notices: notices.list() });
+    }
+    if (url.pathname === '/api/notices' && get) { // the Android app asks by itself while its page is closed or asleep
+      const after = url.searchParams.get('after');
+      const agents = [...(tasks?.news() || []), ...workspace.view().sessions].map((x) => ({ key: x.id, state: x.state === 'needs' ? 'blocked' : x.state }));
+      return send(res, 200, forApp({ after: after === null ? null : Number(after), off: (url.searchParams.get('off') || '').split(',') }, notices.list(), agents));
     }
     if (url.pathname === '/api/uploads' && post) {
       const data = await bytes(req);
