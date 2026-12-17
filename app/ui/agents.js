@@ -5,11 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import StatusDot from './status-dot';
 import { agentNews, listAgents } from '../../lib/terminal/agents';
 import { agentsOf } from '../../lib/chat';
 import { native } from '../../lib/app';
-import { channelOf, headline as appHeadline, notifyOn, unshown } from '../../lib/notify';
+import { KINDS, channelOf, headline as appHeadline, notifyOn, unshown, wanted } from '../../lib/notify';
 
 // the Android app has no Notification API; it shows them itself
 const permission = () => {
@@ -56,11 +57,12 @@ async function tellSystem(n, open) {
 export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
   const agents = useMemo(() => [...listAgents(sessions), ...agentsOf(chats)], [sessions, chats]);
   const [on, setOn] = useState(true);
+  const [off, setOff] = useState([]); // the kinds turned off
   const [asked, setAsked] = useState('unsupported');
   const [notices, setNotices] = useState([]);
   const seen = useRef(null);
   const latest = useRef({});
-  latest.current = { agents, term, on, onOpen };
+  latest.current = { agents, term, on, off, onOpen };
   const dismiss = useCallback((id) => setNotices((old) => old.filter((n) => n.id !== id)), []);
   const allow = useCallback(async () => {
     const app = native();
@@ -73,6 +75,12 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
     try { localStorage.setItem('homebot-notify', on ? 'off' : 'on'); } catch {}
     if (on) setNotices([]); else allow();
   };
+  const toggleKind = (kind) => {
+    const next = off.includes(kind) ? off.filter((k) => k !== kind) : [...off, kind];
+    setOff(next);
+    try { localStorage.setItem('homebot-notify-off', next.join()); } catch {}
+    setNotices((old) => old.filter((n) => wanted({ on, off: next }, n)));
+  };
 
   useEffect(() => {
     try {
@@ -81,6 +89,7 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
       if (app && stored === null) { localStorage.setItem('homebot-notify', 'on'); app.askNotify(); }
       // a browser's in-page notices stay on unless turned off; its system ones wait for the permission (the opt-in)
       setOn(app ? notifyOn({ inApp: true, stored }) : stored !== 'off');
+      setOff((localStorage.getItem('homebot-notify-off') || '').split(',').filter(Boolean));
     } catch {}
     setAsked(permission());
     // a tapped system notification
@@ -101,7 +110,7 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
     const step = agentNews(seen.current, agents);
     seen.current = step.seen;
     const watching = !document.hidden && document.hasFocus() ? latest.current.term : '';
-    const fresh = latest.current.on ? step.news.filter((n) => n.session !== watching).map((n) => ({ ...n, id: `${n.key}:${n.kind}:${n.since}` })) : [];
+    const fresh = step.news.filter((n) => n.session !== watching && wanted(latest.current, n)).map((n) => ({ ...n, id: `${n.key}:${n.kind}:${n.since}` }));
     fresh.forEach((n) => tellSystem(n, latest.current.onOpen));
     if (fresh.length) beep(fresh.some((n) => n.kind === 'blocked') ? 'blocked' : 'done');
     // drop what is out of date: answered questions, closed agents, and whatever you are now looking at
@@ -121,8 +130,8 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
       step = unshown(last === null ? null : Number(last), news);
       localStorage.setItem('homebot-notice', step.last);
     } catch { return; }
-    if (!step.fresh.length || !latest.current.on) return;
-    const fresh = step.fresh.map((n) => ({ ...n, key: `notice:${n.id}`, line: n.text }));
+    const fresh = step.fresh.filter((n) => wanted(latest.current, n)).map((n) => ({ ...n, key: `notice:${n.id}`, line: n.text }));
+    if (!fresh.length) return;
     fresh.forEach((n) => tellSystem(n, latest.current.onOpen));
     beep('done');
     setNotices((old) => [...old, ...fresh].slice(-3));
@@ -132,7 +141,13 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
   const waiting = agents.filter((a) => a.state === 'blocked').length;
   useEffect(() => { document.title = waiting ? `(${waiting}) Homebot Library` : 'Homebot Library'; }, [waiting]);
 
-  return { agents, waiting, notices, dismiss, on, toggle, canAllow: on && asked === 'default', allow };
+  return { agents, waiting, notices, dismiss, on, toggle, off, toggleKind, canAllow: on && asked === 'default', allow };
+}
+
+// one switch per kind, in the phone's Settings and the desktop's; notify: useAgents' on, off, toggleKind
+export function KindSwitches({ notify }) {
+  return KINDS.map(([kind, label]) => <label key={kind} className="flex items-center gap-3 text-sm"><span className="flex-1">{label}</span>
+    <Switch checked={!notify.off.includes(kind)} disabled={!notify.on} onCheckedChange={() => notify.toggleKind(kind)} aria-label={label}/></label>);
 }
 
 function Notice({ notice, onOpen, onDismiss }) {

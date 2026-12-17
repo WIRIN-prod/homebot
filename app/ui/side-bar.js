@@ -7,6 +7,7 @@ import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sidebar, SidebarContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
+import { KindSwitches } from './agents';
 import AppMenu from './app-menu';
 
 const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], history: ['History', History], apps: ['Apps', Workflow], more: ['Settings', Settings] };
@@ -72,6 +73,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
             {/* always there: the Android app is told its setting when this loads */}
             <SidebarMenu className={cn(tab !== 'more' && 'hidden')}>
               {row('notify', notify.on ? 'Notifications: on' : 'Notifications: off', notify.on ? Bell : BellOff, notify.toggle, { 'aria-label': 'Agent notifications', 'aria-pressed': notify.on })}
+              <SidebarMenuItem className="flex flex-col gap-3 py-2 pr-3.5 pl-9.5"><KindSwitches notify={notify}/></SidebarMenuItem>
               <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="h-10 rounded-none px-3.5" onClick={() => onCustomize()}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>
               <AppMenu/>
               {row('theme', theme === 'dark' ? 'Light theme' : 'Dark theme', theme === 'dark' ? Sun : Moon, onTheme)}

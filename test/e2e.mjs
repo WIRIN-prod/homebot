@@ -313,6 +313,12 @@ try {
     await tab('Settings');
     await bell.click();
     assert.equal(await bell.getAttribute('aria-pressed'), 'true');
+    // and a kind at a time, beside the bell
+    const finished = side().getByRole('switch', { name: 'Finished', exact: true });
+    await finished.click();
+    assert.equal(await page.evaluate(() => localStorage.getItem('homebot-notify-off')), 'finished');
+    await finished.click();
+    assert.equal(await finished.getAttribute('aria-checked'), 'true');
   });
   const tabs = () => page.locator('[role=tablist][aria-label="Side tabs"] [role="tab"]');
   const names = () => tabs().allInnerTexts().then((l) => l.map((t) => t.trim()));

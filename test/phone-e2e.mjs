@@ -354,6 +354,39 @@ await check('every Settings row opens its screen and Back returns', async () => 
   } finally { await c.close(); }
 });
 
+await check('Notifications: a switch per kind, kept after a reload; a kind that is off shows nothing', async () => {
+  const [c, p] = await cold();
+  const failRun = () => post('/agents/api/apps/weather/run', { parameters: { fail: true } });
+  const toast = p.locator('.notice', { hasText: 'App failed: weather' });
+  try {
+    await p.goto(`${BASE}/?set=notifications`);
+    const flip = (name) => p.locator('.phone-stack').getByRole('switch', { name, exact: true });
+    const states = async () => Object.fromEntries(await p.locator('.phone-stack').getByRole('switch').evaluateAll((els) => els.map((e) => [e.getAttribute('aria-label'), e.getAttribute('aria-checked')])));
+    await flip('Apps').waitFor({ timeout: 8000 });
+    assert.deepEqual(await states(), { Notifications: 'true', Finished: 'true', 'Needs you': 'true', 'Usage restored': 'true', 'Ticket done': 'true', Apps: 'true' });
+    await p.waitForFunction(() => localStorage.getItem('homebot-notice') !== null);
+    await flip('Apps').tap();
+    await p.reload();
+    await flip('Apps').waitFor({ timeout: 8000 });
+    await p.waitForFunction(() => document.querySelector('.phone-stack [role=switch][aria-label=Apps]').getAttribute('aria-checked') === 'false');
+    assert.equal((await states()).Finished, 'true');
+    await p.screenshot({ path: `${SHOTS}/phone-notifications.png` });
+    const before = await p.evaluate(() => localStorage.getItem('homebot-notice'));
+    await failRun();
+    await p.waitForFunction((b) => localStorage.getItem('homebot-notice') !== b, before, { timeout: 15000 }); // it arrived
+    await p.waitForTimeout(500);
+    assert.equal(await toast.count(), 0);
+    await flip('Apps').tap();
+    await failRun();
+    await toast.waitFor({ timeout: 15000 }); // only the new one
+    assert.equal(await toast.count(), 1);
+    await flip('Notifications').tap(); // the main switch: everything off, the choices stay
+    assert.equal(await toast.count(), 0);
+    assert.equal(await flip('Finished').getAttribute('aria-disabled'), 'true');
+    assert.equal(await p.evaluate(() => localStorage.getItem('homebot-notify')), 'off');
+  } finally { await c.close(); }
+});
+
 await check('History lists past chats and opens one read-only', async () => {
   const old = await chatIn('pocket', 'history chat');
   await post(`/agents/api/sessions/${old.id}/send`, { text: 'many' });

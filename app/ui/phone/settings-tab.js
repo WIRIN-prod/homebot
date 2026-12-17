@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { SidebarMenu } from '@/components/ui/sidebar';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { KindSwitches } from '../agents';
 import AppMenu from '../app-menu';
 import { Secrets } from '../apps-screens';
 import { Problem } from '../forms';
@@ -46,7 +47,7 @@ function Credentials({ secrets, onChange }) {
   </div>;
 }
 
-// id: one of SETTINGS; history: the past chats list; notify: useAgents' on, toggle, canAllow, allow
+// id: one of SETTINGS; history: the past chats list; notify: useAgents' on, toggle, off, toggleKind, canAllow, allow
 export function SettingsScreen({ id, onBack, history, secrets, onSecrets, notify, theme, onTheme }) {
   const title = SETTINGS.find(([key]) => key === id)?.[1] || 'Settings';
   const app = native();
@@ -55,8 +56,9 @@ export function SettingsScreen({ id, onBack, history, secrets, onSecrets, notify
     plugins: <CustomizeTabs tab="plugins" only={['plugins', 'skills']}/>,
     credentials: <Credentials secrets={secrets} onChange={onSecrets}/>,
     notifications: <div className="flex flex-col gap-3">
-      <label className="flex items-center gap-3 text-sm"><span className="flex-1">Tell me when a chat finishes or needs me</span>
+      <label className="flex items-center gap-3 text-sm"><span className="flex-1">Notifications</span>
         <Switch checked={notify.on} onCheckedChange={notify.toggle} aria-label="Notifications"/></label>
+      <div className="flex flex-col gap-3 border-t pt-3"><KindSwitches notify={notify}/></div>
       {notify.canAllow && <Button variant="outline" size="sm" className="w-fit" onClick={notify.allow}><Bell data-icon="inline-start"/>Also notify me outside this tab</Button>}
     </div>,
     appearance: <ToggleGroup variant="outline" value={[theme || 'dark']} onValueChange={([v]) => v && v !== theme && onTheme()} aria-label="Theme">

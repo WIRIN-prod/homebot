@@ -29,6 +29,16 @@ test('a server notice is shown once per device, and those from before its first 
   assert.deepEqual(unshown(0, [a]), { fresh: [a], last: 1 });
 });
 
+test('a kind that is off is not wanted, the main switch turns every kind off, and all are on by default', async () => {
+  const { KINDS, channelOf, wanted } = await import('../lib/notify.js');
+  const sent = ['done', 'blocked', 'usage', 'board', 'failed'].map((kind) => ({ kind }));
+  assert.deepEqual(sent.map(channelOf), KINDS.map(([kind]) => kind)); // every notice has its switch
+  const kept = (choice) => sent.filter((n) => wanted(choice, n)).map((n) => n.kind);
+  assert.deepEqual(kept({ on: true, off: [] }), ['done', 'blocked', 'usage', 'board', 'failed']);
+  assert.deepEqual(kept({ on: true, off: ['finished', 'apps'] }), ['blocked', 'usage', 'board']);
+  assert.deepEqual(kept({ on: false, off: [] }), []);
+});
+
 test('each kind of notification has its own channel in the Android app, and the app knows them all', async () => {
   const { channelOf } = await import('../lib/notify.js');
   const channels = [
