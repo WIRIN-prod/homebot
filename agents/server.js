@@ -293,7 +293,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
-  const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
+  const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
   if (fake) { board.tool = tasks.tool; apps.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
   apps.watch(({ app, run }) => {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text: run.message, url: `/?app=${encodeURIComponent(app)}` });

@@ -112,7 +112,7 @@ export function checkBoard(b, workflows) {
   return { columns, types, points: [...new Set(b.points)].sort((x, y) => x - y) };
 }
 
-export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, notify = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
+export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
   homebot = process.env.ASK_BIND && process.env.ASK_KEY ? `http://${process.env.ASK_BIND}:${Number(process.env.ASK_PORT) || 7692}` : '', key = process.env.ASK_KEY || '' }) {
   let state;
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
@@ -187,16 +187,25 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const todo = (t) => leaves(t).filter((k) => !k.steps && !isDone(k));
   const within = (t, top) => { for (let up = t; up; up = up.parent && find(up.parent)) if (up === top) return true; return false; };
 
+  const upFrom = (t) => { const all = []; for (let up = t; up; up = up.parent && find(up.parent)) all.push(up); return all; };
+  const doneFrom = (t) => upFrom(t).filter(isDone);
+  // what reached Done with this ticket: itself, and whatever it was the last open part of. was: doneFrom before the change.
+  // A ticket worked by a running parent stays quiet: you hear of the parent.
+  const reached = (t, was = []) => doneFrom(t).filter((x) => !was.includes(x) && (x.steps || !upFrom(x).some((up) => stateOf(up) === 'running')));
+  const tellDone = (list) => list.forEach((x) => notices?.add({ kind: 'board', title: `Ticket done: #${x.n} ${x.title}`, text: x.pr ? 'Pull request ready' : '', url: `/?s=${x.id}` }));
+
   // the run is over, one way or the other: you hear about it once
   function ended(t) {
     if (t.finished || stateOf(t) === 'running') return;
     t.finished = now();
     const bad = Object.entries(t.steps).find(([, s]) => s.state === 'failed');
     if (bad) return tell('needs', t, `${nodeOf(t, bad[0]).name} could not finish. ${bad[1].line || ''}`.trim());
+    const done = reached(t); // now: while the pull request is looked up, another ticket may reach Done
     Promise.resolve(t.branch ? pullRequest(t.cwd) : null).catch(() => null).then((pr) => {
       const link = pr?.url || Object.values(t.steps).map((s) => (s.notes || '').match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0]).findLast(Boolean);
       if (link) t.pr = link;
       save();
+      tellDone(done);
       tell('done', t, link ? `Its pull request is ready: ${link}` : 'Finished.');
     });
   }
@@ -442,8 +451,8 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     stateOf,
     // a chat of some ticket's run: it is reached from the ticket and left out of the chat lists
     owns: (chat) => !!ticketOfChat(chat),
-    // tickets as the page's notices want them: one that starts needing you, or finishes, is news
-    news: () => state.tasks.filter((t) => t.steps).map((t) => ({ id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : { done: 'done', stopped: 'idle' }[stateOf(t)] || 'working' })),
+    // tickets as the page wants them: one that starts needing you is news. Reaching Done is a notice of its own (tellDone).
+    news: () => state.tasks.filter((t) => t.steps).map((t) => ({ id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' })),
     saveWorkflow(wf) {
       const clean = checkWorkflow(wf, hub.providers);
       const at = state.workflows.findIndex((w) => w.id === clean.id);
@@ -486,9 +495,11 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       if (!c) throw fail(400, 'No such column.');
       const st = stateOf(t);
       if (st === 'running') throw fail(409, 'This ticket is running; it moves by itself. Stop it to move it.');
+      const was = doneFrom(t);
       Object.assign(t, { column: c.id, moved: Date.now(), updated: Date.now() });
       save();
       if ((c.role === 'work' || c.start) && st !== 'done' && (t.steps || workflowFor(t))) await run(t);
+      tellDone(reached(t, was));
       return brief(t);
     },
     approve(id, stepId) {
@@ -580,11 +591,12 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       if (name === 'ticket_update') {
         const t = mine(a.id);
         if (t !== own && t.parent !== own?.id && stateOf(t) === 'running') throw fail(409, 'That ticket is running in its own workflow.');
-        const { done, id, ...fields } = a;
+        const { done, id, ...fields } = a, was = doneFrom(t);
         for (const k of Object.keys(fields)) if (!['title', 'text', 'points', 'priority', 'labels'].includes(k)) throw fail(400, `You cannot change “${k}”.`);
         Object.assign(t, checkFields(fields, t), { updated: Date.now() });
         if (typeof done === 'boolean' && !t.steps) Object.assign(t, { column: (done ? firstOf('done') : firstOf('todo') || inbox()).id, moved: Date.now() });
         save();
+        tellDone(reached(t, was));
         return `Updated ${line(t)}`;
       }
       if (name === 'ticket_report') {

@@ -8,6 +8,7 @@ import { createWorkspace } from '../workspace.js';
 import { fakeProvider } from '../fake.js';
 import { createTasks, checkWorkflow, checkBoard, order, DEFAULT, BOARD } from '../tasks.js';
 import { createAskServer } from '../ask.js';
+import { createNotices } from '../notices.js';
 
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 const until = async (f) => { for (let i = 0; i < 400; i++) { const v = f(); if (v) return v; await wait(5); } throw new Error(`never: ${f}`); };
@@ -20,10 +21,11 @@ function setup(t, { homebot = 'http://gw', runs = [], at = dir(), told = [], pr 
   workspace.saveProjects([{ id: 'p', label: 'P', cwd: repo }]);
   const addWorktree = async (cwd, name) => { const d = path.join(at, `wt-${name.replace(/\W+/g, '-')}`); fs.mkdirSync(d); return d; };
   const apps = { runTask: async (params, key) => { runs.push([params, key]); return { run: 'r1' }; } };
-  const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest: async () => pr, notify: (n) => told.push(n), ...(now ? { now } : {}), file: path.join(at, 'tasks.json'), homebot, key: 'k'.repeat(20) });
+  const notices = createNotices();
+  const tasks = createTasks({ workspace, hub, apps, addWorktree, notices, pullRequest: async () => pr, notify: (n) => told.push(n), ...(now ? { now } : {}), file: path.join(at, 'tasks.json'), homebot, key: 'k'.repeat(20) });
   t.after(() => hub.close());
   t.hub = hub;
-  return { tasks, hub, workspace, at, runs, told };
+  return { tasks, hub, workspace, at, runs, told, done: () => notices.list().map((n) => n.title), notices };
 }
 
 test('the workflow runs in dependency order and refuses loops and bad steps', () => {
@@ -347,4 +349,63 @@ test('a step cannot use the ask tools (nobody answers, and its turn ending moves
   const o = workspace.createSession({ provider: 'claude', cwd: os.tmpdir() });
   const { chat: other } = await workspace.send(o.id, { text: 'hello' });
   assert.match(await hub.ui(hub.terminalId(other), 'ask_choice', { question: 'q', options: ['a', 'b'] }), /End your turn/);
+});
+
+test('a finished run says its ticket is done, once; the tickets it worked through stay quiet', async (t) => {
+  const { tasks, notices, done } = setup(t, { pr: { url: 'https://github.com/o/r/pull/7' } });
+  const epic = await tasks.add({ project: 'p', title: 'Accounts', type: 'epic' });
+  const s = await story(tasks, { parent: epic.id });
+  const [a, b] = [await tasks.add({ project: 'p', title: 'one', type: 'task', parent: s.id }), await tasks.add({ project: 'p', title: 'two', type: 'task', parent: s.id })];
+  await tasks.move(s.id, 'planning');
+  await work(tasks, s.id, 'plan');
+  await work(tasks, s.id, 'implement'); // one by its report
+  const { chat } = card(tasks, s.id).steps.implement;
+  await tool(tasks, chat, 'ticket_update', { id: b.id, done: true }); // two by the agent itself
+  await tool(tasks, chat, 'ticket_report', { notes: 'two done' });
+  await until(() => card(tasks, s.id).steps.implement.state === 'done');
+  assert.deepEqual([a, b].map((k) => card(tasks, k.id).column), ['done', 'done']);
+  await work(tasks, s.id, 'review');
+  assert.deepEqual(done(), []);
+  await work(tasks, s.id, 'publish');
+  await until(() => done().length);
+  assert.deepEqual(done(), ['Ticket done: #2 Add dark mode', 'Ticket done: #1 Accounts'], 'the epic had nothing else open');
+  assert.deepEqual([notices.list()[0].kind, notices.list()[0].text, notices.list()[0].url], ['board', 'Pull request ready', `/?s=${s.id}`]);
+  assert.ok(tasks.news().every((x) => x.state === 'idle'), 'the page does not announce it a second time');
+  await tasks.move(s.id, 'done');
+  assert.equal(done().length, 2, 'it was already there');
+});
+
+test('a card you drag to Done is told once each time it gets there, also inside a parent that is not running', async (t) => {
+  const { tasks, done } = setup(t);
+  const s = await story(tasks);
+  const task = await tasks.add({ project: 'p', title: 'one', type: 'task', parent: s.id });
+  await tasks.add({ project: 'p', title: 'two', type: 'task', parent: s.id });
+  await tasks.move(task.id, 'todo');
+  assert.deepEqual(done(), []);
+  await tasks.move(task.id, 'done'); await tasks.move(task.id, 'done');
+  assert.deepEqual(done(), ['Ticket done: #2 one']);
+  await tasks.move(task.id, 'todo'); await tasks.move(task.id, 'done');
+  assert.equal(done().length, 2);
+});
+
+test('an agent that marks a ticket done is told once', async (t) => {
+  const { tasks, workspace, done } = setup(t);
+  await story(tasks);
+  const chat = { key: 'claude:x', cwd: workspace.view().projects[0].cwd };
+  await tasks.tool(chat, 'ticket_update', { id: '1', title: 'Fix the login' });
+  assert.deepEqual(done(), []);
+  await tasks.tool(chat, 'ticket_update', { id: '1', done: true }); await tasks.tool(chat, 'ticket_update', { id: '1', done: true });
+  assert.deepEqual(done(), ['Ticket done: #1 Fix the login']);
+});
+
+test('a ticket that fails or is stopped is not told as done', async (t) => {
+  const { tasks, done } = setup(t);
+  const [a, b] = [await story(tasks), await story(tasks)];
+  await tasks.move(a.id, 'planning'); await tasks.move(b.id, 'planning');
+  await work(tasks, a.id, 'plan', 'no key', { failed: true });
+  tasks.stop(b.id);
+  await wait(50);
+  assert.deepEqual([card(tasks, a.id).state, card(tasks, b.id).state], ['failed', 'stopped']);
+  assert.deepEqual(done(), []);
+  assert.deepEqual(tasks.news().map((x) => x.state).sort(), ['idle', 'needs']);
 });
