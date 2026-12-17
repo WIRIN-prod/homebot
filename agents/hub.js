@@ -60,6 +60,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   let syncing = false;
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
   const enders = []; // told how each reply ended: refused for the usage limit, or not
+  const tellers = []; // see onNews
   const askless = []; // see noAsks
   const unattended = (chat) => askless.some((f) => f(chat.key));
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
@@ -132,11 +133,13 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       chat.asks.set(id, { ask: { ...ask, id }, resolve: answer });
       signal?.addEventListener('abort', () => { answer({ decision: 'deny' }); askList(chat); }, { once: true });
       askList(chat);
+      if (chat.asks.size === 1) tellPage(chat, 'blocked'); // more at once are one notice: the chat needs you
       tellPhone(chat, 'needs', ask.kind === 'question' ? (ask.questions?.[0]?.question || ask.title) : `${ask.title} ${ask.detail || ''}`.trim());
     });
   }
   // a message to your phone; never allowed to break the chat
   const tellPhone = (chat, kind, text) => { try { Promise.resolve(notify?.({ kind, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat', text })).catch(() => {}); } catch {} };
+  const tellPage = (chat, kind) => { for (const fn of tellers) fn(chat.key, kind); };
   const queueList = (chat) => tell(chat.key, { type: 'queue', queue: chat.queue });
   const note = (chat, text) => { const it = { id: `x${Date.now()}-${++queued}`, kind: 'note', text }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); };
   // what an agent process was started with; a difference means it has to be reopened
@@ -220,6 +223,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
             for (const fn of enders) fn(chat.key, limit);
             // what is queued would only be refused too: it waits and follows the next reply
             if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
+            if (!limit) tellPage(chat, 'done'); // also when it is open somewhere: the page knows whether you are looking
             if (limit) ended.set(chat.key, 'limited');
             else if (watchers.get(chat.key)?.size) ended.delete(chat.key);
             else { ended.set(chat.key, 'done'); if (!step) tellPhone(chat, 'done', plain([...chat.items.values()].filter((i) => i.kind === 'agent' || i.kind === 'text').pop()?.text || '')); }
@@ -230,7 +234,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           chat.session = null;
           orphan(chat);
           if (event.error) { const it = { id: `x${Date.now()}`, kind: 'note', text: event.error }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); }
+          const broke = chat.working;
           settle(chat); askList(chat); tell(chat.key, { type: 'state', state: 'idle' });
+          if (broke) tellPage(chat, 'done'); // the agent died while working: its last line says why
           identified?.(null, event.error);
           return;
         }
@@ -287,6 +293,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     info,
     use(lookup) { known = lookup; },
     onEnd(fn) { enders.push(fn); },
+    // a chat needs you ('blocked') or finished ('done'): fn(key, kind)
+    onNews(fn) { tellers.push(fn); },
     // chats where nobody answers an act element (a Tasks step): fn(key) says so
     noAsks(fn) { askless.push(fn); },
     // something it started still runs after its turn; it may go on by itself when that ends

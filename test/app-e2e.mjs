@@ -131,6 +131,28 @@ try {
     }
     await phone.context().close();
   });
+  await check("in a browser: a question's toast goes once answered, and the chat on show gets none", async () => {
+    const web = await open();
+    await signIn(web);
+    await web.waitForFunction(() => localStorage.getItem('homebot-notice') !== null);
+    const post = (url, body) => web.evaluate(([u, b]) => fetch(`/agents/api/${u}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()), [url, body]);
+    const { session } = await post('sessions', { provider: 'claude', cwd: DOCS, name: 'toasted' });
+    const { chat } = await post(`sessions/${session.id}/send`, { text: 'which colour' });
+    const toast = web.locator('.notice', { hasText: 'Needs you: toasted' });
+    await toast.waitFor({ timeout: 15000 });
+    assert.equal(await web.locator('.notice').count(), 1);
+    const { sessions } = await web.evaluate(() => fetch('/agents/api/workspace').then((r) => r.json()));
+    await post(`chats/${chat}/answer`, { askId: sessions.find((s) => s.id === session.id).ask.id, decision: 'allow', answers: { q: ['Red'] } });
+    await toast.waitFor({ state: 'detached', timeout: 15000 });
+    await web.locator('.notice', { hasText: 'Done: toasted' }).waitFor({ timeout: 15000 });
+    await web.goto(`${BASE}/?s=${session.id}`);
+    await web.locator('.chat-pane').waitFor();
+    await web.waitForTimeout(4000);
+    await post(`sessions/${session.id}/send`, { text: 'hello' });
+    await web.waitForTimeout(7000);
+    assert.equal(await web.locator('.notice').count(), 0);
+    await web.context().close();
+  });
   await check('a failed app run is told to the phone once, also after a reload, with the link to the app', async () => {
     const phone = await open('1.3.3');
     await signIn(phone);

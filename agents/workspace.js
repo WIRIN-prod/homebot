@@ -54,6 +54,12 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   // the hub keeps these conversations running, and knows them even when they drop off the recent list
   hub.use((key) => { const s = state.sessions.find((x) => x.chat === key); return s && { cwd: s.cwd, title: s.name, created: s.created, mode: s.mode, model: s.model, effort: s.effort }; });
 
+  // side chats stay quiet, and a ticket's steps are told by the ticket
+  hub.onNews((chat, kind) => {
+    const s = state.sessions.find((x) => x.chat === chat);
+    if (s && !s.side && !s.ticket) notices?.add({ kind, title: `${kind === 'blocked' ? 'Needs you' : 'Done'}: ${s.name}`, text: hub.state(chat).line, url: `/?s=${s.id}`, session: s.id });
+  });
+
   // ---- carrying on after a usage limit ----
   const backoff = (tries) => now() + Math.min(3_600_000, 300_000 * 2 ** tries);
   // when the limits that are used up start again; 0 when none is (or nobody can say)

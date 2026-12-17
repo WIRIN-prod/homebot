@@ -10,7 +10,7 @@ import StatusDot from './status-dot';
 import { agentNews, listAgents } from '../../lib/terminal/agents';
 import { agentsOf } from '../../lib/chat';
 import { native } from '../../lib/app';
-import { KINDS, channelOf, headline as appHeadline, notifyOn, unshown, wanted } from '../../lib/notify';
+import { KINDS, channelOf, current, headline as appHeadline, notifyOn, unshown, wanted } from '../../lib/notify';
 
 // the Android app has no Notification API; it shows them itself
 const permission = () => {
@@ -18,6 +18,8 @@ const permission = () => {
   if (app) return app.canNotify() ? 'granted' : 'default';
   return typeof window.Notification === 'undefined' ? 'unsupported' : window.Notification.permission;
 };
+// the chat or terminal you are looking at right now, if any
+const watched = (term) => (!document.hidden && document.hasFocus() ? term : '');
 // a server notice (it has a url) brings its own headline
 const headline = (n) => n.url ? n.title : `${n.agent} ${n.label || n.session} ${n.kind === 'blocked' ? 'needs you' : 'finished'}`;
 export const wantsHiddenUpdates = () => { try { return localStorage.getItem('homebot-notify') !== 'off' && permission() === 'granted'; } catch { return false; } };
@@ -61,6 +63,7 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
   const [asked, setAsked] = useState('unsupported');
   const [notices, setNotices] = useState([]);
   const seen = useRef(null);
+  const looked = useRef(false); // read the service's notices since this page opened
   const latest = useRef({});
   latest.current = { agents, term, on, off, onOpen };
   const dismiss = useCallback((id) => setNotices((old) => old.filter((n) => n.id !== id)), []);
@@ -107,18 +110,14 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
 
   useEffect(() => {
     if (!loaded) return;
-    const step = agentNews(seen.current, agents);
+    const step = agentNews(seen.current, agents.filter((a) => !/^s_/.test(a.key))); // chats come as the service's notices, below
     seen.current = step.seen;
-    const watching = !document.hidden && document.hasFocus() ? latest.current.term : '';
+    const watching = watched(latest.current.term);
     const fresh = step.news.filter((n) => n.session !== watching && wanted(latest.current, n)).map((n) => ({ ...n, id: `${n.key}:${n.kind}:${n.since}` }));
     fresh.forEach((n) => tellSystem(n, latest.current.onOpen));
     if (fresh.length) beep(fresh.some((n) => n.kind === 'blocked') ? 'blocked' : 'done');
     // drop what is out of date: answered questions, closed agents, and whatever you are now looking at
-    setNotices((old) => [...old.filter((o) => !fresh.some((n) => n.key === o.key)), ...fresh].filter((n) => {
-      if (n.url) return true;
-      const now = agents.find((a) => a.key === n.key);
-      return now && n.session !== watching && (n.kind !== 'blocked' || now.state === 'blocked');
-    }).slice(-3));
+    setNotices((old) => [...old.filter((o) => !fresh.some((n) => n.key === o.key)), ...fresh].filter((n) => current(n, agents, watching)).slice(-3));
   }, [agents, loaded]);
 
   // what the service has to say; news: its notices, null until the first answer
@@ -130,13 +129,18 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
       step = unshown(last === null ? null : Number(last), news);
       localStorage.setItem('homebot-notice', step.last);
     } catch { return; }
-    const fresh = step.fresh.filter((n) => wanted(latest.current, n)).map((n) => ({ ...n, key: `notice:${n.id}`, line: n.text }));
+    const first = !looked.current;
+    looked.current = true;
+    const { agents, term } = latest.current;
+    // how a chat already was when the page opened is not news: its row shows it
+    const fresh = step.fresh.filter((n) => wanted(latest.current, n) && !(first && n.session)).map((n) => ({ ...n, key: n.session || `notice:${n.id}`, line: n.text }))
+      .filter((n) => current(n, agents, watched(term)));
     if (!fresh.length) return;
     fresh.forEach((n) => tellSystem(n, latest.current.onOpen));
-    beep('done');
-    setNotices((old) => [...old, ...fresh].slice(-3));
+    beep(fresh.some((n) => n.kind === 'blocked') ? 'blocked' : 'done');
+    setNotices((old) => [...old.filter((o) => !fresh.some((n) => n.key === o.key)), ...fresh].slice(-3));
   }, [news]);
-  useEffect(() => { setNotices((old) => old.filter((n) => n.url || n.session !== term)); }, [term]);
+  useEffect(() => { setNotices((old) => old.filter((n) => !n.session || n.session !== term)); }, [term]);
 
   const waiting = agents.filter((a) => a.state === 'blocked').length;
   useEffect(() => { document.title = waiting ? `(${waiting}) Homebot Library` : 'Homebot Library'; }, [waiting]);

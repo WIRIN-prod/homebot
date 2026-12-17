@@ -10,8 +10,6 @@ import { createNotices } from '../notices.js';
 import { fakeProvider } from '../fake.js';
 import { claudeProvider } from '../claude.js';
 import { codexProvider } from '../codex.js';
-import { agentsOf } from '../../lib/chat.js';
-import { agentNews } from '../../lib/terminal/agents.js';
 
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 const HOUR = 3_600_000;
@@ -46,11 +44,12 @@ test('Codex: a failed turn over the limit says so', async () => {
 
 function setup(t, { file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'resume-')), 'workspace.json'), claude = fakeProvider('claude'), clock = { now: Date.now() } } = {}) {
   const hub = createHub({ claude }, { idleMs: 60_000, cacheMs: 0 });
-  const ws = createWorkspace({ hub, file, now: () => clock.now, every: 0 });
+  const notices = createNotices();
+  const ws = createWorkspace({ hub, file, notices, now: () => clock.now, every: 0 });
   t.after(() => hub.close());
   const sent = async (key) => { let first; (await hub.subscribe(key, (e) => { first ||= e; }))(); return first.items.filter((i) => i.kind === 'user').map((i) => i.text); };
   const session = () => ws.view().sessions[0];
-  return { hub, ws, claude, clock, file, sent, session };
+  return { hub, ws, notices, claude, clock, file, sent, session };
 }
 async function limited(t, options) {
   const s = setup(t, options);
@@ -151,16 +150,16 @@ test('a turn Claude starts by itself (a background task finished) that the limit
   assert.equal(s.session().resume, undefined);
 });
 
-// what the page would announce: every state the list goes through, read the way the page reads it
-function listener(ws) {
-  let seen = null;
-  return () => { const step = agentNews(seen, agentsOf(ws.view().sessions)); seen = step.seen; return step.news.map((n) => n.kind); };
+// the chat notices since it was last asked
+function listener(notices) {
+  let last = 0;
+  return () => { const fresh = notices.list().filter((n) => n.session && n.id > last); last = fresh.at(-1)?.id || last; return fresh.map((n) => n.kind); };
 }
 
 for (const watched of [false, true]) test(`stopping at the limit is not announced as done; the reply after it is, once (${watched ? 'open on a device' : 'not open'})`, async (t) => {
-  const { ws, hub, clock, session } = setup(t);
+  const { ws, hub, notices, clock, session } = setup(t);
   const { id } = ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
-  const news = listener(ws);
+  const news = listener(notices);
   const { chat } = await ws.send(id, { text: 'hello' });
   await wait();
   if (watched) t.after(await hub.subscribe(chat, () => {}));
@@ -185,8 +184,8 @@ test('giving up on the limit is not announced as done either', async (t) => {
   const claude = fakeProvider('claude');
   const open = claude.open;
   claude.open = async (o) => { const s = await open(o); return { ...s, send: () => s.send('exhaust') }; };
-  const { ws, clock, session } = await limited(t, { claude });
-  const news = listener(ws);
+  const { ws, notices, clock, session } = await limited(t, { claude });
+  const news = listener(notices);
   while (session().resume) { clock.now = session().resume.at; await ws.tick(); news(); await wait(60); assert.deepEqual(news(), []); }
   assert.equal(session().tries, 10);
 });
@@ -207,7 +206,7 @@ async function refused(t, { provider = 'claude', chats = 1, resets, file = path.
   const s = { clock, file, reads, usage: () => [{ label: '5 hours', used: 3, resets: clock.now + 5 * HOUR }], refuse: (at) => { emitNow({ type: 'limit', resets: at }); emitNow({ type: 'state', state: 'idle' }); } };
   const hub = createHub({ [provider]: { ...fake, usage: async () => { reads.push(clock.now); return s.usage(); }, open: async (o) => { emitNow = o.emit; return fake.open(o); } } }, { idleMs: 60_000, cacheMs: 0 });
   t.after(() => hub.close());
-  const start = () => { const notices = createNotices(); return { ws: createWorkspace({ hub, file, notices, now: () => clock.now, every: 0 }), told: () => notices.list().map((n) => [n.kind, n.title]) }; };
+  const start = () => { const notices = createNotices(); return { ws: createWorkspace({ hub, file, notices, now: () => clock.now, every: 0 }), told: () => notices.list().filter((n) => n.kind === 'usage').map((n) => [n.kind, n.title]) }; };
   Object.assign(s, start(), { start, ids: [] });
   for (let n = 0; n < chats; n++) {
     const { id } = s.ws.createSession({ provider, cwd: os.tmpdir() });

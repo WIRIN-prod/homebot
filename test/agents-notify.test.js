@@ -29,6 +29,17 @@ test('a server notice is shown once per device, and those from before its first 
   assert.deepEqual(unshown(0, [a]), { fresh: [a], last: 1 });
 });
 
+test('a chat notice is left out when you look at that chat, when it is closed, and once its question is answered', async () => {
+  const { current } = await import('../lib/notify.js');
+  const at = (state) => [{ key: 's_1', session: 's_1', state }];
+  const asks = { kind: 'blocked', key: 's_1', session: 's_1' }, done = { ...asks, kind: 'done' };
+  assert.equal(current(asks, at('blocked'), ''), true);
+  assert.equal(current(asks, at('working'), ''), false);
+  assert.equal(current(done, at('idle'), 's_2'), true);
+  for (const n of [asks, done]) { assert.equal(current(n, at('blocked'), 's_1'), false); assert.equal(current(n, [], ''), false); }
+  assert.equal(current({ kind: 'apps', key: 'notice:1' }, [], undefined), true); // about no chat: always
+});
+
 test('a kind that is off is not wanted, the main switch turns every kind off, and all are on by default', async () => {
   const { KINDS, channelOf, wanted } = await import('../lib/notify.js');
   const sent = ['done', 'blocked', 'usage', 'board', 'failed'].map((kind) => ({ kind }));
