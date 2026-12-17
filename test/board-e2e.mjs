@@ -122,6 +122,7 @@ await check('memory and rules: the project CLAUDE.md can be created and edited, 
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await page.getByLabel('Edit Project CLAUDE.md').fill('# Rules\n\nRun the tests before committing.\n');
   await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByLabel('Edit Project CLAUDE.md').waitFor({ state: 'detached' }); // saved
   await page.getByText('Run the tests before committing.').waitFor();
   assert.equal(readFileSync(`${REPO}/CLAUDE.md`, 'utf8'), '# Rules\n\nRun the tests before committing.\n');
   assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('Run the tests before committing'), 'no rules text in localStorage');

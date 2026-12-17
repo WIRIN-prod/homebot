@@ -298,7 +298,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     return [
       `You are the "${node.name}" step of ticket #${t.n} on Homebot's board, a software factory: the user started this ticket and expects to hear of it again when it is ready. Each step is a separate agent; all of them work in this same folder.`,
       `${head(t)}${parent ? `\nPart of ${head(parent)}` : ''}`, t.text,
-      wf.worktree !== false ? `This folder is the ticket's own git worktree, on branch ${t.branch}. Work only here. By starting the ticket the user approved pushing this branch and opening its pull request, also where the project's rules say to ask first. Nothing else is approved: never push to another branch, merge, release or deploy.` : 'This is the project folder itself. Do not change files here.',
+      wf.worktree !== false ? `This folder is the ticket's own git worktree, on branch ${t.branch}. Work only here, and commit what you change. Push or open a pull request only if your part below says so; that step may, also where the project's rules say to ask first, since the user approved it by starting the ticket. Nothing else is approved: never push to another branch, merge, release or deploy.` : 'This is the project folder itself. Do not change files here.',
       t.qa?.length ? `The user already decided:\n${t.qa.map(({ q, a }) => `- ${q}\n  ${a}`).join('\n')}` : '',
       ...order(wf).filter((o) => before.has(o.id)).map((o) => `Report of the "${o.name}" step:\n${t.steps[o.id]?.notes || '(none)'}`),
       inside.length ? `Tickets inside this one:\n${inside.join('\n')}` : '',
