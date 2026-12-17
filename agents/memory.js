@@ -47,7 +47,7 @@ async function ruleFiles(home, cwd) {
     { id: 'project', label: 'Project CLAUDE.md', scope: 'Project', path: path.join(cwd, 'CLAUDE.md'), always: true },
     { id: 'project-dot', label: '.claude/CLAUDE.md', scope: 'Project', path: path.join(cwd, '.claude/CLAUDE.md') },
     { id: 'local', label: 'CLAUDE.local.md (not committed)', scope: 'Project', path: path.join(cwd, 'CLAUDE.local.md') },
-    { id: 'agents', label: 'AGENTS.md (Codex)', scope: 'Project', path: path.join(cwd, 'AGENTS.md') },
+    { id: 'agents', label: 'AGENTS.md (Claude and Codex)', scope: 'Project', path: path.join(cwd, 'AGENTS.md') },
     { id: 'codex', label: 'Your AGENTS.md (Codex)', scope: 'Global', path: path.join(home, '.codex/AGENTS.md') },
   ];
   for (const [scope, dir] of [['Global', path.join(home, '.claude/rules')], ['Project', path.join(cwd, '.claude/rules')]])
