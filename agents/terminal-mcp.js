@@ -24,6 +24,15 @@ const APP_TOOLS = {
   secret_list: ['Names of the secrets the user has stored (values are never shown).', obj({})],
 };
 for (const [name, [description, inputSchema]] of Object.entries(APP_TOOLS)) TOOLS.push({ name, description, inputSchema });
+const ticketFields = { title: { type: 'string' }, text: { type: 'string', description: 'what it is and what done looks like (Markdown)' }, points: { type: 'number' }, priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] }, labels: { type: 'array', items: { type: 'string' } } };
+const TICKET_TOOLS = {
+  ticket_list: ['List the tickets on this project’s board: number, type, column, title, points, parent.', obj({})],
+  ticket_create: ['Add a ticket to this project’s board. It lands in the Backlog for the user to sort. type is one of the board’s types (epic, feature, story, bug, task by default); parent is a ticket number such as 12 (a step’s own ticket by default).',
+    obj({ ...ticketFields, type: { type: 'string' }, parent: { type: 'string' } }, ['title'])],
+  ticket_update: ['Change a ticket on this project’s board, by number. done: true marks a Task inside your ticket as finished.', obj({ id: { type: 'string', description: 'ticket number, e.g. 12' }, ...ticketFields, done: { type: 'boolean' } }, ['id'])],
+  ticket_report: ['When you are a step of a ticket’s workflow: your report on the ticket (Markdown), which the user and the next steps read. failed: true if the step could not be done.', obj({ notes: { type: 'string' }, failed: { type: 'boolean' } }, ['notes'])],
+};
+for (const [name, [description, inputSchema]] of Object.entries(TICKET_TOOLS)) TOOLS.push({ name, description, inputSchema });
 TOOLS.push(...TOOLS_UI);
 
 // a call that waits for the person comes back as "still waiting" every minute; ask again (without the arguments) until it is answered
@@ -38,6 +47,7 @@ async function post(route, payload) {
 }
 function call(name, args) {
   if (UI_NAMES.has(name)) return post(`ui/${name}`, { term, args });
+  if (TICKET_TOOLS[name]) return post('tickets/tool', { term, tool: name, args });
   if (APP_TOOLS[name]) return post('apps/tool', { term, tool: name === 'secret_list' ? 'secrets' : name.slice(4), args });
   return post(`terminal/${name === 'terminal_run' ? 'run' : 'read'}`, { term, ...args });
 }

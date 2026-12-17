@@ -54,10 +54,10 @@ await post('/tmux/api/sessions', { name: 'phterm', cwd: DOCS, project: 'pocket' 
 
 const bar = (p) => p.getByRole('navigation', { name: 'Tabs' });
 
-await check('phone shows four tabs and starts on Projects', async () => {
+await check('phone shows five tabs and starts on Projects', async () => {
   await page.goto(BASE); await page.waitForTimeout(700);
   const names = await bar(page).getByRole('button').evaluateAll((els) => els.map((e) => e.textContent.trim()));
-  assert.deepEqual(names, ['Projects', 'Overview', 'Apps', 'Settings']);
+  assert.deepEqual(names, ['Projects', 'Overview', 'Board', 'Apps', 'Settings']);
   assert.equal(await bar(page).getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-current'), 'page');
   assert.equal(await page.locator('.status-bar').count(), 0, 'no status bar');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
@@ -76,7 +76,7 @@ await check('swiping left moves to Overview and the URL says tab=overview with n
   await page.waitForURL(/tab=apps/);
   await page.reload(); await page.waitForTimeout(900);
   assert.equal(await bar(page).getByRole('button', { name: 'Apps', exact: true }).getAttribute('aria-current'), 'page');
-  assert.ok(await page.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft - 2 * el.clientWidth) < 2; }), 'the pager shows Apps');
+  assert.ok(await page.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft - 3 * el.clientWidth) < 2; }), 'the pager shows Apps');
   assert.equal(await page.evaluate(() => history.length), before);
 });
 
@@ -279,10 +279,10 @@ await check('Overview shows usage, a waiting request with Allow, and a finished 
     await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', 300);
     assert.match(p.url(), /tab=overview/);
     assert.ok(await p.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft - el.clientWidth) < 2; }), 'the pager still shows Overview');
-    // not held for good, and a tab a little too wide (large font) still swipes: a plain spot moves on to Apps
+    // not held for good, and a tab a little too wide (large font) still swipes: a plain spot moves on to Board
     await p.evaluate(() => { const d = document.createElement('div'); d.className = 'too-wide'; d.style.cssText = 'width:420px;height:1px'; document.querySelector('.phone-pager section[aria-label=Overview] h2').after(d); });
     await swipe(p, '.phone-pager section[aria-label=Overview] h2', -300);
-    await p.waitForFunction(() => /tab=apps/.test(location.search), null, { timeout: 5000 });
+    await p.waitForFunction(() => /tab=board/.test(location.search), null, { timeout: 5000 });
     await p.evaluate(() => document.querySelector('.too-wide').remove());
     await p.getByRole('button', { name: 'Overview', exact: true }).tap();
     await p.waitForFunction(() => /tab=overview/.test(location.search), null, { timeout: 5000 });

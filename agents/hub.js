@@ -468,6 +468,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       // an ask_* element does not wait: the page sends the answer as the user's next message
       return tool.startsWith('ask_') ? ASKED : 'Shown to the user.';
     },
+    // which chat an agent's tool call comes from, for tools that live elsewhere (the board's)
+    chatOf(tid) {
+      const chat = [...live.values()].find((c) => c.tid === tid);
+      if (!chat) throw fail(404, 'That chat is not running.');
+      return { key: chat.key, cwd: chat.cwd, mode: chat.mode };
+    },
     // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode
     async appTool(tid, tool, a = {}) {
       const chat = [...live.values()].find((c) => c.tid === tid);

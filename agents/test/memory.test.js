@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { memoryFolder, readMemory } from '../memory.js';
+import { memoryFolder, readMemory, writeMemory } from '../memory.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mem-'));
 const cwd = '/work/my.app';
@@ -49,4 +49,30 @@ test('readMemory includes ~/.claude/CLAUDE.md and <cwd>/CLAUDE.md when present',
   const { home, project } = setup();
   const r = await readMemory(home, project);
   assert.deepEqual(r.instructions.map((i) => i.label), ['Your CLAUDE.md', 'Project CLAUDE.md']);
+});
+
+test('writeMemory edits memories and rule files by name only, never through a link or out of their folders', async () => {
+  const { home, project } = setup();
+  await writeMemory(home, project, { file: 'feedback_terse.md', body: '---\nname: terse\ntype: feedback\n---\nBe terse.\n' });
+  let r = await readMemory(home, project);
+  assert.equal(r.memories.find((m) => m.file === 'feedback_terse.md').type, 'feedback');
+  assert.equal((fs.statSync(path.join(memoryFolder(home, project), 'feedback_terse.md')).mode & 0o777), 0o600);
+  await writeMemory(home, project, { rule: 'project', body: 'new rules' });
+  assert.equal(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8'), 'new rules');
+  await writeMemory(home, project, { rule: 'rule:project:style.md', body: 'Use tabs.' });
+  r = await readMemory(home, project);
+  assert.ok(r.instructions.some((i) => i.id === 'rule:project:style.md' && i.body === 'Use tabs.' && i.scope === 'Project'));
+  await writeMemory(home, project, { file: 'feedback_terse.md', remove: true });
+  assert.ok(!(await readMemory(home, project)).memories.some((m) => m.file === 'feedback_terse.md'));
+  for (const bad of [{ file: '../x.md', body: '' }, { file: 'a/b.md', body: '' }, { file: 'x.txt', body: '' }]) await assert.rejects(writeMemory(home, project, bad), /file name/);
+  await assert.rejects(writeMemory(home, project, { rule: '/etc/passwd', body: '' }), /No such rule/);
+  await assert.rejects(writeMemory(home, project, { rule: 'rule:project:../../x.md', body: '' }), /No such rule/);
+  fs.symlinkSync('/etc/hostname', path.join(memoryFolder(home, project), 'linked.md'));
+  await assert.rejects(writeMemory(home, project, { file: 'linked.md', body: 'x' }), /link/);
+  await assert.rejects(writeMemory(home, project, { file: 'big.md', body: 'a'.repeat(300 * 1024) }), /256 KB/);
+});
+
+test('readMemory lists both CLAUDE.md files even when missing, so they can be started', async () => {
+  const r = await readMemory(tmp(), tmp());
+  assert.deepEqual(r.instructions.map((i) => [i.id, i.exists]), [['global', false], ['project', false]]);
 });
