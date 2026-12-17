@@ -443,7 +443,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     // a chat of some ticket's run: it is reached from the ticket and left out of the chat lists
     owns: (chat) => !!ticketOfChat(chat),
     // tickets as the page's notices want them: one that starts needing you, or finishes, is news
-    news: () => state.tasks.filter((t) => t.steps).map((t) => ({ id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: stateOf(t) === 'done' ? 'done' : needsYou(t) || stateOf(t) !== 'running' ? 'needs' : 'working' })),
+    news: () => state.tasks.filter((t) => t.steps).map((t) => ({ id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : { done: 'done', stopped: 'idle' }[stateOf(t)] || 'working' })),
     saveWorkflow(wf) {
       const clean = checkWorkflow(wf, hub.providers);
       const at = state.workflows.findIndex((w) => w.id === clean.id);
@@ -471,7 +471,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const t = { id: `t_${crypto.randomBytes(5).toString('hex')}`, n: state.next++, author, created: Date.now(), updated: Date.now(), ...clean, column: into.id };
       state.tasks.unshift(t);
       save();
-      if (author === 'you' && (into.role === 'work' || into.start) && workflowFor(t)) await api.move(t.id, into.id);
+      if (author === 'you' && (into.role === 'work' || into.start) && workflowFor(t)) await api.move(t.id, into.id).catch((e) => { t.error = e.message; save(); }); // the ticket is there either way, and says why it did not start
       return brief(t);
     },
     edit(id, f) {

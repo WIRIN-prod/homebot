@@ -27,7 +27,7 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject, apps, onApps, onBoard, boardOpen, initialTab = 'chats' }) {
+export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, asking, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject, apps, onApps, onBoard, boardOpen, initialTab = 'chats' }) {
   const [tab, setTab] = useState(initialTab);
   const { isMobile } = useSidebar();
   const covered = atHome && !isMobile; // Home is what you are on, not the list beside it
@@ -43,7 +43,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, cha
           {rail('files')}
           {rail('history')}
           {rail('apps')}
-          <RailButton label="Board" icon={SquareKanban} active={boardOpen} onClick={onBoard}/>
+          <RailButton label="Board" icon={SquareKanban} active={boardOpen} count={asking} onClick={onBoard}/>
           <RailButton label="Customize" icon={Blocks} className="max-md:hidden" onClick={() => onCustomize()}/>
           {rail('more', { short: 'More', className: 'md:mt-auto' })}
         </nav>

@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { Check, ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, Gauge, History, ListTodo, PanelRight, Pencil, RotateCcw, X } from 'lucide-react';
+import { Check, ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, Gauge, History, ListTodo, PanelRight, Pencil, RotateCcw, X, SquareKanban } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
@@ -206,7 +206,7 @@ function Older({ onLoad }) {
   return <Button ref={here} variant="ghost" size="sm" className="older-messages self-center" disabled={busy} onClick={() => load.current()}>{busy ? 'Loading…' : 'Show older messages'}</Button>;
 }
 
-export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, phone, project }) {
+export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, phone, project, onTicket }) {
   const [view, setView] = useState(null);
   const [started, setStarted] = useState('');
   const [error, setError] = useState('');
@@ -384,6 +384,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       <PhoneHeader title={session?.name || past?.title || 'Past chat'} sub={project || shortened(cwd, '')} onBack={() => history.back()}
         menu={<ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onReload={reloadSkills} onRestart={restart} live={!!session}
           extra={<>
+            {onTicket && <DropdownMenuItem onClick={onTicket}><SquareKanban/>Its ticket</DropdownMenuItem>}
             {onShowFiles && <DropdownMenuItem onClick={onShowFiles}><FilesIcon/>Show files</DropdownMenuItem>}
             <DropdownMenuItem onClick={() => showPanel(true)}><PanelRight/>Session panel</DropdownMenuItem>
             <DropdownMenuItem onClick={() => setUsage(true)}><Gauge/>Usage</DropdownMenuItem>
@@ -398,6 +399,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <h1 className="max-w-full shrink-0 truncate text-base font-bold">{session?.name || past?.title || 'Past chat'}</h1>
         <span className="min-w-0 truncate font-mono text-xs text-muted-foreground @max-xl:hidden" title={cwd}>{shortened(cwd, '')}</span>
       </div>
+      {onTicket && <Button variant="ghost" size="sm" onClick={onTicket}><SquareKanban data-icon="inline-start"/>Its ticket</Button>}
       {onShowFiles && <Button variant="ghost" size="icon-sm" onClick={onShowFiles} aria-label="Show files" title="Show files beside the chat"><FilesIcon/></Button>}
       <Button variant={aside ? 'secondary' : 'ghost'} size="icon-sm" onClick={() => showPanel(!aside)} aria-pressed={aside} aria-label="Session panel" title="Tasks, plan, changes and context"><PanelRight/></Button>
       {session && <ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onReload={reloadSkills} onRestart={restart}/>}

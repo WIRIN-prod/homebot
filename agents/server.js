@@ -9,7 +9,7 @@ import { createHub } from './hub.js';
 import { createConfig } from './config.js';
 import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
-import { fakeProvider, fakeRun } from './fake.js';
+import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { createStore } from './store.js';
 import { readHistory } from './history-worker.js';
@@ -292,6 +292,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
   const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
+  if (fake) { board.tool = tasks.tool; apps.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
   if (!fake) apps.watch(({ app, run }) => notify({ kind: 'failed', title: app, text: run.message }));
   createServer({ hub, workspace, apps, tasks, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks });

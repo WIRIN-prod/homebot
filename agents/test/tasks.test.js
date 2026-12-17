@@ -204,8 +204,9 @@ test('a failed step sends the card to Needs you; Continue resumes there with you
   await assert.rejects(tasks.move(a.id, 'building').then(() => { tasks.edit(a.id, { workflow: 'software-factory' }); return tasks.move(a.id, 'building'); }), /#1 is running and works through this ticket/);
   tasks.edit(a.id, { workflow: '' }); await tasks.move(a.id, 'backlog');
   await work(tasks, s.id, 'implement', 'one done');
-  await tool(tasks, card(tasks, s.id).steps.implement.chat, 'ticket_report', { notes: 'no key', failed: true });
-  await wait(100);
+  const second = await until(() => { const { chat, sub } = card(tasks, s.id).steps.implement; return sub === b.id && chat; });
+  await tool(tasks, second, 'ticket_report', { notes: 'no key', failed: true });
+  await until(() => card(tasks, s.id).steps.implement.state !== 'running');
   assert.equal((await tasks.status(s.id, 'implement')).state, 'failed');
   assert.equal(card(tasks, s.id).column, 'needs');
   const { cwd } = card(tasks, s.id);
