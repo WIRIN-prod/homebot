@@ -9,6 +9,8 @@ import { createWorkspace, CONTINUE } from '../workspace.js';
 import { fakeProvider } from '../fake.js';
 import { claudeProvider } from '../claude.js';
 import { codexProvider } from '../codex.js';
+import { agentsOf } from '../../lib/chat.js';
+import { agentNews } from '../../lib/terminal/agents.js';
 
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 const HOUR = 3_600_000;
@@ -146,4 +148,51 @@ test('a turn Claude starts by itself (a background task finished) that the limit
   await s.ws.send(id, { text: 'hello again' });
   await wait();
   assert.equal(s.session().resume, undefined);
+});
+
+// what the page would announce: every state the list goes through, read the way the page reads it
+function listener(ws) {
+  let seen = null;
+  return () => { const step = agentNews(seen, agentsOf(ws.view().sessions)); seen = step.seen; return step.news.map((n) => n.kind); };
+}
+
+for (const watched of [false, true]) test(`stopping at the limit is not announced as done; the reply after it is, once (${watched ? 'open on a device' : 'not open'})`, async (t) => {
+  const { ws, hub, clock, session } = setup(t);
+  const { id } = ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
+  const news = listener(ws);
+  const { chat } = await ws.send(id, { text: 'hello' });
+  await wait();
+  if (watched) t.after(await hub.subscribe(chat, () => {}));
+  news();
+  await ws.send(id, { text: 'exhaust' });
+  assert.deepEqual(news(), []);
+  assert.equal(session().state, 'working');
+  await wait();
+  assert.deepEqual(news(), [], 'it only waits');
+  assert.equal(session().state, 'limited');
+  assert.equal(session().line, 'Waiting for the usage limit to reset');
+  (await hub.subscribe(chat, () => {}))(); // opened and closed again: still waiting
+  assert.equal(session().state, 'limited');
+  clock.now = session().resume.at; await ws.tick();
+  assert.deepEqual(news(), []);
+  await wait();
+  assert.deepEqual(news(), ['done']);
+  assert.deepEqual(news(), []);
+});
+
+test('giving up on the limit is not announced as done either', async (t) => {
+  const claude = fakeProvider('claude');
+  const open = claude.open;
+  claude.open = async (o) => { const s = await open(o); return { ...s, send: () => s.send('exhaust') }; };
+  const { ws, clock, session } = await limited(t, { claude });
+  const news = listener(ws);
+  while (session().resume) { clock.now = session().resume.at; await ws.tick(); news(); await wait(60); assert.deepEqual(news(), []); }
+  assert.equal(session().tries, 10);
+});
+
+test('a scheduled message still goes to a chat that stopped at the limit', async (t) => {
+  const { ws, clock, chat, sent } = await limited(t);
+  await ws.addSchedule({ chat, text: 'good morning', at: clock.now + 1000, repeat: 'once' });
+  clock.now += 1000; await ws.tick(); await wait();
+  assert.deepEqual(await sent(chat), ['exhaust', 'good morning']);
 });

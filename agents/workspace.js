@@ -103,7 +103,7 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       let s = sc.chat && state.sessions.find((x) => x.chat === sc.chat);
       if (sc.chat) s ||= await api.reopen(sc.chat);
       else s = api.createSession({ provider: sc.provider, cwd: sc.cwd, project: sc.project, mode: sc.mode, name: sc.text });
-      if (hub.state(s.chat).state !== 'idle' && hub.state(s.chat).state !== 'done' && s.chat) { sc.at = now() + 600_000; save(); return; } // it is in the middle of something
+      if (['working', 'needs'].includes(hub.state(s.chat).state)) { sc.at = now() + 600_000; save(); return; } // it is in the middle of something
       await api.send(s.id, { text: sc.text });
       sc.last = now(); sc.tries = 0; delete sc.error;
       if (sc.repeat === 'daily') sc.at += DAY * Math.ceil((now() - sc.at + 1) / DAY); // the next one, not every day that was missed

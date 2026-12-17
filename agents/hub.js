@@ -50,7 +50,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     value.catch(() => lists.delete(name));
     return value;
   };
-  const live = new Map(), watchers = new Map(), done = new Set();
+  const live = new Map(), watchers = new Map();
+  const ended = new Map(); // how a chat's last reply ended: 'done' (until it is opened) or 'limited' (stopped by the usage limit, until the next message)
   let asks = 0, queued = 0;
   const answered = new Set(); // ask ids that got their answer, so a second one is told so
   const catalogs = new Map(), usages = new Map();
@@ -168,7 +169,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   async function dispatch(chat, { text, files }) {
     clearTimeout(chat.timer);
     chat.working = true; // claimed before any await, so two messages cannot both get through
-    done.delete(chat.key);
+    ended.delete(chat.key);
     try {
       const why = chat.session && stale(chat);
       if (why) {
@@ -219,7 +220,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
             for (const fn of enders) fn(chat.key, limit);
             // what is queued would only be refused too: it waits and follows the next reply
             if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
-            if (!watchers.get(chat.key)?.size) { done.add(chat.key); if (!limit && !step) tellPhone(chat, 'done', plain([...chat.items.values()].filter((i) => i.kind === 'agent' || i.kind === 'text').pop()?.text || '')); }
+            if (limit) ended.set(chat.key, 'limited');
+            else if (watchers.get(chat.key)?.size) ended.delete(chat.key);
+            else { ended.set(chat.key, 'done'); if (!step) tellPhone(chat, 'done', plain([...chat.items.values()].filter((i) => i.kind === 'agent' || i.kind === 'text').pop()?.text || '')); }
             rest(chat);
           }
         }
@@ -291,11 +294,11 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     note(key, text) { const chat = live.get(key); if (chat) note(chat, text); },
     state(key) {
       const chat = live.get(key);
-      if (!chat) return { state: done.has(key) ? 'done' : 'idle', line: '' };
+      if (!chat) return { state: ended.get(key) || 'idle', line: '' };
       const asking = chat.asks.values().next().value?.ask;
       const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text && !i.parent);
       const ask = asking && (({ id, kind, title, detail = '' }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }) }))(asking);
-      return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
+      return { state: asking ? 'needs' : chat.working ? 'working' : ended.get(key) || 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
     },
     // the newest thing the agent said, for showing where a chat stands without opening it
     async last(key) {
@@ -313,7 +316,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const chat = live.get(key);
       if (!chat) return;
       clearTimeout(chat.timer);
-      live.delete(key); done.delete(key);
+      live.delete(key); ended.delete(key);
       lists.clear(); // so a closed session shows up in history at once
       const working = chat.working;
       settle(chat); askList(chat);
@@ -324,7 +327,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     async list() {
       const chats = new Map(), errors = [];
       await Promise.all(Object.keys(providers).map(async (name) => {
-        try { for (const c of await listed(name)) chats.set(`${name}:${c.id}`, { ...c, id: `${name}:${c.id}`, provider: name, state: done.has(`${name}:${c.id}`) ? 'done' : 'idle', line: '' }); }
+        try { for (const c of await listed(name)) chats.set(`${name}:${c.id}`, { ...c, id: `${name}:${c.id}`, provider: name, state: ended.get(`${name}:${c.id}`) || 'idle', line: '' }); }
         catch (e) { errors.push(`${name}: ${e.message}`); }
       }));
       for (const [key, chat] of live) {
@@ -564,7 +567,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         const now = live.get(key); // it may have started while we were reading
         first = snapshot(now ? [...now.items.values()] : items, now);
       }
-      done.delete(key);
+      if (ended.get(key) === 'done') ended.delete(key);
       if (!watchers.has(key)) watchers.set(key, new Set());
       fn(first);
       watchers.get(key).add(fn);
