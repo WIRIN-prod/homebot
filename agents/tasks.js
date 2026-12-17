@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { askUrl } from './ask.js';
 import { fail, EFFORT_RE, modeFits, MODEL_RE } from './check.js';
 
 const NODE_RE = /^[a-z][a-z0-9-]{0,30}$/;
@@ -113,7 +114,7 @@ export function checkBoard(b, workflows) {
 }
 
 export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
-  homebot = process.env.ASK_BIND && process.env.ASK_KEY ? `http://${process.env.ASK_BIND}:${Number(process.env.ASK_PORT) || 7692}` : '', key = process.env.ASK_KEY || '' }) {
+  homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
   let state;
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);

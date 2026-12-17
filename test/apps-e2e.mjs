@@ -67,6 +67,15 @@ await check('the schedule has presets and is shown in words; settings come as a 
   await page.getByRole('tab', { name: 'Settings' }).click();
   assert.equal(await page.getByLabel('city').inputValue(), 'Mumbai');
 });
+await check('the Notifications switch turns an app\'s notifications off, and it stays off', async () => {
+  const bell = page.getByRole('switch', { name: 'Notifications', exact: true });
+  assert.equal(await bell.getAttribute('aria-checked'), 'true');
+  await bell.click();
+  await page.waitForFunction(() => document.querySelector('.app-status [aria-label="Notifications"]')?.getAttribute('aria-checked') === 'false');
+  await page.reload();
+  await bell.waitFor();
+  assert.equal(await bell.getAttribute('aria-checked'), 'false');
+});
 await check('a failed run shows the error and a button that asks Claude to fix it in a new chat', async () => {
   await page.evaluate(() => fetch('/agents/api/apps/weather/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parameters: { fail: true } }) }));
   await page.locator('.app-failed').waitFor({ timeout: 12000 });

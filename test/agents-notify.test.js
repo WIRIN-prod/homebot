@@ -44,7 +44,7 @@ test('each kind of notification has its own channel in the Android app, and the 
   const channels = [
     [{ kind: 'blocked', key: 's_1' }, 'needs_you'], [{ kind: 'blocked', key: 't_1' }, 'needs_you'],
     [{ kind: 'done', key: 's_1' }, 'finished'], [{ kind: 'done', key: '%3' }, 'finished'], [{ kind: 'board', key: 'notice:3' }, 'board'],
-    [{ kind: 'failed', key: 'notice:1' }, 'apps'], [{ kind: 'usage', key: 'notice:2' }, 'usage'],
+    [{ kind: 'failed', key: 'notice:1' }, 'apps'], [{ kind: 'apps', key: 'notice:4' }, 'apps'], [{ kind: 'usage', key: 'notice:2' }, 'usage'],
   ];
   const java = require('node:fs').readFileSync(`${__dirname}/../android/app/src/main/java/com/homebot/app/MainActivity.java`, 'utf8');
   for (const [notice, channel] of channels) {

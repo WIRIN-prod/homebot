@@ -241,7 +241,10 @@ export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) 
           <div className="min-w-0 flex-1"><p className="app-status-title text-xl font-semibold">{status[1]}</p>
             <p className="text-sm text-muted-foreground">{status[2]}{next} {sayCron(app.cron)}{app.cron && app.timezone ? `, ${app.timezone}` : ''}.</p>
             {app.description && <p className="pt-1 text-sm">{app.description}</p>}</div>
-          <label className="flex shrink-0 items-center gap-1.5 pt-1 text-sm">Enabled<Switch checked={!app.paused} disabled={busy === 'pause'} onCheckedChange={(on) => act('pause', () => agentApi(`apps/${id}/pause`, { paused: !on }))} aria-label="Enabled"/></label>
+          <div className="flex shrink-0 flex-col items-end gap-2 pt-1 text-sm">
+          <label className="flex items-center gap-1.5">Enabled<Switch checked={!app.paused} disabled={busy === 'pause'} onCheckedChange={(on) => act('pause', () => agentApi(`apps/${id}/pause`, { paused: !on }))} aria-label="Enabled"/></label>
+          <label className="flex items-center gap-1.5">Notifications<Switch checked={!app.muted} disabled={busy === 'mute'} onCheckedChange={(on) => act('mute', () => agentApi(`apps/${id}/mute`, { muted: !on }))} aria-label="Notifications"/></label>
+          </div>
         </div>
 
         {missing.length > 0 && <Alert className="app-need"><AlertTitle>Add {missing.length > 1 ? `${missing.length} secrets` : 'a secret'} before it can run</AlertTitle>

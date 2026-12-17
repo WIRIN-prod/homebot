@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export function fakeApps({ demo = false } = {}) {
+export function fakeApps({ demo = false, ...options } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-apps-'));
   const deployments = []; const runs = []; const blocks = []; const flows = [];
   const names = ['giga-jackalope', 'fragrant-fossa', 'neat-mouflon', 'calm-otter', 'brisk-heron'];
@@ -49,7 +49,7 @@ export function fakeApps({ demo = false } = {}) {
     if (at >= 0) deployments[at] = d; else deployments.push(d);
     return { code: 0, out: '' };
   };
-  const apps = createApps({ dir, fetcher, exec });
+  const apps = createApps({ dir, fetcher, exec, ...options });
   apps.guide = () => GUIDE;
   apps.runTask = async () => ({ run: uuid() }); // nothing walks the steps here; tests call start and status themselves
   // one example, so the screen has something to show

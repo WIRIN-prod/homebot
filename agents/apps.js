@@ -5,11 +5,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { askUrl, notifyKey } from './ask.js';
 import { fail } from './check.js';
 
 export const ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
 export const SECRET_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const MAX_CODE = 200_000;
+const NOTIFY_MAX = 10; // notifications an app may send in an hour
 const clip = (s, n = 6000) => (s.length > n ? `… (cut)\n${s.slice(-n)}` : s);
 
 export const GUIDE = `An app is one Python file that Prefect runs on a schedule or on demand.
@@ -35,6 +37,10 @@ Rules
 - Give every flow a timeout_seconds and every call to the network a timeout (httpx.get(url, timeout=30)); a task can also have its own timeout_seconds.
 - print() shows in the run's log (log_prints=True). Use retries on tasks that call the network, not on the whole flow.
 - Return a value or raise on failure; a raised error marks the run failed and alerts the user.
+- To tell the user something (a price passed a limit, a report is ready), send a notification to their phone and Homebot. This is how an app notifies; it needs no key, secret, package or other service:
+      from homebot import notify                 # already there, next to main.py
+      notify("Gold fell below 70,000", "Now 69,850 per 10 g", "/?app=gold-watch")   # title, then optional text and link
+  The title already starts with the app's name. The link is a Homebot page ("/?…"); leave it out to open the app's page. At most ${NOTIFY_MAX} an hour are sent, so notify on what matters, not on every run. app_test prints the notification instead of sending it.
 - To use an AI agent inside a step, call the user's own Homebot or an API they gave you a secret for.
 - Files are not kept between runs; use an API or a service the user already has for storage.
 Steps: app_test first (runs it once in a sandbox, fix what it prints), then app_create. Change an existing app with app_update, again after a passing app_test.`;
@@ -46,6 +52,7 @@ export function createApps({
   image = process.env.PREFECT_IMAGE || 'prefecthq/prefect:3-python3.12',
   sandboxApi = process.env.PREFECT_SANDBOX_API || 'http://prefect-server:4200/prefect/api',
   network = process.env.PREFECT_NETWORK || 'homebot-prefect',
+  homebot = askUrl(), key = process.env.ASK_KEY || '', notices = null, now = Date.now,
   fetcher = globalThis.fetch,
   exec = (cmd, args, opts) => new Promise((resolve) => execFile(cmd, args, { maxBuffer: 4_000_000, ...opts }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, out: `${stdout}${stderr}` }))),
 } = {}) {
@@ -71,6 +78,13 @@ export function createApps({
   const appDir = (id) => { if (!ID_RE.test(id || '')) throw fail(400, 'An app id is lowercase letters, digits and dashes, starting with a letter (2 to 41 characters).'); return path.join(dir, id); };
   const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
   const manifest = (id) => { try { return JSON.parse(read(path.join(appDir(id), 'app.json'))); } catch { return null; } };
+
+  // `from homebot import notify`: each app's copy of notify.py holds its own key, which can only send that app's notifications
+  const helper = fs.readFileSync(new URL('./notify.py', import.meta.url), 'utf8');
+  const writeHelper = (folder, id) => fs.writeFileSync(path.join(folder, 'homebot.py'), id && homebot && key
+    ? helper.replace('URL = ""', `URL = "${homebot}/notify/${id}"`).replace('KEY = ""', `KEY = "${notifyKey(key, id)}"`) : helper);
+  for (const id of fs.readdirSync(dir)) if (manifest(id)) try { writeHelper(appDir(id), id); } catch {} // so a changed ASK_KEY reaches the apps; a folder it cannot write must not stop the service
+  const sent = new Map(); // app id: when it sent its notifications of the last hour
 
   function check({ code, requirements = '', cron = '', timezone = 'UTC', parameters = {}, secrets = [] }) {
     if (typeof code !== 'string' || !code.trim() || code.length > MAX_CODE) throw fail(400, 'Send the program in "code" (main.py), up to 200 kB.');
@@ -110,9 +124,10 @@ export function createApps({
     fs.mkdirSync(tmp, { recursive: true });
     fs.writeFileSync(path.join(tmp, 'main.py'), code);
     fs.writeFileSync(path.join(tmp, 'requirements.txt'), requirements);
+    writeHelper(tmp);
     const runner = `import json, sys; sys.path.insert(0, '/tmp/deps'); sys.path.insert(0, '/app'); import main; print('RESULT', repr(main.run(**json.loads(sys.argv[1]))))`;
     const r = await exec('docker', ['run', '--rm', '--memory', '1g', '--cpus', '1', '--pids-limit', '256', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-      '--network', network, '-e', `PREFECT_API_URL=${sandboxApi}`, '-e', 'PREFECT_HOME=/tmp/pf', '-e', 'PIP_ROOT_USER_ACTION=ignore',
+      '--network', network, '-e', `PREFECT_API_URL=${sandboxApi}`, '-e', 'HOMEBOT_TEST=1', '-e', 'PREFECT_HOME=/tmp/pf', '-e', 'PIP_ROOT_USER_ACTION=ignore',
       '-v', `${tmp}:/app:ro`, '-w', '/app', image, 'sh', '-c', 'pip install -q --target /tmp/deps -r requirements.txt && python -c "$0" "$1"', runner, JSON.stringify(parameters)], { timeout: 240_000 });
     const passed = r.code === 0 && /RESULT /.test(r.out);
     if (passed) markTested(hash);
@@ -127,12 +142,14 @@ export function createApps({
     check(args);
     const { code, requirements = '', cron = '', timezone = 'UTC', parameters = {}, secrets = [] } = args;
     if (!tested()[hashOf(code, requirements)]) throw fail(409, 'This exact program has not passed app_test yet. Run app_test with the same code and requirements first.');
-    const m = { id, name: String(args.name || id).slice(0, 60), description: String(args.description || '').slice(0, 500), cron: cron.trim(), timezone, parameters, secrets, created: old?.created || Date.now(), updated: Date.now() };
+    if (/^\s*(from|import)\s+homebot\b/m.test(code) && !(homebot && key)) throw fail(503, 'Apps reach Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide), then this app can send notifications.');
+    const m = { id, name: String(args.name || id).slice(0, 60), description: String(args.description || '').slice(0, 500), cron: cron.trim(), timezone, parameters, secrets, muted: old?.muted === true, created: old?.created || Date.now(), updated: Date.now() };
     const backup = old ? `${target}.old` : '';
     if (backup) { fs.rmSync(backup, { recursive: true, force: true }); fs.cpSync(target, backup, { recursive: true }); }
     fs.mkdirSync(target, { recursive: true });
     fs.writeFileSync(path.join(target, 'main.py'), code);
     fs.writeFileSync(path.join(target, 'requirements.txt'), requirements);
+    writeHelper(target, id);
     fs.writeFileSync(path.join(target, 'app.json'), JSON.stringify(m, null, 2));
     fs.writeFileSync(path.join(target, 'prefect.yaml'), deployYaml(m));
     try { await deploy(id); }
@@ -253,6 +270,23 @@ export function createApps({
       fs.writeFileSync(path.join(appDir(id), 'prefect.yaml'), deployYaml(m));
       await pf(`/deployments/${d.id}`, { parameters }, 'PATCH');
     },
+    // the app page's Notifications switch: off keeps back what the app sends and its failed runs
+    mute(id, muted) {
+      const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`);
+      fs.writeFileSync(path.join(appDir(id), 'app.json'), JSON.stringify({ ...m, muted }, null, 2));
+    },
+    // what an app's own program sends (notify.py)
+    notify(id, { title, text = '', link = '' }) {
+      const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`);
+      if (typeof title !== 'string' || !title.trim() || typeof text !== 'string' || typeof link !== 'string') throw fail(400, 'Send a title, and optionally text and link.');
+      if (link && !/^\/(\?.*)?$/.test(link)) throw fail(400, 'A link opens a Homebot page, like "/?app=my-app".');
+      if (m.muted) return { sent: false, why: 'this app’s notifications are off' };
+      const at = now(), recent = (sent.get(id) || []).filter((t) => t > at - 3600_000);
+      if (recent.length >= NOTIFY_MAX) return { sent: false, why: `an app can send ${NOTIFY_MAX} an hour` };
+      sent.set(id, [...recent, at]);
+      notices?.add({ kind: 'apps', title: `${m.name}: ${title.trim().slice(0, 100)}`, text, url: link || `/?app=${id}` });
+      return { sent: true };
+    },
     async pause(id, paused) { const d = await deploymentOf(id); await pf(`/deployments/${d.id}/${paused ? 'pause' : 'resume'}_deployment`, {}); },
     async schedule(id, { cron = '', timezone = 'UTC' }) {
       const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`);
@@ -290,7 +324,7 @@ export function createApps({
       if (!existing) throw fail(404, 'No such secret.');
       await pf(`/block_documents/${existing.id}`, undefined, 'DELETE');
     },
-    // calls `onFailed({ app, run })` once for each run that fails from now on
+    // calls `onFailed({ app, run })` once for each run that fails from now on, except a muted app's
     watch(onFailed, every = 60_000) {
       const seen = new Set(); let since = new Date().toISOString();
       const tick = async () => {
@@ -298,7 +332,7 @@ export function createApps({
         try {
           const ds = await deployments(); if (!ds.length) return;
           const failed = await pf('/flow_runs/filter', { deployments: { id: { any_: ds.map((d) => d.id) } }, flow_runs: { state: { type: { any_: ['FAILED', 'CRASHED'] } }, end_time: { after_: from } }, limit: 50 });
-          for (const r of failed) if (!seen.has(r.id)) { seen.add(r.id); onFailed({ app: ds.find((d) => d.id === r.deployment_id)?.name || 'app', run: brief(r) }); }
+          for (const r of failed) if (!seen.has(r.id)) { seen.add(r.id); const app = ds.find((d) => d.id === r.deployment_id)?.name || 'app'; if (!manifest(app)?.muted) onFailed({ app, run: brief(r) }); }
         } catch {}
       };
       const timer = setInterval(tick, every); timer.unref?.();

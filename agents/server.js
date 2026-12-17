@@ -185,6 +185,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
         if (parts[1] === 'run') return send(res, 200, await apps.run(parts[0], b.parameters));
         if (parts[1] === 'settings') { await apps.settings(parts[0], b.parameters); return send(res, 200, {}); }
         if (parts[1] === 'pause') { await apps.pause(parts[0], b.paused === true); return send(res, 200, {}); }
+        if (parts[1] === 'mute') { apps.mute(parts[0], b.muted === true); return send(res, 200, {}); }
         if (parts[1] === 'schedule') { await apps.schedule(parts[0], { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }); return send(res, 200, {}); }
         if (parts[1] === 'delete') { await apps.remove(parts[0]); return send(res, 200, {}); }
       }
@@ -280,14 +281,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const store = process.env.DATABASE_URL ? createStore(process.env.DATABASE_URL) : null;
   const port = Number(process.env.AGENTS_PORT) || 7690;
   // how an agent's terminal tools reach this service
-  const apps = fake ? fakeApps({ demo: true }) : createApps();
+  const notices = createNotices();
+  const apps = fake ? fakeApps({ demo: true, notices }) : createApps({ notices });
   const bridge = fake ? null : { script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url: `http://127.0.0.1:${port}`, key: process.env.AGENTS_KEY };
   const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider() }, { uploads, store, bridge, apps, notify: fake ? null : notify });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
   }
-  const notices = createNotices();
   const workspace = createWorkspace({ hub, notices,
     file: process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'),
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
@@ -300,6 +301,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (!fake) notify({ kind: 'failed', title: app, text: run.message }).catch(() => {}); // ntfy out of reach must not stop the service
   }, fake ? 1000 : undefined);
   createServer({ hub, workspace, apps, tasks, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
-  const stopAsk = fake ? () => {} : listenAsk({ tasks });
+  const stopAsk = fake ? () => {} : listenAsk({ tasks, apps });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); process.exit(0); });
 }

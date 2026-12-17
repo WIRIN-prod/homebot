@@ -72,7 +72,7 @@ Homebot also runs terminals on the server, through a tmuxlab server (`tmuxlab/` 
 - **Terminal** on any folder, and a file beside a terminal on screens 1000px and wider. Drag the divider or focus it and use the arrow keys.
 - Drag to select and copy, right-click to paste, wheel or swipe to scroll history. Inside a terminal, Ctrl+K belongs to the shell; Ctrl+Shift+K searches.
 - A session with an agent in it says who is working, done or needs you. A question shows above the terminal, with **Go** when it is in another window.
-- Notices when an agent needs you or finishes, when a used-up limit is back, when a ticket is done and when an app run fails. The bell turns them all off; Settings (on a phone, Settings → Notifications) also has a switch for each kind: **Finished**, **Needs you**, **Usage restored**, **Ticket done** and **Apps**. All are on by default, and each device keeps its own choice. The browser can show them while you are in another tab. Nothing arrives once the page is closed.
+- Notices when an agent needs you or finishes, when a used-up limit is back, when a ticket is done, when an app run fails and when an app has something to tell you. The bell turns them all off; Settings (on a phone, Settings → Notifications) also has a switch for each kind: **Finished**, **Needs you**, **Usage restored**, **Ticket done** and **Apps**. All are on by default, and each device keeps its own choice. The browser can show them while you are in another tab. Nothing arrives once the page is closed.
 - **Tabs** for the sessions you have open (Alt+1–9, Alt+[ and Alt+]), and for the windows of a session.
 - On phones, a key bar under the terminal adds Esc, Tab, Ctrl, Alt, arrows, Paste and more. Ctrl and Alt apply to the next key you type.
 
@@ -97,6 +97,8 @@ Small Python programs that the agents write for you, tested in a throwaway conta
 ```sh
 docker compose -f prefect/docker-compose.yml up -d
 ```
+
+An app can tell you something itself: ask for one that does ("tell me when gold falls below 70,000"). Its notification carries the app's name, and a tap opens the app's page or the Homebot page it links to. An app sends at most 10 an hour. The **Notifications** switch on an app's page turns off what that app sends and the notices about its failed runs, on every device. This needs `ASK_BIND` and `ASK_KEY` (see [Board](#board)); the app gets a key of its own that can only send its notifications.
 
 ## Board
 
