@@ -292,10 +292,10 @@ public class MainActivity extends Activity {
         if (url == null) return null;
         Uri link = Uri.parse(url);
         if (link.getScheme() == null || link.getAuthority() == null || !ours(link)) return null;
-        // this activity is exported: any app could send this extra, so it only ever opens a chat or a terminal, nothing else
+        // this activity is exported: any app could send this extra, so it only ever opens a chat, a terminal or an app's page, nothing else
         String path = link.getEncodedPath() == null || link.getEncodedPath().isEmpty() ? "/" : link.getEncodedPath();
         String query = link.getEncodedQuery();
-        if (!"/".equals(path) || query == null || !query.matches("(s|term)=[A-Za-z0-9_.:%!'()*~-]{1,200}")) return null;
+        if (!"/".equals(path) || query == null || !query.matches("(s|term|app)=[A-Za-z0-9_.:%!'()*~-]{1,200}")) return null;
         return "/?" + query;
     }
 

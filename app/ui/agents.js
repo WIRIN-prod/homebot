@@ -9,7 +9,7 @@ import StatusDot from './status-dot';
 import { agentNews, listAgents } from '../../lib/terminal/agents';
 import { agentsOf } from '../../lib/chat';
 import { native } from '../../lib/app';
-import { headline as appHeadline, notifyOn } from '../../lib/notify';
+import { headline as appHeadline, notifyOn, unshown } from '../../lib/notify';
 
 // the Android app has no Notification API; it shows them itself
 const permission = () => {
@@ -17,7 +17,8 @@ const permission = () => {
   if (app) return app.canNotify() ? 'granted' : 'default';
   return typeof window.Notification === 'undefined' ? 'unsupported' : window.Notification.permission;
 };
-const headline = (n) => `${n.agent} ${n.label || n.session} ${n.kind === 'blocked' ? 'needs you' : 'finished'}`;
+// a server notice (it has a url) brings its own headline
+const headline = (n) => n.url ? n.title : `${n.agent} ${n.label || n.session} ${n.kind === 'blocked' ? 'needs you' : 'finished'}`;
 export const wantsHiddenUpdates = () => { try { return localStorage.getItem('homebot-notify') !== 'off' && permission() === 'granted'; } catch { return false; } };
 
 // a short two-tone sound, no audio file
@@ -37,11 +38,12 @@ async function tellSystem(n, open) {
   if (permission() !== 'granted' || (!document.hidden && document.hasFocus())) return;
   const app = native();
   if (app) {
-    // the chat's own link, so tapping the notification opens it
-    const url = new URL(n.chat ? `/?s=${encodeURIComponent(n.key)}` : `/?term=${encodeURIComponent(n.session)}`, location.href).href;
-    try { return app.notify(appHeadline(n), n.line.slice(0, 140), n.key, url); } catch { return app.notify(appHeadline(n), n.line.slice(0, 140), n.key); } // an app before 1.3.1 has only the 3-argument form
+    // its own link, so tapping the notification opens it
+    const title = n.url ? n.title : appHeadline(n);
+    const url = new URL(n.url || (n.chat ? `/?s=${encodeURIComponent(n.key)}` : `/?term=${encodeURIComponent(n.session)}`), location.href).href;
+    try { return app.notify(title, n.line.slice(0, 140), n.key, url); } catch { return app.notify(title, n.line.slice(0, 140), n.key); } // an app before 1.3.1 has only the 3-argument form
   }
-  const options = { body: n.line.slice(0, 140), tag: n.key, data: { key: n.key, session: n.session } };
+  const options = { body: n.line.slice(0, 140), tag: n.key, data: { key: n.key, session: n.session, url: n.url } };
   const worker = await navigator.serviceWorker?.getRegistration().catch(() => null);
   if (worker) return worker.showNotification(headline(n), options).catch(() => {});
   try {
@@ -50,7 +52,7 @@ async function tellSystem(n, open) {
   } catch {}
 }
 
-export function useAgents({ sessions, chats, loaded, term, onOpen }) {
+export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
   const agents = useMemo(() => [...listAgents(sessions), ...agentsOf(chats)], [sessions, chats]);
   const [on, setOn] = useState(true);
   const [asked, setAsked] = useState('unsupported');
@@ -83,7 +85,7 @@ export function useAgents({ sessions, chats, loaded, term, onOpen }) {
     // a tapped system notification
     const tapped = (e) => {
       if (e.data?.homebot !== 'open') return;
-      const agent = latest.current.agents.find((a) => a.key === e.data.key);
+      const agent = e.data.url ? e.data : latest.current.agents.find((a) => a.key === e.data.key);
       if (agent) latest.current.onOpen(agent);
     };
     const answered = () => setAsked(permission());
@@ -103,11 +105,28 @@ export function useAgents({ sessions, chats, loaded, term, onOpen }) {
     if (fresh.length) beep(fresh.some((n) => n.kind === 'blocked') ? 'blocked' : 'done');
     // drop what is out of date: answered questions, closed agents, and whatever you are now looking at
     setNotices((old) => [...old.filter((o) => !fresh.some((n) => n.key === o.key)), ...fresh].filter((n) => {
+      if (n.url) return true;
       const now = agents.find((a) => a.key === n.key);
       return now && n.session !== watching && (n.kind !== 'blocked' || now.state === 'blocked');
     }).slice(-3));
   }, [agents, loaded]);
-  useEffect(() => { setNotices((old) => old.filter((n) => n.session !== term)); }, [term]);
+
+  // what the service has to say; news: its notices, null until the first answer
+  useEffect(() => {
+    if (!news) return;
+    let step;
+    try {
+      const last = localStorage.getItem('homebot-notice');
+      step = unshown(last === null ? null : Number(last), news);
+      localStorage.setItem('homebot-notice', step.last);
+    } catch { return; }
+    if (!step.fresh.length || !latest.current.on) return;
+    const fresh = step.fresh.map((n) => ({ ...n, key: `notice:${n.id}`, line: n.text }));
+    fresh.forEach((n) => tellSystem(n, latest.current.onOpen));
+    beep('done');
+    setNotices((old) => [...old, ...fresh].slice(-3));
+  }, [news]);
+  useEffect(() => { setNotices((old) => old.filter((n) => n.url || n.session !== term)); }, [term]);
 
   const waiting = agents.filter((a) => a.state === 'blocked').length;
   useEffect(() => { document.title = waiting ? `(${waiting}) Homebot Library` : 'Homebot Library'; }, [waiting]);
@@ -122,7 +141,7 @@ function Notice({ notice, onOpen, onDismiss }) {
     return () => clearTimeout(timer);
   }, [notice.id, notice.kind, onDismiss]);
   return <Alert className={`notice pointer-events-auto flex items-center gap-3 bg-popover shadow-lg ${notice.kind === 'blocked' ? 'border-warning' : ''}`}>
-    <StatusDot state={notice.kind === 'blocked' ? 'asking' : 'finished'}/>
+    <StatusDot state={{ blocked: 'asking', failed: 'failed' }[notice.kind] || 'finished'}/>
     <div className="min-w-0 flex-1"><AlertTitle className="truncate">{headline(notice)}</AlertTitle>{notice.line && <AlertDescription className="truncate">{notice.line}</AlertDescription>}</div>
     <Button size="sm" onClick={() => { onDismiss(notice.id); onOpen(notice); }}>Open</Button>
     <Button variant="ghost" size="icon-sm" onClick={() => onDismiss(notice.id)} aria-label="Dismiss"><X/></Button>

@@ -7,13 +7,15 @@ import path from 'node:path';
 import { createWorkspace } from '../workspace.js';
 import { createHub } from '../hub.js';
 import { createServer } from '../server.js';
+import { createNotices } from '../notices.js';
 import { fakeProvider } from '../fake.js';
 
 const KEY = 'test-key-0123456789';
 async function start() {
   const hub = createHub({ claude: fakeProvider('claude'), codex: fakeProvider('codex') });
   const workspace = createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'srv-')), 'workspace.json') });
-  const server = createServer({ hub, workspace, key: KEY });
+  const notices = createNotices();
+  const server = createServer({ hub, workspace, notices, key: KEY });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, body, key = KEY) => {
@@ -47,7 +49,7 @@ async function start() {
     const { session } = (await call('/api/sessions', { provider, cwd: os.tmpdir() })).body;
     return { sid: session.id, id: (await call(`/api/sessions/${session.id}/send`, { text })).body.chat };
   };
-  return { base, call, watch, open, close: () => { server.closeAllConnections(); server.close(); hub.close(); } };
+  return { base, call, watch, open, notices, close: () => { server.closeAllConnections(); server.close(); hub.close(); } };
 }
 const texts = (v) => [...v.items.values()].map((i) => i.text || i.summary);
 
@@ -57,6 +59,16 @@ test('nothing is served without the key', async (t) => {
   assert.equal((await s.call('/api/chats', null, 'wrong')).status, 401);
   assert.equal((await s.call('/api/sessions', { provider: 'claude', cwd: os.tmpdir() }, '')).status, 401);
   assert.equal((await s.call('/api/workspace', null, '')).status, 401);
+});
+
+test('the workspace carries the notices', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  assert.deepEqual((await s.call('/api/workspace')).body.notices, []);
+  s.notices.add({ kind: 'failed', title: 'App failed: weather', text: 'boom', url: '/?app=weather' });
+  const [notice] = (await s.call('/api/workspace')).body.notices;
+  assert.equal(notice.title, 'App failed: weather');
+  assert.equal(notice.url, '/?app=weather');
 });
 
 test('a chat asks before acting, waits for the answer, then finishes', async (t) => {

@@ -17,3 +17,14 @@ test('notifications are on by default in the Android app and opt-in in a browser
   assert.equal(notifyOn({ inApp: false, stored: 'on' }), true);
   assert.equal(notifyOn({ inApp: false, stored: 'off' }), false);
 });
+
+test('a server notice is shown once per device, and those from before its first look never', async () => {
+  const { unshown } = await import('../lib/notify.js');
+  const [a, b, c] = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  assert.deepEqual(unshown(null, [a, b]), { fresh: [], last: 2 });
+  assert.deepEqual(unshown(2, [a, b, c]), { fresh: [c], last: 3 });
+  assert.deepEqual(unshown(3, [a, b, c]), { fresh: [], last: 3 });
+  assert.deepEqual(unshown(3, []), { fresh: [], last: 3 }); // the service restarted: nothing comes back
+  assert.deepEqual(unshown(null, []), { fresh: [], last: 0 }); // opened before any notice: the first one is news
+  assert.deepEqual(unshown(0, [a]), { fresh: [a], last: 1 });
+});

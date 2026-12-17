@@ -108,6 +108,45 @@ try {
     await old.waitForTimeout(8000);
     assert.equal(await old.evaluate(() => window.told.notices.length), 0);
   });
+  const failRun = (page) => page.evaluate(() => fetch('/agents/api/apps/weather/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parameters: { fail: true } }) }).then((r) => r.status));
+  const hide = (page) => page.evaluate(() => { window.told.allowed = true; Object.defineProperty(document, 'hidden', { get: () => true }); });
+  await check('a failed app run is told to the phone once, also after a reload, with the link to the app', async () => {
+    const phone = await open('1.3.1');
+    await signIn(phone);
+    await phone.waitForFunction(() => localStorage.getItem('homebot-notice') !== null);
+    await hide(phone);
+    assert.equal(await failRun(phone), 200);
+    await phone.waitForFunction(() => window.told.notices.length > 0, null, { timeout: 15000 });
+    await phone.waitForTimeout(4000); // another poll
+    const notices = await phone.evaluate(() => window.told.notices);
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].title, 'App failed: weather');
+    assert.match(notices[0].body, /boom/);
+    assert.equal(notices[0].url, `${BASE}/?app=weather`);
+    await phone.reload();
+    await hide(phone);
+    await phone.waitForTimeout(5000);
+    assert.equal(await phone.evaluate(() => window.told.notices.length), 0);
+    await phone.context().close();
+  });
+  await check('in a browser: older notices stay away, a new one shows as a toast and opens the app', async () => {
+    const fresh = await open();
+    await signIn(fresh);
+    await fresh.waitForFunction(() => Number(localStorage.getItem('homebot-notice')) > 0);
+    assert.equal(await fresh.locator('.notice').count(), 0);
+    assert.equal(await failRun(fresh), 200);
+    const toast = fresh.locator('.notice', { hasText: 'App failed: weather' });
+    await toast.waitFor({ timeout: 15000 });
+    await toast.getByRole('button', { name: 'Open' }).click();
+    await fresh.waitForURL(/app=weather/);
+    await fresh.locator('.app-status').waitFor();
+    // what a tapped system notification sends to the page
+    await fresh.goto(BASE);
+    await fresh.locator('.home').waitFor();
+    await fresh.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { homebot: 'open', key: 'notice:1', url: '/?app=weather' } })));
+    await fresh.waitForURL(/app=weather/);
+    await fresh.context().close();
+  });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

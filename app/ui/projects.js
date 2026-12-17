@@ -23,9 +23,9 @@ import { SessionList, terminalState } from './sessions';
 import { wantsHiddenUpdates } from './agents';
 
 export function useWorkspace() {
-  const [state, setState] = useState({ projects: [], sessions: [], steps: [], tickets: [], loaded: false, error: '' });
+  const [state, setState] = useState({ projects: [], sessions: [], steps: [], tickets: [], notices: [], loaded: false, error: '' });
   const refresh = useCallback(async () => {
-    try { const next = { steps: [], tickets: [], ...(await agentApi('workspace')), loaded: true, error: '' }; setState((old) => same(old, next)); }
+    try { const next = { steps: [], tickets: [], notices: [], ...(await agentApi('workspace')), loaded: true, error: '' }; setState((old) => same(old, next)); }
     catch (e) { setState((old) => same(old, { ...old, error: e.message })); }
   }, []);
   useEffect(() => {

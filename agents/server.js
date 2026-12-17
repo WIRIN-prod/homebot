@@ -23,6 +23,7 @@ import { listenAsk } from './ask.js';
 import { createTasks } from './tasks.js';
 import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
+import { createNotices } from './notices.js';
 import { usageHistory } from './usage-history.js';
 import { addWorktree, commitAll, createPullRequest, diffOf, pullBranch, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
 
@@ -47,7 +48,7 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, notices = createNotices(), home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
@@ -105,7 +106,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if (url.pathname === '/api/workspace' && get) { // the chats of a ticket's run come apart from yours
       const w = workspace.view();
-      return send(res, 200, { ...w, sessions: w.sessions.filter((s) => !s.ticket), steps: w.sessions.filter((s) => s.ticket), tickets: tasks?.news() || [] });
+      return send(res, 200, { ...w, sessions: w.sessions.filter((s) => !s.ticket), steps: w.sessions.filter((s) => s.ticket), tickets: tasks?.news() || [], notices: notices.list() });
     }
     if (url.pathname === '/api/uploads' && post) {
       const data = await bytes(req);
@@ -293,8 +294,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
   const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
   if (fake) { board.tool = tasks.tool; apps.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
-  if (!fake) apps.watch(({ app, run }) => notify({ kind: 'failed', title: app, text: run.message }));
-  createServer({ hub, workspace, apps, tasks, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const notices = createNotices();
+  apps.watch(({ app, run }) => {
+    notices.add({ kind: 'failed', title: `App failed: ${app}`, text: run.message, url: `/?app=${encodeURIComponent(app)}` });
+    if (!fake) notify({ kind: 'failed', title: app, text: run.message }).catch(() => {}); // ntfy out of reach must not stop the service
+  }, fake ? 1000 : undefined);
+  createServer({ hub, workspace, apps, tasks, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); process.exit(0); });
 }

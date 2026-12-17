@@ -50,7 +50,6 @@ export function fakeApps({ demo = false } = {}) {
     return { code: 0, out: '' };
   };
   const apps = createApps({ dir, fetcher, exec });
-  apps.watch = () => () => {};
   apps.guide = () => GUIDE;
   apps.runTask = async () => ({ run: uuid() }); // nothing walks the steps here; tests call start and status themselves
   // one example, so the screen has something to show

@@ -142,7 +142,7 @@ export default function Shell({ hostRoot, home }) {
   const openApp = useCallback((id) => show('app', id), [show]);
   const openPast = useCallback((id) => show('chat', id), [show]);
   const openTicket = useCallback((id) => navigate(matchMedia(NARROW).matches ? { ...HOME, tab: 'board', ticket: id } : { app: TASKS, ticket: id }), [navigate]);
-  const openAgent = useCallback((a) => { if (/^t_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
+  const openAgent = useCallback((a) => { if (a.url) { history.pushState({ hb: 1 }, '', a.url); setRoute(readRoute()); return setMoves((n) => n + 1); } if (/^t_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
   const openSearch = () => setSearchOpen(true);
   const newChat = useCallback((where) => show('new', where || '1'), [show]);
   const customize = useCallback((tab) => setCustomizing(tab || 'mcp'), []);
@@ -279,7 +279,7 @@ export default function Shell({ hostRoot, home }) {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [tabs, openTab]);
-  const { notices, dismiss, ...agentList } = useAgents({ sessions, chats: useMemo(() => [...workspace.sessions, ...workspace.tickets], [workspace.sessions, workspace.tickets]), loaded: loaded || workspace.loaded, term: term || sid || route?.ticket, onOpen: openAgent });
+  const { notices, dismiss, ...agentList } = useAgents({ sessions, chats: useMemo(() => [...workspace.sessions, ...workspace.tickets], [workspace.sessions, workspace.tickets]), loaded: loaded || workspace.loaded, news: workspace.loaded ? workspace.notices : null, term: term || sid || route?.ticket, onOpen: openAgent });
   // the status bar's branch: of the open chat, else the terminal, else the folder on show
   const termCwd = sessions.find((s) => s.name === term)?.windows.find((w) => w.active)?.cwd;
   const git = useGit(workspace.all.find((s) => s.id === sid)?.cwd || termCwd || (route && (route.path != null || route.file) ? hostPath(hostRoot, route.file ? parentOf(route.file) : route.path) : ''));
