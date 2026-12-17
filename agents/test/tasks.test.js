@@ -12,17 +12,17 @@ import { createAskServer } from '../ask.js';
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'tasks-'));
 
-function setup(t, { homebot = 'http://gw', runs = [] } = {}) {
-  const at = dir(), repo = dir();
+function setup(t, { homebot = 'http://gw', runs = [], at = dir(), told = [], pr = null, now } = {}) {
+  const repo = dir();
   const hub = createHub({ claude: fakeProvider('claude'), codex: fakeProvider('codex') }, { idleMs: 30, cacheMs: 0 });
   const workspace = createWorkspace({ hub, file: path.join(at, 'workspace.json'), every: 0 });
   workspace.saveProjects([{ id: 'p', label: 'P', cwd: repo }]);
   const addWorktree = async (cwd, name) => { const d = path.join(at, `wt-${name.replace(/\W+/g, '-')}`); fs.mkdirSync(d); return d; };
   const apps = { runTask: async (params, key) => { runs.push([params, key]); return { run: 'r1' }; } };
-  const tasks = createTasks({ workspace, hub, apps, addWorktree, file: path.join(at, 'tasks.json'), homebot, key: 'k'.repeat(20) });
+  const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest: async () => pr, notify: (n) => told.push(n), ...(now ? { now } : {}), file: path.join(at, 'tasks.json'), homebot, key: 'k'.repeat(20) });
   t.after(() => hub.close());
   t.hub = hub;
-  return { tasks, hub, workspace, at, runs };
+  return { tasks, hub, workspace, at, runs, told };
 }
 
 test('the workflow runs in dependency order and refuses loops and bad steps', () => {
@@ -37,7 +37,15 @@ test('the workflow runs in dependency order and refuses loops and bad steps', ()
 });
 
 const story = (tasks, extra = {}) => tasks.add({ project: 'p', title: 'Add dark mode', text: 'Make it dark.', ...extra });
+const card = (tasks, id) => tasks.view().tasks.find((x) => x.id === id);
+const said = async (hub, chat) => { let snap; (await hub.subscribe(chat, (e) => { snap ||= e; }))(); return snap.items.filter((i) => i.kind === 'user').map((i) => i.text); };
 const tool = (tasks, chat, name, args = {}) => tasks.tool({ key: chat, cwd: '/' }, name, args);
+// does a step's part: Prefect starts it, its agent reports, its turn ends
+async function work(tasks, id, step, notes = `${step} done`, more = {}) {
+  await tasks.start(id, step);
+  await tool(tasks, card(tasks, id).steps[step].chat, 'ticket_report', { notes, ...more });
+  await wait(100);
+}
 
 test('a new ticket waits in the backlog; moving it into a working column starts its run in its own worktree', async (t) => {
   const { tasks, workspace, runs } = setup(t);
@@ -57,33 +65,108 @@ test('a new ticket waits in the backlog; moving it into a working column starts 
   await tasks.start(s.id, 'plan'); // asked twice: still one chat
   assert.equal(workspace.view().sessions.length, 1);
   assert.equal(workspace.view().sessions[0].cwd, moved.cwd);
-  assert.equal(workspace.view().sessions[0].mode, 'read');
+  assert.equal(workspace.view().sessions[0].mode, 'auto');
+  assert.equal(workspace.view().sessions[0].ticket, s.id, 'its chat belongs to the ticket');
   assert.equal(tasks.view().tasks[0].column, 'planning');
   await assert.rejects(tasks.move(s.id, 'done'), /moves by itself/);
+});
 
-  // the plan step makes Task tickets inside its ticket and reports; the report stays on the ticket
-  const chat = tasks.view().tasks[0].steps.plan.chat;
-  assert.match(await tool(tasks, chat, 'ticket_create', { title: 'Add the toggle' }), /#2 Task · Backlog · Add the toggle · in #1/);
-  await tool(tasks, chat, 'ticket_create', { title: 'Save the choice' });
-  assert.match(await tool(tasks, chat, 'ticket_report', { notes: '1. toggle\n2. save' }), /Reported/);
-  await wait();
+test('fire and forget: plan asks once, every sub-ticket gets its own session, and you hear of the pull request', async (t) => {
+  const { tasks, workspace, hub, told } = setup(t, { pr: { url: 'https://github.com/o/r/pull/7' } });
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning');
+  await tasks.start(s.id, 'plan');
+  const plan = card(tasks, s.id).steps.plan.chat;
+  await assert.rejects(tool(tasks, plan, 'ticket_ask', { questions: [] }), /1 to 12 questions/);
+  assert.match(await tool(tasks, plan, 'ticket_ask', { questions: [{ question: 'Which shade?', options: ['Black', 'Navy'] }, { question: 'Where is the toggle?' }] }), /End your turn/);
+  await assert.rejects(tool(tasks, plan, 'ticket_report', { notes: 'early' }), /just asked/);
+  await wait(100);
+  assert.equal((await tasks.status(s.id, 'plan')).state, 'waiting', 'the turn that asked ending does not finish the step');
+  assert.deepEqual([card(tasks, s.id).column, card(tasks, s.id).needs, card(tasks, s.id).line], ['needs', true, 'Has questions for you']);
+  assert.match(told[0].text, /2 questions/);
+  await assert.rejects(tasks.answer(s.id, 'plan', ['Black']), /every question/);
+  await tasks.answer(s.id, 'plan', ['Black', 'In the header']);
+  assert.equal(card(tasks, s.id).column, 'planning');
+  await assert.rejects(tasks.answer(s.id, 'plan', ['x', 'y']), /not asking/);
+
+  // it splits the work into tickets inside its own, and nowhere else
+  const other = await story(tasks, { title: 'Other' });
+  assert.match(await tool(tasks, plan, 'ticket_create', { title: 'Add the toggle' }), /#3 Task · Backlog · Add the toggle · in #1/);
+  await tool(tasks, plan, 'ticket_create', { title: 'Save the choice' });
+  await assert.rejects(tool(tasks, plan, 'ticket_create', { title: 'x', parent: String(other.n) }), /only inside its own ticket, #1/);
+  await assert.rejects(tool(tasks, plan, 'ticket_create', { title: 'x', type: 'epic' }), /Inside a Story you can add: task/);
+  await tool(tasks, plan, 'ticket_report', { notes: '1. toggle' });
+  await wait(100);
   assert.equal((await tasks.status(s.id, 'plan')).state, 'done');
-  const d = tasks.detail(s.id);
-  assert.equal(d.steps.plan.notes, '1. toggle\n2. save');
-  assert.deepEqual(d.inside.map((k) => [k.type, k.author, k.parent]), [['task', 'ai', s.id], ['task', 'ai', s.id]]);
-  assert.equal(tasks.view().tasks.find((x) => x.id === s.id).steps.plan.notes, undefined, 'the board list leaves reports out');
+  assert.ok(card(tasks, card(tasks, s.id).id).children === 2 && tasks.view().tasks.filter((x) => x.nested).length === 2, 'they stay inside the ticket');
 
-  // Implement waits for your OK: the card shows in Needs you until you approve
-  assert.equal((await tasks.start(s.id, 'implement')).state, 'waiting');
-  assert.equal((await tasks.status(s.id, 'implement')).line, 'Waiting for your OK.');
-  assert.equal(tasks.view().tasks.find((x) => x.id === s.id).column, 'needs');
-  assert.equal((await tasks.approve(s.id, 'implement')).state, 'running');
-  assert.equal(tasks.view().tasks.find((x) => x.id === s.id).column, 'building');
-  const build = tasks.view().tasks.find((x) => x.id === s.id).steps.implement.chat;
-  assert.match(await tool(tasks, build, 'ticket_update', { id: '2', done: true }), /#2 Task · Done/);
-  assert.equal(tasks.view().tasks.find((x) => x.id === s.id).closed, 1);
-  let snap; (await t.hub.subscribe(build, (e) => { snap ||= e; }))();
-  assert.match(snap.items.find((i) => i.kind === 'user').text, /Report of the "Plan" step:\n1\. toggle/);
+  // one session each, in order, each told the plan and the decisions
+  await tasks.start(s.id, 'implement');
+  const first = card(tasks, s.id).steps.implement.chat;
+  assert.equal(card(tasks, s.id).line, 'Implement: #3 Add the toggle');
+  const [text] = await said(hub, first);
+  assert.match(text, /Report of the "Plan" step:\n1\. toggle/); assert.match(text, /Which shade\?\n  Black/); assert.match(text, /build only this one of them.*\nTask #3/s);
+  await assert.rejects(tool(tasks, first, 'ticket_ask', { questions: [{ question: 'q' }] }), /Nobody answers/);
+  await tool(tasks, first, 'ticket_report', { notes: 'toggle built' });
+  await wait(100);
+  const second = card(tasks, s.id).steps.implement.chat;
+  assert.notEqual(second, first); assert.equal(card(tasks, s.id).closed, 1);
+  assert.equal((await tasks.status(s.id, 'implement')).state, 'running', 'Prefect sees one step');
+  await tool(tasks, second, 'ticket_report', { notes: 'choice saved' });
+  await wait(100);
+  assert.match(tasks.detail(s.id).steps.implement.notes, /### #3 Add the toggle\n\ntoggle built\n\n### #4 Save the choice\n\nchoice saved/);
+  assert.equal(card(tasks, s.id).steps.plan.notes, undefined, 'the board list leaves reports out');
+
+  await work(tasks, s.id, 'review');
+  await work(tasks, s.id, 'publish');
+  assert.deepEqual([card(tasks, s.id).state, card(tasks, s.id).column, card(tasks, s.id).pr], ['done', 'done', 'https://github.com/o/r/pull/7']);
+  assert.deepEqual(told.map((n) => n.kind), ['needs', 'done'], 'you hear from it twice: the questions and the pull request');
+  assert.match(told[1].text, /pull\/7/);
+  assert.ok(workspace.view().sessions.every((x) => x.ticket === s.id) && [plan, first, second].every(tasks.owns));
+});
+
+test('answering in the step\'s own chat works too', async (t) => {
+  const { tasks, workspace } = setup(t);
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning'); await tasks.start(s.id, 'plan');
+  const { chat, session } = card(tasks, s.id).steps.plan;
+  await tool(tasks, chat, 'ticket_ask', { questions: [{ question: 'Which shade?' }] });
+  await wait(100);
+  await workspace.send(session, { text: 'Black' });
+  await tool(tasks, chat, 'ticket_report', { notes: 'black it is' });
+  await wait(100);
+  assert.equal((await tasks.status(s.id, 'plan')).state, 'done');
+});
+
+test('a step that stops without a report is sent back once, then fails', async (t) => {
+  const { tasks, hub, told } = setup(t);
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning'); await tasks.start(s.id, 'plan');
+  const { chat } = card(tasks, s.id).steps.plan;
+  await wait(300);
+  assert.equal((await said(hub, chat)).length, 2);
+  assert.equal((await tasks.status(s.id, 'plan')).state, 'failed');
+  assert.match(card(tasks, s.id).steps.plan.line, /twice without a report/);
+  assert.equal(told.length, 1);
+});
+
+test('a step the service restarted under carries on, and one whose chat went silent is noticed', async (t) => {
+  const at = dir();
+  const one = setup(t, { at });
+  const s = await story(one.tasks);
+  await one.tasks.move(s.id, 'planning'); await one.tasks.start(s.id, 'plan');
+  one.hub.close(); // the process goes before its turn ends
+  const saved = JSON.parse(fs.readFileSync(path.join(at, 'tasks.json'), 'utf8'));
+  assert.equal(saved.tasks[0].steps.plan.state, 'running');
+  const two = setup(t, { at });
+  const session = two.workspace.view().sessions.find((x) => x.ticket === s.id);
+  assert.ok(session);
+  let sent = ''; two.workspace.send = async (id, { text }) => { sent = `${id} ${text}`; return { chat: session.chat }; };
+  assert.equal((await two.tasks.status(s.id, 'plan')).state, 'running');
+  await wait(20);
+  assert.match(sent, new RegExp(`^${session.id} .*Carry on where you left off`));
+  two.workspace.closeSession(session.id);
+  assert.equal((await two.tasks.status(s.id, 'plan')).line, 'Its chat was closed.');
 });
 
 test('a working column with a limit holds steps until one there finishes', async (t) => {
@@ -91,32 +174,60 @@ test('a working column with a limit holds steps until one there finishes', async
   tasks.saveBoard({ ...BOARD, columns: BOARD.columns.map((c) => (c.id === 'planning' ? { ...c, wip: 1 } : c)) });
   const a = await story(tasks), b = await story(tasks, { title: 'Second' });
   await tasks.move(a.id, 'planning'); await tasks.move(b.id, 'planning');
-  // the fake chat finishes its turn fast; hold the first by keeping it running
   assert.equal((await tasks.start(a.id, 'plan')).state, 'running');
   const held = await tasks.start(b.id, 'plan');
   assert.equal(held.state, 'waiting'); assert.equal(held.line, 'Waiting for room in its column.');
-  await wait();
+  await work(tasks, a.id, 'plan');
   assert.equal((await tasks.status(b.id, 'plan')).state, 'running', 'room again once the first is done');
 });
 
-test('a failed step sends the card to Needs you; moving it back resumes from that step', async (t) => {
+test('a step can still wait for your OK', async (t) => {
+  const { tasks } = setup(t);
+  tasks.saveWorkflow({ ...DEFAULT, nodes: DEFAULT.nodes.map((n) => ({ ...n, gate: n.id === 'implement' })) });
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning');
+  await work(tasks, s.id, 'plan');
+  assert.equal((await tasks.start(s.id, 'implement')).state, 'waiting');
+  assert.equal(card(tasks, s.id).column, 'needs');
+  assert.equal((await tasks.approve(s.id, 'implement')).state, 'running');
+  assert.equal(card(tasks, s.id).column, 'building');
+});
+
+test('a failed step sends the card to Needs you; Continue resumes there with your note, in the same worktree', async (t) => {
+  const { tasks, hub } = setup(t);
+  const s = await story(tasks);
+  await assert.rejects(tasks.resume(s.id), /not waiting to continue/);
+  await tasks.move(s.id, 'planning');
+  await work(tasks, s.id, 'plan');
+  const a = await tasks.add({ project: 'p', title: 'one', type: 'task', parent: s.id }), b = await tasks.add({ project: 'p', title: 'two', type: 'task', parent: s.id });
+  await assert.rejects(tasks.move(a.id, 'building').then(() => { tasks.edit(a.id, { workflow: 'software-factory' }); return tasks.move(a.id, 'building'); }), /#1 is running and works through this ticket/);
+  tasks.edit(a.id, { workflow: '' }); await tasks.move(a.id, 'backlog');
+  await work(tasks, s.id, 'implement', 'one done');
+  await tool(tasks, card(tasks, s.id).steps.implement.chat, 'ticket_report', { notes: 'no key', failed: true });
+  await wait(100);
+  assert.equal((await tasks.status(s.id, 'implement')).state, 'failed');
+  assert.equal(card(tasks, s.id).column, 'needs');
+  const { cwd } = card(tasks, s.id);
+  await tasks.resume(s.id, 'The key is in .env');
+  const again = tasks.detail(s.id);
+  assert.deepEqual([again.state, again.steps.plan.state, again.steps.implement.state, again.cwd], ['running', 'done', 'waiting', cwd]);
+  await tasks.start(s.id, 'implement');
+  assert.equal(card(tasks, s.id).steps.implement.sub, b.id, 'what was built stays built');
+  const [text] = await said(hub, card(tasks, s.id).steps.implement.chat);
+  assert.match(text, /earlier try at this step ended like this:[\s\S]*no key/); assert.match(text, /The key is in \.env/);
+});
+
+test('a step without the tools can report in its notes file', async (t) => {
   const { tasks } = setup(t);
   const s = await story(tasks);
   await tasks.move(s.id, 'planning');
-  await tasks.start(s.id, 'plan'); await wait();
-  await tasks.start(s.id, 'implement'); await tasks.approve(s.id, 'implement');
-  const cwd = tasks.view().tasks[0].cwd;
-  fs.writeFileSync(path.join(cwd, '.task', 'implement.md'), 'Tried.\nSTATUS: failed\n'); // a step without the tools can still say so
+  await tasks.start(s.id, 'plan');
+  fs.writeFileSync(path.join(card(tasks, s.id).cwd, '.task', 'plan.md'), 'Tried.\nSTATUS: failed\n');
   await wait();
-  assert.equal((await tasks.status(s.id, 'implement')).state, 'failed');
-  assert.equal(tasks.view().tasks[0].column, 'needs');
-  await tasks.move(s.id, 'building');
-  const again = tasks.detail(s.id);
-  assert.equal(again.state, 'running'); assert.equal(again.steps.plan.state, 'done'); assert.equal(again.steps.implement.state, 'waiting');
-  assert.equal(again.cwd, cwd, 'same worktree');
+  assert.equal((await tasks.status(s.id, 'plan')).state, 'failed');
 });
 
-test('stopping fails the waiting steps, a running ticket cannot be forgotten, and its children move up', async (t) => {
+test('stopping fails the waiting steps, a running ticket cannot be forgotten, and what is inside goes with it', async (t) => {
   const { tasks } = setup(t);
   const epic = await tasks.add({ project: 'p', title: 'Accounts', type: 'epic' });
   const s = await story(tasks, { parent: epic.id });
@@ -127,8 +238,8 @@ test('stopping fails the waiting steps, a running ticket cannot be forgotten, an
   assert.equal((await tasks.status(s.id, 'plan')).state, 'failed');
   assert.equal((await tasks.start(s.id, 'plan')).state, 'failed');
   tasks.remove(s.id);
-  assert.equal(tasks.detail(task.id).parent, '', 'a Task cannot sit in an Epic, so it goes to the top');
-  assert.equal(tasks.view().tasks.length, 2);
+  assert.throws(() => tasks.detail(task.id), /No such ticket/);
+  assert.deepEqual(tasks.view().tasks.map((x) => x.id), [epic.id]);
 });
 
 test('tickets are checked: types fit their parents, points come from the scale, a run keeps its project', async (t) => {
@@ -177,7 +288,6 @@ test('tasks from before the board become numbered stories that have run', (t) =>
   const tasks = createTasks({ workspace: createWorkspace({ hub, file: path.join(at, 'w.json'), every: 0 }), hub, apps: {}, addWorktree: async () => at, file: path.join(at, 'tasks.json'), homebot: 'x', key: 'k' });
   const [t0] = tasks.view().tasks;
   assert.deepEqual([t0.n, t0.type, t0.column, t0.state], [1, 'story', 'done', 'done']);
-  assert.ok(tasks.view().workflows.some((w) => w.id === 'break-down'));
 });
 
 test('without the ask endpoint, starting a ticket explains what to set up', async (t) => {
@@ -190,9 +300,8 @@ test('without the ask endpoint, starting a ticket explains what to set up', asyn
 test('workflows are saved checked, and the last one stays', (t) => {
   const { tasks } = setup(t);
   const saved = tasks.saveWorkflow({ ...DEFAULT, id: 'quick', name: 'Quick', nodes: [{ ...DEFAULT.nodes[1], x: 1.4 }], edges: [] });
-  assert.equal(saved.nodes[0].x, 1); assert.equal(saved.nodes[0].gate, true); assert.equal(saved.nodes[0].column, 'building');
+  assert.equal(saved.nodes[0].x, 1); assert.equal(saved.nodes[0].each, true); assert.equal(saved.nodes[0].column, 'building');
   tasks.saveBoard({ ...BOARD, types: BOARD.types.map((x) => ({ ...x, workflow: x.workflow && 'quick' })) });
-  tasks.removeWorkflow('break-down');
   tasks.removeWorkflow('software-factory');
   assert.throws(() => tasks.removeWorkflow('quick'), /at least one/);
 });
@@ -217,11 +326,11 @@ test('a step cannot use the ask tools (nobody answers, and its turn ending moves
   await tasks.move(s.id, 'planning');
   await tasks.start(s.id, 'plan');
   const chat = tasks.view().tasks[0].steps.plan.chat;
-  await assert.rejects(hub.ui(hub.terminalId(chat), 'ask_choice', { question: 'q', options: ['a', 'b'] }), (e) => e.status === 400 && /notes/.test(e.message));
+  await assert.rejects(hub.ui(hub.terminalId(chat), 'ask_choice', { question: 'q', options: ['a', 'b'] }), (e) => e.status === 400 && /ticket_ask/.test(e.message));
   assert.equal(await hub.ui(hub.terminalId(chat), 'show_card', { title: 'fine' }), 'Shown to the user.');
   assert.equal(hub.chatOf(hub.terminalId(chat)).key, chat);
   let snap; (await hub.subscribe(chat, (e) => { snap ||= e; }))();
-  assert.match(snap.items.find((i) => i.kind === 'user').text, /do not use the ask_choice/);
+  assert.match(snap.items.find((i) => i.kind === 'user').text, /Do not use AskUserQuestion/);
   const o = workspace.createSession({ provider: 'claude', cwd: os.tmpdir() });
   const { chat: other } = await workspace.send(o.id, { text: 'hello' });
   assert.match(await hub.ui(hub.terminalId(other), 'ask_choice', { question: 'q', options: ['a', 'b'] }), /End your turn/);

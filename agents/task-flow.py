@@ -9,7 +9,14 @@ from prefect.blocks.system import Secret
 
 
 def call(base, key, path, body):
-    r = httpx.post(f"{base}{path}", json=body, headers={"authorization": f"Bearer {key}"}, timeout=60)
+    for wait in [5] * 12 + [60] * 30 + [0]:  # Homebot restarts now and then: half an hour of that is not a failed ticket
+        try:
+            r = httpx.post(f"{base}{path}", json=body, headers={"authorization": f"Bearer {key}"}, timeout=120)
+            break
+        except httpx.TransportError:
+            if not wait:
+                raise
+            time.sleep(wait)
     r.raise_for_status()
     return r.json()
 
@@ -25,7 +32,7 @@ def step(base, key, task_id, step_id, name):
     print(f"{name}: done")
 
 
-@flow(name="homebot-task", log_prints=True, timeout_seconds=7 * 86400)  # a step may wait days for your approval
+@flow(name="homebot-task", log_prints=True, timeout_seconds=30 * 86400)  # a step may wait days for your answers
 def run(task: str, homebot: str):
     key = Secret.load("homebot-task-key").get()
     started = {}

@@ -27,10 +27,12 @@ for (const [name, [description, inputSchema]] of Object.entries(APP_TOOLS)) TOOL
 const ticketFields = { title: { type: 'string' }, text: { type: 'string', description: 'what it is and what done looks like (Markdown)' }, points: { type: 'number' }, priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] }, labels: { type: 'array', items: { type: 'string' } } };
 const TICKET_TOOLS = {
   ticket_list: ['List the tickets on this project’s board: number, type, column, title, points, parent.', obj({})],
-  ticket_create: ['Add a ticket to this project’s board. It lands in the Backlog for the user to sort. type is one of the board’s types (epic, feature, story, bug, task by default); parent is a ticket number such as 12 (a step’s own ticket by default).',
+  ticket_create: ['Add a ticket to this project’s board. From a step of a ticket’s workflow it goes inside that ticket and the run works through it; from any other chat it lands in the Backlog for the user to sort. type is one of the board’s types (epic, feature, story, bug, task by default); parent is a ticket number such as 12 (a step’s own ticket by default).',
     obj({ ...ticketFields, type: { type: 'string' }, parent: { type: 'string' } }, ['title'])],
-  ticket_update: ['Change a ticket on this project’s board, by number. done: true marks a Task inside your ticket as finished.', obj({ id: { type: 'string', description: 'ticket number, e.g. 12' }, ...ticketFields, done: { type: 'boolean' } }, ['id'])],
+  ticket_update: ['Change a ticket on this project’s board, by number. done: true marks a ticket inside yours as finished.', obj({ id: { type: 'string', description: 'ticket number, e.g. 12' }, ...ticketFields, done: { type: 'boolean' } }, ['id'])],
   ticket_report: ['When you are a step of a ticket’s workflow: your report on the ticket (Markdown), which the user and the next steps read. failed: true if the step could not be done.', obj({ notes: { type: 'string' }, failed: { type: 'boolean' } }, ['notes'])],
+  ticket_ask: ['When you are the planning step of a ticket’s workflow: ask the user everything you need decided, in one call. Give options where you can, the one you would pick first. End your turn after it; the answers arrive as the next message.',
+    obj({ questions: { type: 'array', items: obj({ question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, ['question']) } }, ['questions'])],
 };
 for (const [name, [description, inputSchema]] of Object.entries(TICKET_TOOLS)) TOOLS.push({ name, description, inputSchema });
 TOOLS.push(...TOOLS_UI);
