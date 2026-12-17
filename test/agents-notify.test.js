@@ -28,3 +28,18 @@ test('a server notice is shown once per device, and those from before its first 
   assert.deepEqual(unshown(null, []), { fresh: [], last: 0 }); // opened before any notice: the first one is news
   assert.deepEqual(unshown(0, [a]), { fresh: [a], last: 1 });
 });
+
+test('each kind of notification has its own channel in the Android app, and the app knows them all', async () => {
+  const { channelOf } = await import('../lib/notify.js');
+  const channels = [
+    [{ kind: 'blocked', key: 's_1' }, 'needs_you'], [{ kind: 'blocked', key: 't_1' }, 'needs_you'],
+    [{ kind: 'done', key: 's_1' }, 'finished'], [{ kind: 'done', key: '%3' }, 'finished'], [{ kind: 'done', key: 't_1' }, 'board'],
+    [{ kind: 'failed', key: 'notice:1' }, 'apps'], [{ kind: 'usage', key: 'notice:2' }, 'usage'],
+  ];
+  const java = require('node:fs').readFileSync(`${__dirname}/../android/app/src/main/java/com/homebot/app/MainActivity.java`, 'utf8');
+  for (const [notice, channel] of channels) {
+    assert.equal(channelOf(notice), channel);
+    assert.ok(java.includes(`channel(manager, "${channel}", `), channel);
+    assert.ok(require('node:fs').existsSync(`${__dirname}/../android/app/src/main/res/raw/${channel}.wav`), channel);
+  }
+});

@@ -9,7 +9,7 @@ import StatusDot from './status-dot';
 import { agentNews, listAgents } from '../../lib/terminal/agents';
 import { agentsOf } from '../../lib/chat';
 import { native } from '../../lib/app';
-import { headline as appHeadline, notifyOn, unshown } from '../../lib/notify';
+import { channelOf, headline as appHeadline, notifyOn, unshown } from '../../lib/notify';
 
 // the Android app has no Notification API; it shows them itself
 const permission = () => {
@@ -41,6 +41,7 @@ async function tellSystem(n, open) {
     // its own link, so tapping the notification opens it
     const title = n.url ? n.title : appHeadline(n);
     const url = new URL(n.url || (n.chat ? `/?s=${encodeURIComponent(n.key)}` : `/?term=${encodeURIComponent(n.session)}`), location.href).href;
+    if (app.notifyAs) return app.notifyAs(channelOf(n), title, n.line.slice(0, 140), n.key, url); // since 1.3.3
     try { return app.notify(title, n.line.slice(0, 140), n.key, url); } catch { return app.notify(title, n.line.slice(0, 140), n.key); } // an app before 1.3.1 has only the 3-argument form
   }
   const options = { body: n.line.slice(0, 140), tag: n.key, data: { key: n.key, session: n.session, url: n.url } };

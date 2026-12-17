@@ -19,6 +19,7 @@ async function open(app) {
       version: () => version, canNotify: () => told.allowed,
       askNotify: () => { told.asked++; told.allowed = true; window.dispatchEvent(new Event('homebot-permission')); },
       notify: (title, body, tag, url) => told.notices.push({ title, body, tag, url }),
+      ...(version === '1.3.3' && { notifyAs: (channel, title, body, tag, url) => told.notices.push({ channel, title, body, tag, url }) }),
       setVolumeScroll: (on) => { told.volume = on; },
     };
   }, app);
@@ -110,8 +111,28 @@ try {
   });
   const failRun = (page) => page.evaluate(() => fetch('/agents/api/apps/weather/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parameters: { fail: true } }) }).then((r) => r.status));
   const hide = (page) => page.evaluate(() => { window.told.allowed = true; Object.defineProperty(document, 'hidden', { get: () => true }); });
+  await check('a finished chat and a question each go to their own channel, with the link to the chat', async () => {
+    const phone = await open('1.3.3');
+    await signIn(phone);
+    const id = await phone.evaluate((cwd) => fetch('/agents/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'claude', cwd }) }).then((r) => r.json()).then((r) => r.session.id), DOCS);
+    await phone.goto(`${BASE}/?s=${id}`);
+    await hide(phone);
+    const pane = phone.locator('.chat-pane');
+    for (const [text, channel, title] of [['edit the note', 'finished', /^Done: /], ['which colour', 'needs_you', /^Needs you: /]]) {
+      await phone.evaluate(() => { window.told.notices.length = 0; });
+      await pane.getByRole('textbox', { name: 'Message' }).fill(text);
+      await pane.getByLabel('Send', { exact: true }).click();
+      await phone.waitForFunction(() => window.told.notices.length > 0, null, { timeout: 15000 });
+      const notices = await phone.evaluate(() => window.told.notices);
+      assert.equal(notices.length, 1);
+      assert.equal(notices[0].channel, channel);
+      assert.match(notices[0].title, title);
+      assert.equal(notices[0].url, `${BASE}/?s=${encodeURIComponent(id)}`);
+    }
+    await phone.context().close();
+  });
   await check('a failed app run is told to the phone once, also after a reload, with the link to the app', async () => {
-    const phone = await open('1.3.1');
+    const phone = await open('1.3.3');
     await signIn(phone);
     await phone.waitForFunction(() => localStorage.getItem('homebot-notice') !== null);
     await hide(phone);
@@ -120,6 +141,7 @@ try {
     await phone.waitForTimeout(4000); // another poll
     const notices = await phone.evaluate(() => window.told.notices);
     assert.equal(notices.length, 1);
+    assert.equal(notices[0].channel, 'apps');
     assert.equal(notices[0].title, 'App failed: weather');
     assert.match(notices[0].body, /boom/);
     assert.equal(notices[0].url, `${BASE}/?app=weather`);

@@ -16,6 +16,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -111,6 +112,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (disconnecting(getIntent())) return;
+        channels();
         sites.addAll(lines("sites.txt"));
         volumeScript = String.join("\n", lines("volume.js"));
         backScript = String.join("\n", lines("back.js"));
@@ -165,6 +167,24 @@ public class MainActivity extends Activity {
         opening = linkIn(getIntent());
         startTailnet();
         connect();
+    }
+
+    /** One per kind of notification, so each has its own sound and switch in Android's settings. Android keeps what a channel was created with: a new sound needs a new id. */
+    private void channels() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        manager.deleteNotificationChannel("agents"); // the only one before 1.3.3
+        channel(manager, "needs_you", "Needs you", NotificationManager.IMPORTANCE_HIGH);
+        channel(manager, "finished", "Finished", NotificationManager.IMPORTANCE_HIGH);
+        channel(manager, "usage", "Usage", NotificationManager.IMPORTANCE_DEFAULT);
+        channel(manager, "board", "Board", NotificationManager.IMPORTANCE_DEFAULT);
+        channel(manager, "apps", "Apps", NotificationManager.IMPORTANCE_HIGH);
+    }
+
+    private void channel(NotificationManager manager, String id, String name, int importance) {
+        NotificationChannel channel = new NotificationChannel(id, name, importance);
+        // res/raw/<id>.wav by name: its number changes between builds, and Android keeps the address
+        channel.setSound(Uri.parse("android.resource://" + getPackageName() + "/raw/" + id), new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
+        manager.createNotificationChannel(channel);
     }
 
     private static boolean onTailnet(String site) {
@@ -505,13 +525,17 @@ public class MainActivity extends Activity {
 
         /** url: the chat to open when tapped; loaded only if it is on one of Homebot's sites. */
         @JavascriptInterface
-        public void notify(String title, String body, String tag, String url) {
+        public void notify(String title, String body, String tag, String url) { notifyAs("finished", title, body, tag, url); } // a page before 1.3.3
+
+        /** kind: the id of a channel above. */
+        @JavascriptInterface
+        public void notifyAs(String kind, String title, String body, String tag, String url) {
             if (!canNotify()) return;
             NotificationManager manager = getSystemService(NotificationManager.class);
-            manager.createNotificationChannel(new NotificationChannel("agents", "Agents", NotificationManager.IMPORTANCE_HIGH));
+            String channel = manager.getNotificationChannel(kind) == null ? "finished" : kind; // Android drops one without a channel
             Intent open = new Intent(MainActivity.this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             if (url != null) open.putExtra(OPEN, url);
-            manager.notify(tag, 1, new Notification.Builder(MainActivity.this, "agents")
+            manager.notify(tag, 1, new Notification.Builder(MainActivity.this, channel)
                     .setSmallIcon(R.drawable.notice).setContentTitle(title).setContentText(body).setAutoCancel(true)
                     .setContentIntent(PendingIntent.getActivity(MainActivity.this, java.util.Objects.hashCode(tag), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                     .build());
