@@ -30,7 +30,7 @@ Talk to Claude Code and Codex as chats beside your files: live replies, Allow/De
 - **History** holds past conversations from both agents; any of them can be reopened as a session.
 - **Composer:** model, effort and permissions (Auto is Claude only; there is no bypass mode), `/` commands, `@` files, attachments, and messages queued while a reply runs. A changed setting applies from the next message.
 - **Chat menu:** context and compact, MCP servers, changes in the folder (git), fork, side chat, and **Restart**, which reloads skills, plugins, MCP servers and settings.
-- **Usage limits:** a small card shows what is left of your plan's 5-hour and weekly limits. A chat stopped by a limit carries on by itself a minute after it resets (it is told to continue, not to start over); you can continue at once or call it off.
+- **Usage limits:** a small card shows what is left of your plan's 5-hour and weekly limits. A chat stopped by a limit carries on by itself a minute after it resets (it is told to continue, not to start over); you can continue at once or call it off. Either way one notification says when the usage is back.
 - **On a message:** copy, edit and resend (in a fork, the original is kept), and for Claude restore the files to before it. Restoring covers Claude's editing tools only, not what a command changed.
 - **Uploads** are written to `~/homebot-uploads` (`AGENTS_UPLOADS` to change), 20 MB a file. Nothing removes them; delete them when you no longer need them.
 - Projects and open sessions are kept in `~/.config/homebot/workspace.json`. On first start, tmuxlab's projects are copied there.

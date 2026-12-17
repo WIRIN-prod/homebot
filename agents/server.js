@@ -287,14 +287,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
   }
-  const workspace = createWorkspace({ hub,
+  const notices = createNotices();
+  const workspace = createWorkspace({ hub, notices,
     file: process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'),
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
   const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
   if (fake) { board.tool = tasks.tool; apps.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
-  const notices = createNotices();
   apps.watch(({ app, run }) => {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text: run.message, url: `/?app=${encodeURIComponent(app)}` });
     if (!fake) notify({ kind: 'failed', title: app, text: run.message }).catch(() => {}); // ntfy out of reach must not stop the service

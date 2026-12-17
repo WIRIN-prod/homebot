@@ -32,7 +32,7 @@ function read(file, seed) {
   throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
 }
 
-export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 30_000 }) {
+export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000 }) {
   const state = read(file, seed);
   const busy = new Set(); // sessions whose first message is on its way
   const save = () => {
@@ -70,7 +70,35 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
     } else s.resume = { at };
     save();
   }
+  // ---- telling you the usage is back: one wait per provider, kept apart from the chats, so cancelling or closing one changes nothing ----
+  const checking = new Set(); // providers being asked right now
+  function awaitReset(provider, resets) {
+    const at = resets > now() ? resets + 60_000 : backoff(0); // no reset time: the first check finds it
+    const waiting = state.limits?.[provider];
+    // the earliest check is enough: one that finds it still full moves on to the later reset
+    if (waiting && waiting.at <= at && !checking.has(provider)) return;
+    (state.limits ||= {})[provider] = { at, tries: 0 };
+    save();
+  }
+  async function checkReset(provider) {
+    const waiting = state.limits[provider];
+    checking.add(provider);
+    try {
+      const windows = (await hub.usage(provider, true).catch(() => [])).filter((w) => !w.label.includes('·'));
+      if (state.limits[provider] !== waiting) return; // refused again meanwhile: that wait counts
+      const full = windows.filter((w) => w.used >= 100);
+      if (!windows.length || full.length) { // still full, or nobody can say
+        const until = Math.max(0, ...full.map((w) => w.resets || 0));
+        state.limits[provider] = until > now() ? { at: until + 60_000, tries: 0 } : { at: backoff(waiting.tries), tries: waiting.tries + 1 };
+        return save();
+      }
+      delete state.limits[provider];
+      save();
+      notices?.add({ kind: 'usage', title: `${LABELS[provider]} usage is back`, text: 'The usage limit has reset.', url: '/' });
+    } finally { checking.delete(provider); }
+  }
   hub.onEnd((chat, limit) => {
+    if (limit) awaitReset(chat.split(':')[0], limit.resets);
     const s = state.sessions.find((x) => x.chat === chat);
     if (!s) return;
     if (!limit) { if (s.tries) { s.tries = 0; save(); } return; }
@@ -116,6 +144,7 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
   const tick = () => Promise.all([
     ...state.sessions.filter((s) => s.resume && s.resume.at <= now() && !busy.has(s.id)).map((s) => carryOn(s, false)),
     ...state.schedules.filter((sc) => sc.at <= now() && !sc.failed && !running.has(sc.id)).map(runSchedule),
+    ...Object.keys(state.limits || {}).filter((p) => state.limits[p].at <= now() && !checking.has(p)).map(checkReset),
   ]);
   if (every) setInterval(tick, every).unref();
 
