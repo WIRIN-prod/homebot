@@ -88,12 +88,14 @@ export function fakeProvider(name) {
         chat.items.get(key).text = text;
         for (const part of text.match(/[\s\S]{1,8}/g)) emit({ type: 'delta', id: key, text: part });
       };
+      const step = (text) => /^You are the ".+" step of ticket/.test(text); // its prompt is full of the words below
       const run = async (text) => {
         if (text === 'ask choice and wait') { // an element shown while the turn goes on, as a model that ignores "end your turn" would
           item({ id: `t${++n}`, kind: 'tool', name: 'mcp__homebot__ask_choice', summary: 'ask_choice', files: [], status: 'ok', output: ASKED, ui: { tool: 'ask_choice', data: UI_SAMPLES.ask_choice } });
           return;
         }
         if (/wait/.test(text)) return;
+        if (step(text)) { say('Looked at the ticket.'); emit({ type: 'state', state: 'idle' }); return; }
         if (/exhaust/.test(text)) {
           if (/slowly/.test(text)) await new Promise((r) => setTimeout(r, 250));
           say('You have hit your session limit.');
@@ -166,7 +168,7 @@ export function fakeProvider(name) {
         } else say(`You said: ${unmarked(text)}`);
         emit({ type: 'state', state: 'idle' });
       };
-      const finish = (text) => run(text).then(() => { if (!/wait/.test(text) && !stopped && /run|colour/.test(text)) emit({ type: 'state', state: 'idle' }); });
+      const finish = (text) => run(text).then(() => { if (!/wait/.test(text) && !step(text) && !stopped && /run|colour/.test(text)) emit({ type: 'state', state: 'idle' }); });
       emit({ type: 'id', id: chatId });
       return {
         async control(action, args) {

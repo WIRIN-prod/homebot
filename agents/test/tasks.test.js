@@ -10,6 +10,7 @@ import { createTasks, checkWorkflow, checkBoard, order, DEFAULT, BOARD } from '.
 import { createAskServer } from '../ask.js';
 
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+const until = async (f) => { for (let i = 0; i < 400; i++) { const v = f(); if (v) return v; await wait(5); } throw new Error(`never: ${f}`); };
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'tasks-'));
 
 function setup(t, { homebot = 'http://gw', runs = [], at = dir(), told = [], pr = null, now } = {}) {
@@ -43,8 +44,9 @@ const tool = (tasks, chat, name, args = {}) => tasks.tool({ key: chat, cwd: '/' 
 // does a step's part: Prefect starts it, its agent reports, its turn ends
 async function work(tasks, id, step, notes = `${step} done`, more = {}) {
   await tasks.start(id, step);
-  await tool(tasks, card(tasks, id).steps[step].chat, 'ticket_report', { notes, ...more });
-  await wait(100);
+  const { chat } = card(tasks, id).steps[step];
+  await tool(tasks, chat, 'ticket_report', { notes, ...more });
+  await until(() => { const s = card(tasks, id).steps[step]; return s.state !== 'running' || (s.chat && s.chat !== chat); });
 }
 
 test('a new ticket waits in the backlog; moving it into a working column starts its run in its own worktree', async (t) => {
@@ -108,17 +110,16 @@ test('fire and forget: plan asks once, every sub-ticket gets its own session, an
   assert.match(text, /Report of the "Plan" step:\n1\. toggle/); assert.match(text, /Which shade\?\n  Black/); assert.match(text, /build only this one of them.*\nTask #3/s);
   await assert.rejects(tool(tasks, first, 'ticket_ask', { questions: [{ question: 'q' }] }), /Nobody answers/);
   await tool(tasks, first, 'ticket_report', { notes: 'toggle built' });
-  await wait(100);
-  const second = card(tasks, s.id).steps.implement.chat;
-  assert.notEqual(second, first); assert.equal(card(tasks, s.id).closed, 1);
+  const second = await until(() => { const { chat } = card(tasks, s.id).steps.implement; return chat !== first && chat; }); assert.equal(card(tasks, s.id).closed, 1);
   assert.equal((await tasks.status(s.id, 'implement')).state, 'running', 'Prefect sees one step');
   await tool(tasks, second, 'ticket_report', { notes: 'choice saved' });
-  await wait(100);
+  await until(() => card(tasks, s.id).steps.implement.state === 'done');
   assert.match(tasks.detail(s.id).steps.implement.notes, /### #3 Add the toggle\n\ntoggle built\n\n### #4 Save the choice\n\nchoice saved/);
   assert.equal(card(tasks, s.id).steps.plan.notes, undefined, 'the board list leaves reports out');
 
   await work(tasks, s.id, 'review');
   await work(tasks, s.id, 'publish');
+  await until(() => told.length === 2);
   assert.deepEqual([card(tasks, s.id).state, card(tasks, s.id).column, card(tasks, s.id).pr], ['done', 'done', 'https://github.com/o/r/pull/7']);
   assert.deepEqual(told.map((n) => n.kind), ['needs', 'done'], 'you hear from it twice: the questions and the pull request');
   assert.match(told[1].text, /pull\/7/);
@@ -277,7 +278,18 @@ test('the board is checked when saved and cannot drop a type in use', async (t) 
   assert.throws(() => checkBoard({ ...BOARD, types: [{ ...BOARD.types[4], parents: ['nope'] }] }, [DEFAULT]), /parent type/);
   await story(tasks);
   assert.throws(() => tasks.saveBoard({ ...BOARD, types: BOARD.types.filter((x) => x.id !== 'story') }), /exist/);
+  tasks.saveWorkflow({ ...DEFAULT, id: 'other' });
   assert.throws(() => tasks.removeWorkflow('software-factory'), /ticket type uses/);
+});
+
+test('upgrading leaves a Break down workflow you edited, and its tickets, alone', async (t) => {
+  const at = dir();
+  const down = { id: 'break-down', name: 'Mine', worktree: false, nodes: [{ ...DEFAULT.nodes[0], id: 'split' }], edges: [] }; // edited: not the hash of the first one
+  const epic = { id: 't_00000000aa', n: 1, type: 'epic', parent: '', project: 'p', title: 'Old', text: '', labels: [], cwd: at, column: 'todo', workflow: down, steps: { split: { state: 'done', chat: 'claude:x', session: 's', notes: 'the plan' } }, created: 1, finished: 5, moved: 9 };
+  fs.writeFileSync(path.join(at, 'tasks.json'), JSON.stringify({ board: { ...BOARD, types: BOARD.types.map((x) => (x.id === 'epic' ? { ...x, workflow: 'break-down' } : x)) }, workflows: [DEFAULT, down], tasks: [epic], next: 2 }));
+  const { tasks } = setup(t, { at });
+  assert.ok(tasks.view().workflows.some((w) => w.name === 'Mine'));
+  assert.equal(card(tasks, epic.id).state, 'done');
 });
 
 test('tasks from before the board become numbered stories that have run', (t) => {
