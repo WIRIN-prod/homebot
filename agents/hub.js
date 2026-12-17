@@ -60,6 +60,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
   const enders = []; // told how each reply ended: refused for the usage limit, or not
   const askless = []; // see noAsks
+  const unattended = (chat) => askless.some((f) => f(chat.key));
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
   const snapshot = (items, chat) => ({ type: 'snapshot', ...page(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
@@ -214,10 +215,11 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
             // a turn the usage limit refused never answered what was sent into it: it goes again when the chat continues
             const steered = chat.steered || []; chat.steered = [];
             if (limit && steered.length) { chat.queue.unshift(...steered); queueList(chat); }
+            const step = unattended(chat); // asked first: an ender may finish the step
             for (const fn of enders) fn(chat.key, limit);
             // what is queued would only be refused too: it waits and follows the next reply
             if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
-            if (!watchers.get(chat.key)?.size) { done.add(chat.key); if (!limit) tellPhone(chat, 'done', plain([...chat.items.values()].filter((i) => i.kind === 'agent' || i.kind === 'text').pop()?.text || '')); }
+            if (!watchers.get(chat.key)?.size) { done.add(chat.key); if (!limit && !step) tellPhone(chat, 'done', plain([...chat.items.values()].filter((i) => i.kind === 'agent' || i.kind === 'text').pop()?.text || '')); }
             rest(chat);
           }
         }
@@ -234,6 +236,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       },
       ask(ask, signal) {
         if (gen !== chat.gen) return Promise.resolve({ decision: 'deny' });
+        if (ask.kind === 'question' && unattended(chat)) return Promise.resolve({ decision: 'deny', message: 'Nobody answers here: this chat is a step of a ticket. If this step may ask the user, use ticket_ask. Otherwise make a sensible choice and say so in your report.' });
         return raise(chat, ask, signal);
       },
     };
@@ -283,6 +286,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     onEnd(fn) { enders.push(fn); },
     // chats where nobody answers an act element (a Tasks step): fn(key) says so
     noAsks(fn) { askless.push(fn); },
+    // something it started still runs after its turn; it may go on by itself when that ends
+    background(key) { const chat = live.get(key); return !!chat && [...chat.items.values()].some(background); },
     note(key, text) { const chat = live.get(key); if (chat) note(chat, text); },
     state(key) {
       const chat = live.get(key);
@@ -461,7 +466,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     async ui(tid, tool, args) {
       const chat = [...live.values()].find((c) => c.tid === tid);
       if (!chat) throw fail(404, 'That chat is not running.');
-      if (tool.startsWith('ask_') && askless.some((f) => f(chat.key))) throw fail(400, 'Nobody answers questions in this chat: it is a step of a task, and the workflow moves on when your turn ends. Do not use the ask tools. Write the question in your notes or result instead, and make a sensible choice if you can.');
+      if (tool.startsWith('ask_') && unattended(chat)) throw fail(400, 'Nobody answers questions in this chat: it is a step of a task, and the workflow moves on when your turn ends. Do not use the ask tools. If this step may ask the user, use ticket_ask; otherwise make a sensible choice and say so in your notes.');
       let r = check(tool, args);
       if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads });
       if (r.error) throw fail(400, r.error);

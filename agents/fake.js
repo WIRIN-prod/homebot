@@ -50,6 +50,16 @@ export function fakeRun(home) {
   };
 }
 
+export const board = { tool: null }; // the staging stack's ticket tools, set by server.js
+// walks a ticket's workflow as task-flow.py does, one step after another
+export async function fakeFlow(tasks, id) {
+  for (const { id: step } of tasks.order(id).steps) {
+    let s = await tasks.start(id, step);
+    while (['waiting', 'running'].includes(s.state)) { await new Promise((r) => setTimeout(r, 200)); s = await tasks.status(id, step); }
+    if (s.state !== 'done') return;
+  }
+}
+
 // A stand-in provider for tests and the test copy: no model, no cost. The words in a message pick what it does.
 export function fakeProvider(name) {
   const chats = new Map();
@@ -88,12 +98,25 @@ export function fakeProvider(name) {
         chat.items.get(key).text = text;
         for (const part of text.match(/[\s\S]{1,8}/g)) emit({ type: 'delta', id: key, text: part });
       };
+      const step = (text) => /^You are the ".+" step of ticket/.test(text); // its prompt is full of the words below
       const run = async (text) => {
         if (text === 'ask choice and wait') { // an element shown while the turn goes on, as a model that ignores "end your turn" would
           item({ id: `t${++n}`, kind: 'tool', name: 'mcp__homebot__ask_choice', summary: 'ask_choice', files: [], status: 'ok', output: ASKED, ui: { tool: 'ask_choice', data: UI_SAMPLES.ask_choice } });
           return;
         }
         if (/wait/.test(text)) return;
+        if (board.tool && (step(text) || /^My answers:/.test(text))) { // on the staging stack it plays its part of a ticket
+          const use = (tool, args) => board.tool({ key: `${name}:${chatId}`, cwd: chat.cwd }, tool, args);
+          await new Promise((r) => setTimeout(r, 400));
+          if (stopped) return;
+          if (/^You are the "Plan"/.test(text) && !/The user already decided/.test(text)) await use('ticket_ask', { questions: [{ question: 'Which colour should it be?', options: ['Blue', 'Green'] }, { question: 'What should it say?' }] });
+          else {
+            if (!step(text)) for (const title of ['Build the first part', 'Build the second part']) await use('ticket_create', { title });
+            await use('ticket_report', { notes: step(text) ? `Did my part. ${/^You are the "Publish"/.test(text) ? 'https://github.com/example/board-repo/pull/12' : ''}` : '1. first part\n2. second part' });
+          }
+          say('Done with my part.'); emit({ type: 'state', state: 'idle' }); return;
+        }
+        if (step(text)) { say('Looked at the ticket.'); emit({ type: 'state', state: 'idle' }); return; }
         if (/exhaust/.test(text)) {
           if (/slowly/.test(text)) await new Promise((r) => setTimeout(r, 250));
           say('You have hit your session limit.');
@@ -166,7 +189,7 @@ export function fakeProvider(name) {
         } else say(`You said: ${unmarked(text)}`);
         emit({ type: 'state', state: 'idle' });
       };
-      const finish = (text) => run(text).then(() => { if (!/wait/.test(text) && !stopped && /run|colour/.test(text)) emit({ type: 'state', state: 'idle' }); });
+      const finish = (text) => run(text).then(() => { if (!/wait/.test(text) && !step(text) && !stopped && /run|colour/.test(text)) emit({ type: 'state', state: 'idle' }); });
       emit({ type: 'id', id: chatId });
       return {
         async control(action, args) {

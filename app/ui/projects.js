@@ -1,7 +1,7 @@
 'use client';
 
 // The Chats and History lists, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
 import { cn } from 'cn';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -23,9 +23,9 @@ import { SessionList, terminalState } from './sessions';
 import { wantsHiddenUpdates } from './agents';
 
 export function useWorkspace() {
-  const [state, setState] = useState({ projects: [], sessions: [], loaded: false, error: '' });
+  const [state, setState] = useState({ projects: [], sessions: [], steps: [], tickets: [], loaded: false, error: '' });
   const refresh = useCallback(async () => {
-    try { const next = { ...(await agentApi('workspace')), loaded: true, error: '' }; setState((old) => same(old, next)); }
+    try { const next = { steps: [], tickets: [], ...(await agentApi('workspace')), loaded: true, error: '' }; setState((old) => same(old, next)); }
     catch (e) { setState((old) => same(old, { ...old, error: e.message })); }
   }, []);
   useEffect(() => {
@@ -33,7 +33,8 @@ export function useWorkspace() {
     const timer = setInterval(() => { if (!document.hidden || wantsHiddenUpdates()) refresh(); }, 3000);
     return () => clearInterval(timer);
   }, [refresh]);
-  return { ...state, refresh };
+  const all = useMemo(() => [...state.sessions, ...state.steps], [state.sessions, state.steps]); // steps: the chats of tickets, reached from the board
+  return { ...state, all, refresh };
 }
 
 const folderName = (p) => p.split('/').filter(Boolean).pop() || '/';

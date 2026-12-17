@@ -250,7 +250,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       async function canUseTool(name, args, { suggestions, signal }) {
         if (name === 'AskUserQuestion') {
           const reply = await ask({ kind: 'question', title: 'Claude has a question', questions: args.questions.map((q) => ({ key: q.question, header: q.header, question: q.question, options: q.options || [], multiSelect: !!q.multiSelect })) }, signal);
-          if (reply.decision === 'deny') return { behavior: 'deny', message: 'The user did not answer.' };
+          if (reply.decision === 'deny') return { behavior: 'deny', message: reply.message || 'The user did not answer.' };
           return { behavior: 'allow', updatedInput: { ...args, answers: Object.fromEntries(Object.entries(reply.answers || {}).map(([k, v]) => [k, v.join(', ')])) } };
         }
         const plan = name === 'ExitPlanMode';
@@ -259,7 +259,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
       const q = query({ prompt: input(), options: { ...base(cwd), ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-        ...(terminal ? { mcpServers: { homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv(terminal) } }, allowedTools: ['terminal_run', 'terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', ...UI_NAMES].map((n) => `mcp__homebot__${n}`) } : {}),
+        ...(terminal ? { mcpServers: { homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv(terminal) } }, allowedTools: ['terminal_run', 'terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES].map((n) => `mcp__homebot__${n}`) } : {}),
         permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
         extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}) } });
       const read = claudeReader(emit);

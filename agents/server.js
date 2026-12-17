@@ -9,7 +9,7 @@ import { createHub } from './hub.js';
 import { createConfig } from './config.js';
 import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
-import { fakeProvider, fakeRun } from './fake.js';
+import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { createStore } from './store.js';
 import { readHistory } from './history-worker.js';
@@ -97,13 +97,16 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     const url = new URL(req.url, 'http://agents');
     const get = req.method === 'GET', post = req.method === 'POST';
     if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length));
-    if (url.pathname === '/api/chats' && get) return send(res, 200, await hub.list()); // past conversations
-    if (url.pathname === '/api/chats/search' && get) return send(res, 200, { chats: await hub.search(url.searchParams.get('q') || '') });
+    if (url.pathname === '/api/chats' && get) { const l = await hub.list(); return send(res, 200, { ...l, chats: l.chats.filter((c) => !tasks?.owns(c.id)) }); } // past conversations; a ticket's are on the board
+    if (url.pathname === '/api/chats/search' && get) return send(res, 200, { chats: (await hub.search(url.searchParams.get('q') || '')).filter((c) => !tasks?.owns(c.id)) });
     if (url.pathname === '/api/build' && get) {
       const p = workspace.view().projects.find((x) => x.id === url.searchParams.get('project'));
       return send(res, 200, { build: p?.cwd ? latestBuild(p.cwd, p.build) : null });
     }
-    if (url.pathname === '/api/workspace' && get) return send(res, 200, workspace.view());
+    if (url.pathname === '/api/workspace' && get) { // the chats of a ticket's run come apart from yours
+      const w = workspace.view();
+      return send(res, 200, { ...w, sessions: w.sessions.filter((s) => !s.ticket), steps: w.sessions.filter((s) => s.ticket), tickets: tasks?.news() || [] });
+    }
     if (url.pathname === '/api/uploads' && post) {
       const data = await bytes(req);
       const file = saveUpload(uploads, url.searchParams.get('name') || 'file', data);
@@ -197,6 +200,8 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
         if (parts[1] === 'edit') return send(res, 200, { task: tasks.edit(parts[0], b.fields && typeof b.fields === 'object' ? b.fields : {}) });
         if (parts[1] === 'move') return send(res, 200, { task: await tasks.move(parts[0], String(b.column || '')) });
         if (parts[1] === 'approve') return send(res, 200, await tasks.approve(parts[0], String(b.step || '')));
+        if (parts[1] === 'answer') return send(res, 200, { task: await tasks.answer(parts[0], String(b.step || ''), b.answers) });
+        if (parts[1] === 'continue') return send(res, 200, { task: await tasks.resume(parts[0], b.note ?? '') });
         if (parts[1] === 'stop') { tasks.stop(parts[0]); return send(res, 200, {}); }
         if (parts[1] === 'remove') { tasks.remove(parts[0]); return send(res, 200, {}); }
       }
@@ -286,7 +291,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
-  const tasks = createTasks({ workspace, hub, apps, addWorktree, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
+  const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
+  if (fake) { board.tool = tasks.tool; apps.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
   if (!fake) apps.watch(({ app, run }) => notify({ kind: 'failed', title: app, text: run.message }));
   createServer({ hub, workspace, apps, tasks, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks });

@@ -171,12 +171,13 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       for (const s of state.sessions) if (!next.some((p) => p.id === s.project)) s.project = '';
       save();
     },
-    createSession({ provider, cwd, project: id, name, mode = 'ask', model = '', effort = '' }) {
+    createSession({ provider, cwd, project: id, name, mode = 'ask', model = '', effort = '', ticket = '' }) {
       if (!hub.providers.includes(provider)) throw fail(400, 'Unknown agent.');
       if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.');
       checkMode(provider, mode); checkModel(model); checkEffort(effort);
-      return add({ provider, cwd, project: projectId(id), mode, model, effort, name: title(name || '') || LABELS[provider], named: !!title(name || '') });
+      return add({ provider, cwd, project: projectId(id), mode, model, effort, name: title(name || '') || LABELS[provider], named: !!title(name || ''), ...(ticket ? { ticket } : {}) }); // ticket: a step of that ticket's run, listed on the board only
     },
+    claim(id, ticket) { const s = state.sessions.find((x) => x.id === id); if (s && s.ticket !== ticket) { s.ticket = ticket; save(); } },
     async reopen(chat) {
       const open = state.sessions.find((s) => s.chat === chat);
       if (open) return open;

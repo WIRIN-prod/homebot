@@ -64,3 +64,14 @@ Second, the owner wants to view and edit the memory and rule files (project and 
 - Drag to reorder cards within a column (cards sort by priority, then by most recently updated).
 - Sprints, velocity charts, assignees.
 - Codex steps can't pass `ask` (no `auto` mode). That's unchanged from Tasks.
+
+## Later the same day: fire and forget
+
+The first version stopped after planning: epics ran Break down, their tickets landed in the Backlog, and nothing built them. The owner's rule: "give task, answer whatever questions the AI had in planning, and forget about it until they get the PR". Changes:
+
+- One workflow for every type, all steps in Auto mode with no approvals. `questions` lets a step use `ticket_ask` (the step waits, state `asking`); `each` gives every leaf ticket inside its own session, in the order they were made. Break down is gone.
+- What a step creates stays inside its ticket. Cards are only tickets with no parent or with a run of their own.
+- Sessions of steps carry `ticket`; `/api/workspace` lists them apart (`steps`) and the chat list, History and search leave them out.
+- A turn that ends with no report gets one nudge, then fails. A running step whose chat is silent (service restart, crash) is found by the flow's own polling.
+- Starting a ticket counts as the owner's OK to push its branch and open its pull request.
+- The upgrade (`v: 2`) replaces only workflows that were never edited, and leaves a ticket that was only broken down stopped, ready for Continue.
