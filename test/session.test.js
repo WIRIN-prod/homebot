@@ -7,7 +7,7 @@ const tool = (id, more = {}) => ({ id, kind: 'tool', name: 'Bash', status: 'ok',
 
 test('a subagent stays in view and its steps are kept with it', () => {
   const items = [{ id: 'u', kind: 'user', text: 'go' }, tool('a'), agent('G'), tool('i1', { parent: 'G' }), { id: 'i2', kind: 'assistant', text: 'in', parent: 'G' }, tool('b'), tool('c')];
-  assert.deepEqual(transcript(items, true).map((r) => r.steps ? r.steps.map((i) => i.id).join() : r.id), ['u', 'a,b,c', 'G']);
+  assert.deepEqual(transcript(items, true).map((r) => r.steps ? r.steps.map((i) => i.id).join() : r.id), ['u', 'a', 'G', 'b,c']);
   assert.deepEqual(insideOf(items).get('G').map((i) => i.id), ['i1', 'i2']);
   assert.equal(agentStats(items[2], insideOf(items).get('G')), '1 tool');
   assert.equal(agentStats(agent('x', 'ok', { agent: { tools: 3, ms: 95_000 } })), '3 tools · 1m 35s');
