@@ -324,10 +324,10 @@ public class MainActivity extends Activity {
         if (url == null) return null;
         Uri link = Uri.parse(url);
         if (link.getScheme() == null || link.getAuthority() == null || !ours(link)) return null;
-        // this activity is exported: any app could send this extra, so it only ever opens a chat, a terminal or an app's page, nothing else
+        // this activity is exported: any app could send this extra, so it only ever opens a screen to look at (a chat, terminal, app, ticket, file or folder), nothing else
         String path = link.getEncodedPath() == null || link.getEncodedPath().isEmpty() ? "/" : link.getEncodedPath();
         String query = link.getEncodedQuery();
-        if (!"/".equals(path) || query == null || !query.matches("(s|term|app)=[A-Za-z0-9_.:%!'()*~-]{1,200}")) return null;
+        if (!"/".equals(path) || query == null || !query.matches("(s|term|app|chat|ticket|file|path)=[A-Za-z0-9_.:%!'()*~/+-]{0,200}")) return null;
         return "/?" + query;
     }
 
