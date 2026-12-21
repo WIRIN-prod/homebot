@@ -1,0 +1,781 @@
+// The board, a software factory: you start a ticket, answer what its planning step asks, and next hear of it when its pull request is ready.
+// A started ticket is one run of its workflow: one git worktree, one pull request. The tickets inside it are worked by that run, one
+// session each, and stay inside it. Each step is its own chat with its own agent and settings, and moves the card to its column.
+// Prefect walks the workflow (see task-flow.py); it reaches the steps through the gateway endpoint in ask.js.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { askUrl } from './ask.js';
+import { fail, EFFORT_RE, KEEPS, modeFits, MODEL_RE } from './check.js';
+
+export const STEP_ID = /^[a-z][a-z0-9-]{0,30}$/; // a workflow's id too
+export const NO_WORKFLOW = '_none'; // a ticket's chosen workflow: none, it is worked inside its parent (no workflow id can look like this)
+const SKILL_RE = /^[\w:.-]{1,80}$/;
+const TASK_RE = /^t_[0-9a-f]{10}$/;
+const NOTES = '.task'; // notes a step may leave in the worktree when it cannot use the ticket tools; it ignores itself
+const NOTE_MAX = 40_000;
+const ROLES = ['backlog', 'todo', 'work', 'needs', 'done'];
+const COLORS = ['gray', 'blue', 'green', 'amber', 'red', 'violet', 'teal'];
+const MAX_INSIDE = 60; // sub-tickets one run works through
+const QUIET = 2 * 60_000, QUIET_BUSY = 15 * 60_000; // a running step whose chat has said nothing this long has lost its turn (longer with work in the background)
+const MAX_ROUNDS = 3; // of fixes, before a step that sends work back gives up and the ticket needs you
+const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
+
+// back: the earlier step that fixes what this one finds. each: one session per sub-ticket. questions: the step may ask you (ticket_ask). gate: it waits for your OK before it starts.
+const step = (id, name, x, column, prompt, more = {}) => ({ id, name, provider: 'claude', model: '', effort: '', mode: 'auto', skills: [], prompt, x, y: 0, column, gate: false, each: false, questions: false, back: '', ...more });
+export const DEFAULT = {
+  id: 'software-factory', name: 'Software factory', worktree: true,
+  nodes: [
+    step('plan', 'Plan', 0, 'planning', 'Read the ticket, the tickets already inside it and the code it touches. If an answer only the user can give would change what gets built, ask with ticket_ask: everything in one go, since this is the only time the user is asked. Then put a step-by-step plan in your report, and split the work with ticket_create into tickets inside this one, in the order they should be built, each small enough for one session and saying what done looks like. Keep and reuse tickets that are already inside. A small ticket needs no split. Do not change any code.', { model: 'opus', questions: true }),
+    step('implement', 'Implement', 260, 'building', 'Build the ticket you were given, following the plan. Keep the change small, add tests for new logic, and make the tests pass. Commit your work on this branch.', { model: 'sonnet', each: true }),
+    step('review', 'Review', 520, 'review', 'Review everything on this branch against the plan: read the diff, run the tests, try the feature. Do not change any code yourself. If something is wrong or missing, report that it needs changes and list each one: the file, what is wrong, and what right looks like. Leave out matters of taste. If it is ready, say what you checked and how.', { model: 'haiku', back: 'implement' }),
+    step('publish', 'Publish', 780, 'review', 'Make sure everything is committed. Push this branch and open a pull request with gh, with a short description of the change and how it was tested. Put the pull request link in your report. If there is no pull request at the end, report the step failed.', { model: 'haiku' }),
+  ],
+  edges: [{ from: 'plan', to: 'implement' }, { from: 'implement', to: 'review' }, { from: 'review', to: 'publish' }],
+};
+// the workflows earlier versions came with, by hash: one you never edited is replaced, one you did is left alone
+const FIRST = { 'software-factory': 'cb113bf872852cd5', 'break-down': 'a43328ccf0088a2a' }, SECOND = { 'software-factory': '020346e055b11911' };
+const untouched = (w, was = FIRST) => !!w && was[w.id] === crypto.createHash('sha256').update(JSON.stringify(w)).digest('hex').slice(0, 16);
+const col = (id, name, role, wip = 0, start = false) => ({ id, name, role, wip, start });
+const type = (id, name, color, parents, workflow, points) => ({ id, name, color, parents, workflow, points });
+export const BOARD = {
+  columns: [col('backlog', 'Backlog', 'backlog'), col('todo', 'To-do', 'todo'), col('planning', 'Planning', 'work'), col('building', 'Building', 'work', 3),
+    col('review', 'Review', 'work'), col('needs', 'Needs you', 'needs'), col('done', 'Done', 'done')],
+  // a ticket inside another is worked by that one's run and shows inside it; started by itself it gets its own run and card
+  types: [type('epic', 'Epic', 'violet', [], 'software-factory', false), type('feature', 'Feature', 'teal', ['epic'], 'software-factory', false),
+    type('story', 'Story', 'green', ['feature', 'epic'], 'software-factory', true), type('bug', 'Bug', 'red', ['feature', 'epic'], 'software-factory', true),
+    type('task', 'Task', 'gray', ['story', 'bug'], '', false)],
+  points: [1, 2, 3, 5, 8, 13],
+};
+
+// the steps in an order where each comes after the ones it waits for; throws on a loop
+export function order(wf) {
+  const after = new Map(wf.nodes.map((n) => [n.id, wf.edges.filter((e) => e.to === n.id).map((e) => e.from)]));
+  const out = [], placed = new Set();
+  while (out.length < wf.nodes.length) {
+    const ready = wf.nodes.filter((n) => !placed.has(n.id) && after.get(n.id).every((a) => placed.has(a)));
+    if (!ready.length) throw fail(400, 'The workflow goes round in a loop. Remove a link so it has an end.');
+    for (const n of ready) { placed.add(n.id); out.push({ id: n.id, name: n.name, after: after.get(n.id) }); }
+  }
+  return out;
+}
+
+// every step that comes before one
+export function before(wf, id) {
+  const out = new Set();
+  const back = (to) => { for (const e of wf.edges) if (e.to === to && !out.has(e.from)) { out.add(e.from); back(e.from); } };
+  back(id);
+  return out;
+}
+
+const text = (v, max) => typeof v === 'string' && v.length <= max;
+
+// Claude's own tools, for the pickers; a tool list may also name MCP tools (mcp__server or mcp__server__tool) and narrow one, as in Bash(npm test:*)
+export const CLAUDE_TOOLS = ['Agent', 'Bash', 'Edit', 'Glob', 'Grep', 'NotebookEdit', 'Read', 'Skill', 'TodoWrite', 'WebFetch', 'WebSearch', 'Write'];
+const TOOL_RE = /^[A-Za-z][\w-]{0,100}(\([^()\n]{1,200}\))?$/;
+export const MCP_NAME = /^[A-Za-z0-9][\w.-]{0,63}$/;
+const AGENT_NAME = /^[a-z][a-z0-9-]{0,40}$/;
+// what a step can be set up with beyond agent, model, effort, permissions and skills; Codex takes only the extra instructions
+export const SETUP = ['system', 'allow', 'block', 'mcp', 'agents', 'turns', 'ownSettings'];
+const CODEX_SETUP = ['system'];
+// a step's extra setup for its session, or null when it has none; travels like `kind` (workspace → hub → provider)
+export const setupOf = (n) => { const out = Object.fromEntries(SETUP.filter((k) => k in n).map((k) => [k, n[k]])); return Object.keys(out).length ? out : null; };
+
+// the advanced settings of one step, cleaned; only what is set is kept, so a workflow without them stays as it was
+function checkSetup(n) {
+  const tools = (v, what) => {
+    if (v === undefined || v === null) return [];
+    if (!Array.isArray(v) || v.length > 30 || !v.every((x) => typeof x === 'string' && TOOL_RE.test(x))) throw fail(400, `${n.name}: ${what} are up to 30 tool names, such as Bash, Read or mcp__server__tool.`);
+    return [...new Set(v)];
+  };
+  const out = {};
+  if (n.system !== undefined && n.system !== null) {
+    if (!text(n.system, 4000)) throw fail(400, `${n.name}: extra instructions are up to 4,000 characters.`);
+    if (n.system.trim()) out.system = n.system.trim();
+  }
+  const allow = tools(n.allow, 'allowed tools'), block = tools(n.block, 'blocked tools');
+  if (block.some(KEEPS)) throw fail(400, `${n.name}: Homebot's own tools (such as ticket_report) and ToolSearch cannot be blocked; the step needs them to report.`);
+  if (allow.length) out.allow = allow;
+  if (block.length) out.block = block;
+  if (Array.isArray(n.mcp)) {
+    if (n.mcp.length > 20 || !n.mcp.every((x) => typeof x === 'string' && MCP_NAME.test(x) && x !== 'homebot')) throw fail(400, `${n.name}: up to 20 MCP servers, by the names they have here.`);
+    out.mcp = [...new Set(n.mcp)];
+  } else if (n.mcp !== undefined && n.mcp !== null) throw fail(400, `${n.name}: MCP servers are a list of names, or none for all of yours.`);
+  if (n.agents !== undefined && n.agents !== null) {
+    if (!Array.isArray(n.agents) || n.agents.length > 8) throw fail(400, `${n.name}: up to 8 subagents.`);
+    const agents = n.agents.map((a) => {
+      if (!a || !AGENT_NAME.test(a.name || '')) throw fail(400, `${n.name}: give every subagent a name of lowercase letters, digits and dashes.`);
+      if (!text(a.description, 300) || !a.description.trim()) throw fail(400, `${n.name}: say in up to 300 characters when to use subagent ${a.name}.`);
+      if (!text(a.prompt, 8000) || !a.prompt.trim()) throw fail(400, `${n.name}: give subagent ${a.name} its instructions, up to 8,000 characters.`);
+      if (a.model && !MODEL_RE.test(a.model)) throw fail(400, `${n.name}: subagent ${a.name}: model names use letters, digits, dots, dashes and colons.`);
+      const own = tools(a.tools, `subagent ${a.name}'s tools`);
+      return { name: a.name, description: a.description.trim(), prompt: a.prompt.trim(), tools: own, model: a.model || '' };
+    });
+    if (new Set(agents.map((a) => a.name)).size !== agents.length) throw fail(400, `${n.name}: two subagents share a name.`);
+    if (agents.length) out.agents = agents;
+  }
+  if (n.turns !== undefined && n.turns !== null && n.turns !== 0 && n.turns !== '') {
+    if (!Number.isInteger(n.turns) || n.turns < 1 || n.turns > 500) throw fail(400, `${n.name}: the turn limit is a whole number from 1 to 500, or none.`);
+    out.turns = n.turns;
+  }
+  if (n.ownSettings === false) out.ownSettings = false;
+  if (n.provider !== 'claude') for (const k of Object.keys(out)) if (!CODEX_SETUP.includes(k)) delete out[k]; // what the agent cannot use is not kept
+  return out;
+}
+
+export function checkWorkflow(wf, providers) {
+  if (!wf || !STEP_ID.test(wf.id || '') || !text(wf.name, 60) || !wf.name.trim()) throw fail(400, 'Give the workflow a name (and an id of lowercase letters, digits and dashes).');
+  if (!Array.isArray(wf.nodes) || !wf.nodes.length || wf.nodes.length > 20) throw fail(400, 'A workflow has 1 to 20 steps.');
+  if (!Array.isArray(wf.edges) || wf.edges.length > 60) throw fail(400, 'Too many links.');
+  const nodes = wf.nodes.map((n) => {
+    if (!n || !STEP_ID.test(n.id || '') || !text(n.name, 40) || !n.name.trim()) throw fail(400, 'Give every step a name of up to 40 characters.');
+    if (!providers.includes(n.provider)) throw fail(400, `${n.name}: unknown agent.`);
+    if (!modeFits(n.provider, n.mode)) throw fail(400, `${n.name}: that permission setting does not fit this agent.`);
+    if (n.model && !MODEL_RE.test(n.model)) throw fail(400, `${n.name}: model names use letters, digits, dots, dashes and colons.`);
+    if (!EFFORT_RE.test(n.effort || '')) throw fail(400, `${n.name}: unknown effort level.`);
+    if (!Array.isArray(n.skills || []) || (n.skills || []).length > 10 || !(n.skills || []).every((s) => SKILL_RE.test(s))) throw fail(400, `${n.name}: up to 10 skills, by name.`);
+    if (!text(n.prompt, 8000) || !n.prompt.trim()) throw fail(400, `${n.name}: say what this step should do.`);
+    if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) throw fail(400, 'Bad position.');
+    if (n.column && !STEP_ID.test(n.column)) throw fail(400, `${n.name}: bad column.`);
+    return { id: n.id, name: n.name.trim(), provider: n.provider, model: n.model || '', effort: n.effort || '', mode: n.mode, skills: n.skills || [], prompt: n.prompt.trim(), x: Math.round(n.x), y: Math.round(n.y), column: n.column || '', gate: n.gate === true, each: n.each === true, questions: n.questions === true, back: n.back || '', ...checkSetup(n) };
+  });
+  const ids = new Set(nodes.map((n) => n.id));
+  if (ids.size !== nodes.length) throw fail(400, 'Two steps share an id.');
+  const edges = wf.edges.map((e) => ({ from: e?.from, to: e?.to }));
+  if (!edges.every((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to)) throw fail(400, 'A link points at a step that is not there.');
+  const clean = { id: wf.id, name: wf.name.trim(), worktree: wf.worktree !== false, nodes, edges: [...new Map(edges.map((e) => [`${e.from}>${e.to}`, e])).values()] };
+  order(clean);
+  for (const n of nodes) if (n.back) {
+    if (!before(clean, n.id).has(n.back)) throw fail(400, `${n.name}: it can send work back only to a step before it.`);
+    if (n.each) throw fail(400, `${n.name}: a step that sends work back looks at the whole ticket. Turn off the fresh chat for each ticket inside.`);
+    if (!clean.worktree) throw fail(400, `${n.name}: sending work back needs each ticket to have its own worktree.`);
+  }
+  return clean;
+}
+
+export function checkBoard(b, workflows) {
+  if (!b || !Array.isArray(b.columns) || b.columns.length < 2 || b.columns.length > 12) throw fail(400, 'A board has 2 to 12 columns.');
+  const columns = b.columns.map((c) => {
+    if (!c || !STEP_ID.test(c.id || '') || !text(c.name, 30) || !c.name.trim()) throw fail(400, 'Give every column a name of up to 30 characters.');
+    if (!ROLES.includes(c.role)) throw fail(400, `${c.name}: unknown kind of column.`);
+    const wip = Number(c.wip) || 0;
+    if (!Number.isInteger(wip) || wip < 0 || wip > 50) throw fail(400, `${c.name}: the limit is a whole number from 0 (none) to 50.`);
+    return { id: c.id, name: c.name.trim(), role: c.role, wip, start: c.start === true };
+  });
+  if (new Set(columns.map((c) => c.id)).size !== columns.length) throw fail(400, 'Two columns share an id.');
+  if (!columns.some((c) => c.role === 'done')) throw fail(400, 'Keep a Done column.');
+  if (!columns.some((c) => c.role === 'backlog' || c.role === 'todo')) throw fail(400, 'Keep a Backlog or To-do column, where new tickets go.');
+  if (!Array.isArray(b.types) || !b.types.length || b.types.length > 12) throw fail(400, 'A board has 1 to 12 ticket types.');
+  const types = b.types.map((t) => {
+    if (!t || !STEP_ID.test(t.id || '') || !text(t.name, 30) || !t.name.trim()) throw fail(400, 'Give every ticket type a name of up to 30 characters.');
+    if (!COLORS.includes(t.color)) throw fail(400, `${t.name}: pick one of the colours.`);
+    if (t.workflow && !workflows.some((w) => w.id === t.workflow)) throw fail(400, `${t.name}: no such workflow.`);
+    if (!Array.isArray(t.parents) || !t.parents.every((p) => STEP_ID.test(p))) throw fail(400, `${t.name}: bad parent types.`);
+    return { id: t.id, name: t.name.trim(), color: t.color, parents: [...new Set(t.parents)], workflow: t.workflow || '', points: t.points === true };
+  });
+  const ids = new Set(types.map((t) => t.id));
+  if (ids.size !== types.length) throw fail(400, 'Two ticket types share an id.');
+  for (const t of types) if (!t.parents.every((p) => ids.has(p) && p !== t.id)) throw fail(400, `${t.name}: a parent type is not on the board.`);
+  if (!Array.isArray(b.points) || b.points.length > 15 || !b.points.every((p) => Number.isFinite(p) && p >= 0 && p <= 1000)) throw fail(400, 'Story points are up to 15 numbers from 0 to 1000.');
+  return { columns, types, points: [...new Set(b.points)].sort((x, y) => x - y) };
+}
+
+export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
+  homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
+  let state;
+  try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    if (e.code !== 'ENOENT') throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
+    state = { workflows: [structuredClone(DEFAULT)], tasks: [], board: structuredClone(BOARD), v: 3 };
+  }
+  // tasks from before the board become stories that have run; the board is added
+  if (!state.board) {
+    state.board = structuredClone(BOARD);
+    for (const t of state.tasks) Object.assign(t, { type: t.type || 'story', parent: '', points: null, priority: 'medium', labels: [], author: 'you', column: 'todo', finished: t.created });
+  }
+  // the first board stopped after planning: epics only broke down, and steps waited for an OK
+  if (!(state.v >= 2)) {
+    state.v = 2;
+    const was = state.workflows.find((w) => w.id === 'break-down'), drop = untouched(was);
+    state.workflows = state.workflows.filter((w) => !(drop && w === was)).map((w) => (untouched(w) ? structuredClone(DEFAULT) : w));
+    const factory = state.workflows.find((w) => w.id === DEFAULT.id);
+    if (drop && !factory) state.workflows.push(structuredClone(DEFAULT));
+    if (drop) for (const t of state.board.types) if (t.workflow === was.id) t.workflow = DEFAULT.id;
+    // what was broken down and never built can go on from its plan, when you say so
+    if (drop) for (const t of state.tasks) if (t.workflow?.id === was.id && t.steps?.split?.state === 'done') {
+      const wf = structuredClone(factory || DEFAULT), [first] = order(wf);
+      Object.assign(t, { workflow: wf, chats: [t.steps.split.chat], steps: Object.fromEntries(wf.nodes.map((n) => [n.id, n.id === first.id ? t.steps.split : { state: 'waiting' }])), stopped: true, why: 'Planned, not built yet. Continue builds what is inside it.', moved: 0 });
+      delete t.cwd;
+    }
+  }
+  // the second one ran every step on the default model, and review fixed what it found
+  if (state.v < 3) { state.v = 3; state.workflows = state.workflows.map((w) => (untouched(w, SECOND) ? structuredClone(DEFAULT) : w)); }
+  state.next ||= 1;
+  for (const t of [...state.tasks].reverse()) t.n ||= state.next++;
+  const save = () => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2), { mode: 0o600 });
+    fs.renameSync(`${file}.tmp`, file);
+  };
+  const get = (id) => {
+    const s = String(id ?? '');
+    const t = TASK_RE.test(s) ? state.tasks.find((x) => x.id === s) : /^#?\d{1,6}$/.test(s) ? state.tasks.find((x) => x.n === Number(s.replace('#', ''))) : null;
+    if (!t) throw fail(404, 'No such ticket.');
+    return t;
+  };
+  const find = (id) => state.tasks.find((x) => x.id === id);
+  const stepOf = (t, id) => { const s = t.steps?.[id]; if (!s) throw fail(404, 'No such step.'); return s; };
+  const typeOf = (t) => state.board.types.find((x) => x.id === t.type) || { id: t.type, name: t.type, color: 'gray', parents: [], workflow: '', points: false };
+  const column = (id) => state.board.columns.find((c) => c.id === id);
+  const firstOf = (role) => state.board.columns.find((c) => c.role === role);
+  const inbox = () => firstOf('backlog') || firstOf('todo');
+  const nodeOf = (t, id) => t.workflow.nodes.find((n) => n.id === id);
+  // who does the work of a step now: the builder, while it fixes what the step found. All of it runs on the step's own record (fix: true).
+  const actor = (t, id) => nodeOf(t, t.steps[id]?.fix ? nodeOf(t, id).back : id);
+  const roundsNow = (s) => (s.rounds?.length || 0) - (s.since || 0); // since your last Continue
+  const children = (t) => state.tasks.filter((x) => x.parent === t.id);
+  const notesFile = (t, id) => path.join(t.cwd, NOTES, `${id}.md`);
+  const stepChat = (t, chat) => Object.entries(t.steps || {}).find(([, s]) => s.chat && s.chat === chat);
+  const ticketOfChat = (chat) => state.tasks.find((t) => t.chats?.includes(chat) || stepChat(t, chat));
+  for (const t of state.tasks) {
+    for (const s of Object.values(t.steps || {})) {
+      if (s.session) workspace.claim?.(s.session, t.id);
+      s.fresh = false;
+      if (s.state === 'running') Object.assign(s, { quiet: 1, nudged: false }); // this service restarted under it: the next status call sends it on
+    }
+  }
+  const workflowFor = (t) => (t.chosen === NO_WORKFLOW ? '' : t.chosen || typeOf(t).workflow);
+
+  const stateOf = (t) => {
+    if (!t.steps) return 'idle';
+    const all = Object.values(t.steps);
+    if (t.stopped) return 'stopped';
+    if (all.some((s) => s.state === 'failed')) return 'failed';
+    return all.every((s) => s.state === 'done') ? 'done' : 'running';
+  };
+  const tell = (kind, t, line) => { try { Promise.resolve(notify?.({ kind, title: `#${t.n} ${t.title}`, text: line })).catch(() => {}); } catch {} };
+  const isDone = (t) => columnOf(t) === firstOf('done').id;
+  // the smallest tickets inside one, in the order they were made; one that ran by itself counts as one
+  const leaves = (t) => children(t).flatMap((k) => (!k.steps && children(k).length ? leaves(k) : [k])).sort((a, b) => a.n - b.n);
+  const under = (t, depth = 0) => children(t).sort((a, b) => a.n - b.n).flatMap((k) => [{ t: k, depth }, ...under(k, depth + 1)]);
+  const todo = (t) => leaves(t).filter((k) => !k.steps && !isDone(k));
+  const within = (t, top) => { for (let up = t; up; up = up.parent && find(up.parent)) if (up === top) return true; return false; };
+
+  const upFrom = (t) => { const all = []; for (let up = t; up; up = up.parent && find(up.parent)) all.push(up); return all; };
+  const doneFrom = (t) => upFrom(t).filter(isDone);
+  // what reached Done with this ticket: itself, and whatever it was the last open part of. was: doneFrom before the change.
+  // A ticket worked by a running parent stays quiet: you hear of the parent.
+  const reached = (t, was = []) => doneFrom(t).filter((x) => !was.includes(x) && (x.steps || !upFrom(x).some((up) => stateOf(up) === 'running')));
+  const tellDone = (list) => list.forEach((x) => notices?.add({ kind: 'board', title: `Ticket done: #${x.n} ${x.title}`, text: x.pr ? 'Pull request ready' : '', url: `/?s=${x.id}` }));
+
+  // the run is over, one way or the other: you hear about it once
+  function ended(t) {
+    if (t.finished || stateOf(t) === 'running') return;
+    t.finished = now();
+    const bad = Object.entries(t.steps).find(([, s]) => s.state === 'failed');
+    if (bad) return tell('needs', t, `${actor(t, bad[0]).name} could not finish. ${bad[1].line || ''}`.trim());
+    const done = reached(t); // now: while the pull request is looked up, another ticket may reach Done
+    Promise.resolve(t.branch ? pullRequest(t.cwd) : null).catch(() => null).then((pr) => {
+      const link = pr?.url || Object.values(t.steps).map((s) => (s.notes || '').match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0]).findLast(Boolean);
+      if (link) t.pr = link;
+      save();
+      tellDone(done);
+      tell('done', t, link ? `Its pull request is ready: ${link}` : 'Finished.');
+    });
+  }
+
+  // a pull request merged here or on GitHub: the ticket says so and goes to Done, wherever you had put it
+  function markMerged(t) {
+    if (t.merged) return;
+    const was = doneFrom(t);
+    Object.assign(t, { merged: now(), updated: now() });
+    if (!isDone(t)) Object.assign(t, { column: firstOf('done').id, moved: now() });
+    save();
+    tellDone(reached(t, was));
+  }
+  // asks GitHub about an open pull request, at most once per ticket every so often; no answer changes nothing
+  const SWEEP = 5 * 60_000, VIEWED = 30_000;
+  function checkMerged(t, every) {
+    if (!t.pr || t.merged || !t.cwd || now() - (t.asked || 0) < every) return;
+    t.asked = now();
+    Promise.resolve().then(() => pullRequest(t.cwd, t.pr)).then((pr) => { if (pr?.state === 'MERGED' && find(t.id) === t) markMerged(t); }, () => {});
+  }
+
+  // a step's chat has nobody to answer an act element, and its turn ending moves the workflow on
+  hub.noAsks?.((chat) => state.tasks.some((t) => ['running', 'asking'].includes(stepChat(t, chat)?.[1].state)));
+
+  hub.onEnd((chat, limit) => {
+    if (limit) return; // the chat carries on by itself when the limit resets
+    const t = state.tasks.find((x) => stepChat(x, chat));
+    if (!t || t.stopped) return;
+    const [id, s] = stepChat(t, chat);
+    if (s.state === 'asking') {
+      if (s.fresh) { s.fresh = false; save(); } // the turn that asked; the next one is your answer, given in the chat itself
+      else if (s.notes) close(t, id);
+    } else if (s.state === 'running' && (reported(t, id) || !hub.background?.(chat))) close(t, id);
+  });
+
+  const reported = (t, id) => {
+    const s = t.steps[id];
+    if (s.notes) return s.notes;
+    if (t.workflow.worktree !== false && !s.sub && !s.fix) try { return fs.readFileSync(notesFile(t, id), 'utf8').slice(0, NOTE_MAX); } catch {}
+    return '';
+  };
+  const NUDGE = 'Your turn ended, or Homebot restarted, before you reported on this step. Carry on where you left off, checking what is already done before repeating anything, and finish by calling ticket_report.';
+
+  // a step's turn is over: done, failed, on to the next sub-ticket, or (once) sent back because it never reported
+  function close(t, id) {
+    const s = t.steps[id], said = reported(t, id), sub = s.sub && find(s.sub), chat = s.chat;
+    if (!said && !s.nudged) {
+      s.nudged = true; s.quiet = 0; save();
+      setImmediate(() => workspace.send(s.session, { text: NUDGE }).catch((e) => { if (s.chat === chat && s.state === 'running') { Object.assign(s, { state: 'failed', line: e.message }); ended(t); save(); } }));
+      return;
+    }
+    const failed = !said || s.failed || (!s.changes && /^STATUS:\s*failed\b/im.test(said));
+    const line = !said ? 'It stopped twice without a report.' : failed ? 'Its report says why.' : '';
+    // what it found goes to the builder, and what the builder fixed comes back to be checked; Prefect sees a step that is not done yet
+    if (!failed && (s.fix || (s.changes && roundsNow(s) < MAX_ROUNDS))) {
+      if (s.fix) Object.assign(s.rounds.at(-1), { fixed: said, fixedBy: s.session });
+      else (s.rounds ||= []).push({ found: said, checked: s.session });
+      if (t.branch) fs.rmSync(notesFile(t, id), { force: true }); // or it would be read as the next report
+      Object.assign(s, { state: 'waiting', fix: !s.fix, notes: '', changes: false, questions: [] });
+      t.updated = now(); save(); letGo(chat);
+      setImmediate(() => api.status(t.id, id).catch(() => {}));
+      return;
+    }
+    if (!failed && s.changes) {
+      Object.assign(s, { state: 'failed', ended: now(), notes: said, line: `It still needs changes after ${MAX_ROUNDS} rounds of fixes.` });
+      t.updated = now(); ended(t); save(); letGo(chat);
+      return;
+    }
+    if (sub) {
+      sub.work = { state: failed ? 'failed' : 'done', session: s.session, started: sub.work?.started, ended: now(), notes: said };
+      if (!failed) Object.assign(sub, { column: firstOf('done').id, moved: now(), updated: now() });
+    }
+    s.built = (s.built || 0) + 1; s.questions = [];
+    const more = !failed && nodeOf(t, id).each && todo(t).length;
+    if (more && s.built >= MAX_INSIDE) Object.assign(s, { state: 'failed', notes: said, line: `It worked through ${MAX_INSIDE} sub-tickets and there are still more. Continue takes the next ones.` });
+    else if (more) { Object.assign(s, { state: 'waiting', notes: '', sub: '' }); setImmediate(() => api.status(t.id, id).catch(() => {})); }
+    else {
+      const all = nodeOf(t, id).each ? under(t).map((k) => k.t).filter((k) => k.work?.notes) : [];
+      Object.assign(s, { state: failed ? 'failed' : 'done', ended: now(), line, notes: all.length ? all.map((k) => `### #${k.n} ${k.title}\n\n${k.work.notes}`).join('\n\n').slice(0, NOTE_MAX) : said });
+    }
+    t.updated = now();
+    ended(t);
+    save();
+    // its agent process goes; the conversation stays, and opening it from the ticket brings it back
+    letGo(chat);
+  }
+  const letGo = (chat) => setTimeout(() => { if (hub.state(chat).state !== 'working') hub.release(chat); }, 1000).unref?.();
+
+  const answeredInChat = (s) => s.state === 'asking' && !s.fresh && hub.state(s.chat)?.state === 'working';
+  const asksYou = (s) => s.state === 'gated' || (s.state === 'asking' && !answeredInChat(s)) || (s.state === 'running' && !!s.chat && hub.state(s.chat)?.state === 'needs');
+  const needsYou = (t) => Object.values(t.steps || {}).some(asksYou);
+  // where the card shows: a running ticket follows its step; a finished one goes to Done, a failed one to Needs you, unless you moved it since
+  function columnOf(t) {
+    const st = stateOf(t);
+    const kept = column(t.column) ? t.column : inbox().id;
+    if (st === 'idle' && children(t).length) return leaves(t).every(isDone) ? firstOf('done').id : t.work ? inbox().id : kept; // built, then split further: not done yet
+    if (st === 'idle' || (st !== 'running' && t.moved > (t.finished || 0))) return kept;
+    if (st === 'done') return firstOf('done').id;
+    if (st !== 'running' || needsYou(t)) return firstOf('needs')?.id || kept;
+    const on = order(t.workflow).find((o) => ['running', 'asking'].includes(t.steps[o.id]?.state)), at = on && actor(t, on.id);
+    return at && column(at.column) ? at.column : kept; // between steps, or waiting for room: where you put it
+  }
+  // one line on where it stands, for its card
+  function lineOf(t) {
+    if (!t.steps) return '';
+    const st = stateOf(t), [id, s] = Object.entries(t.steps).find(([, x]) => asksYou(x) || x.state === 'failed') || Object.entries(t.steps).find(([, x]) => x.state === 'running' || x.state === 'asking') || [];
+    if (st === 'stopped') return t.error || t.why || 'Stopped';
+    if (st === 'done') return t.merged ? 'Merged' : t.pr ? 'Pull request ready' : '';
+    if (!s) return 'Waiting for its next step';
+    const name = actor(t, id).name;
+    if (s.state === 'failed') return `${name} could not finish`;
+    if (s.state === 'gated') return `${name} waits for your OK`;
+    if (s.state === 'asking') return asksYou(s) ? 'Has questions for you' : name;
+    if (asksYou(s)) return `${name} asks for permission`;
+    if (s.fix) return `${name}: fixing, round ${roundsNow(s)} of ${MAX_ROUNDS}`;
+    const sub = s.sub && find(s.sub);
+    return sub ? `${name}: #${sub.n} ${sub.title}` : name;
+  }
+  const busy = (columnId) => state.tasks.filter((t) => t.steps && Object.entries(t.steps).some(([id, s]) => s.state === 'running' && actor(t, id)?.column === columnId)).length;
+  const full = (columnId) => { const c = column(columnId); return !!c?.wip && busy(columnId) >= c.wip; };
+
+  function prompt(t, id, sub) {
+    const wf = t.workflow, s = t.steps[id], node = actor(t, id), earlier = before(wf, node.id), round = s.rounds?.at(-1);
+    if (s.fix) earlier.add(node.id); // it fixes what it, or chats like it, reported before
+    const parent = t.parent && find(t.parent);
+    const head = (x) => `${typeOf(x).name} #${x.n}: ${x.title}${x.points != null ? ` (${x.points} points)` : ''}`;
+    const inside = under(t).map(({ t: k, depth }) => `${'  '.repeat(depth)}- ${head(k)}${isDone(k) ? ' (done)' : k.steps ? ' (has its own run: leave it alone)' : ''}`);
+    const around = []; for (let up = sub?.parent && find(sub.parent); up && up !== t; up = up.parent && find(up.parent)) around.push(up);
+    const ahead = !s.fix && wf.nodes.some((n) => n.each && !earlier.has(n.id)); // a step still to finish builds what is inside
+    return [
+      `You are the "${node.name}" step of ticket #${t.n} on Homebot's board, a software factory: the user started this ticket and expects to hear of it again when it is ready. Each step is a separate agent; all of them work in this same folder.`,
+      `${head(t)}${parent ? `\nPart of ${head(parent)}` : ''}`, t.text,
+      wf.worktree !== false ? `This folder is the ticket's own git worktree, on branch ${t.branch}. Work only here, and commit what you change. Push or open a pull request only if your part below says so; that step may, also where the project's rules say to ask first, since the user approved it by starting the ticket. Nothing else is approved: never push to another branch, merge, release or deploy.` : 'This is the project folder itself. Do not change files here.',
+      t.qa?.length ? `The user already decided:\n${t.qa.map(({ q, a }) => `- ${q}\n  ${a}`).join('\n')}` : '',
+      ...order(wf).filter((o) => earlier.has(o.id)).map((o) => `Report of the "${o.name}" step:\n${t.steps[o.id]?.notes || '(none)'}`),
+      inside.length ? `Tickets inside this one:\n${inside.join('\n')}` : '',
+      sub ? `You build only this one of them; the others get their own sessions:\n${head(sub)}\n${sub.text}${around.map((x) => `\n\nIt is part of ${head(x)}\n${x.text}`).join('')}` : '',
+      !s.fix && round ? `You, or a chat like you, checked this before and found:\n${round.found}\n\nWhat the "${nodeOf(t, node.back).name}" step says it did about that:\n${round.fixed || '(nothing: it was interrupted)'}\n\nCheck those points, and that the fixes broke nothing else.` : '',
+      s.last && !s.fix ? `An earlier try at this step ended like this:\n${s.last}` : '',
+      t.note ? `The user says about this: ${t.note}` : '',
+      'You have ticket tools: ticket_list, ticket_create, ticket_update and ticket_report. Tickets you create go inside this ticket' + (ahead ? ', and its run works through them.' : '; nothing builds them in this run, so add one only for follow-up work the user should know about.'),
+      'When you finish, call ticket_report with what you did and anything the next steps need; that report is what the user reads on the ticket. Report failed: true only if the step really cannot be done, and say what you would need.',
+      node.questions ? 'If you need the user to decide something, call ticket_ask once with all your questions, then end your turn. The answers arrive as the next message.' : 'Nobody answers questions during this step. Make a sensible choice and say in your report what you chose.',
+      'Do not use AskUserQuestion or the ask_choice, ask_confirm and ask_form tools: nobody sees them here.',
+      node.skills.length ? `Use these skills: ${node.skills.map((k) => `/${k}`).join(' ')}` : '',
+      node.back && !s.fix ? `If something must change, do not fix it: call ticket_report with changes: true and notes that say exactly what. The "${nodeOf(t, node.back).name}" step, which sees only those notes, fixes it, and it is checked again.` : '',
+      s.fix ? `Your part: the "${nodeOf(t, id).name}" step checked this branch and wants changes. Make all of them, leave the rest as it is, run the tests and commit. If a point is wrong, leave it and say why in your report.\n\nWhat must change:\n${round.found}\n\nThe instructions the work was built with, for how to work (the building itself is done):\n${node.prompt}` : `Your part:\n${node.prompt}`,
+    ].filter(Boolean).join('\n\n');
+  }
+
+  function checkFields(f, t = null) {
+    const out = {};
+    if ('title' in f) { if (typeof f.title !== 'string' || !f.title.trim() || f.title.length > 100) throw fail(400, 'Give the ticket a title of up to 100 characters.'); out.title = f.title.trim(); }
+    if ('text' in f) { if (typeof f.text !== 'string' || f.text.length > 20_000) throw fail(400, 'The description can be up to 20,000 characters.'); out.text = f.text.trim(); }
+    if ('type' in f) { if (!state.board.types.some((x) => x.id === f.type)) throw fail(400, 'No such ticket type.'); out.type = f.type; }
+    if ('priority' in f) { if (!PRIORITIES.includes(f.priority)) throw fail(400, 'Priority is low, medium, high or urgent.'); out.priority = f.priority; }
+    if ('labels' in f) { if (!Array.isArray(f.labels) || f.labels.length > 10 || !f.labels.every((l) => text(l, 30) && l.trim())) throw fail(400, 'Up to 10 labels of up to 30 characters.'); out.labels = [...new Set(f.labels.map((l) => l.trim()))]; }
+    if ('points' in f) {
+      const none = f.points == null || f.points === '';
+      if (!none && !state.board.points.includes(Number(f.points))) throw fail(400, `Story points are one of ${state.board.points.join(', ')}.`);
+      out.points = none ? null : Number(f.points);
+    }
+    if ('project' in f) {
+      if (t?.steps && f.project !== t.project) throw fail(409, 'This ticket has run; it stays on its project.');
+      if (!workspace.view().projects.some((p) => p.id === f.project && p.cwd)) throw fail(400, 'Choose a project that has a folder.');
+      out.project = f.project;
+    }
+    if ('workflow' in f) {
+      if (f.workflow && f.workflow !== NO_WORKFLOW && !state.workflows.some((w) => w.id === f.workflow)) throw fail(400, 'No such workflow.');
+      if (t?.steps && f.workflow && f.workflow !== t.workflow.id) throw fail(409, 'This ticket has run; its workflow cannot change.');
+      out.chosen = f.workflow || '';
+    }
+    if ('parent' in f || 'type' in f || 'project' in f) {
+      const merged = { ...t, ...out };
+      const parent = 'parent' in f ? f.parent || '' : t?.parent || '';
+      if (parent) {
+        const p = get(parent);
+        if (p.project !== merged.project) throw fail(400, 'The parent ticket is on another project.');
+        if (!typeOf(merged).parents.includes(p.type)) throw fail(400, `A ${typeOf(merged).name} cannot go inside a ${typeOf(p).name}.`);
+        for (let up = p; up; up = up.parent && find(up.parent)) if (up.id === t?.id) throw fail(400, 'A ticket cannot go inside itself.');
+        out.parent = p.id;
+      } else out.parent = '';
+    }
+    return out;
+  }
+
+  // a new ticket's fields, checked, with what is left out at its default
+  const fieldsOf = (f) => checkFields({ type: f.type || 'story', priority: f.priority || 'medium', labels: f.labels || [], points: f.points ?? null, text: f.text || '', ...('workflow' in f ? { workflow: f.workflow } : {}), project: f.project, title: f.title, parent: f.parent || '' });
+  // the whole ticket in plain words, for the person to say yes to
+  const spelled = (f, start) => {
+    const wf = state.workflows.find((w) => w.id === workflowFor(f));
+    return [`${typeOf(f).name}: ${f.title}`, `Priority: ${f.priority}`, ...(f.points != null ? [`Points: ${f.points}`] : []), ...(f.labels.length ? [`Labels: ${f.labels.join(', ')}`] : []),
+      ...(f.parent ? [`Inside: #${find(f.parent).n} ${find(f.parent).title}`] : []), `Workflow: ${wf ? `${wf.name}${f.chosen ? '' : ' (its type’s)'}` : 'none, worked inside its parent'}`,
+      start ? 'Starts at once.' : 'Waits in the Backlog until you start it.', ...(f.text ? ['', f.text] : [])].join('\n');
+  };
+
+  // starts (or, after a failure, resumes) the ticket's workflow; done steps and sub-tickets stay done
+  const starting = new Set();
+  async function run(t) {
+    if (starting.has(t.id)) throw fail(409, 'It is already starting.');
+    if (!homebot || !key) throw fail(503, 'Workflows run on Prefect, which reaches Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide).');
+    const wf = t.steps ? t.workflow : state.workflows.find((w) => w.id === workflowFor(t));
+    if (!wf) throw fail(400, `A ${typeOf(t).name} has no workflow of its own: it is worked inside its parent. Give it a workflow to run it alone.`);
+    for (let up = t.parent && find(t.parent); up; up = up.parent && find(up.parent)) if (stateOf(up) === 'running') throw fail(409, `#${up.n} is running and works through this ticket itself.`);
+    if (state.tasks.filter((x) => stateOf(x) === 'running').length >= 10) throw fail(409, 'Ten tickets are already running. Wait for one to finish.');
+    const p = workspace.view().projects.find((x) => x.id === t.project && x.cwd);
+    if (!p) throw fail(400, 'The ticket’s project has no folder.');
+    starting.add(t.id);
+    try {
+      if (wf.worktree === false) t.cwd = p.cwd;
+      else if (!t.branch) {
+        const cwd = await addWorktree(p.cwd, `${t.n}-${t.title}`); // the shared sandbox: its own branch and folder
+        fs.mkdirSync(path.join(cwd, NOTES), { recursive: true });
+        fs.writeFileSync(path.join(cwd, NOTES, '.gitignore'), '*\n');
+        Object.assign(t, { cwd, branch: `homebot/${path.basename(cwd)}` });
+      }
+      if (!t.steps) Object.assign(t, { workflow: structuredClone(wf), steps: Object.fromEntries(wf.nodes.map((n) => [n.id, { state: 'waiting' }])) });
+      else for (const [id, s] of Object.entries(t.steps)) if (s.state !== 'done') {
+        t.steps[id] = { state: 'waiting', ...(s.notes || s.line ? { last: s.notes || s.line } : {}), ...(s.rounds ? { rounds: s.rounds, since: s.rounds.length } : {}) };
+        if (t.branch) fs.rmSync(notesFile(t, id), { force: true }); // or the old failure would be read as the new report
+      }
+      Object.assign(t, { stopped: false, error: '', why: '', started: now(), finished: 0 });
+      save();
+      try { t.run = (await apps.runTask({ task: t.id, homebot }, key)).run; }
+      catch (e) { t.stopped = true; t.error = e.message; t.finished = now(); }
+      save();
+    } finally { starting.delete(t.id); }
+  }
+
+  // a step's chat starts: one for the step, or one for the next sub-ticket
+  async function begin(t, id) {
+    const s = t.steps[id], node = actor(t, id), each = node.each && !s.fix; // fixes are one chat for the whole branch: findings cross sub-tickets
+    const sub = each ? todo(t)[0] : null;
+    // every sub-ticket was done before this try: nothing is left to build
+    if (each && !sub && leaves(t).length) { Object.assign(s, { state: 'done', ended: now(), line: 'Everything inside was already done.' }); ended(t); return save(); }
+    Object.assign(s, { state: 'running', started: s.started || now(), sub: sub?.id || '', chat: '', session: '', notes: '', failed: false, changes: false, fix: !!s.fix, nudged: false, quiet: 0, line: '' });
+    if (sub) sub.work = { state: 'running', started: now() };
+    try {
+      const session = workspace.createSession({ provider: node.provider, cwd: t.cwd, project: t.project, name: `#${sub?.n || t.n} ${sub?.title || t.title} · ${node.name}${s.fix ? ' (fixes)' : ''}`, mode: node.mode, model: node.model, effort: node.effort, ticket: t.id, setup: setupOf(node) });
+      s.session = session.id; if (sub) sub.work.session = session.id;
+      save();
+      const { chat } = await workspace.send(session.id, { text: prompt(t, id, sub) });
+      s.chat = chat; (t.chats ||= []).push(chat);
+      if (t.stopped) hub.stop(chat); // stopped while it was starting
+    } catch (e) { Object.assign(s, { state: 'failed', line: e.message }); if (sub) sub.work.state = 'failed'; ended(t); }
+    save();
+  }
+
+  // a running step whose chat went silent: the service restarted, its process died, or it waits on something in the background
+  function watch(t, id) {
+    const s = t.steps[id];
+    if (s.state !== 'running' || !s.chat || t.stopped) return;
+    const session = workspace.view().sessions.find((x) => x.id === s.session);
+    if (!session) { Object.assign(s, { state: 'failed', line: 'Its chat was closed.' }); ended(t); return save(); }
+    if (session.resume || ['working', 'needs'].includes(session.state)) { s.quiet = 0; return; } // a used-up limit carries on by itself
+    s.quiet ||= now();
+    if (now() - s.quiet > (hub.background?.(s.chat) ? QUIET_BUSY : QUIET)) close(t, id);
+  }
+
+  const brief = (t) => {
+    const all = leaves(t);
+    return { ...t, chats: undefined, work: t.work && { ...t.work, notes: undefined },
+      steps: t.steps && Object.fromEntries(Object.entries(t.steps).map(([id, s]) => { const { notes, last, ...rest } = s; return [id, { ...rest, ...(s.rounds ? { rounds: s.rounds.map(({ found, fixed, ...r }) => r) } : {}), reported: !!notes, ...(s.state === 'running' && s.chat ? { live: hub.state(s.chat) } : {}) }]; })),
+      state: stateOf(t), column: columnOf(t), needs: needsYou(t), line: lineOf(t), nested: !!t.parent && !t.steps, workflowId: t.steps ? t.workflow.id : workflowFor(t),
+      children: all.length, closed: all.filter(isDone).length, childPoints: all.reduce((n, k) => n + (k.points || 0), 0) };
+  };
+  // the project an agent's ticket tools work on: its ticket's, or the project whose folder the chat is in
+  const projectOfChat = (chat) => {
+    const own = ticketOfChat(chat.key);
+    if (own) return own.project;
+    const cwd = path.resolve(chat.cwd || '/');
+    const p = workspace.view().projects.filter((x) => x.cwd && (cwd === path.resolve(x.cwd) || cwd.startsWith(`${path.resolve(x.cwd)}/`))).sort((a, b) => b.cwd.length - a.cwd.length)[0];
+    if (!p) throw fail(400, 'This chat is not in a project, so it has no board. Open the chat in a project folder.');
+    return p.id;
+  };
+
+  const standing = () => state.tasks.filter((t) => t.steps).map((t) => ({ id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' }));
+  const needy = (list) => new Set(list.filter((x) => x.state === 'needs').map((x) => x.id));
+  let needing = needy(standing()); // what already waited when the service started is not news
+
+  const api = {
+    view() {
+      return { board: state.board, workflows: state.workflows, tasks: state.tasks.map(brief), ready: !!(homebot && key) };
+    },
+    // one ticket with its steps' reports and the tickets inside it
+    detail(id) {
+      const t = get(id);
+      checkMerged(t, VIEWED);
+      return { ...brief(t), steps: t.steps && Object.fromEntries(Object.entries(brief(t).steps).map(([k, s]) => [k, { ...s, notes: t.steps[k].notes || '', rounds: t.steps[k].rounds || [] }])), work: t.work, inside: under(t).map((k) => ({ ...brief(k.t), depth: k.depth })) };
+    },
+    stateOf,
+    // a ticket the chat beside the New ticket form proposes, checked as Add will check it; nothing is created
+    checkTicket: (f) => fieldsOf(f),
+    // what that chat can choose from on a project
+    ticketOptions: (project) => ({ types: state.board.types.map(({ id, name, parents, points, workflow }) => ({ id, name, insideOf: parents, points, workflow })), points: state.board.points, priorities: PRIORITIES,
+      workflows: state.workflows.map(({ id, name }) => ({ id, name })), tickets: state.tasks.filter((t) => t.project === project).slice(0, 200).map((t) => ({ n: t.n, type: t.type, title: t.title })) }),
+    // every minute or so, from the service: tickets whose pull request may have been merged on GitHub
+    sweep: () => state.tasks.forEach((t) => checkMerged(t, SWEEP)),
+    // merged from Homebot: the ticket knows at once
+    merged: (url) => state.tasks.filter((t) => t.pr === url).forEach(markMerged),
+    // a chat of some ticket's run: it is reached from the ticket and left out of the chat lists
+    owns: (chat) => !!ticketOfChat(chat),
+    // tickets as the page wants them. One that started needing you since the last call gets its notice here: pages and apps call this every few seconds.
+    news() {
+      const list = standing();
+      for (const x of list) if (x.state === 'needs' && !needing.has(x.id)) notices?.add({ kind: 'blocked', title: `Needs you: ${x.name}`, text: x.line, url: `/?s=${x.id}`, session: x.id });
+      needing = needy(list);
+      return list;
+    },
+    saveWorkflow(wf) {
+      const clean = checkWorkflow(wf, hub.providers);
+      const at = state.workflows.findIndex((w) => w.id === clean.id);
+      if (at < 0 && state.workflows.length >= 30) throw fail(400, 'That is a lot of workflows. Remove some first.');
+      if (at < 0) state.workflows.push(clean); else state.workflows[at] = clean;
+      save();
+      return clean;
+    },
+    removeWorkflow(id) {
+      if (state.workflows.length === 1) throw fail(400, 'Keep at least one workflow.');
+      if (state.board.types.some((t) => t.workflow === id)) throw fail(409, 'A ticket type uses this workflow. Change that in the board settings first.');
+      state.workflows = state.workflows.filter((w) => w.id !== id); save();
+    },
+    saveBoard(b) {
+      for (const id of new Set(state.tasks.map((t) => t.type))) if (!b?.types?.some?.((t) => t?.id === id)) throw fail(409, `Tickets of type “${id}” exist. Change or forget them before removing the type.`);
+      const clean = checkBoard(b, state.workflows);
+      state.board = clean; save();
+      return clean;
+    },
+    // a new ticket; yours starts its workflow at once if it lands in a column that starts work, the AI's always land in the inbox
+    async add(f, author = 'you') {
+      if (state.tasks.length >= 2000) throw fail(400, 'The board holds 2000 tickets. Forget some done ones first.');
+      const clean = fieldsOf(f);
+      const into = author === 'ai' ? inbox() : column(f.column) || inbox();
+      const t = { id: `t_${crypto.randomBytes(5).toString('hex')}`, n: state.next++, author, created: Date.now(), updated: Date.now(), ...clean, column: into.id };
+      state.tasks.unshift(t);
+      save();
+      if (author === 'you' && (into.role === 'work' || into.start) && workflowFor(t)) await api.move(t.id, into.id).catch((e) => { t.error = e.message; save(); }); // the ticket is there either way, and says why it did not start
+      return brief(t);
+    },
+    edit(id, f) {
+      const t = get(id);
+      Object.assign(t, checkFields(f, t), { updated: Date.now() });
+      save();
+      return brief(t);
+    },
+    // you drag a card: into a working column (or one set to start work) it runs; a running ticket stays where its step puts it
+    async move(id, to) {
+      const t = get(id), c = column(to);
+      if (!c) throw fail(400, 'No such column.');
+      const st = stateOf(t);
+      if (st === 'running') throw fail(409, 'This ticket is running; it moves by itself. Stop it to move it.');
+      const was = doneFrom(t);
+      Object.assign(t, { column: c.id, moved: Date.now(), updated: Date.now() });
+      save();
+      if ((c.role === 'work' || c.start) && st !== 'done' && (t.steps || workflowFor(t))) await run(t);
+      tellDone(reached(t, was));
+      return brief(t);
+    },
+    approve(id, stepId) {
+      const t = get(id), s = stepOf(t, stepId);
+      if (s.state !== 'gated') throw fail(409, 'That step is not waiting for you.');
+      s.state = 'waiting'; s.approved = true; save();
+      return api.status(t.id, stepId); // starts it now if its column has room
+    },
+    // your answers to a step's questions, one per question; the step carries on and the later steps are told too
+    async answer(id, stepId, answers) {
+      const t = get(id), s = stepOf(t, stepId);
+      if (s.state !== 'asking' || t.stopped) throw fail(409, 'That step is not asking anything.');
+      if (!Array.isArray(answers) || answers.length !== s.questions.length || !answers.every((a) => text(a, 4000) && a.trim())) throw fail(400, 'Answer every question, up to 4,000 characters each.');
+      const said = s.questions.map((q, i) => ({ q: q.question, a: answers[i].trim() }));
+      Object.assign(s, { state: 'running', fresh: false, notes: '', nudged: false, quiet: 0 }); // before the send: its turn may end during it
+      try { await workspace.send(s.session, { text: `My answers:\n\n${said.map(({ q, a }) => `${q}\n→ ${a}`).join('\n\n')}\n\nCarry on with your part.` }); }
+      catch (e) { s.state = 'asking'; throw e; }
+      (t.qa ||= []).push(...said); s.questions = []; t.updated = now();
+      save();
+      return brief(t);
+    },
+    // carries on after a failure or a stop, with a word from you if you like
+    async resume(id, note = '') {
+      const t = get(id);
+      if (!['failed', 'stopped'].includes(stateOf(t))) throw fail(409, 'This ticket is not waiting to continue.');
+      if (!text(note, 4000)) throw fail(400, 'The note can be up to 4,000 characters.');
+      t.note = note.trim(); t.updated = now();
+      await run(t);
+      return brief(t);
+    },
+    // what Prefect calls: the steps in order, start one, and how one is going
+    order: (id) => ({ steps: order(get(id).workflow) }),
+    async start(id, stepId) {
+      const t = get(id), s = stepOf(t, stepId);
+      if (s.state === 'waiting' && !s.asked && !t.stopped) { // Prefect may ask twice
+        s.asked = true;
+        if (nodeOf(t, stepId).gate && !s.approved) s.state = 'gated';
+        save();
+      }
+      return api.status(id, stepId);
+    },
+    // a step Prefect has asked for begins once it is approved and its column is under its limit
+    async status(id, stepId) {
+      const t = get(id), s = stepOf(t, stepId);
+      watch(t, stepId);
+      if (s.state === 'waiting' && s.asked && !t.stopped && !full(actor(t, stepId).column)) await begin(t, stepId);
+      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : s.state === 'asking' ? 'Waiting for your answers.' : s.state === 'waiting' && s.asked ? 'Waiting for room in its column.' : s.line || '';
+      const state = t.stopped && s.state !== 'done' ? 'failed' : s.state === 'gated' || s.state === 'asking' ? 'waiting' : s.state, sub = s.state === 'running' && s.sub && find(s.sub);
+      // what Prefect names its task run (the step, the sub-ticket it builds, or the fixes it waits for) and publishes when the step is over
+      const name = `${nodeOf(t, stepId).name}${s.fix ? ` · fixes by ${actor(t, stepId).name}, round ${roundsNow(s)}` : ''}${sub ? ` · #${sub.n} ${sub.title}` : ''}`.slice(0, 200);
+      return { state, line, name, ...(['done', 'failed'].includes(state) && s.notes ? { report: s.notes } : {}) };
+    },
+    stop(id) {
+      const t = get(id);
+      if (stateOf(t) !== 'running') throw fail(409, 'This ticket is not running.');
+      t.stopped = true; t.finished = now();
+      for (const s of Object.values(t.steps)) if (['running', 'asking', 'gated'].includes(s.state)) {
+        if (s.chat) { try { hub.stop(s.chat); } catch {} letGo(s.chat); } // stop throws when it is not running any more
+        const sub = s.sub && find(s.sub); if (sub?.work) sub.work.state = 'stopped';
+        s.state = 'failed'; s.line = 'Stopped.';
+      }
+      save();
+    },
+    // forgets the ticket and what is inside it; its worktree, branch and conversations stay. A ticket inside with its own run moves out.
+    remove(id) {
+      const t = get(id);
+      if (stateOf(t) === 'running') throw fail(409, 'Stop the ticket first.');
+      for (let up = t.parent && find(t.parent); up; up = up.parent && find(up.parent)) if (stateOf(up) === 'running') throw fail(409, `#${up.n} is running and works through this ticket. Stop it first.`);
+      const gone = new Set();
+      const take = (x) => { gone.add(x); for (const k of children(x)) if (k.steps) k.parent = ''; else take(k); };
+      take(t);
+      for (const s of workspace.view().sessions) if (s.ticket === t.id) workspace.closeSession(s.id);
+      state.tasks = state.tasks.filter((x) => !gone.has(x)); save();
+    },
+    // the agents' ticket tools; chat is { key, cwd } of the calling chat
+    async tool(chat, name, a = {}) {
+      const project = projectOfChat(chat);
+      const own = ticketOfChat(chat.key);
+      const mine = (id) => { const t = get(id); if (t.project !== project) throw fail(404, 'No such ticket on this project.'); return t; };
+      const line = (t) => `#${t.n} ${typeOf(t).name} · ${column(columnOf(t))?.name} · ${t.title}${t.points != null ? ` · ${t.points} pts` : ''}${t.parent ? ` · in #${find(t.parent)?.n}` : ''}`;
+      if (name === 'ticket_list') return state.tasks.filter((t) => t.project === project).map(line).join('\n') || 'The board has no tickets for this project yet.';
+      if (name === 'ticket_create') {
+        if (state.tasks.filter((t) => t.author === 'ai' && t.created > Date.now() - 3_600_000).length >= 100) throw fail(429, 'That is 100 tickets in an hour. Stop and report.');
+        const building = own && find(stepChat(own, chat.key)?.[1].sub);
+        const parent = a.parent ? mine(a.parent) : building || own;
+        if (own && !within(parent, own)) throw fail(400, `A step adds tickets only inside its own ticket, #${own.n}.`);
+        const kind = a.type || state.board.types.find((x) => parent && x.parents.includes(parent.type))?.id || 'story';
+        if (own && !typeOf({ type: kind }).parents.includes(parent.type)) throw fail(400, `Inside a ${typeOf(parent).name} you can add: ${state.board.types.filter((x) => x.parents.includes(parent.type)).map((x) => x.id).join(', ') || 'nothing, so add it to the ticket around it'}.`);
+        const f = { title: a.title, text: a.text, points: a.points, priority: a.priority, labels: a.labels, type: kind, project, parent: parent && typeOf({ type: kind }).parents.includes(parent.type) ? parent.id : '' };
+        if (own) return `Created ${line(find((await api.add(f, 'ai')).id))}`; // a step's ticket goes inside its own; nobody is asked
+        // anywhere else the person says yes first, unless the chat is in Auto mode; that yes is also their OK to start it
+        if (a.workflow !== undefined) f.workflow = a.workflow;
+        const start = a.start === true, clean = fieldsOf(f);
+        if (chat.mode !== 'auto') {
+          if (!chat.ask) throw fail(400, 'Nobody can say yes to a ticket here.');
+          const reply = await chat.ask({ kind: 'permission', title: start ? 'Create and start this ticket?' : 'Create this ticket?', detail: spelled(clean, start), yes: 'Create', no: 'No' });
+          if (reply.decision === 'deny') return reply.message ? `The user said no: ${reply.message}` : 'The user said no.';
+        }
+        const t = await api.add(f, 'ai');
+        if (!start) return `Created ${line(find(t.id))}`;
+        const work = firstOf('work');
+        try { await api.move(t.id, work?.id || ''); } catch (e) { return `Created ${line(find(t.id))}, but it did not start: ${e.message}`; }
+        return `Created and started ${line(find(t.id))}`;
+      }
+      if (name === 'ticket_update') {
+        const t = mine(a.id);
+        if (t !== own && t.parent !== own?.id && stateOf(t) === 'running') throw fail(409, 'That ticket is running in its own workflow.');
+        const { done, id, ...fields } = a, was = doneFrom(t);
+        for (const k of Object.keys(fields)) if (!['title', 'text', 'points', 'priority', 'labels'].includes(k)) throw fail(400, `You cannot change “${k}”.`);
+        Object.assign(t, checkFields(fields, t), { updated: Date.now() });
+        if (typeof done === 'boolean' && !t.steps) Object.assign(t, { column: (done ? firstOf('done') : firstOf('todo') || inbox()).id, moved: Date.now() });
+        save();
+        tellDone(reached(t, was));
+        return `Updated ${line(t)}`;
+      }
+      if (name === 'ticket_report') {
+        if (!own) throw fail(400, 'This chat is not a step of a ticket’s workflow, so there is nothing to report to.');
+        if (typeof a.notes !== 'string' || !a.notes.trim()) throw fail(400, 'Write the report in notes.');
+        const [id, s] = stepChat(own, chat.key) || [];
+        if (!s || !['running', 'asking'].includes(s.state)) throw fail(409, 'This step is over; its report stays as it is.');
+        if (s.fresh) throw fail(409, 'You just asked the user. End your turn; report once you have the answers.');
+        if (a.changes === true && (s.fix || !nodeOf(own, id).back)) throw fail(400, 'This step sends work nowhere, so it cannot ask for changes. Say what you found in notes, or report failed: true if the step could not be done.');
+        if (a.changes === true && a.failed === true) throw fail(400, 'Report changes: true or failed: true, not both. Failed is only for a step that could not be done.');
+        Object.assign(s, { notes: a.notes.slice(0, NOTE_MAX), failed: a.failed === true, changes: a.changes === true });
+        save();
+        return 'Reported. End your turn now.';
+      }
+      if (name === 'ticket_ask') {
+        const [id, s] = (own && stepChat(own, chat.key)) || [];
+        if (!s || !(s.state === 'running' || (s.state === 'asking' && !s.fresh))) throw fail(400, 'Only a running step of a ticket can ask here.');
+        if (!actor(own, id).questions) throw fail(409, 'Nobody answers questions during this step. Make a sensible choice and say in your report what you chose.');
+        const ok = Array.isArray(a.questions) && a.questions.length >= 1 && a.questions.length <= 12 && a.questions.every((q) => text(q?.question, 1000) && q.question.trim() && (q.options === undefined || (Array.isArray(q.options) && q.options.length <= 8 && q.options.every((o) => text(o, 300) && o.trim()))));
+        if (!ok) throw fail(400, 'Send 1 to 12 questions: { question, options? }, with up to 8 options each.');
+        Object.assign(s, { state: 'asking', fresh: true, notes: '', questions: a.questions.map((q) => ({ question: q.question.trim(), options: q.options || [] })) });
+        save();
+        tell('needs', own, s.questions.length > 1 ? `${s.questions.length} questions before it starts. ${s.questions[0].question}` : s.questions[0].question);
+        return 'Asked. The answers arrive as the next message. End your turn now.';
+      }
+      throw fail(400, 'Unknown ticket tool.');
+    },
+  };
+  return api;
+}

@@ -15,11 +15,14 @@ import { Switch } from '@/components/ui/switch';
 import { Problem, useLast } from './forms';
 import { agentApi } from '../../lib/chat';
 
-export function ChatMenu({ provider, started, thinking, onThinking, onOpen, onFork, onSide, onReload, onRestart }) {
+// extra: items put first (a phone puts the header's buttons here); live: false for a past chat, which has only those
+export function ChatMenu({ provider, started, thinking, onThinking, onOpen, onFork, onSide, onReload, onRestart, extra, live = true }) {
   return <DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm"/>} aria-label="Chat options" title="Chat options"><MoreVertical/></DropdownMenuTrigger>
     <DropdownMenuContent className="w-56" align="end">
-      <DropdownMenuGroup>
+      {extra && <DropdownMenuGroup>{extra}</DropdownMenuGroup>}
+      {extra && live && <DropdownMenuSeparator/>}
+      {live && <><DropdownMenuGroup>
         <DropdownMenuItem disabled={!started} onClick={() => onOpen('context')}><Gauge/>Context and compact</DropdownMenuItem>
         <DropdownMenuItem disabled={!started} onClick={() => onOpen('mcp')}><Plug/>MCP servers</DropdownMenuItem>
         <DropdownMenuItem onClick={() => onOpen('changes')}><FileDiff/>Changes in this folder</DropdownMenuItem>
@@ -31,7 +34,7 @@ export function ChatMenu({ provider, started, thinking, onThinking, onOpen, onFo
         <DropdownMenuItem disabled={!started} onClick={onReload}><BookOpen/>Reload skills and plugins</DropdownMenuItem>
         <DropdownMenuItem disabled={!started} onClick={onRestart} title="Reloads skills, plugins, MCP servers and settings"><RotateCw/>Restart {provider === 'codex' ? 'Codex' : 'Claude'} (reload)</DropdownMenuItem>
         <DropdownMenuCheckboxItem checked={thinking} onCheckedChange={onThinking}><Brain/>Show thinking</DropdownMenuCheckboxItem>
-      </DropdownMenuGroup>
+      </DropdownMenuGroup></>}
     </DropdownMenuContent>
   </DropdownMenu>;
 }

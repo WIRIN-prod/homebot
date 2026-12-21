@@ -7,13 +7,15 @@ import path from 'node:path';
 import { createWorkspace } from '../workspace.js';
 import { createHub } from '../hub.js';
 import { createServer } from '../server.js';
+import { createNotices } from '../notices.js';
 import { fakeProvider } from '../fake.js';
 
 const KEY = 'test-key-0123456789';
 async function start() {
   const hub = createHub({ claude: fakeProvider('claude'), codex: fakeProvider('codex') });
-  const workspace = createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'srv-')), 'workspace.json') });
-  const server = createServer({ hub, workspace, key: KEY });
+  const notices = createNotices();
+  const workspace = createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'srv-')), 'workspace.json'), notices });
+  const server = createServer({ hub, workspace, notices, key: KEY });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, body, key = KEY) => {
@@ -47,7 +49,7 @@ async function start() {
     const { session } = (await call('/api/sessions', { provider, cwd: os.tmpdir() })).body;
     return { sid: session.id, id: (await call(`/api/sessions/${session.id}/send`, { text })).body.chat };
   };
-  return { base, call, watch, open, close: () => { server.closeAllConnections(); server.close(); hub.close(); } };
+  return { base, call, watch, open, notices, close: () => { server.closeAllConnections(); server.close(); hub.close(); } };
 }
 const texts = (v) => [...v.items.values()].map((i) => i.text || i.summary);
 
@@ -57,6 +59,38 @@ test('nothing is served without the key', async (t) => {
   assert.equal((await s.call('/api/chats', null, 'wrong')).status, 401);
   assert.equal((await s.call('/api/sessions', { provider: 'claude', cwd: os.tmpdir() }, '')).status, 401);
   assert.equal((await s.call('/api/workspace', null, '')).status, 401);
+});
+
+test('the workspace carries the notices', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  assert.deepEqual((await s.call('/api/workspace')).body.notices, []);
+  s.notices.add({ kind: 'failed', title: 'App failed: weather', text: 'boom', url: '/?app=weather' });
+  const [notice] = (await s.call('/api/workspace')).body.notices;
+  assert.equal(notice.title, 'App failed: weather');
+  assert.equal(notice.url, '/?app=weather');
+});
+
+test('the Android app asks for what is new by itself: ready to post, without kinds that are off or answered questions', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  assert.equal((await s.call('/api/notices', null, '')).status, 401);
+  const look = async (q = '') => (await s.call(`/api/notices${q}`)).body;
+  assert.deepEqual(await look(), { last: 0, notices: [] });
+  s.notices.add({ kind: 'failed', title: 'App failed: weather', text: 'x'.repeat(200), url: '/?app=weather' });
+  const { last } = await look();
+  assert.deepEqual(await look(), { last, notices: [] }, 'what was there before its first look is not news');
+  assert.deepEqual(await look('?after=0&off='), { last, notices: [{ id: last, channel: 'apps', title: 'App failed: weather', text: 'x'.repeat(140), tag: `notice:${last}`, url: '/?app=weather' }] });
+  assert.deepEqual(await look('?after=0&off=usage,apps'), { last, notices: [] });
+  assert.deepEqual(await look(`?after=${last}`), { last, notices: [] });
+
+  const { sid, id } = await s.open('claude', 'please run the tests');
+  const view = await s.watch(id, (v) => v.asks.length);
+  const asked = (await look(`?after=${last}`)).notices;
+  assert.deepEqual(asked.map((n) => [n.channel, n.tag, n.url]), [['needs_you', sid, `/?s=${sid}`]]);
+  await s.call(`/api/chats/${id}/answer`, { askId: view.asks[0].id, decision: 'allow' });
+  await s.watch(id, (v) => v.state === 'idle');
+  assert.deepEqual((await look(`?after=${last}`)).notices.map((n) => n.channel), ['finished']);
 });
 
 test('a chat asks before acting, waits for the answer, then finishes', async (t) => {
@@ -147,4 +181,14 @@ test('push and pull are refused with nowhere to go, and pull while a chat works 
   const busy = await s.call('/api/git/pull', { cwd: dir });
   assert.equal(busy.status, 409);
   assert.match(busy.body.error, /working in this folder/);
+});
+
+test('memory: only for folders a project or session uses', async () => {
+  const { call, close } = await start();
+  assert.equal((await call('/api/memory?cwd=' + encodeURIComponent('/etc'))).status, 404);
+  assert.equal((await call('/api/memory?cwd=' + encodeURIComponent('/tmp/../etc'))).status, 404);
+  await call('/api/projects', { projects: [{ id: 'p', label: 'P', cwd: os.tmpdir() }] });
+  const ok = await call('/api/memory?cwd=' + encodeURIComponent(os.tmpdir()));
+  assert.equal(ok.status, 200); assert.ok(Array.isArray(ok.body.memories));
+  close();
 });

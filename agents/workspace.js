@@ -14,6 +14,8 @@ const webAddress = (s) => { try { return ['http:', 'https:'].includes(new URL(s)
 // sent when the limit has reset: the conversation is still there, so it carries on rather than starting over
 export const CONTINUE = 'The usage limit has reset. Continue where you left off. Check what is already done before repeating any step.';
 const TRIES = 10;
+// the chats that set up a workflow or a new ticket have only the tools for that
+const kindOf = (s) => (s.workflow ? { kind: 'workflow' } : s.newTicket ? { kind: 'ticket' } : {});
 const wellFormed = (p) => p && ID_RE.test(p.id || '') && typeof p.label === 'string' && p.label.trim() && p.label.trim().length <= 40
   && (!p.app || webAddress(p.app)) && (!p.build || (typeof p.build === 'string' && p.build.length <= 300));
 
@@ -32,7 +34,7 @@ function read(file, seed) {
   throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
 }
 
-export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 30_000 }) {
+export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000 }) {
   const state = read(file, seed);
   const busy = new Set(); // sessions whose first message is on its way
   const save = () => {
@@ -52,7 +54,13 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
     return s;
   };
   // the hub keeps these conversations running, and knows them even when they drop off the recent list
-  hub.use((key) => { const s = state.sessions.find((x) => x.chat === key); return s && { cwd: s.cwd, title: s.name, created: s.created, mode: s.mode, model: s.model, effort: s.effort }; });
+  hub.use((key) => { const s = state.sessions.find((x) => x.chat === key); return s && { cwd: s.cwd, title: s.name, created: s.created, mode: s.mode, model: s.model, effort: s.effort, ...kindOf(s), ...(s.setup ? { setup: s.setup } : {}) }; });
+
+  // side chats stay quiet, and a ticket's steps are told by the ticket
+  hub.onNews((chat, kind) => {
+    const s = state.sessions.find((x) => x.chat === chat);
+    if (s && !s.side && !s.ticket && !s.newTicket) notices?.add({ kind, title: `${kind === 'blocked' ? 'Needs you' : 'Done'}: ${s.name}`, text: hub.state(chat).line, url: `/?s=${s.id}`, session: s.id });
+  });
 
   // ---- carrying on after a usage limit ----
   const backoff = (tries) => now() + Math.min(3_600_000, 300_000 * 2 ** tries);
@@ -70,7 +78,35 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
     } else s.resume = { at };
     save();
   }
+  // ---- telling you the usage is back: one wait per provider, kept apart from the chats, so cancelling or closing one changes nothing ----
+  const checking = new Set(); // providers being asked right now
+  function awaitReset(provider, resets) {
+    const at = resets > now() ? resets + 60_000 : backoff(0); // no reset time: the first check finds it
+    const waiting = state.limits?.[provider];
+    // the earliest check is enough: one that finds it still full moves on to the later reset
+    if (waiting && waiting.at <= at && !checking.has(provider)) return;
+    (state.limits ||= {})[provider] = { at, tries: 0 };
+    save();
+  }
+  async function checkReset(provider) {
+    const waiting = state.limits[provider];
+    checking.add(provider);
+    try {
+      const windows = (await hub.usage(provider, true).catch(() => [])).filter((w) => !w.label.includes('·'));
+      if (state.limits[provider] !== waiting) return; // refused again meanwhile: that wait counts
+      const full = windows.filter((w) => w.used >= 100);
+      if (!windows.length || full.length) { // still full, or nobody can say
+        const until = Math.max(0, ...full.map((w) => w.resets || 0));
+        state.limits[provider] = until > now() ? { at: until + 60_000, tries: 0 } : { at: backoff(waiting.tries), tries: waiting.tries + 1 };
+        return save();
+      }
+      delete state.limits[provider];
+      save();
+      notices?.add({ kind: 'usage', title: `${LABELS[provider]} usage is back`, text: 'The usage limit has reset.', url: '/' });
+    } finally { checking.delete(provider); }
+  }
   hub.onEnd((chat, limit) => {
+    if (limit) awaitReset(chat.split(':')[0], limit.resets);
     const s = state.sessions.find((x) => x.chat === chat);
     if (!s) return;
     if (!limit) { if (s.tries) { s.tries = 0; save(); } return; }
@@ -103,7 +139,7 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       let s = sc.chat && state.sessions.find((x) => x.chat === sc.chat);
       if (sc.chat) s ||= await api.reopen(sc.chat);
       else s = api.createSession({ provider: sc.provider, cwd: sc.cwd, project: sc.project, mode: sc.mode, name: sc.text });
-      if (hub.state(s.chat).state !== 'idle' && hub.state(s.chat).state !== 'done' && s.chat) { sc.at = now() + 600_000; save(); return; } // it is in the middle of something
+      if (['working', 'needs'].includes(hub.state(s.chat).state)) { sc.at = now() + 600_000; save(); return; } // it is in the middle of something
       await api.send(s.id, { text: sc.text });
       sc.last = now(); sc.tries = 0; delete sc.error;
       if (sc.repeat === 'daily') sc.at += DAY * Math.ceil((now() - sc.at + 1) / DAY); // the next one, not every day that was missed
@@ -116,6 +152,7 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
   const tick = () => Promise.all([
     ...state.sessions.filter((s) => s.resume && s.resume.at <= now() && !busy.has(s.id)).map((s) => carryOn(s, false)),
     ...state.schedules.filter((sc) => sc.at <= now() && !sc.failed && !running.has(sc.id)).map(runSchedule),
+    ...Object.keys(state.limits || {}).filter((p) => state.limits[p].at <= now() && !checking.has(p)).map(checkReset),
   ]);
   if (every) setInterval(tick, every).unref();
 
@@ -171,12 +208,13 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       for (const s of state.sessions) if (!next.some((p) => p.id === s.project)) s.project = '';
       save();
     },
-    createSession({ provider, cwd, project: id, name, mode = 'ask', model = '', effort = '' }) {
+    createSession({ provider, cwd, project: id, name, mode = 'ask', model = '', effort = '', ticket = '', workflow = '', newTicket = '', setup = null }) {
       if (!hub.providers.includes(provider)) throw fail(400, 'Unknown agent.');
       if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.');
       checkMode(provider, mode); checkModel(model); checkEffort(effort);
-      return add({ provider, cwd, project: projectId(id), mode, model, effort, name: title(name || '') || LABELS[provider], named: !!title(name || '') });
+      return add({ provider, cwd, project: projectId(id), mode, model, effort, name: title(name || '') || LABELS[provider], named: !!title(name || ''), ...(ticket ? { ticket } : {}), ...(workflow ? { workflow } : {}), ...(newTicket ? { newTicket } : {}), ...(setup ? { setup } : {}) }); // ticket: a step of that ticket's run; workflow: the chat that sets one up; newTicket: the chat beside the New ticket form (its project). All are reached from the board only
     },
+    claim(id, ticket) { const s = state.sessions.find((x) => x.id === id); if (s && s.ticket !== ticket) { s.ticket = ticket; save(); } },
     async reopen(chat) {
       const open = state.sessions.find((s) => s.chat === chat);
       if (open) return open;
@@ -199,17 +237,19 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       if (mode !== undefined && s.chat) hub.setMode?.(s.chat, mode);
       return s;
     },
-    async send(id, { text, mode, files = [], steer = false, decline = false }) {
+    async send(id, { text, mode, files = [], steer = false, decline = false, answers }) {
       const s = get(id);
       if (busy.has(id)) throw fail(409, 'It is still starting.');
       if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); }
       // writing yourself takes over from the wait
       if (s.resume) { delete s.resume; s.tries = 0; save(); }
-      const full = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
-      if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline }); return { chat: s.chat, queued, ...more }; }
+      let full = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
+      // a message sent by an act element says which one, last, so the chat shows it answered also after a reload (read back by lib/chat.js splitAnswer)
+      if (answers) full += `\n\n<answer-to>${answers}</answer-to>`;
+      if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline, answer: !!answers }); return { chat: s.chat, queued, ...more }; }
       busy.add(id);
       try {
-        const chat = await hub.create({ provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort });
+        const chat = await hub.create({ provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort, ...kindOf(s), ...(s.setup ? { setup: s.setup } : {}) });
         if (!state.sessions.includes(s)) { hub.release(chat); throw fail(404, 'That session is closed.'); }
         s.chat = chat;
         if (!s.named) { s.name = title(text); s.named = true; }

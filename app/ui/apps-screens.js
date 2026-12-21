@@ -170,6 +170,19 @@ function Field({ name, spec, value, onChange }) {
 }
 const coerce = (spec, v) => (spec.type === 'integer' ? Math.trunc(Number(v)) : spec.type === 'number' ? Number(v) : spec.type === 'boolean' || spec.type === 'string' ? v : (() => { try { return JSON.parse(v); } catch { return v; } })());
 
+// the stored secrets every app can use; act(name, fn) runs a change, then reloads
+export function Secrets({ secrets, used = [], act }) {
+  const [sec_, setSec] = useState({});
+  return <section className="flex flex-col gap-2" aria-label="Secrets"><h3 className="text-sm font-medium">Secrets</h3>
+    <ul>{secrets.map((s) => <li key={s} className="flex items-center gap-2 py-1 text-sm"><span className="flex-1">{s}{used.includes(s) && <Badge variant="secondary" className="ml-2">used here</Badge>}</span>
+      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s}`} onClick={() => act('sec', () => agentApi('apps/secrets', { remove: true, name: s }))}><Trash2/></Button></li>)}</ul>
+    {!secrets.length && <p className="text-sm text-muted-foreground">None stored yet.</p>}
+    <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); act('sec', async () => { await agentApi('apps/secrets', { name: sec_.name, value: sec_.value }); setSec({}); }); }}>
+      <Input aria-label="Secret name" placeholder="name" value={sec_.name || ''} onChange={(e) => setSec({ ...sec_, name: e.target.value })}/>
+      <Input aria-label="Secret value" type="password" autoComplete="off" placeholder="value" value={sec_.value || ''} onChange={(e) => setSec({ ...sec_, value: e.target.value })}/>
+      <Button type="submit" variant="outline" disabled={!sec_.name || !sec_.value}><Plus data-icon="inline-start"/>Add</Button></form></section>;
+}
+
 export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) {
   const [app, setApp] = useState(null);
   const [last, setLast] = useState(null); // the newest finished run, in full
@@ -211,6 +224,7 @@ export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) 
     <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2">
       {nav}<Workflow className="size-4 text-muted-foreground"/><h2 className="min-w-0 flex-1 truncate font-semibold">{app.name}</h2>
       <Button size="sm" variant="outline" onClick={() => ask(`Change my Homebot app “${app.name}” (id ${id}). First read it with app_get. What I want changed: `)}><MessageCircle data-icon="inline-start"/>Change with agent</Button>
+      {app.ui && <Button size="sm" variant="outline" className="app-open" nativeButton={false} render={<a href={`/apps/${id}/`} target="_blank" rel="noopener noreferrer"/>}>Open<ExternalLink data-icon="inline-end"/></Button>}
       <Button size="sm" disabled={busy === 'run' || missing.length > 0} title={missing.length ? 'Add its secrets first' : undefined} onClick={() => act('run', () => agentApi(`apps/${id}/run`, { parameters: {} }))}><Play data-icon="inline-start"/>Run now</Button>
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost"/>} aria-label="More"><MoreHorizontal/></DropdownMenuTrigger>
@@ -228,7 +242,10 @@ export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) 
           <div className="min-w-0 flex-1"><p className="app-status-title text-xl font-semibold">{status[1]}</p>
             <p className="text-sm text-muted-foreground">{status[2]}{next} {sayCron(app.cron)}{app.cron && app.timezone ? `, ${app.timezone}` : ''}.</p>
             {app.description && <p className="pt-1 text-sm">{app.description}</p>}</div>
-          <label className="flex shrink-0 items-center gap-1.5 pt-1 text-sm">Enabled<Switch checked={!app.paused} disabled={busy === 'pause'} onCheckedChange={(on) => act('pause', () => agentApi(`apps/${id}/pause`, { paused: !on }))} aria-label="Enabled"/></label>
+          <div className="flex shrink-0 flex-col items-end gap-2 pt-1 text-sm">
+          <label className="flex items-center gap-1.5">Enabled<Switch checked={!app.paused} disabled={busy === 'pause'} onCheckedChange={(on) => act('pause', () => agentApi(`apps/${id}/pause`, { paused: !on }))} aria-label="Enabled"/></label>
+          <label className="flex items-center gap-1.5">Notifications<Switch checked={!app.muted} disabled={busy === 'mute'} onCheckedChange={(on) => act('mute', () => agentApi(`apps/${id}/mute`, { muted: !on }))} aria-label="Notifications"/></label>
+          </div>
         </div>
 
         {missing.length > 0 && <Alert className="app-need"><AlertTitle>Add {missing.length > 1 ? `${missing.length} secrets` : 'a secret'} before it can run</AlertTitle>
@@ -274,14 +291,7 @@ export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) 
               {Object.entries(schema).map(([name, spec]) => <Field key={name} name={name} spec={spec} value={values?.[name]} onChange={(v) => setValues({ ...values, [name]: v })}/>)}
               <Button className="w-fit" variant="outline" disabled={busy === 'settings'} onClick={() => act('settings', () => agentApi(`apps/${id}/settings`, { parameters: Object.fromEntries(Object.entries(schema).map(([k, spec]) => [k, coerce(spec, values[k])])) }))}>Save settings</Button></section>}
 
-            <section className="flex flex-col gap-2" aria-label="Secrets"><h3 className="text-sm font-medium">Secrets</h3>
-              <ul>{secrets.map((s) => <li key={s} className="flex items-center gap-2 py-1 text-sm"><span className="flex-1">{s}{(app.secrets || []).includes(s) && <Badge variant="secondary" className="ml-2">used here</Badge>}</span>
-                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s}`} onClick={() => act('sec', () => agentApi('apps/secrets', { remove: true, name: s }))}><Trash2/></Button></li>)}</ul>
-              {!secrets.length && <p className="text-sm text-muted-foreground">None stored yet.</p>}
-              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); act('sec', async () => { await agentApi('apps/secrets', { name: sec_.name, value: sec_.value }); setSec({}); }); }}>
-                <Input aria-label="Secret name" placeholder="name" value={sec_.name || ''} onChange={(e) => setSec({ ...sec_, name: e.target.value })}/>
-                <Input aria-label="Secret value" type="password" autoComplete="off" placeholder="value" value={sec_.value || ''} onChange={(e) => setSec({ ...sec_, value: e.target.value })}/>
-                <Button type="submit" variant="outline" disabled={!sec_.name || !sec_.value}><Plus data-icon="inline-start"/>Add</Button></form></section>
+            <Secrets secrets={secrets} used={app.secrets || []} act={act}/>
           </TabsContent>
 
           <TabsContent value="code" className="flex flex-col gap-2 pt-3">

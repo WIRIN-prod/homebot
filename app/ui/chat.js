@@ -5,14 +5,15 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, History, ListTodo, PanelRight, Pencil, RotateCcw, X } from 'lucide-react';
+import { Check, ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, Gauge, History, ListTodo, PanelRight, Pencil, RotateCcw, X, SquareKanban } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
-import { FieldGroup, FieldLegend, FieldSet } from '@/components/ui/field';
+import { FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
 import { Message, MessageContent } from '@/components/ui/message';
@@ -20,18 +21,23 @@ import { MessageScroller, MessageScrollerButton, MessageScrollerContent, Message
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
-import Composer, { setDraft } from './composer';
+import { cn } from 'cn';
+import Composer from './composer';
+import { keepDraft } from '../../lib/drafts';
 import GitBar from './git-bar';
 import { useCommands } from './use-commands';
 import { AGENT_ICON } from './projects';
 import SessionPanel from './session-panel';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import { AgentCard, Steps, Thinking, Tool } from './steps';
+import { Element, ElementContext } from './elements';
+import { Choices } from './elements/choice-ask';
 import FileDrawer from './file-drawer';
-import UsageBar from './usage';
-import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitBash } from '../../lib/chat';
+import { PhoneHeader } from './phone/phone-shell';
+import FiveHourBar from './phone/usage-bar';
+import UsageSheet from './phone/usage-sheet';
+import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash } from '../../lib/chat';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'] };
 // sending always takes you to the bottom, wherever you were reading
@@ -98,7 +104,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
     return <Message className="msg-user group/msg" align="end"><MessageContent className="items-end gap-1">
       {files.length > 0 && <AttachmentGroup className="max-w-full">{files.map((f) => <Attachment key={f} size="xs" title={f}><AttachmentMedia><FileText/></AttachmentMedia><AttachmentContent><AttachmentTitle>{fileName(f)}</AttachmentTitle></AttachmentContent></Attachment>)}</AttachmentGroup>}
       {runs.map((r, i) => <ShellRun key={i} run={r}/>)}
-      {text && <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="rounded-[10px] rounded-br-sm bg-bubble! whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>}
+      {text && <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="chat-text rounded-[10px] rounded-br-sm bg-bubble! whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>}
       <div className="msg-actions flex justify-end">
         <Action label="Copy message" onClick={() => copy(text)}><Copy/></Action>
         {onEdit && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
@@ -107,7 +113,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
     </MessageContent></Message>;
   }
   if (item.kind === 'note') return <Marker className="msg-note text-xs"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
-  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="msg-actions flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
+  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="chat-text w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="msg-actions flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
   if (item.kind === 'thinking') return <Thinking item={item}/>;
   if (item.kind === 'task') return <Trace className={`msg-task ${item.status}`}>
     <TraceLine status={TRACE[item.status]} className="text-xs"><TraceIcon className="text-claude"><ListTodo/></TraceIcon><TraceTitle><b className="font-semibold">Task</b> {item.text}{item.output && <span className="text-muted-foreground">: {item.output}</span>}</TraceTitle></TraceLine>
@@ -119,38 +125,65 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
 function Ask({ ask, onAnswer }) {
   const [picked, setPicked] = useState({});
   const [other, setOther] = useState({});
-  if (ask.kind === 'permission') return <Card size="sm" className="chat-ask border-warning ring-warning" role="group" aria-label={ask.title}>
+  // answered once: a double tap or a second click waits for the first answer, and is let go only if that failed
+  const sent = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const answer = async (reply) => {
+    if (sent.current) return;
+    sent.current = true; setBusy(true);
+    const ok = !!await onAnswer(reply);
+    if (!ok) { sent.current = false; setBusy(false); }
+    return ok;
+  };
+  if (ask.kind === 'permission') return <Card size="sm" className="chat-ask border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardHeader><CardTitle>{ask.title}</CardTitle></CardHeader>
     {ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{ask.detail}</pre></CardContent>}
     <CardFooter className="flex-wrap gap-2">
-      <Button size="sm" onClick={() => onAnswer({ decision: 'allow' })}>Allow</Button>
-      {ask.canAlways && <Button size="sm" variant="outline" onClick={() => onAnswer({ decision: 'always' })}>Allow for session</Button>}
-      <Button size="sm" variant="ghost" onClick={() => onAnswer({ decision: 'deny' })}>Deny</Button>
+      <Button size="sm" disabled={busy} onClick={() => answer({ decision: 'allow' })}>{ask.yes || 'Allow'}</Button>
+      {ask.canAlways && <Button size="sm" variant="outline" disabled={busy} onClick={() => answer({ decision: 'always' })}>Allow for session</Button>}
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => answer({ decision: 'deny' })}>{ask.no || 'Deny'}</Button>
     </CardFooter>
   </Card>;
   const answers = Object.fromEntries(ask.questions.map((q) => [q.key, other[q.key]?.trim() ? [other[q.key].trim()] : picked[q.key] || []]));
-  return <Card size="sm" className="chat-ask max-h-[50dvh]" role="group" aria-label={ask.title}>
+  return <Card size="sm" className="chat-ask max-h-[50dvh] border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardContent className="min-h-0 overflow-auto">
       <FieldGroup>
-        {ask.questions.map((q) => <FieldSet key={q.key}>
-          <FieldLegend variant="label">{q.question}</FieldLegend>
-          <ToggleGroup orientation="vertical" variant="outline" multiple={q.multiSelect} value={other[q.key]?.trim() ? [] : picked[q.key] || []} className="w-full"
-            onValueChange={(value) => { setOther((old) => ({ ...old, [q.key]: '' })); setPicked((old) => ({ ...old, [q.key]: value })); }}>
-            {q.options.map((o) => <ToggleGroupItem key={o.label} value={o.label} className="h-auto flex-col items-start gap-0 py-1.5 whitespace-normal"><span>{o.label}</span>{o.description && <span className="text-xs font-normal text-muted-foreground">{o.description}</span>}</ToggleGroupItem>)}
-          </ToggleGroup>
+        {ask.questions.map((q) => <div key={q.key} className="flex flex-col gap-2">
+          <Choices question={q.question} options={q.options} multiple={q.multiSelect} value={other[q.key]?.trim() ? [] : picked[q.key] || []} disabled={busy}
+            onValueChange={(value) => { setOther((old) => ({ ...old, [q.key]: '' })); setPicked((old) => ({ ...old, [q.key]: value })); }}/>
           <Input value={other[q.key] || ''} onChange={(e) => setOther((old) => ({ ...old, [q.key]: e.target.value }))} placeholder="Something else…" aria-label={`Your own answer: ${q.question}`}/>
-        </FieldSet>)}
+        </div>)}
       </FieldGroup>
     </CardContent>
     <CardFooter className="gap-2">
-      <Button size="sm" disabled={Object.values(answers).some((a) => !a.length)} onClick={() => onAnswer({ decision: 'allow', answers })}>Send answer</Button>
-      <Button size="sm" variant="ghost" onClick={() => onAnswer({ decision: 'deny' })}>Skip</Button>
+      <Button size="sm" disabled={busy || Object.values(answers).some((a) => !a.length)} onClick={() => answer({ decision: 'allow', answers })}>Send answer</Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => answer({ decision: 'deny' })}>Skip</Button>
     </CardFooter>
   </Card>;
 }
 
+// an ask_* element in the chat: open (answer null) until you send a message. A tap sends its answer once, as your message;
+// a failed send leaves it open for another tap. onSend: null where you cannot write, or while that answer waits in the queue
+function Act({ ui, answer, onSend }) {
+  const sent = useRef(false);
+  const [busy, setBusy] = useState(false);
+  // its queued answer was taken back (Stop, or removed): open again
+  const waited = useRef(!onSend);
+  useEffect(() => { if (waited.current && onSend && !answer) { sent.current = false; setBusy(false); } waited.current = !onSend; }, [onSend, answer]);
+  const send = async (text) => {
+    if (sent.current) return true;
+    sent.current = true; setBusy(true);
+    const ok = !!await onSend(text);
+    if (!ok) { sent.current = false; setBusy(false); }
+    return ok;
+  };
+  return <div className={cn('chat-asked rounded-lg border bg-card px-3 py-2.5', !answer && 'border-l-2 border-l-primary')}>
+    <Element ui={ui} answer={answer} onAnswer={answer || busy || !onSend ? null : send}/>
+  </div>;
+}
+
 // session: an open one (you can write), or null for a past chat; past: that chat's details when known
-// side: a side chat, shown in a sheet over the chat it was forked from
+// side: a side chat, shown in a sheet over the chat it was forked from. hello: the chat beside a workflow, and what to do there
 // loads the page before when scrolled to, or on a click
 function Older({ onLoad }) {
   const [busy, setBusy] = useState(false);
@@ -174,7 +207,7 @@ function Older({ onLoad }) {
   return <Button ref={here} variant="ghost" size="sm" className="older-messages self-center" disabled={busy} onClick={() => load.current()}>{busy ? 'Loading…' : 'Show older messages'}</Button>;
 }
 
-export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, refresh, nav, side }) {
+export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, hello, phone, project, onTicket }) {
   const [view, setView] = useState(null);
   const [started, setStarted] = useState('');
   const [error, setError] = useState('');
@@ -194,6 +227,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   const [roomy, setRoomy] = useState(true);
   const [round, setRound] = useState(0);
   const [notice, setNotice] = useState('');
+  const [usage, setUsage] = useState(false); // the phone's Usage sheet
   // settings are shown as soon as they are picked; the session list catches up
   const [picked, setPicked] = useState({});
   const current = session && { ...session, ...picked };
@@ -237,21 +271,30 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     setError('');
     try { return (await agentApi(path, body)) || true; } catch (e) { setError(e.message); return false; }
   };
+  // a tap that lost a race (a typed reply, another tab) finds the question already answered: that is no error
+  const answerAsk = async (ask, reply) => {
+    setError('');
+    try { return (await agentApi(`chats/${id}/answer`, { askId: ask.id, ...reply })) || true; } catch (e) {
+      if ((e.status === 404 && /no longer waiting/.test(e.message)) || (e.status === 409 && /already answered/.test(e.message))) return true;
+      setError(e.message); return false;
+    }
+  };
   const working = !!sending || view?.state === 'working' || !!view?.asks.length || restarting;
   const stop = async () => {
     if (!id) return;
     const result = await act(`chats/${id}/stop`, {});
-    if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => q.text) }); // back into the box
+    if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => splitAnswer(q.text).text) }); // back into the box
   };
-  const commands = useCommands({ provider, cwd, onCustomize, onDone: () => setCatalogRound((n) => n + 1) });
-  async function send({ text, files, steer, decline }) {
-    const ours = commands.run(text, files);
+  const commands = useCommands({ provider, cwd, project, onCustomize, onDone: () => setCatalogRound((n) => n + 1) });
+  // answers: the act element this message answers (its words are never a command)
+  async function send({ text, files, steer, decline, answers }) {
+    const ours = !answers && commands.run(text, files);
     if (ours) { setError(''); return ours; }
-    text = commands.take(text);
+    if (!answers) text = commands.take(text);
     const shown = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
     if (!working) setSending(shown);
     setSent((n) => n + 1);
-    const sent = await act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}) });
+    const sent = await act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}), ...(answers ? { answers } : {}) });
     if (!sent) { setSending(''); return false; }
     setStarted(sent.chat);
     if (view) setSending(''); // already listening: the message arrives as an event
@@ -267,7 +310,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   async function fork(item) {
     const result = await act(`sessions/${session.id}/fork`, item ? { before: item.id } : {});
     if (!result) return;
-    if (item) setDraft(result.session.id, item.text);
+    if (item) keepDraft(result.session.id, item.text);
     await onOpenSession(result.session.id);
   }
   async function openSide() {
@@ -303,12 +346,18 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
 
   const [AgentIcon, agentTone] = AGENTS[provider] || AGENTS.claude;
   const rows = view ? transcript(view.items, thinking) : [];
+  // an answer waiting in the queue (sent while the agent works) keeps its element from answering again
+  const queued = new Set((view?.queue || []).map((q) => splitAnswer(q.text).answers));
+  const sendRef = useRef(send);
+  sendRef.current = send; // a row is redrawn only when its data changes, so it calls the newest send through this
+  const answerWith = (act) => (text) => sendRef.current({ text, files: [], answers: act });
   const links = useRef(null);
   links.current = (href) => {
     const { url, file } = linkTarget(hostRoot, href, cwd, home);
     return file ? { open: () => setPeek(file) } : { url };
   };
   const markdown = useMemo(() => markdownFor((href) => links.current(href)), []);
+  const lent = useMemo(() => ({ image: (src) => imageSource(hostRoot, src, cwd), open: (file) => openFile(file), markdown: (text) => <Markdown text={text} cwd={cwd} components={markdown}/> }), [hostRoot, cwd, markdown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const items = view?.items || [];
   const inside = insideOf(items);
@@ -328,19 +377,30 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       onStopTask={canStop ? (t) => stopTask(t.task) : null}/>;
   // a row's items, and what ran inside them
   const shownBy = (list) => list.flatMap((item) => [item, ...shownBy(inside.get(item.id) || [])]);
-  const sessionPanel = (onClose) => <SessionPanel chatId={id} live={!!session} cwd={cwd} round={round} tasks={tasks} plan={planOf(items)} drawTask={draw} onClose={onClose}
+  const sessionPanel = (onClose) => <SessionPanel chatId={id} live={!!session} cwd={cwd} round={round} tasks={tasks} plan={planOf(items)} drawTask={draw} onClose={onClose} onMemory={onMemory && cwd ? () => onMemory(cwd) : null}
     onReview={() => setPanel('changes')} onCompact={() => act(`chats/${id}/control`, { action: 'compact' })}/>;
 
   return <section className={`${side ? 'side-chat' : 'chat-pane'} flex size-full min-h-0 min-w-0 flex-col bg-background`} aria-label={side ? 'Side chat' : 'Chat'}>
-    {!side && <header className="chat-head @container flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b py-1.5 pr-2 pl-3">
+    {!side && phone && <>
+      <PhoneHeader title={session?.name || past?.title || 'Past chat'} sub={project || shortened(cwd, '')} onBack={() => history.back()}
+        menu={<ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onReload={reloadSkills} onRestart={restart} live={!!session}
+          extra={<>
+            {onTicket && <DropdownMenuItem onClick={onTicket}><SquareKanban/>Its ticket</DropdownMenuItem>}
+            {onShowFiles && <DropdownMenuItem onClick={onShowFiles}><FilesIcon/>Show files</DropdownMenuItem>}
+            <DropdownMenuItem onClick={() => showPanel(true)}><PanelRight/>Session panel</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setUsage(true)}><Gauge/>Usage</DropdownMenuItem>
+          </>}/>}/>
+      <FiveHourBar provider={provider} turn={round}/>
+    </>}
+    {!side && !phone && <header className="chat-head @container flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b py-1.5 pr-2 pl-3">
       {nav}
-      <Button variant="ghost" size="icon-sm" className={nav ? 'max-md:hidden' : ''} onClick={onBack} aria-label="Back to files"><ChevronLeft/></Button>
+      <Button variant="ghost" size="icon-sm" className={nav ? 'max-[999px]:hidden' : ''} onClick={onBack} aria-label="Back to files"><ChevronLeft/></Button>
       <AgentIcon className={`size-4 shrink-0 ${agentTone}`} aria-label={PROVIDERS[provider]}/>
       <div className="flex min-w-24 flex-1 items-baseline gap-2.5 @lg:min-w-48">
         <h1 className="max-w-full shrink-0 truncate text-base font-bold">{session?.name || past?.title || 'Past chat'}</h1>
         <span className="min-w-0 truncate font-mono text-xs text-muted-foreground @max-xl:hidden" title={cwd}>{shortened(cwd, '')}</span>
       </div>
-      {provider && <UsageBar provider={provider} turn={view?.state === 'idle'}/>}
+      {onTicket && <Button variant="ghost" size="sm" onClick={onTicket}><SquareKanban data-icon="inline-start"/>Its ticket</Button>}
       {onShowFiles && <Button variant="ghost" size="icon-sm" onClick={onShowFiles} aria-label="Show files" title="Show files beside the chat"><FilesIcon/></Button>}
       <Button variant={aside ? 'secondary' : 'ghost'} size="icon-sm" onClick={() => showPanel(!aside)} aria-pressed={aside} aria-label="Session panel" title="Tasks, plan, changes and context"><PanelRight/></Button>
       {session && <ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onReload={reloadSkills} onRestart={restart}/>}
@@ -349,6 +409,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     <div className="flex min-h-0 flex-1">
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="relative flex min-h-0 flex-1 flex-col">
+    <ElementContext value={lent}>
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <Follow when={sent}/>
       <MessageScroller className="min-h-0 flex-1">
@@ -356,13 +417,13 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
           <MessageScrollerContent className="mx-auto w-full max-w-[calc(50%+24rem)] gap-0 p-4 *:mb-6 *:last:mb-0">
             {id && !view && !sending && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24 w-full"/></div>}
             {!id && !sending && <Empty className="chat-empty">
-              <EmptyHeader><EmptyMedia variant="icon"><AgentIcon className={agentTone}/></EmptyMedia><EmptyTitle className="wrap-anywhere">{PROVIDERS[provider]} is ready in <span className="font-mono text-link">{libraryPath(hostRoot, cwd) || cwd}</span></EmptyTitle></EmptyHeader>
+              <EmptyHeader><EmptyMedia variant="icon"><AgentIcon className={agentTone}/></EmptyMedia><EmptyTitle className="wrap-anywhere">{hello || <>{PROVIDERS[provider]} is ready in <span className="font-mono text-link">{libraryPath(hostRoot, cwd) || cwd}</span></>}</EmptyTitle></EmptyHeader>
             </Empty>}
             {view?.older && <Older key={view.older} onLoad={loadOlder}/>}
             {/* with a mouse a message's hidden buttons are themselves the gap to the next one */}
             {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id} className={['user', 'assistant'].includes(row.item?.kind) ? 'pointer-fine:mb-0!' : undefined}>
-              <Row deps={[...shownBy(row.steps || [row.item]), working && at === rows.length - 1, !!editable, id, cwd]}
-                render={() => row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
+              <Row deps={[...(row.ui ? [row.ui, JSON.stringify(row.answer), queued.has(row.act)] : shownBy(row.steps || [row.item])), working && at === rows.length - 1, !!editable, id, cwd, !!session]}
+                render={() => row.act ? <Act ui={row.ui} answer={row.answer} onSend={session && !queued.has(row.act) ? answerWith(row.act) : null}/> : row.ui ? <Element ui={row.ui}/> : row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
             </MessageScrollerItem>)}
             {commands.ran.map((r, i) => <MessageScrollerItem key={`ran${i}`} messageId={`ran${i}`}><ShellRun run={{ ...r, output: `${r.output}${r.timedOut ? '\n[did not finish in a minute]' : r.exit ? `\n[exit ${r.exit}]` : ''}` }} note={`${PROVIDERS[provider]} sees this with your next message.`}/></MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}
@@ -373,9 +434,10 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <MessageScrollerButton/>
       </MessageScroller>
     </MessageScrollerProvider>
+    </ElementContext>
     </div>
     <div className="mx-auto flex w-full max-w-[calc(50%+24rem)] shrink-0 flex-col gap-2 p-3 pt-0">
-      {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => act(`chats/${id}/answer`, { askId: ask.id, ...reply })}/>)}
+      {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => answerAsk(ask, reply)}/>)}
       {session?.resume && <Alert className="chat-resume flex flex-wrap items-center gap-2">
         <AlertDescription className="min-w-48 flex-1">Usage limit reached. This chat continues by itself in {resetsIn(session.resume.at, Date.now())}, at {new Date(session.resume.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.</AlertDescription>
         <div className="flex gap-2">
@@ -386,13 +448,13 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       {(notice || commands.notice) && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice || notice}</MarkerContent></Marker>}
       {(error || commands.error) && <Alert variant="destructive" className="chat-error"><AlertDescription>{error || commands.error}</AlertDescription></Alert>}
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">
-        <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(q.text).text}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(splitAnswer(q.text).text).text}</span>
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
       {!side && cwd && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
-      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} restore={restore}
+      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
           onSend={send} onStop={stop} onChange={change}
-          extra={{ side, info: !side && <>
+          extra={{ side, model: !!hello, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}
             {running > 0 && <button type="button" className="tasks-running shrink-0 cursor-pointer text-xs text-link hover:underline" onClick={() => showPanel(true)}>{running} {running === 1 ? 'task' : 'tasks'} running</button>}
           </> }}/>
@@ -409,6 +471,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       </SheetContent>
     </Sheet>}
     <FileDrawer target={peek} onClose={() => setPeek(null)}/>
+    {phone && <UsageSheet open={usage} onClose={() => setUsage(false)} providers={[provider]}/>}
     {session && !side && <>
       <ContextDialog chatId={id} open={panel === 'context'} onClose={() => setPanel('')}/>
       <McpDialog chatId={id} open={panel === 'mcp'} onClose={() => setPanel('')} onRestart={restart}/>

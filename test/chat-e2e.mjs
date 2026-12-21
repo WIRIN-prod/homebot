@@ -33,6 +33,27 @@ const tab = (page, name) => side(page).getByRole('button', { name, exact: true }
 const row = (page, text) => side(page).locator('.chat-row', { hasText: text });
 const project = (page, name) => side(page).locator('.project', { has: page.locator('.project-name', { hasText: new RegExp(`^${name}`) }) });
 const said = (page, text) => pane(page).locator('.msg-agent', { hasText: text }).last().waitFor({ timeout: 8000 });
+// the turn's steps fold closes when the turn ends; open it again
+const unfoldSteps = async (page) => {
+  await page.waitForFunction(() => [...document.querySelectorAll('.chat-pane .msg-steps > button[aria-expanded]')].at(-1)?.getAttribute('aria-expanded') === 'false', null, { timeout: 8000 });
+  await pane(page).locator('.msg-steps > button[aria-expanded]').last().click();
+};
+// unsent text stays when you leave the chat and come back, and after a reload; sending clears it
+const draftStays = async (page, leave) => {
+  const box = pane(page).getByRole('textbox', { name: 'Message' });
+  const kept = () => page.waitForFunction(() => document.querySelector('.chat-pane textarea')?.value === 'half a thought', null, { timeout: 8000 });
+  await box.fill('half a thought');
+  await leave();
+  await kept();
+  await page.reload();
+  await kept();
+  await pane(page).getByLabel('Send', { exact: true }).click();
+  await said(page, 'You said: half a thought');
+  assert.equal(await box.inputValue(), '');
+  await page.reload();
+  await box.waitFor({ timeout: 8000 });
+  assert.equal(await box.inputValue(), '');
+};
 const send = async (page, text) => { await pane(page).getByRole('textbox', { name: 'Message' }).fill(text); await pane(page).getByLabel('Send', { exact: true }).click(); };
 
 try {
@@ -82,6 +103,7 @@ try {
     await page.screenshot({ path: `${SHOTS}/chat-ask.png` });
     await pane(page).getByRole('button', { name: 'Allow', exact: true }).click();
     await said(page, 'All done.');
+    await unfoldSteps(page);
     await pane(page).locator('.msg-tool [data-slot=trace-collapsible-trigger]').click();
     assert.match(await pane(page).locator('.msg-tool pre').innerText(), /8 passed/);
   });
@@ -152,20 +174,18 @@ try {
     assert.equal(page.url(), folder.href);
   });
   await check('usage: what is left of the 5 hours and the week, and when each resets', async () => {
-    const usage = pane(page).locator('.usage');
-    await usage.locator('.usage-window', { hasText: '5 hours' }).getByText('32% left').waitFor({ timeout: 8000 });
+    const line = page.locator('footer[aria-label="Status"]').getByRole('button', { name: 'Claude usage' });
+    await line.getByText('5h 32% · wk 15%').waitFor({ timeout: 8000 });
+    assert.equal(await pane(page).locator('.usage').count(), 0, 'not in the chat header any more');
+    await line.click();
+    const usage = page.locator('[role=menu] .usage');
+    await usage.locator('.usage-window', { hasText: '5 hours' }).getByText('32% left').waitFor();
     const week = usage.locator('.usage-window', { hasText: 'Week' });
     await week.getByText('15% left').waitFor();
     assert.match(await week.innerText(), /resets in (2d 23h|3d 0h)/);
     assert.match(await week.getAttribute('title'), /^Resets in /);
-    const [meters, head] = await Promise.all([usage.boundingBox(), pane(page).locator('.chat-head').boundingBox()]);
-    assert.ok(meters.y >= head.y && meters.y + meters.height <= head.y + head.height + 1 && head.height <= 80, JSON.stringify({ meters, head }));
-    await pane(page).getByRole('button', { name: 'Hide usage' }).click();
+    await page.keyboard.press('Escape');
     await usage.waitFor({ state: 'detached' });
-    await page.reload();
-    await pane(page).getByRole('button', { name: 'Show usage' }).click(); // stayed hidden across the reload
-    await usage.locator('.usage-window').first().waitFor();
-    await pane(page).getByRole('button', { name: 'Hide usage' }).click(); // out of the way of the buttons below
   });
   await check('a usage limit: the chat says when it will continue, and does when asked', async () => {
     await send(page, 'exhaust');
@@ -227,6 +247,10 @@ try {
     assert.equal(await pane(page).locator('[data-shell]').count(), 0);
     await box().fill('!');
     await pane(page).locator('[data-shell]').waitFor(); // red from the first character, as in Claude Code
+    await box().focus(); // while typing, the red border must beat the blue focus ring
+    await page.waitForTimeout(200);
+    const [r, , b] = (await pane(page).locator('[data-shell]').evaluate((el) => getComputedStyle(el).borderTopColor)).match(/[\d.]+/g).map(Number);
+    assert.ok(r > b, `shell border should be red, got rgb ${r},?,${b}`);
     await box().fill('!echo from-bang');
     await pane(page).getByLabel('Send', { exact: true }).click();
     await pane(page).locator('.msg-shell', { hasText: 'from-bang' }).waitFor({ timeout: 8000 });
@@ -303,11 +327,13 @@ try {
   await check('thinking, tasks and diffs; context meter', async () => {
     await send(page, 'think about it');
     await said(page, 'Thought about it.');
+    await unfoldSteps(page);
     await pane(page).locator('.msg-thinking').waitFor();
     await pane(page).locator('.msg-task').getByRole('button', { name: 'Stop task' }).click();
     await pane(page).locator('.msg-task', { hasText: 'stopped' }).waitFor({ timeout: 8000 });
     await send(page, 'edit the note again');
     await said(page, 'edited');
+    await unfoldSteps(page);
     await pane(page).locator('.msg-tool [data-slot=trace-collapsible-trigger]').last().click();
     await pane(page).locator('.diff', { hasText: '+ new line' }).waitFor();
     await pane(page).locator('.context-meter', { hasText: '20%' }).click();
@@ -473,6 +499,14 @@ try {
     await side(page).locator('.chat-row', { hasText: 'run it from the list' }).locator('.session-open').click();
     await said(page, 'All done.');
   });
+  await check('unsent text stays when you go to another page and come back', async () => {
+    await draftStays(page, async () => {
+      await unfold(page);
+      await project(page, 'Notes').locator('.project-name').click();
+      await page.locator('.file-card', { hasText: 'note.md' }).waitFor({ timeout: 8000 });
+      await page.goBack();
+    });
+  });
   await check('deleting a project keeps its sessions', async () => {
     await unfold(page);
     await project(page, 'a b').getByRole('button', { name: 'Options for a b' }).click();
@@ -483,12 +517,15 @@ try {
   });
   const phone = await open({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
   await login(phone);
-  await check('phone: open a session from the drawer, nothing spills sideways', async () => {
-    await phone.locator('.home').waitFor({ timeout: 8000 }); // a phone starts on Home, with the lists one tap away
-    await phone.getByRole('button', { name: /^Toggle navigation/ }).click();
-    await side(phone).locator('.chat-row').first().waitFor({ timeout: 8000 });
+  await check('phone: open a session from its project, nothing spills sideways', async () => {
+    // a phone starts on the Projects tab; the project's screen lists its chats
+    const tab = phone.locator('.phone-pager section[aria-label=Projects]');
+    await tab.locator('.project-row').first().waitFor({ timeout: 8000 });
+    const notes = tab.locator('.project-row', { hasText: 'Notes' });
+    if (!await notes.count()) await tab.getByRole('button', { name: /^All projects/ }).click();
     await phone.screenshot({ path: `${SHOTS}/projects-phone.png` });
-    await side(phone).locator('.chat-row', { hasText: 'please run the tests' }).locator('.session-open').click();
+    await notes.first().click();
+    await phone.locator('.phone-stack .chat-row', { hasText: 'please run the tests' }).locator('.session-open').first().click();
     await said(phone, 'You chose Blue.');
     await phone.screenshot({ path: `${SHOTS}/controls-phone.png` });
     const middle = async (locator) => { const b = await locator.boundingBox(); return b.y + b.height / 2; };
@@ -499,9 +536,15 @@ try {
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const box = await pane(phone).getByLabel('Stop', { exact: true }).boundingBox();
     assert.ok(box.y + box.height <= 780 && box.x + box.width <= 390, 'composer is on screen');
-    assert.ok((await pane(phone).locator('.chat-head').boundingBox()).height <= 56, 'the header buttons stay on one line');
+    assert.ok((await pane(phone).locator('header').first().boundingBox()).height <= 56, 'the header stays on one line');
     await pane(phone).getByRole('button', { name: 'Deny' }).click();
     await said(phone, 'did not run it');
+  });
+  await check('phone: unsent text stays when you go back and open the chat again', async () => {
+    await draftStays(phone, async () => {
+      await phone.locator('.phone-stack').getByRole('button', { name: 'Back', exact: true }).first().tap();
+      await phone.locator('.phone-stack .chat-row', { hasText: 'please run the tests' }).locator('.session-open').first().click();
+    });
   });
   assert.deepEqual(errors, []);
   assert.deepEqual(outside, []);

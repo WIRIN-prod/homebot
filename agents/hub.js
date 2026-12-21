@@ -1,6 +1,7 @@
 // The live chats. Providers own the history; this only holds what is running or waiting for you.
 import { fail } from './check.js';
 import * as realTerminal from './terminal.js';
+import { ASKED, check, imagePaths } from './ui-tools.js';
 
 const PAGE = 100; // messages and steps sent to a screen at a time
 const KEEP_INSIDE = 200; // and of each subagent's own
@@ -49,14 +50,19 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     value.catch(() => lists.delete(name));
     return value;
   };
-  const live = new Map(), watchers = new Map(), done = new Set();
+  const live = new Map(), watchers = new Map();
+  const ended = new Map(); // how a chat's last reply ended: 'done' (until it is opened) or 'limited' (stopped by the usage limit, until the next message)
   let asks = 0, queued = 0;
+  const answered = new Set(); // ask ids that got their answer, so a second one is told so
   const catalogs = new Map(), usages = new Map();
   const read = new Map(); // the last chats shown, newest last
   const remember = (key, version, items) => { read.delete(key); read.set(key, { version, items }); if (read.size > 20) read.delete(read.keys().next().value); };
   let syncing = false;
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
-  let ended = () => {}; // told how each reply ended: refused for the usage limit, or not
+  const enders = []; // told how each reply ended: refused for the usage limit, or not
+  const tellers = []; // see onNews
+  const askless = []; // see noAsks
+  const unattended = (chat) => askless.some((f) => f(chat.key));
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
   const snapshot = (items, chat) => ({ type: 'snapshot', ...page(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
@@ -127,11 +133,13 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       chat.asks.set(id, { ask: { ...ask, id }, resolve: answer });
       signal?.addEventListener('abort', () => { answer({ decision: 'deny' }); askList(chat); }, { once: true });
       askList(chat);
+      if (chat.asks.size === 1) tellPage(chat, 'blocked'); // more at once are one notice: the chat needs you
       tellPhone(chat, 'needs', ask.kind === 'question' ? (ask.questions?.[0]?.question || ask.title) : `${ask.title} ${ask.detail || ''}`.trim());
     });
   }
   // a message to your phone; never allowed to break the chat
   const tellPhone = (chat, kind, text) => { try { Promise.resolve(notify?.({ kind, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat', text })).catch(() => {}); } catch {} };
+  const tellPage = (chat, kind) => { for (const fn of tellers) fn(chat.key, kind); };
   const queueList = (chat) => tell(chat.key, { type: 'queue', queue: chat.queue });
   const note = (chat, text) => { const it = { id: `x${Date.now()}-${++queued}`, kind: 'note', text }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); };
   // what an agent process was started with; a difference means it has to be reopened
@@ -164,7 +172,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   async function dispatch(chat, { text, files }) {
     clearTimeout(chat.timer);
     chat.working = true; // claimed before any await, so two messages cannot both get through
-    done.delete(chat.key);
+    ended.delete(chat.key);
     try {
       const why = chat.session && stale(chat);
       if (why) {
@@ -201,7 +209,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         if (event.type === 'item') chat.items.set(event.item.id, { ...event.item });
         if (event.type === 'delta') { const it = chat.items.get(event.id); if (!it) return; it.text += event.text; }
         if (event.type === 'state') {
-          const finished = chat.working && event.state === 'idle';
+          // a turn the limit refused before it streamed (one Claude started by itself) never said working, but it ended too
+          const finished = (chat.working || !!chat.limit) && event.state === 'idle';
           chat.working = event.state === 'working';
           if (finished) {
             settle(chat); askList(chat);
@@ -210,10 +219,14 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
             // a turn the usage limit refused never answered what was sent into it: it goes again when the chat continues
             const steered = chat.steered || []; chat.steered = [];
             if (limit && steered.length) { chat.queue.unshift(...steered); queueList(chat); }
-            ended(chat.key, limit);
+            const step = unattended(chat); // asked first: an ender may finish the step
+            for (const fn of enders) fn(chat.key, limit);
             // what is queued would only be refused too: it waits and follows the next reply
             if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
-            if (!watchers.get(chat.key)?.size) { done.add(chat.key); if (!limit) tellPhone(chat, 'done', plain([...chat.items.values()].filter((i) => i.kind === 'agent' || i.kind === 'text').pop()?.text || '')); }
+            if (!limit) tellPage(chat, 'done'); // also when it is open somewhere: the page knows whether you are looking
+            if (limit) ended.set(chat.key, 'limited');
+            else if (watchers.get(chat.key)?.size) ended.delete(chat.key);
+            else { ended.set(chat.key, 'done'); if (!step) tellPhone(chat, 'done', plain([...chat.items.values()].filter((i) => i.kind === 'agent' || i.kind === 'text').pop()?.text || '')); }
             rest(chat);
           }
         }
@@ -221,7 +234,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           chat.session = null;
           orphan(chat);
           if (event.error) { const it = { id: `x${Date.now()}`, kind: 'note', text: event.error }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); }
+          const broke = chat.working;
           settle(chat); askList(chat); tell(chat.key, { type: 'state', state: 'idle' });
+          if (broke) tellPage(chat, 'done'); // the agent died while working: its last line says why
           identified?.(null, event.error);
           return;
         }
@@ -230,6 +245,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       },
       ask(ask, signal) {
         if (gen !== chat.gen) return Promise.resolve({ decision: 'deny' });
+        if (ask.kind === 'question' && unattended(chat)) return Promise.resolve({ decision: 'deny', message: 'Nobody answers here: this chat is a step of a ticket. If this step may ask the user, use ticket_ask. Otherwise make a sensible choice and say so in your report.' });
         return raise(chat, ask, signal);
       },
     };
@@ -246,19 +262,20 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     known.catch(() => {});
     chat.opened = wanted(chat);
     const gen = chat.gen;
-    const opened = providers[chat.provider].open({ id, cwd: chat.cwd, mode: chat.mode, model: chat.model, effort: chat.effort, uploads, ...(bridge ? { terminal: { ...bridge, term: chat.tid } } : {}), ...handlers(chat, identified) })
+    const opened = providers[chat.provider].open({ id, cwd: chat.cwd, mode: chat.mode, model: chat.model, effort: chat.effort, kind: chat.kind, setup: chat.setup, uploads, ...(bridge ? { terminal: { ...bridge, term: chat.tid } } : {}), ...handlers(chat, identified) })
       .then((session) => { if (gen === chat.gen) chat.session = session; else session.close(); }, (e) => { identified(null, e.message); throw fail(502, e.message); });
     return { opened, known };
   }
 
-  const blank = (provider, cwd, mode, model, effort = '') => ({ key: '', provider, cwd, mode, model, effort, queue: [], gen: 0, opened: null, items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null, tid: `hb-${Math.random().toString(36).slice(2, 10)}` });
+  // kind: 'workflow' is the chat that sets up a workflow, which has only the tools for that; setup: a board step's extra settings (tasks.js checkSetup)
+  const blank = (provider, cwd, mode, model, effort = '', kind = '', setup = null) => ({ key: '', kind, setup, provider, cwd, mode, model, effort, queue: [], gen: 0, opened: null, items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null, tid: `hb-${Math.random().toString(36).slice(2, 10)}` });
 
   async function load(key) {
     let chat = live.get(key);
     const found = await info(key);
     if (found.archived) throw fail(410, GONE);
     if (!chat) {
-      chat = live.get(key) || blank(found.provider, found.cwd, found.mode || 'ask', found.model || '', found.effort || '');
+      chat = live.get(key) || blank(found.provider, found.cwd, found.mode || 'ask', found.model || '', found.effort || '', found.kind, found.setup || null);
       Object.assign(chat, { key, title: found.title, created: found.created });
       const items = await history(key);
       if (live.has(key)) chat = live.get(key); // another request got here first: share its chat
@@ -276,15 +293,21 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     providers: Object.keys(providers),
     info,
     use(lookup) { known = lookup; },
-    onEnd(fn) { ended = fn; },
+    onEnd(fn) { enders.push(fn); },
+    // a chat needs you ('blocked') or finished ('done'): fn(key, kind)
+    onNews(fn) { tellers.push(fn); },
+    // chats where nobody answers an act element (a Tasks step): fn(key) says so
+    noAsks(fn) { askless.push(fn); },
+    // something it started still runs after its turn; it may go on by itself when that ends
+    background(key) { const chat = live.get(key); return !!chat && [...chat.items.values()].some(background); },
     note(key, text) { const chat = live.get(key); if (chat) note(chat, text); },
     state(key) {
       const chat = live.get(key);
-      if (!chat) return { state: done.has(key) ? 'done' : 'idle', line: '' };
+      if (!chat) return { state: ended.get(key) || 'idle', line: '' };
       const asking = chat.asks.values().next().value?.ask;
       const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text && !i.parent);
-      const ask = asking && (({ id, kind, title, detail = '' }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }) }))(asking);
-      return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
+      const ask = asking && (({ id, kind, title, detail = '', yes, no }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }), ...(yes ? { yes, no } : {}) }))(asking);
+      return { state: asking ? 'needs' : chat.working ? 'working' : ended.get(key) || 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
     },
     // the newest thing the agent said, for showing where a chat stands without opening it
     async last(key) {
@@ -302,7 +325,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const chat = live.get(key);
       if (!chat) return;
       clearTimeout(chat.timer);
-      live.delete(key); done.delete(key);
+      live.delete(key); ended.delete(key);
       lists.clear(); // so a closed session shows up in history at once
       const working = chat.working;
       settle(chat); askList(chat);
@@ -313,7 +336,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     async list() {
       const chats = new Map(), errors = [];
       await Promise.all(Object.keys(providers).map(async (name) => {
-        try { for (const c of await listed(name)) chats.set(`${name}:${c.id}`, { ...c, id: `${name}:${c.id}`, provider: name, state: done.has(`${name}:${c.id}`) ? 'done' : 'idle', line: '' }); }
+        try { for (const c of await listed(name)) chats.set(`${name}:${c.id}`, { ...c, id: `${name}:${c.id}`, provider: name, state: ended.get(`${name}:${c.id}`) || 'idle', line: '' }); }
         catch (e) { errors.push(`${name}: ${e.message}`); }
       }));
       for (const [key, chat] of live) {
@@ -325,14 +348,14 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       // newest conversation first, by when it began: rows never move just because you opened one
       return { chats: [...chats.values()].sort((a, b) => b.created - a.created), errors };
     },
-    async create({ provider, cwd, text, files, mode, model, effort }) {
-      const chat = blank(provider, cwd, mode, model, effort);
+    async create({ provider, cwd, text, files, mode, model, effort, kind, setup }) {
+      const chat = blank(provider, cwd, mode, model, effort, kind, setup);
       const { opened, known } = connect(chat);
       await opened;
       chat.session.send(text, files);
       return known;
     },
-    async send(key, text, mode, files, { steer = false, decline = false } = {}) {
+    async send(key, text, mode, files, { steer = false, decline = false, answer = false } = {}) {
       const chat = await load(key);
       if (mode) chat.mode = mode;
       // "decline with this": the answer is no, and what you typed is the reason
@@ -340,7 +363,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (permission) { permission.resolve({ decision: 'deny', message: text }); askList(chat); return { queued: false, declined: true }; }
       // into the turn that is running, where the agent can take it up
       // Claude takes it into the turn that is running, as Claude Code does; Codex and a waiting question queue it
-      if (chat.provider === 'claude' && chat.working && !chat.asks.size && chat.session) {
+      // an act element's answer is not: Claude Code stores a steered message as an attachment, not as a user message, so it would not show as answered after a reload
+      if (chat.provider === 'claude' && chat.working && !chat.asks.size && chat.session && !answer) {
         chat.session.send(text, files);
         (chat.steered ||= []).push({ id: `q${++queued}`, text, files: files || [] }); // kept until the turn ends, in case the limit refuses it
         return { queued: false, steered: true };
@@ -450,12 +474,30 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (r.status === 'waiting') return `${r.screen}\n[Waiting for the user to type a secret in the terminal “${tid}”. Tell them, then call terminal_read once they have.]`;
       return `${r.screen}\n[Still running after a minute. Call terminal_read to check on it.]`;
     },
+    // the UI tools: a show_* call is checked (pictures must sit in the chat folder or uploads) and the page draws it from the tool call
+    async ui(tid, tool, args) {
+      const chat = [...live.values()].find((c) => c.tid === tid);
+      if (!chat) throw fail(404, 'That chat is not running.');
+      if (tool.startsWith('ask_') && unattended(chat)) throw fail(400, 'Nobody answers questions in this chat: it is a step of a task, and the workflow moves on when your turn ends. Do not use the ask tools. If this step may ask the user, use ticket_ask; otherwise make a sensible choice and say so in your notes.');
+      let r = check(tool, args);
+      if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads });
+      if (r.error) throw fail(400, r.error);
+      // an ask_* element does not wait: the page sends the answer as the user's next message
+      return tool.startsWith('ask_') ? ASKED : 'Shown to the user.';
+    },
+    // which chat an agent's tool call comes from, for tools that live elsewhere (the board's)
+    chatOf(tid) {
+      const chat = [...live.values()].find((c) => c.tid === tid);
+      if (!chat) throw fail(404, 'That chat is not running.');
+      return { key: chat.key, cwd: chat.cwd, mode: chat.mode, ask: (a) => raise(chat, a) }; // ask: puts a question to the person, for tools that need their yes
+    },
     // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode
     async appTool(tid, tool, a = {}) {
       const chat = [...live.values()].find((c) => c.tid === tid);
       if (!chat) throw fail(404, 'That chat is not running.');
       if (!apps) return 'Apps are not available here.';
-      const change = { create: `Create the app “${a.id}”${a.cron ? ` (runs ${a.cron})` : ''}?`, update: `Change the app “${a.id}”?`, delete: `Delete the app “${a.id}”?`, run: `Run the app “${a.id}” now?` }[tool];
+      const page = a.ui && Object.keys(a.ui).length ? ' with its own page' : '';
+      const change = { create: `Create the app “${a.id}”${page}${a.cron ? ` (runs ${a.cron})` : ''}?`, update: `Change the app “${a.id}”${page}?`, delete: `Delete the app “${a.id}”?`, run: `Run the app “${a.id}” now?` }[tool];
       if (change) {
         if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
         if (chat.mode !== 'auto' || tool === 'delete') {
@@ -463,10 +505,10 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           if (reply.decision === 'deny') return 'The user said no.';
         }
       }
-      const out = { guide: () => apps.guide(), test: () => apps.test(a), list: () => apps.list(), get: () => apps.get(a.id), logs: async () => apps.runDetail(a.run || (await apps.get(a.id)).runs[0]?.id),
+      const out = { guide: () => apps.guide(), test: () => apps.test(a), list: () => apps.list(), get: () => apps.get(a.id, { withUi: true }), logs: async () => apps.runDetail(a.run || (await apps.get(a.id)).runs[0]?.id),
         secrets: () => apps.secrets(), create: () => apps.create(a), update: () => apps.update(a), delete: () => apps.remove(a.id), run: () => apps.run(a.id, a.parameters || {}) }[tool];
       if (!out) throw fail(400, 'Unknown app tool.');
-      try { const r = await out(); return typeof r === 'string' ? r : JSON.stringify(r ?? { ok: true }, null, 1).slice(0, 12000); }
+      try { const r = await out(); return typeof r === 'string' ? r : JSON.stringify(r ?? { ok: true }, null, 1).slice(0, tool === 'get' ? 100_000 : 12000); }
       catch (e) { return `Failed: ${e.message}`; }
     },
     // a new permission setting reaches the running agent now, not with the next message; Auto answers what is waiting
@@ -483,7 +525,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     answer(key, askId, reply) {
       const chat = live.get(key);
       const waiting = chat?.asks.get(askId);
-      if (!waiting) throw fail(404, 'That question is no longer waiting.');
+      if (!waiting) throw answered.has(askId) ? fail(409, 'That question was already answered.') : fail(404, 'That question is no longer waiting.');
+      if (!['allow', 'always', 'deny'].includes(reply.decision)) throw fail(400, 'Bad answer.');
+      answered.add(askId);
       waiting.resolve(reply);
       askList(chat);
     },
@@ -533,7 +577,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         const now = live.get(key); // it may have started while we were reading
         first = snapshot(now ? [...now.items.values()] : items, now);
       }
-      done.delete(key);
+      if (ended.get(key) === 'done') ended.delete(key);
       if (!watchers.has(key)) watchers.set(key, new Set());
       fn(first);
       watchers.get(key).add(fn);

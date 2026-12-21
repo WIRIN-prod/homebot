@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { githubRepo, pullBranch, pullRequest, pushBranch, repo, switchBranch } from '../git.js';
+import { githubRepo, mergePullRequest, prDetail, pullBranch, pullRequest, pushBranch, repo, switchBranch } from '../git.js';
 
 function made() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-'));
@@ -50,8 +50,63 @@ test('switching keeps uncommitted work, and refuses rather than lose it', async 
 
 test('the pull request of a branch, or none', async () => {
   const found = { number: 12, title: 'T', state: 'OPEN', url: 'https://github.com/o/r/pull/12' };
-  assert.deepEqual(await pullRequest('/tmp', async () => JSON.stringify(found)), found);
-  assert.equal(await pullRequest('/tmp', async () => { throw new Error('no pull requests found'); }), null);
+  const asked = [];
+  assert.deepEqual(await pullRequest('/tmp', '', async (_cwd, args) => { asked.push(args); return JSON.stringify(found); }), found);
+  assert.equal(await pullRequest('/tmp', '', async () => { throw new Error('no pull requests found'); }), null);
+  await pullRequest('/tmp', found.url, async (_cwd, args) => { asked.push(args); return '{}'; });
+  assert.deepEqual(asked.map((a) => a.slice(0, 3)), [['pr', 'view', '--json'], ['pr', 'view', found.url]]);
+  assert.equal(await pullRequest('/tmp', '--repo=x', async () => '{}'), null); // never an option in disguise
+});
+
+// a stand-in gh: answers views from what it is given, and keeps every call
+function fakeGh({ pr = {}, repo = { squashMergeAllowed: true, rebaseMergeAllowed: false, mergeCommitAllowed: false, deleteBranchOnMerge: false }, refuse = '' } = {}) {
+  const calls = [];
+  const view = { number: 7, title: 'Add banner', url: 'https://github.com/o/r/pull/7', state: 'OPEN', isDraft: false, baseRefName: 'main', headRefName: 'homebot/banner', headRefOid: 'a'.repeat(40),
+    isCrossRepository: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviewDecision: '',
+    statusCheckRollup: [{ conclusion: 'SUCCESS' }, { conclusion: 'FAILURE' }, { state: 'PENDING' }, { conclusion: '', status: 'IN_PROGRESS' }], ...pr };
+  const run = async (_cwd, args) => {
+    calls.push(args);
+    if (args[0] === 'pr' && args[1] === 'view') return JSON.stringify(view);
+    if (args[0] === 'repo') return JSON.stringify(repo);
+    if (args[0] === 'pr' && args[1] === 'merge' && refuse) throw new Error(refuse);
+    return '';
+  };
+  return { run, calls };
+}
+
+test('a pull request as the merge dialog shows it', async () => {
+  const { run, calls } = fakeGh({ pr: { mergeStateStatus: 'BEHIND' } });
+  const d = await prDetail('/tmp', '', run);
+  assert.deepEqual([d.number, d.base, d.head, d.repo, d.state, d.mergeable], [7, 'main', 'homebot/banner', 'o/r', 'OPEN', 'MERGEABLE']);
+  assert.deepEqual(d.checks, { passed: 1, failed: 1, pending: 2 });
+  assert.deepEqual(d.methods, ['squash']);
+  assert.match(d.why, /behind/);
+  assert.deepEqual(calls[1].slice(0, 3), ['repo', 'view', 'o/r']);
+  await assert.rejects(prDetail('/tmp', '', async () => { throw new Error('no pull requests found for branch "x"'); }), (e) => e.status === 404 && /no pull requests/.test(e.message));
+});
+
+test('merging uses the chosen method, refuses one the repository does not allow, and passes GitHub\'s refusal on', async () => {
+  let gh = fakeGh();
+  const done = await mergePullRequest('/tmp', { method: 'squash', deleteBranch: true, sha: 'a'.repeat(40) }, gh.run);
+  assert.deepEqual([done.state, done.deleted], ['MERGED', true]);
+  assert.deepEqual(gh.calls.find((a) => a[1] === 'merge'), ['pr', 'merge', 'https://github.com/o/r/pull/7', '--squash', '--match-head-commit', 'a'.repeat(40)]);
+  assert.deepEqual(gh.calls.at(-1), ['api', '-X', 'DELETE', 'repos/o/r/git/refs/heads/homebot/banner']);
+  assert.ok(!gh.calls.flat().includes('--delete-branch')); // that one would switch this folder's branch too
+
+  gh = fakeGh();
+  await mergePullRequest('/tmp', { method: 'squash' }, gh.run);
+  assert.ok(!gh.calls.some((a) => a[0] === 'api'));
+  await assert.rejects(mergePullRequest('/tmp', { method: 'rebase' }, gh.run), (e) => e.status === 400 && /does not allow rebase/.test(e.message));
+  await assert.rejects(mergePullRequest('/tmp', { method: 'squash; rm -rf /' }, gh.run), (e) => e.status === 400);
+  assert.equal(gh.calls.filter((a) => a[1] === 'merge').length, 1);
+
+  gh = fakeGh({ refuse: 'GraphQL: Pull request is not mergeable: required status checks have not succeeded (mergePullRequest)' });
+  await assert.rejects(mergePullRequest('/tmp', {}, gh.run), (e) => e.status === 409 && /required status checks/.test(e.message));
+  await assert.rejects(mergePullRequest('/tmp', {}, fakeGh({ pr: { state: 'MERGED' } }).run), (e) => e.status === 409 && /merged/.test(e.message));
+  // a branch from someone else's fork is theirs to delete
+  gh = fakeGh({ pr: { isCrossRepository: true } });
+  assert.equal((await mergePullRequest('/tmp', { deleteBranch: true }, gh.run)).deleted, false);
+  assert.ok(!gh.calls.some((a) => a[0] === 'api'));
 });
 
 test('push sends this branch and never forces; pull only fast-forwards', async () => {

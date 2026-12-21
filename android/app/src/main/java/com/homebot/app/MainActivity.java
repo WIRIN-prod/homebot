@@ -2,6 +2,8 @@ package com.homebot.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipboardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -9,11 +11,13 @@ import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,6 +29,7 @@ import android.graphics.Bitmap;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
@@ -42,23 +47,37 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.webkit.ProxyConfig;
+import androidx.webkit.ProxyController;
+import androidx.webkit.WebViewFeature;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
+import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+import tailnet.Tailnet;
 
 /** Homebot in a window of its own: finds whichever of the server's addresses answers, and shows it. */
 public class MainActivity extends Activity {
@@ -71,21 +90,35 @@ public class MainActivity extends Activity {
     private volatile boolean volumeScroll = true; // the page's setting
     private ValueCallback<Uri[]> picked;           // the page waiting for chosen files
     private String site = "";          // the address on screen
+    private String opening;            // a tapped notification's path, until a Homebot page can load it
+    static final String OPEN = "url";
     private boolean connecting;
     private final List<String> shares = new ArrayList<>(); // what was shared to Homebot, until a Homebot page is there to take it
     private boolean pageReady;
+    static volatile boolean resumed; // in front: the page tells you things itself, so KeepAlive needn't
+    private volatile boolean retrying; // one onResume check at a time
     private static final int MOST_SHARED = 15 * 1024 * 1024; // per file
     private WebView web;
     private LinearLayout offline;
     private TextView status;
     private Button retry;
+    private Button signIn;
+    // Homebot's own way onto your tailnet, so the Tailscale app needn't be on: a proxy port once started
+    // static: tsnet lives as long as the process, which can outlast this activity (KeepAlive), and Go can't start it twice
+    private static volatile int tunnelPort;
+    static volatile boolean tailnetOn; // started (or starting) in this process
+    private static volatile boolean tailnetTried;
+    private boolean tunneled; // the site on screen is reached through it
+    static final String VIA = "tailnet ";
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        sites.addAll(lines("sites.txt"));
-        volumeScript = String.join("\n", lines("volume.js"));
-        backScript = String.join("\n", lines("back.js"));
+        if (disconnecting(getIntent())) return;
+        channels();
+        sites.addAll(lines(this, "sites.txt"));
+        volumeScript = String.join("\n", lines(this, "volume.js"));
+        backScript = String.join("\n", lines(this, "back.js"));
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BACKGROUND);
@@ -115,6 +148,13 @@ public class MainActivity extends Activity {
         retry.setOnClickListener((v) -> connect());
         offline.addView(status);
         offline.addView(retry, new LinearLayout.LayoutParams(-2, -2));
+        signIn = new Button(this);
+        signIn.setText("Sign in to Tailscale");
+        signIn.setOnClickListener((v) -> {
+            String url = Tailnet.loginURL();
+            if (!url.isEmpty()) try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) { /* no browser */ }
+        });
+        offline.addView(signIn, new LinearLayout.LayoutParams(-2, -2));
         root.addView(offline);
 
         // newer Android draws under the system bars and the keyboard unless the app makes room
@@ -127,14 +167,182 @@ public class MainActivity extends Activity {
         }
         setContentView(root);
         take(getIntent());
+        opening = linkIn(getIntent());
+        startTailnet(getApplicationContext(), sites, (text) -> runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) crashed(text); }));
         connect();
+    }
+
+    /** One per kind of notification, so each has its own sound and switch in Android's settings. Android keeps what a channel was created with: a new sound needs a new id. */
+    private void channels() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        manager.deleteNotificationChannel("agents"); // the only one before 1.3.3
+        channel(manager, "needs_you", "Needs you", NotificationManager.IMPORTANCE_HIGH);
+        channel(manager, "finished", "Finished", NotificationManager.IMPORTANCE_HIGH);
+        channel(manager, "usage", "Usage", NotificationManager.IMPORTANCE_DEFAULT);
+        channel(manager, "board", "Board", NotificationManager.IMPORTANCE_DEFAULT);
+        channel(manager, "apps", "Apps", NotificationManager.IMPORTANCE_HIGH);
+    }
+
+    private void channel(NotificationManager manager, String id, String name, int importance) {
+        NotificationChannel channel = new NotificationChannel(id, name, importance);
+        // res/raw/<id>.wav by name: its number changes between builds, and Android keeps the address
+        channel.setSound(Uri.parse("android.resource://" + getPackageName() + "/raw/" + id), new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
+        manager.createNotificationChannel(channel);
+    }
+
+    /** What the app remembers, shared with KeepAlive. The name is the one getPreferences used before 1.4.0. */
+    static SharedPreferences saved(Context context) { return context.getSharedPreferences("MainActivity", MODE_PRIVATE); }
+
+    static boolean onTailnet(String site) {
+        String host = Uri.parse(site).getHost();
+        if (host == null) return false;
+        if (host.endsWith(".ts.net")) return true;
+        String[] parts = host.split("\\.");
+        if (parts.length != 4 || !"100".equals(parts[0])) return false;
+        try { int second = Integer.parseInt(parts[1]); return second >= 64 && second < 128; } catch (NumberFormatException e) { return false; } // 100.64.0.0/10
+    }
+
+    /** crashed: shows why it failed; null when there is no screen to show it on, and then a later call may try again. */
+    static void startTailnet(Context context, List<String> sites, Consumer<String> crashed) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return; // older WebView: the Tailscale app it is
+        StringBuilder allowed = new StringBuilder();
+        for (String each : sites) {
+            if (!onTailnet(each)) continue;
+            Uri url = Uri.parse(each);
+            allowed.append(url.getHost()).append(':').append(url.getPort() < 0 ? 443 : url.getPort()).append('\n');
+        }
+        if (allowed.length() == 0 || tailnetTried) return; // already running (or failed) in this process: reuse it
+        // a crash in the Go part takes the whole app down: if the last start never got past it, skip it this time and say why
+        SharedPreferences saved = saved(context);
+        File report = new File(context.getFilesDir(), "tailnet-crash.txt");
+        boolean failed = saved.getBoolean("tailnetStarting", false);
+        if (failed && crashed == null) return; // left for the next time Homebot is opened
+        tailnetTried = true;
+        if (failed) {
+            saved.edit().putBoolean("tailnetStarting", false).commit();
+            String text;
+            try { text = new String(Files.readAllBytes(report.toPath()), StandardCharsets.UTF_8); } catch (IOException e) { text = ""; }
+            crashed.accept(text.isEmpty() ? "(no report: it crashed before it could write one)" : text);
+            return;
+        }
+        saved.edit().putBoolean("tailnetStarting", true).commit(); // commit, not apply: it must be on disk before a crash
+        tailnetOn = true;
+        new Thread(() -> {
+            try {
+                Tailnet.crashLog(report.getPath());
+                Tailnet.setInterfaces(interfaces());
+                tunnelPort = (int) Tailnet.start(context.getFilesDir() + "/tailnet", allowed.toString());
+            } catch (Throwable e) { // Throwable: a library that won't load is an Error, and would crash the app
+                tailnetOn = false;
+                if (crashed != null) crashed.accept(android.util.Log.getStackTraceString(e)); else tailnetTried = false;
+            }
+            // shortcut: only crashes in the first 20 s are noticed, enough for start-up; a later one just restarts the app
+            // main looper, not the WebView: it must still run if this activity is gone by then
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> saved.edit().putBoolean("tailnetStarting", false).apply(), 20000);
+        }).start();
+    }
+
+    private void crashed(String text) {
+        new AlertDialog.Builder(this)
+                .setTitle("Homebot's Tailscale connection failed")
+                .setMessage("Homebot opened without it, so join your home Wi-Fi for now. It will try again next time.\n\n" + text)
+                .setPositiveButton("Copy report", (d, w) -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Homebot report", text)))
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    // Android won't let Go list the network interfaces, so Java does it: "name index mtu flags addr/bits ...", flags as Go's net.Flags
+    private static String interfaces() {
+        StringBuilder out = new StringBuilder();
+        try {
+            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                int flags = (n.isUp() ? 1 | 32 : 0) | (n.isLoopback() ? 4 : 0) | (n.isPointToPoint() ? 8 : 0) | (n.supportsMulticast() ? 16 : 0);
+                out.append(n.getName()).append(' ').append(n.getIndex()).append(' ').append(n.getMTU()).append(' ').append(flags);
+                for (InterfaceAddress a : n.getInterfaceAddresses()) {
+                    out.append(' ').append(a.getAddress().getHostAddress().replaceAll("%.*", "")).append('/').append(a.getNetworkPrefixLength());
+                }
+                out.append('\n');
+            }
+        } catch (Exception ignored) { /* none known: Tailscale waits for a network */ }
+        return out.toString();
+    }
+
+    /** Tells Homebot's Tailscale connection which networks the phone is on now. */
+    static void networkChanged() { if (tunnelPort > 0) Tailnet.setInterfaces(interfaces()); }
+
+    static Proxy tunnel() {
+        return new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", tunnelPort));
+    }
+
+    private Proxy route() {
+        return tunneled ? tunnel() : Proxy.NO_PROXY;
+    }
+
+    /** Until the app has joined your tailnet once, signing in to Tailscale comes first: the sign-in address, else "". */
+    private String needsLogin() {
+        SharedPreferences saved = saved(this);
+        if (saved.getBoolean("tailnetIn", false)) return "";
+        try {
+            for (int i = 0; i < 40 && tailnetOn; i++) { // up to 12 s for Tailscale to say which
+                if (tunnelPort > 0) {
+                    if (Tailnet.ready()) { saved.edit().putBoolean("tailnetIn", true).apply(); return ""; }
+                    String url = Tailnet.loginURL();
+                    if (!url.isEmpty()) return url;
+                }
+                Thread.sleep(300);
+            }
+        } catch (InterruptedException e) { /* look for Homebot anyway */ }
+        return "";
+    }
+
+    // up to 15 s for Homebot's Tailscale connection; false at once when it needs you to sign in
+    static boolean tunnelReady() throws InterruptedException {
+        for (int i = 0; i < 50; i++) {
+            if (tunnelPort > 0 && Tailnet.ready()) return true;
+            if (tunnelPort > 0 && !Tailnet.loginURL().isEmpty()) return false;
+            Thread.sleep(300);
+        }
+        return false;
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (disconnecting(intent)) return;
         setIntent(intent);
         take(intent);
+        String path = linkIn(intent);
+        if (path == null) return;
+        // connected: load it on the site (and proxy route) already in use; otherwise connect() picks it up
+        if (!site.isEmpty() && !connecting && offline.getVisibility() != View.VISIBLE) web.loadUrl(site + path);
+        else opening = path;
+    }
+
+    /** A tapped notification's chat: its path and query, only if the link is on one of Homebot's sites; else null. */
+    private String linkIn(Intent intent) {
+        String url = intent == null ? null : intent.getStringExtra(OPEN);
+        if (url == null) return null;
+        Uri link = Uri.parse(url);
+        if (link.getScheme() == null || link.getAuthority() == null || !ours(link)) return null;
+        // this activity is exported: any app could send this extra, so it only ever opens a screen to look at (a chat, terminal, app, ticket, file or folder), nothing else
+        String path = link.getEncodedPath() == null || link.getEncodedPath().isEmpty() ? "/" : link.getEncodedPath();
+        String query = link.getEncodedQuery();
+        if (!"/".equals(path) || query == null || !query.matches("(s|term|app|chat|ticket|file|path)=[A-Za-z0-9_.:%!'()*~/+-]{0,200}")) return null;
+        return "/?" + query;
+    }
+
+    /** The "connected" service, once a Homebot page shows: only while in front, as Android 12+ refuses it from the background. */
+    private void keepAlive() {
+        if (!resumed || !pageReady || KeepAlive.running || isFinishing()) return;
+        try { startForegroundService(new Intent(this, KeepAlive.class)); } catch (Exception e) { /* refused: the next resume tries again */ }
+    }
+
+    /** The notification's Disconnect button: stop the service and close the app. */
+    private boolean disconnecting(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(KeepAlive.DISCONNECT, false)) return false;
+        stopService(new Intent(this, KeepAlive.class));
+        finishAndRemoveTask();
+        return true;
     }
 
     /** Text and pictures shared from another app: opens a new chat with them, once a Homebot page is showing. */
@@ -204,9 +412,9 @@ public class MainActivity extends Activity {
         shares.clear();
     }
 
-    private List<String> lines(String asset) {
+    static List<String> lines(Context context, String asset) {
         List<String> out = new ArrayList<>();
-        try (BufferedReader in = new BufferedReader(new InputStreamReader(getAssets().open(asset), StandardCharsets.UTF_8))) {
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(context.getAssets().open(asset), StandardCharsets.UTF_8))) {
             for (String line = in.readLine(); line != null; line = in.readLine()) if (!line.trim().isEmpty()) out.add(line);
         } catch (IOException e) {
             throw new IllegalStateException("missing " + asset, e);
@@ -214,10 +422,10 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private static boolean answers(String address) {
+    private static boolean answers(String address, Proxy via) {
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(address + "/api/health").openConnection();
+            c = (HttpURLConnection) new URL(address + "/api/health").openConnection(via);
             c.setConnectTimeout(3000);
             c.setReadTimeout(3000);
             return c.getResponseCode() == 200;
@@ -228,13 +436,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** The address used last time (you are signed in there), else whichever of the others answers first. */
+    /** The address used last time (you are signed in there), else whichever answers first, directly or through
+     *  Homebot's own Tailscale connection (those come back starting with VIA). */
     private String find(String last) {
-        if (sites.contains(last) && answers(last)) return last;
+        if (sites.contains(last) && answers(last, Proxy.NO_PROXY)) return last;
         List<Callable<String>> tries = new ArrayList<>();
-        for (String each : sites) tries.add(() -> { if (answers(each)) return each; throw new IOException(each); });
+        for (String each : sites) {
+            tries.add(() -> { if (answers(each, Proxy.NO_PROXY)) return each; throw new IOException(each); });
+            if (onTailnet(each) && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                tries.add(() -> { if (tunnelReady() && answers(each, tunnel())) return VIA + each; throw new IOException(each); });
+            }
+        }
         try {
-            return background.invokeAny(tries, 10, TimeUnit.SECONDS);
+            return background.invokeAny(tries, 20, TimeUnit.SECONDS);
         } catch (Exception e) {
             return "";
         }
@@ -244,21 +458,43 @@ public class MainActivity extends Activity {
         if (connecting) return;
         connecting = true;
         show("Looking for Homebot…", false);
-        SharedPreferences saved = getPreferences(MODE_PRIVATE);
+        SharedPreferences saved = saved(this);
         String last = saved.getString("site", "");
         background.execute(() -> {
-            String found = find(last);
+            if (!needsLogin().isEmpty()) {
+                runOnUiThread(() -> {
+                    connecting = false;
+                    show("Welcome to Homebot.\n\nFirst, add this app to your Tailscale network: sign in with the Tailscale account your server uses, then come back here.\n\nAfter that, sign in to Homebot with your passphrase.", false);
+                    signIn.setVisibility(View.VISIBLE);
+                });
+                return;
+            }
+            String answer = find(last);
+            String login = tunnelPort > 0 ? Tailnet.loginURL() : "";
             runOnUiThread(() -> {
                 connecting = false;
-                if (found.isEmpty()) {
-                    show("Can't reach Homebot.\n\nJoin your home Wi-Fi or turn on Tailscale, then try again.\n\nTried:\n" + String.join("\n", sites), true);
+                if (isDestroyed()) return;
+                if (answer.isEmpty()) {
+                    if (!login.isEmpty()) {
+                        show("Can't reach Homebot.\n\nSign in to Tailscale once and Homebot reaches your server from anywhere, without the Tailscale app. Or join your home Wi-Fi.", true);
+                        signIn.setVisibility(View.VISIBLE);
+                        return;
+                    }
+                    show("Can't reach Homebot.\n\nJoin your home Wi-Fi or check that the server is online, then try again.\n\nTried:\n" + String.join("\n", sites), true);
                     return;
                 }
+                boolean through = answer.startsWith(VIA);
+                String found = through ? answer.substring(VIA.length()) : answer;
                 saved.edit().putString("site", found).apply();
-                String path = site.isEmpty() || web.getUrl() == null ? "/" : web.getUrl().substring(site.length());
+                String path = opening != null ? opening : site.isEmpty() || web.getUrl() == null ? "/" : web.getUrl().substring(site.length());
+                opening = null;
                 site = found;
+                tunneled = through;
                 offline.setVisibility(View.GONE);
-                web.loadUrl(found + (path.startsWith("/") ? path : "/"));
+                Runnable load = () -> web.loadUrl(found + (path.startsWith("/") ? path : "/"));
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) load.run();
+                else if (through) ProxyController.getInstance().setProxyOverride(new ProxyConfig.Builder().addProxyRule("127.0.0.1:" + tunnelPort).build(), this::runOnUiThread, load);
+                else ProxyController.getInstance().clearProxyOverride(this::runOnUiThread, load);
             });
         });
     }
@@ -266,6 +502,7 @@ public class MainActivity extends Activity {
     private void show(String message, boolean canRetry) {
         status.setText(message);
         retry.setVisibility(canRetry ? View.VISIBLE : View.GONE);
+        signIn.setVisibility(View.GONE);
         offline.setVisibility(View.VISIBLE);
     }
 
@@ -297,16 +534,25 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void notify(String title, String body, String tag) {
+        public void notify(String title, String body, String tag) { notify(title, body, tag, null); } // a page before 1.3.1: tapping just opens the app
+
+        /** url: the chat to open when tapped; loaded only if it is on one of Homebot's sites. */
+        @JavascriptInterface
+        public void notify(String title, String body, String tag, String url) { notifyAs("finished", title, body, tag, url); } // a page before 1.3.3
+
+        /** kind: the id of a channel above. */
+        @JavascriptInterface
+        public void notifyAs(String kind, String title, String body, String tag, String url) {
             if (!canNotify()) return;
-            NotificationManager manager = getSystemService(NotificationManager.class);
-            manager.createNotificationChannel(new NotificationChannel("agents", "Agents", NotificationManager.IMPORTANCE_HIGH));
-            Intent open = new Intent(MainActivity.this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            manager.notify(tag, 1, new Notification.Builder(MainActivity.this, "agents")
-                    .setSmallIcon(R.drawable.notice).setContentTitle(title).setContentText(body).setAutoCancel(true)
-                    .setContentIntent(PendingIntent.getActivity(MainActivity.this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
-                    .build());
+            KeepAlive.post(MainActivity.this, kind, title, body, tag, url);
         }
+
+        /** Since 1.4.0: which notifications you want, for when the page is closed. See KeepAlive.watch and noticed. */
+        @JavascriptInterface
+        public void watch(boolean on, String off) { KeepAlive.watch(MainActivity.this, on, off); }
+
+        @JavascriptInterface
+        public long noticed(long id) { return KeepAlive.noticed(MainActivity.this, id); }
     }
 
     @Override
@@ -358,13 +604,14 @@ public class MainActivity extends Activity {
         String name = encoded >= 0 ? Uri.decode(disposition.substring(encoded + 17)) : URLUtil.guessFileName(url, disposition, type);
         String cookie = CookieManager.getInstance().getCookie(url);
         boolean update = "/api/app".equals(from.getPath());
+        Proxy via = route();
         toast("Downloading " + name + "…");
         background.execute(() -> {
             ContentResolver files = getContentResolver();
             Uri saved = null;
             HttpURLConnection c = null;
             try {
-                c = (HttpURLConnection) new URL(url).openConnection();
+                c = (HttpURLConnection) new URL(url).openConnection(via);
                 c.setInstanceFollowRedirects(false);
                 c.setConnectTimeout(5000);
                 c.setReadTimeout(30000);
@@ -416,6 +663,7 @@ public class MainActivity extends Activity {
         @Override
         public void onPageFinished(WebView view, String url) {
             pageReady = url != null && ours(Uri.parse(url));
+            keepAlive();
             deliver();
         }
 
@@ -441,13 +689,47 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        keepAlive();
         String current = site;
-        if (current.isEmpty() || connecting) return;
-        background.execute(() -> { if (!answers(current)) runOnUiThread(this::connect); });
+        if (connecting || retrying || isFinishing()) return;
+        background.execute(MainActivity::networkChanged);
+        // back from signing in to Tailscale (or anywhere) with nothing on screen: look again
+        if (current.isEmpty() || offline.getVisibility() == View.VISIBLE) {
+            if (retry.getVisibility() == View.VISIBLE || signIn.getVisibility() == View.VISIBLE) connect();
+            return;
+        }
+        Proxy via = route();
+        retrying = true;
+        background.execute(() -> {
+            try {
+                // one failed check is common while the network reconnects after doze
+                for (int i = 0; i < 4; i++) {
+                    if (answers(current, via)) return;
+                    if (i < 3) Thread.sleep(1500);
+                }
+                runOnUiThread(() -> { if (!isDestroyed() && !isFinishing()) connect(); });
+            } catch (InterruptedException e) {
+                // shutting down
+            } finally {
+                retrying = false;
+            }
+        });
+    }
+
+    // the process lives on (KeepAlive): without this the closed page would go on running, and notify beside a new one
+    @Override
+    protected void onDestroy() {
+        if (web != null) {
+            ((ViewGroup) web.getParent()).removeView(web);
+            web.destroy();
+        }
+        super.onDestroy();
     }
 
     @Override
     protected void onPause() {
+        resumed = false;
         CookieManager.getInstance().flush();
         super.onPause();
     }

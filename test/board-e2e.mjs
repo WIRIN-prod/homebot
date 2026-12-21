@@ -1,0 +1,474 @@
+// The board and the memory editor on the staging stack (test/stage.sh up): plan tickets, start one, answer its questions, get its pull
+// request, reach its chats from it and nowhere else, and edit a project's rules. Desktop and phone. Screenshots go to $SHOTS or the stage folder.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chromium } from 'playwright-core';
+
+const BASE = 'https://localhost:18444';
+const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
+const REPO = `${STAGE}/docs/board-repo`;
+const SHOTS = process.env.SHOTS || STAGE;
+rmSync(REPO, { recursive: true, force: true }); rmSync(`${REPO}-worktrees`, { recursive: true, force: true });
+mkdirSync(REPO, { recursive: true });
+writeFileSync(`${REPO}/README.md`, '# Board repo\n');
+for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'start']]) execFileSync('git', args, { cwd: REPO });
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+const errors = [], failed = [];
+const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+const page = await context.newPage();
+page.setDefaultTimeout(5000);
+page.on('pageerror', (e) => errors.push(e.message));
+await page.goto(BASE);
+assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
+const post = (path, body) => page.evaluate(([p, b]) => fetch(p, { method: b ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })), [path, body]);
+const check = async (name, fn) => {
+  try { await fn(); console.log('ok -', name); }
+  catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.stack.split('\n').slice(0, 4).join(' | ')); await page.keyboard.press('Escape').catch(() => {}); }
+};
+
+await post('/agents/api/projects', { projects: [{ id: 'board', label: 'Board repo', cwd: REPO }] });
+for (const t of (await post('/agents/api/tasks')).tasks) { if (t.state === 'running') await post(`/agents/api/tasks/${t.id}/stop`, {}); if (!t.nested) await post(`/agents/api/tasks/${t.id}/remove`, {}); }
+const epic = (await post('/agents/api/tasks', { project: 'board', type: 'epic', title: 'User accounts', text: 'People can sign up and sign in.' })).task;
+const feature = (await post('/agents/api/tasks', { project: 'board', type: 'feature', parent: epic.id, title: 'Password reset' })).task;
+const story = (await post('/agents/api/tasks', { project: 'board', type: 'story', parent: feature.id, title: 'Send a reset email', points: 3, priority: 'high', column: 'todo' })).task;
+await post('/agents/api/tasks', { project: 'board', type: 'task', parent: story.id, title: 'Email template' });
+await post('/agents/api/tasks', { project: 'board', type: 'bug', parent: feature.id, title: 'Reset link expires too early', points: 1 });
+
+const board = page.getByRole('region', { name: 'Board' });
+const inColumn = (c, text) => board.getByRole('region', { name: c }).getByText(text);
+
+await check('the Board rail button opens the board; what is inside a ticket is counted in its card, not shown as cards', async () => {
+  await page.goto(BASE);
+  await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  for (const c of ['Backlog', 'To-do', 'Planning', 'Building', 'Review', 'Needs you', 'Done']) await board.getByRole('region', { name: c }).waitFor();
+  await inColumn('Backlog', 'User accounts').waitFor();
+  for (const t of ['Password reset', 'Send a reset email', 'Email template']) assert.equal(await board.getByText(t).count(), 0);
+  assert.match(await board.locator('.ticket-card', { hasText: 'User accounts' }).innerText(), /Epic #\d+[\s\S]*0\/2/);
+  await page.screenshot({ path: `${SHOTS}/board.png` });
+  await board.locator('.ticket-card', { hasText: 'User accounts' }).click();
+  await page.locator('.ticket-inside').getByRole('button', { name: /Email template/ }).waitFor();
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+});
+
+await check('Keep for later adds a ticket to the backlog', async () => {
+  await page.getByRole('button', { name: 'New ticket' }).click();
+  await page.getByLabel('Title').fill('Sign in with Google');
+  await page.getByRole('button', { name: 'Keep for later' }).click();
+  await page.getByRole('heading', { name: 'Sign in with Google' }).waitFor();
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+  await inColumn('Backlog', 'Sign in with Google').waitFor();
+});
+
+// the New ticket form's Workflow picker: Add and start shows only when the ticket would run a workflow
+const chooseIn = async (p, id, name) => { await p.locator(id).click(); await p.getByRole('option', { name, exact: true }).click(); };
+const startShown = (p) => p.getByRole('button', { name: 'Add and start' }).isVisible();
+const pickWorkflow = async (p) => {
+  await p.getByRole('button', { name: 'New ticket' }).click();
+  await p.getByLabel('Title').fill('Run a task alone');
+  assert.match(await p.locator('#tk-workflow').innerText(), /The type’s \(\w/);
+  await chooseIn(p, '#tk-workflow', 'None: worked inside its parent');
+  assert.equal(await startShown(p), false, 'none chosen');
+  await chooseIn(p, '#tk-type', 'Task');
+  assert.equal(await startShown(p), false, 'a Task has no workflow of its own');
+  await p.locator('#tk-workflow').click(); await p.getByRole('option', { name: /factory$/ }).first().click(); // renamed later in this test
+  assert.equal(await startShown(p), true, 'a chosen workflow can start it');
+};
+await check('the New ticket form chooses its workflow; an idle ticket shows and changes it beside Start', async () => {
+  await pickWorkflow(page);
+  await page.screenshot({ path: `${SHOTS}/board-new-workflow.png` });
+  await page.getByRole('button', { name: 'Keep for later' }).click();
+  await page.getByRole('heading', { name: 'Run a task alone' }).waitFor();
+  const t = (await post('/agents/api/tasks')).tasks.find((x) => x.title === 'Run a task alone');
+  assert.deepEqual([t.type, t.chosen, t.workflowId], ['task', 'software-factory', 'software-factory']);
+  const which = page.getByRole('combobox', { name: 'Workflow it runs' });
+  assert.match(await which.innerText(), /Software factory/);
+  await page.getByRole('button', { name: 'Start', exact: true }).waitFor();
+  await which.click(); await page.getByRole('option', { name: 'None: worked inside its parent' }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).waitFor({ state: 'detached' });
+  await which.click(); await page.getByRole('option', { name: 'Software factory', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).waitFor();
+  await post(`/agents/api/tasks/${t.id}/remove`, {});
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+});
+
+await check('fire and forget: start it, answer its questions, and it goes on to its pull request by itself', async () => {
+  await page.getByRole('button', { name: 'New ticket' }).click();
+  await page.getByLabel('Title').fill('A coloured banner');
+  await page.getByRole('button', { name: 'Add and start' }).click();
+  const form = page.locator('.ticket-questions');
+  await form.getByText('2 questions before it goes on').waitFor({ timeout: 15_000 });
+  await page.screenshot({ path: `${SHOTS}/board-questions.png` });
+  assert.equal(await form.getByRole('button', { name: 'Send answers' }).isDisabled(), true);
+  await form.getByRole('button', { name: 'Green' }).click();
+  await form.getByLabel('What should it say?').fill('Hello');
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+  await inColumn('Needs you', 'A coloured banner').waitFor({ timeout: 8000 });
+  await page.getByRole('button', { name: /^Board/ }).first().getByText('1').waitFor({ timeout: 8000 });
+  await board.locator('.ticket-card', { hasText: 'A coloured banner' }).click();
+  await form.getByRole('button', { name: 'Green' }).click();
+  await form.getByLabel('What should it say?').fill('Hello');
+  await form.getByRole('button', { name: 'Send answers' }).click();
+  await page.getByRole('link', { name: 'Pull request' }).waitFor({ timeout: 40_000 });
+  const inside = page.locator('.ticket-inside');
+  assert.equal(await inside.getByText('Done', { exact: true }).count(), 2);
+  await page.getByText('What you decided (2)').waitFor();
+  await page.getByText('Sent back 1: fixed').click(); // review sent it back, and the builder fixed it
+  await page.locator('.ticket-round').getByText('the banner is blue, it should be green', { exact: false }).waitFor();
+  assert.equal(await page.locator('.ticket-round').getByRole('button', { name: 'Open chat' }).count(), 2);
+  await page.screenshot({ path: `${SHOTS}/board-ticket.png`, fullPage: true });
+});
+
+// the stage's agents run a stand-in gh (test/stage.sh): pull request #12, which merges once, and every call written to gh.log
+const ghLog = () => { try { return readFileSync(`${STAGE}/gh.log`, 'utf8'); } catch { return ''; } };
+async function mergeDialog(p, { remove }) {
+  const dialog = p.getByRole('alertdialog');
+  await dialog.getByRole('heading', { name: 'Merge PR #12 into main?' }).waitFor({ timeout: 10_000 });
+  await dialog.getByText('2 passed').waitFor();
+  await dialog.getByText('Yes', { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'Squash and merge', exact: true }).getAttribute('aria-pressed'), 'true', 'squash is the default');
+  assert.equal(await dialog.getByRole('button', { name: 'Rebase and merge', exact: true }).getAttribute('aria-pressed'), 'false');
+  assert.equal(await dialog.getByText('Merge commit').count(), 0, 'a method the repository does not allow is not offered');
+  const sw = dialog.getByRole('switch', { name: 'Delete the branch afterwards' });
+  assert.equal(await sw.getAttribute('aria-checked'), 'false');
+  if (remove) await sw.click();
+  return dialog;
+}
+
+await check('an open pull request can be merged from its ticket; the ticket then says merged', async () => {
+  await page.goto(BASE);
+  await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  await board.locator('.ticket-card', { hasText: 'A coloured banner' }).click();
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  const dialog = await mergeDialog(page, { remove: true });
+  await page.screenshot({ path: `${SHOTS}/merge-dialog.png` });
+  await dialog.getByRole('button', { name: 'Squash and merge into main' }).click();
+  await page.getByRole('link', { name: 'Pull request (merged)' }).waitFor({ timeout: 8000 });
+  assert.equal(await page.getByRole('button', { name: 'Merge', exact: true }).count(), 0);
+  assert.match(ghLog(), /^pr merge https:\/\/github\.com\/example\/board-repo\/pull\/12 --squash --match-head-commit 0123456789abcdef0123456789abcdef01234567$/m);
+  assert.match(ghLog(), /^api -X DELETE repos\/example\/board-repo\/git\/refs\/heads\/homebot\/banner$/m);
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+  await inColumn('Done', 'A coloured banner').waitFor();
+  await board.locator('.ticket-card', { hasText: 'A coloured banner' }).getByText('Merged').waitFor();
+  await board.locator('.ticket-card', { hasText: 'A coloured banner' }).click(); // where the next check starts
+});
+
+await check('each step and sub-ticket has its own chat, reached from the ticket; Back returns to it, and the chat lists leave them out', async () => {
+  const { tasks } = await post('/agents/api/tasks');
+  const t = tasks.find((x) => x.title === 'A coloured banner');
+  assert.equal(t.column, 'done');
+  await page.locator('.ticket-inside').getByRole('button', { name: 'Open chat' }).first().click();
+  await page.getByRole('region', { name: 'Chat' }).getByText('Done with my part.').waitFor();
+  await page.screenshot({ path: `${SHOTS}/board-chat.png` });
+  await page.goBack();
+  await page.getByRole('heading', { name: 'A coloured banner' }).waitFor();
+  const w = await post('/agents/api/workspace');
+  assert.equal(w.steps.filter((s) => s.ticket === t.id).length, 7, 'plan, two sub-tickets, review, its fix, review again, publish');
+  assert.ok(!w.sessions.some((s) => s.ticket));
+  const { chats } = await post('/agents/api/chats');
+  assert.ok(!chats.some((c) => w.steps.some((s) => s.chat === c.id)), 'not in the history either');
+  await page.getByRole('button', { name: 'Chats' }).first().click();
+  assert.equal(await page.locator('.chat-row', { hasText: 'A coloured banner' }).count(), 0);
+  await page.goto(`${BASE}/?s=${t.id}`); // how a notice links to it
+  await page.getByRole('heading', { name: 'A coloured banner' }).waitFor();
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+});
+
+await check('board settings and workflows open, and a bad board is refused with a reason', async () => {
+  await page.getByRole('button', { name: 'Board settings' }).click();
+  await page.getByText('Story point scale').waitFor();
+  const { board } = await post('/agents/api/tasks');
+  const r = await post('/agents/api/tasks/board', { board: { ...board, columns: board.columns.filter((c) => c.role !== 'done') } });
+  assert.equal(r.status, 400); assert.match(r.error, /Done column/);
+  await page.getByRole('button', { name: 'Workflows' }).click();
+  await page.getByText('Each ticket gets its own worktree', { exact: false }).waitFor();
+});
+
+const saved = async (id = 'software-factory') => (await post('/agents/api/tasks')).workflows.find((w) => w.id === id);
+const original = await saved();
+const bar = page.locator('.workflow-draft');
+await check('a step is set with pickers; a value that is not offered any more is shown and kept; nothing counts before Save', async () => {
+  await bar.getByText('Saved.', { exact: false }).waitFor();
+  await page.locator('.react-flow__node', { hasText: 'Implement' }).click();
+  assert.match(await page.getByRole('combobox', { name: 'Model' }).first().innerText(), /sonnet \(not available now\)/);
+  await page.locator('#step-model').click();
+  await page.getByRole('option', { name: 'Fake Large' }).click();
+  await page.locator('#step-effort').click();
+  await page.getByRole('option', { name: 'High' }).click();
+  await page.getByRole('button', { name: 'Add skill' }).click();
+  await page.getByPlaceholder('Find a skill').fill('look it');
+  await page.getByRole('option', { name: /review/ }).click();
+  await page.getByRole('button', { name: 'Remove skill review' }).waitFor();
+  await bar.getByText('changes that are not saved yet', { exact: false }).waitFor();
+  await page.screenshot({ path: `${SHOTS}/workflow-step.png` });
+  assert.deepEqual(await saved(), original);
+  await bar.getByRole('button', { name: 'Save workflow' }).click();
+  await bar.getByText('Saved.', { exact: false }).waitFor();
+  const n = (await saved()).nodes.find((x) => x.id === 'implement');
+  assert.deepEqual([n.model, n.effort, n.skills], ['', 'high', ['review']]);
+});
+
+await check('a step’s advanced settings: extra instructions, a blocked tool, a turn limit and a subagent are saved and shown again', async () => {
+  await page.locator('.react-flow__node', { hasText: 'Implement' }).click();
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await page.getByLabel('Extra instructions', { exact: false }).fill('Write short commit messages.');
+  await page.getByRole('button', { name: 'Add blocked tool' }).click();
+  await page.getByPlaceholder('Find a blocked tool').fill('WebSearch');
+  await page.getByRole('option', { name: 'WebSearch' }).click();
+  await page.getByLabel('Turn limit', { exact: false }).fill('25');
+  await page.getByRole('button', { name: 'Add subagent' }).click();
+  await page.locator('#sub-0-name').fill('tester');
+  await page.locator('#sub-0-description').fill('Runs the tests');
+  await page.locator('#sub-0-prompt').fill('Run npm test and say what failed.');
+  await page.locator('#sub-0-model').click();
+  await page.getByRole('option', { name: 'haiku' }).click();
+  await page.screenshot({ path: `${SHOTS}/workflow-advanced.png`, fullPage: true });
+  await page.waitForTimeout(600);
+  await bar.getByRole('button', { name: 'Save workflow' }).click();
+  await bar.getByText('Saved.', { exact: false }).waitFor();
+  const n = (await saved()).nodes.find((x) => x.id === 'implement');
+  assert.deepEqual([n.system, n.block, n.turns, n.agents], ['Write short commit messages.', ['WebSearch'], 25, [{ name: 'tester', description: 'Runs the tests', prompt: 'Run npm test and say what failed.', tools: [], model: 'haiku' }]]);
+  // a blocked Homebot tool is refused with the reason
+  const r = await post('/agents/api/tasks/workflows', { workflow: { ...(await saved()), nodes: (await saved()).nodes.map((x) => (x.id === 'implement' ? { ...x, block: ['mcp__homebot__ticket_report'] } : x)) } });
+  assert.equal(r.status, 400); assert.match(r.error, /cannot be blocked/);
+  await page.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } });
+  await page.locator('.react-flow__node', { hasText: 'Implement' }).click();
+  await page.getByRole('button', { name: 'Hide advanced (4 set)' }).waitFor();
+  assert.equal(await page.getByLabel('Extra instructions', { exact: false }).inputValue(), 'Write short commit messages.');
+  await page.getByRole('button', { name: 'Remove blocked tool WebSearch' }).waitFor();
+});
+
+await check('the chat beside the graph changes the draft, sees what you changed by hand, and Undo and Save are yours', async () => {
+  const chat = page.getByRole('region', { name: 'Workflow chat' });
+  await page.getByLabel('Name', { exact: true }).fill('My factory');
+  await chat.getByRole('textbox', { name: 'Message' }).fill('Add a security check after review');
+  await chat.getByRole('button', { name: 'Send' }).click();
+  await chat.getByText('I added a security check after Review', { exact: false }).waitFor({ timeout: 15_000 });
+  await bar.getByText('added Security check', { exact: false }).waitFor();
+  await page.locator('.react-flow__node', { hasText: 'Security check' }).waitFor();
+  assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), 'My factory');
+  await page.screenshot({ path: `${SHOTS}/workflow-chat.png` });
+  assert.equal((await saved()).nodes.length, 4);
+  await bar.getByRole('button', { name: 'Undo' }).click();
+  await page.locator('.react-flow__node', { hasText: 'Security check' }).waitFor({ state: 'detached' });
+  await chat.getByRole('textbox', { name: 'Message' }).fill('security again');
+  await chat.getByRole('button', { name: 'Send' }).click();
+  await page.locator('.react-flow__node', { hasText: 'Security check' }).waitFor({ timeout: 15_000 });
+  await bar.getByRole('button', { name: 'Save workflow' }).click();
+  await bar.getByText('Saved.', { exact: false }).waitFor();
+  const w = await saved();
+  assert.deepEqual([w.name, w.nodes.length, w.nodes.at(-1).back], ['My factory', 5, 'implement']);
+  const ws = await post('/agents/api/workspace');
+  assert.ok(!ws.sessions.some((s) => s.workflow), 'its chat is not in the chat lists');
+});
+
+await check('a copy is a workflow of its own, and a draft is still there after a reload', async () => {
+  await page.getByRole('button', { name: 'Save as new' }).click();
+  await bar.getByText('not saved yet', { exact: false }).waitFor();
+  await page.waitForTimeout(700);
+  await bar.getByRole('button', { name: 'Save workflow' }).click();
+  await bar.getByText('Saved.', { exact: false }).waitFor();
+  assert.ok((await post('/agents/api/tasks')).workflows.some((w) => w.name === 'My factory (copy)'));
+  await page.getByRole('button', { name: 'Remove workflow' }).click();
+  await page.waitForFunction(() => document.querySelector('#wf-name')?.value === 'My factory');
+  await page.getByLabel('Name', { exact: true }).fill('Half done');
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Workflows' }).click();
+  await page.waitForFunction(() => document.querySelector('#wf-name')?.value === 'Half done');
+  await bar.getByRole('button', { name: 'Discard' }).click();
+  await page.waitForFunction(() => document.querySelector('#wf-name')?.value === 'My factory');
+});
+
+await check('what you typed in the workflow chat is still there after going to the board and back', async () => {
+  const box = page.getByRole('region', { name: 'Workflow chat' }).getByRole('textbox', { name: 'Message' });
+  await box.fill('not sent yet');
+  await page.getByRole('button', { name: 'Workflows' }).click(); // back to the board
+  await board.waitFor();
+  await page.getByRole('button', { name: 'Workflows' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value === 'not sent yet'));
+  await box.fill('');
+});
+
+// Tickets by chat, at either size: Talk it through fills the form and Add creates it; /ticket in a chat asks first, and Create makes it
+async function talkItThrough(p, phone) {
+  await post('/agents/api/ticket-draft', { drop: true }); // what an earlier failed check left
+  await p.getByRole('button', { name: 'New ticket' }).click();
+  await p.getByRole('button', { name: 'Talk it through' }).click();
+  const chat = p.getByRole('region', { name: 'Ticket chat' });
+  await chat.getByRole('textbox', { name: 'Message' }).fill('I want dark mode');
+  await chat.getByRole('button', { name: 'Send' }).click();
+  await chat.getByText('Who is it for', { exact: false }).waitFor({ timeout: 15_000 });
+  await chat.getByRole('textbox', { name: 'Message' }).fill('It is for everyone using the board');
+  await chat.getByRole('button', { name: 'Send' }).click();
+  await chat.getByText('I filled in the form', { exact: false }).waitFor({ timeout: 15_000 });
+  if (phone) await p.getByRole('tab', { name: /^Form/ }).click();
+  await p.waitForFunction(() => document.querySelector('#tk-title')?.value === 'Dark mode for the board');
+  await p.locator('.ticket-draft').getByText('filled in the form', { exact: false }).waitFor();
+  assert.match(await p.locator('#tk-text').inputValue(), /every column reads well/);
+  assert.equal(await p.locator('#tk-labels').inputValue(), 'ui');
+  const ws = await post('/agents/api/workspace');
+  assert.ok(!ws.sessions.some((s) => s.newTicket) && ws.steps.some((s) => s.newTicket), 'its chat is not in the chat lists');
+  assert.ok(!(await post('/agents/api/chats')).chats.some((c) => /dark mode/i.test(c.title)), 'nor in the history');
+  assert.ok(!(await post('/agents/api/tasks')).tasks.some((t) => t.title === 'Dark mode for the board'), 'nothing is created by the chat');
+  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing spills sideways');
+  await p.screenshot({ path: `${SHOTS}/ticket-chat${phone ? '-phone' : ''}.png` });
+}
+async function addIt(p) {
+  await p.getByRole('button', { name: 'Keep for later' }).click();
+  await p.getByRole('heading', { name: 'Dark mode for the board' }).waitFor();
+  const t = (await post('/agents/api/tasks')).tasks.find((x) => x.title === 'Dark mode for the board');
+  assert.deepEqual([t.points, t.priority, t.labels, t.author], [3, 'high', ['ui'], 'you']);
+  assert.equal((await post('/agents/api/ticket-draft')).session, '', 'Add clears the draft and closes its chat');
+  await post(`/agents/api/tasks/${t.id}/remove`, {});
+}
+async function ticketCommand(p, phone) {
+  const { session } = await post('/agents/api/sessions', { provider: 'claude', cwd: REPO, project: 'board' });
+  await p.goto(`${BASE}/?s=${session.id}`);
+  await p.getByRole('textbox', { name: 'Message' }).fill('/ticket');
+  await p.getByRole('button', { name: 'Send' }).click();
+  const card = p.getByRole('group', { name: 'Create this ticket?' });
+  await card.getByText('Story: Export the report as CSV').waitFor({ timeout: 15_000 });
+  const detail = await card.locator('pre').innerText(); // the workflow was renamed by an earlier check
+  for (const part of ['Priority: medium', 'Labels: report', '(its type’s)', 'Waits in the Backlog']) assert.ok(detail.includes(part), part);
+  await p.screenshot({ path: `${SHOTS}/ticket-command${phone ? '-phone' : ''}.png` });
+  assert.equal(await card.getByRole('button', { name: 'Allow' }).count(), 0);
+  await card.getByRole('button', { name: 'Create' }).click();
+  await p.getByText('Created #', { exact: false }).last().waitFor({ timeout: 10_000 });
+  const t = (await post('/agents/api/tasks')).tasks.find((x) => x.title === 'Export the report as CSV');
+  assert.deepEqual([t.author, t.column, t.labels], ['ai', 'backlog', ['report']]);
+  await post(`/agents/api/tasks/${t.id}/remove`, {});
+  await post(`/agents/api/sessions/${session.id}/close`, {});
+  // a chat outside every project has no board
+  const loose = (await post('/agents/api/sessions', { provider: 'claude', cwd: STAGE })).session;
+  await p.goto(`${BASE}/?s=${loose.id}`);
+  await p.getByRole('textbox', { name: 'Message' }).fill('/ticket');
+  await p.getByRole('button', { name: 'Send' }).click();
+  await p.getByText('This chat is not in a project', { exact: false }).waitFor();
+  assert.equal(await p.getByRole('textbox', { name: 'Message' }).inputValue(), '/ticket', 'nothing was sent');
+  await post(`/agents/api/sessions/${loose.id}/close`, {});
+}
+
+await check('Talk it through: the chat asks, fills the form as a draft, both stay after a reload, and Add creates it', async () => {
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+  await talkItThrough(page, false);
+  await page.reload();
+  await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  await page.getByRole('button', { name: 'New ticket' }).click();
+  await page.waitForFunction(() => document.querySelector('#tk-title')?.value === 'Dark mode for the board');
+  await page.getByRole('region', { name: 'Ticket chat' }).getByText('I filled in the form', { exact: false }).waitFor();
+  await addIt(page);
+});
+
+await check('in a chat, /ticket shows the whole ticket, and Create makes it', () => ticketCommand(page, false));
+
+await check('memory and rules: the project CLAUDE.md can be created and edited, and a folder nobody uses is refused', async () => {
+  await page.goto(`${BASE}/?memory=${encodeURIComponent(REPO)}`);
+  await page.getByRole('button', { name: /Project CLAUDE\.md/ }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByLabel('Edit Project CLAUDE.md').fill('# Rules\n\nRun the tests before committing.\n');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByLabel('Edit Project CLAUDE.md').waitFor({ state: 'detached' }); // saved
+  await page.getByText('Run the tests before committing.').waitFor();
+  assert.equal(readFileSync(`${REPO}/CLAUDE.md`, 'utf8'), '# Rules\n\nRun the tests before committing.\n');
+  assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('Run the tests before committing'), 'no rules text in localStorage');
+  await page.screenshot({ path: `${SHOTS}/memory-edit.png` });
+  assert.equal((await post('/agents/api/memory', { cwd: '/etc', rule: 'project', body: 'x' })).status, 404);
+  assert.equal((await post('/agents/api/memory', { cwd: REPO, file: '../../x.md', body: 'x' })).status, 400);
+});
+
+await check('the phone has a Board tab showing one column at a time', async () => {
+  const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();
+  phone.on('pageerror', (e) => errors.push(e.message));
+  await phone.goto(BASE);
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.goto(`${BASE}/?tab=board`);
+  await phone.getByRole('navigation', { name: 'Tabs' }).getByRole('button', { name: 'Board', exact: true }).waitFor();
+  await phone.getByRole('combobox', { name: 'Column' }).waitFor();
+  await phone.getByText('Sign in with Google').waitFor();
+  await phone.screenshot({ path: `${SHOTS}/board-phone.png` });
+  await phone.getByRole('combobox', { name: 'Column' }).click();
+  await phone.getByRole('option', { name: /^Done/ }).click();
+  await phone.locator('.ticket-card', { hasText: 'A coloured banner' }).click();
+  await phone.locator('.ticket-inside').getByRole('button', { name: 'Open chat' }).first().click();
+  await phone.getByText('Done with my part.').waitFor();
+  await phone.getByRole('button', { name: 'Back', exact: true }).click();
+  await phone.getByRole('heading', { name: 'A coloured banner' }).waitFor();
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing spills sideways');
+  await phone.screenshot({ path: `${SHOTS}/board-ticket-phone.png` });
+  await phone.getByRole('button', { name: 'Workflows' }).click();
+  await phone.locator('.react-flow__node', { hasText: 'Review' }).first().waitFor();
+  await phone.screenshot({ path: `${SHOTS}/workflow-phone.png` });
+  // the step form and its advanced settings on the phone
+  await phone.locator('.react-flow__node', { hasText: 'Review' }).first().click();
+  await phone.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await phone.getByLabel('Extra instructions', { exact: false }).fill('Check the phone layout too.');
+  await phone.getByText('Load my own settings and hooks').click();
+  await phone.getByText('Only the MCP servers I pick', { exact: false }).click();
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the advanced settings do not spill sideways');
+  await phone.screenshot({ path: `${SHOTS}/workflow-advanced-phone.png`, fullPage: true });
+  await phone.waitForTimeout(600);
+  await phone.locator('.workflow-draft').getByRole('button', { name: 'Save workflow' }).click();
+  await phone.locator('.workflow-draft').getByText('Saved.', { exact: false }).waitFor();
+  const r = (await post('/agents/api/tasks')).workflows.find((w) => w.name === 'My factory').nodes.find((x) => x.id === 'review');
+  assert.deepEqual([r.system, r.ownSettings, r.mcp], ['Check the phone layout too.', false, []]);
+  await phone.getByRole('tab', { name: 'Chat' }).click();
+  await phone.getByText('I added a security check after Review', { exact: false }).first().waitFor();
+  assert.ok(await phone.getByRole('textbox', { name: 'Message' }).isVisible());
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the workflow does not spill sideways');
+  await phone.screenshot({ path: `${SHOTS}/workflow-chat-phone.png` });
+  await phone.getByRole('textbox', { name: 'Message' }).fill('typed on the phone');
+  await phone.reload();
+  await phone.getByRole('button', { name: 'Workflows' }).click();
+  await phone.getByRole('tab', { name: 'Chat' }).click();
+  await phone.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value === 'typed on the phone'));
+  await phone.getByRole('textbox', { name: 'Message' }).fill('');
+  await phone.getByRole('button', { name: 'Workflows' }).click(); // back to the board
+  await pickWorkflow(phone);
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the form does not spill sideways');
+  await phone.screenshot({ path: `${SHOTS}/board-new-workflow-phone.png` });
+});
+
+await check('phone: the git bar of a step\'s chat merges its open pull request', async () => {
+  rmSync(`${STAGE}/gh-merged`, { force: true }); // GitHub has a fresh one open
+  execFileSync('git', ['-C', REPO, 'remote', 'add', 'origin', 'https://github.com/example/board-repo.git']); // only read by the stand-in gh
+  const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();
+  phone.on('pageerror', (e) => errors.push(e.message));
+  await phone.goto(BASE);
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.goto(`${BASE}/?tab=board`);
+  await phone.getByRole('combobox', { name: 'Column' }).click();
+  await phone.getByRole('option', { name: /^Done/ }).click();
+  await phone.locator('.ticket-card', { hasText: 'A coloured banner' }).click();
+  await phone.locator('.ticket-inside').getByRole('button', { name: 'Open chat' }).first().click();
+  const bar = phone.locator('.git-bar');
+  await bar.getByRole('button', { name: 'Merge', exact: true }).click({ timeout: 15_000 });
+  const dialog = await mergeDialog(phone, { remove: false });
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the dialog does not spill sideways');
+  await phone.screenshot({ path: `${SHOTS}/merge-dialog-phone.png` });
+  await dialog.getByRole('button', { name: 'Squash and merge into main' }).click();
+  await bar.getByText('PR #12 merged').waitFor({ timeout: 8000 });
+  assert.equal(ghLog().match(/^api -X DELETE/gm).length, 1, 'the branch is kept this time');
+});
+
+await check('on the phone: Talk it through is a Chat tab beside the Form, Add creates it, and /ticket asks first', async () => {
+  const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();
+  phone.setDefaultTimeout(5000);
+  phone.on('pageerror', (e) => errors.push(e.message));
+  await phone.goto(BASE);
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.goto(`${BASE}/?tab=board`);
+  await talkItThrough(phone, true);
+  await addIt(phone);
+  await ticketCommand(phone, true);
+});
+
+for (const t of (await post('/agents/api/tasks')).tasks) { if (t.state === 'running') await post(`/agents/api/tasks/${t.id}/stop`, {}); if (!t.nested) await post(`/agents/api/tasks/${t.id}/remove`, {}); }
+await post('/agents/api/tasks/workflows', { workflow: original });
+rmSync(`${REPO}-worktrees`, { recursive: true, force: true });
+await browser.close();
+if (errors.length) { console.log('page errors:', errors); failed.push('page errors'); }
+console.log(failed.length ? `${failed.length} failed` : 'all passed');
+process.exit(failed.length ? 1 : 0);

@@ -183,18 +183,25 @@ function Plugins({ onAsk }) {
   </div>;
 }
 
-export default function Customize({ open, onClose, tab = 'mcp' }) {
+const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins] };
+
+// the tabs without the dialog, for a phone's Settings screens; one tab shows without the tab list
+export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
   const [ask, setAsk] = useState(null);
+  return <>
+    <Tabs defaultValue={only.includes(tab) ? tab : only[0]} className="min-h-0 flex-1">
+      {only.length > 1 && <TabsList>{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
+      {only.map((key) => { const Pane = PANES[key][1]; return <TabsContent key={key} value={key} className="min-h-0 overflow-auto"><Pane onAsk={setAsk}/></TabsContent>; })}
+    </Tabs>
+    <Confirm ask={ask} onClose={() => setAsk(null)}/>
+  </>;
+}
+
+export default function Customize({ open, onClose, tab = 'mcp' }) {
   return <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
     <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-2xl">
       <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What Claude and Codex on this server can use.</DialogDescription></DialogHeader>
-      <Tabs defaultValue={tab} className="min-h-0 flex-1">
-        <TabsList><TabsTrigger value="mcp">MCP servers</TabsTrigger><TabsTrigger value="skills">Skills</TabsTrigger><TabsTrigger value="plugins">Plugins</TabsTrigger></TabsList>
-        <TabsContent value="mcp" className="min-h-0 overflow-auto"><Servers onAsk={setAsk}/></TabsContent>
-        <TabsContent value="skills" className="min-h-0 overflow-auto"><Skills/></TabsContent>
-        <TabsContent value="plugins" className="min-h-0 overflow-auto"><Plugins onAsk={setAsk}/></TabsContent>
-      </Tabs>
-      <Confirm ask={ask} onClose={() => setAsk(null)}/>
+      <CustomizeTabs tab={tab}/>
     </DialogContent>
   </Dialog>;
 }

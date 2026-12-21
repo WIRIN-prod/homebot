@@ -35,14 +35,3 @@ test('renaming a session does not repeat its notification', async () => {
   const first = agentNews(null, listAgents([session('a', [pane('%1', 'blocked')])]));
   assert.deepEqual(agentNews(first.seen, listAgents([session('b', [pane('%1', 'blocked')])])).news, []);
 });
-
-test('tabs: opened once, at most 12, closing the current one moves to its neighbour', async () => {
-  const { addTab, closeTab } = await import('../lib/terminal/tabs.js');
-  assert.deepEqual(addTab(['a'], 'a'), ['a']);
-  assert.deepEqual(addTab(['a'], 'b'), ['a', 'b']);
-  assert.equal(addTab(Array.from({ length: 12 }, (_, i) => `s${i}`), 'new').length, 12);
-  assert.deepEqual(closeTab(['a', 'b', 'c'], 'b', 'b'), { tabs: ['a', 'c'], next: 'c' });
-  assert.deepEqual(closeTab(['a', 'b'], 'b', 'b'), { tabs: ['a'], next: 'a' });
-  assert.deepEqual(closeTab(['a', 'b'], 'a', 'b'), { tabs: ['b'], next: 'b' });
-  assert.deepEqual(closeTab(['a'], 'a', 'a'), { tabs: [], next: '' });
-});

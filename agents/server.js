@@ -9,28 +9,36 @@ import { createHub } from './hub.js';
 import { createConfig } from './config.js';
 import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
-import { fakeProvider, fakeRun } from './fake.js';
+import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { createStore } from './store.js';
 import { readHistory } from './history-worker.js';
 import { fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
+import { readMemory, writeMemory } from './memory.js';
 import { latestBuild } from './build.js';
 import { shell } from './terminal.js';
-import { createApps } from './apps.js';
+import { createApps, ID_RE, PAGE_HELPER } from './apps.js';
 import { listenAsk } from './ask.js';
+import { createDrafts } from './workflow-drafts.js';
+import { createTicketDrafts } from './ticket-drafts.js';
+import { createTasks } from './tasks.js';
 import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
+import { createNotices } from './notices.js';
+import { forApp } from '../lib/notify.js';
 import { usageHistory } from './usage-history.js';
-import { addWorktree, commitAll, createPullRequest, diffOf, pullBranch, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
+import { addWorktree, commitAll, createPullRequest, diffOf, mergePullRequest, prDetail, pullBranch, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
-async function body(req) {
+async function body(req, limit = 1_000_000, tooLong = fail(413, 'That message is too long.')) {
   let text = '';
-  for await (const chunk of req) { text += chunk; if (text.length > 1_000_000) throw fail(413, 'That message is too long.'); }
+  for await (const chunk of req) { text += chunk; if (text.length > limit) throw tooLong; }
   try { return JSON.parse(text || '{}'); } catch { throw fail(400, 'Bad request.'); }
 }
+// the act element (its tool call id) a message answers, if it came from one
+const answers = (id) => { if (id === undefined) return undefined; if (typeof id !== 'string' || !/^[\w.:-]{1,200}$/.test(id)) throw fail(400, 'Bad answer.'); return id; };
 const message = (text) => { if (typeof text !== 'string' || !text.trim() || text.length > 100_000) throw fail(400, 'Write a message first.'); return text; };
 async function bytes(req, limit = 20_000_000) {
   const parts = [];
@@ -41,12 +49,55 @@ async function bytes(req, limit = 20_000_000) {
 const folder = (cwd) => { if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
 const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
+// an app's own page: only its files load, and it may only reach its own backend (its paths, on this host)
+const HOST_RE = /^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:\d{1,5})?$/;
+export function pagePolicy(id, host, proto = 'https') {
+  const at = HOST_RE.test(host || '') && /^https?$/.test(proto) ? `${proto}://${host}` : '';
+  const own = at ? `${at}/apps/${id}/` : "'self'", backend = at ? `${at}/agents/api/apps/${id}/` : "'self'";
+  return ["default-src 'none'", `script-src ${own}`, `style-src ${own}`, `img-src ${own} data:`, `font-src ${own}`, `media-src ${own}`, `connect-src ${backend}`,
+    "frame-src 'none'", "worker-src 'none'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'none'", "base-uri 'none'"].join('; ');
+}
+function servePage(req, res, apps, rest) {
+  const [id, ...parts] = rest.split('/');
+  if (!ID_RE.test(id)) throw fail(404, 'Not found.');
+  if (!parts.length) { res.writeHead(308, { location: `/apps/${id}/` }); return res.end(); } // so the page's relative links resolve inside it
+  let name; try { name = decodeURIComponent(parts.join('/')); } catch { throw fail(404, 'Not found.'); }
+  if (!name || name.endsWith('/')) name += 'index.html';
+  const file = name === 'homebot.js' ? { body: PAGE_HELPER, type: 'text/javascript; charset=utf-8' } : apps.uiFile(id, name);
+  if (!file) throw fail(404, 'This app has no such page.');
+  res.writeHead(200, { 'content-type': file.type, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin',
+    'cross-origin-opener-policy': 'same-origin', // a Homebot window it opens is cut off from it, so its script cannot reach into one
+    'content-security-policy': pagePolicy(id, req.headers['x-forwarded-host'] || req.headers.host, req.headers['x-forwarded-proto'] || 'https') });
+  res.end(file.body);
+}
+
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
+
+  // a tool call that waits for the person answers "still waiting" after `poll`, and the tool server asks again with the same askId,
+  // so no fetch or MCP client in between ever sees a request with no answer for minutes
+  const waits = new Map();
+  async function longPoll(res, askId, start) {
+    let w = askId && waits.get(askId);
+    if (askId && !w) throw fail(404, 'That question is no longer waiting (the agent service restarted). Ask again.');
+    if (!w) {
+      askId = crypto.randomUUID(); // never reused, not even after a restart, so no poll can pick up another chat's answer
+      w = { result: start().then((text) => ({ text }), (error) => ({ error })) };
+      waits.set(askId, w);
+      w.result.then(() => setTimeout(() => waits.delete(askId), 600_000).unref()); // an answer nobody came back for is dropped
+    }
+    let timer;
+    const r = await Promise.race([w.result, new Promise((resolve) => { timer = setTimeout(resolve, poll); })]);
+    clearTimeout(timer);
+    if (!r) return send(res, 200, { waiting: true, askId });
+    waits.delete(askId);
+    if (r.error) throw r.error;
+    send(res, 200, { text: r.text });
+  }
 
   // the folders you work in, for what is set up per project
   const folders = () => { const w = workspace.view(); return [...new Set([...w.projects, ...w.sessions].map((x) => x.cwd).filter((c) => c && isFolder(c)))]; };
@@ -67,18 +118,30 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     throw fail(404, 'Not found.');
   }
 
+  const onBoard = (chat) => !!(tasks?.owns(chat) || drafts?.owns(chat) || ticketDrafts?.owns(chat));
+  const boardOnly = (s) => !!(s.ticket || s.workflow || s.newTicket);
+
   async function route(req, res) {
     if (!crypto.timingSafeEqual(digest(req.headers.authorization || ''), expected)) throw fail(401, 'Wrong key.');
     const url = new URL(req.url, 'http://agents');
     const get = req.method === 'GET', post = req.method === 'POST';
+    if (url.pathname.startsWith('/ui/apps/') && get && apps) return servePage(req, res, apps, url.pathname.slice('/ui/apps/'.length)); // Caddy's /apps/*
     if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length));
-    if (url.pathname === '/api/chats' && get) return send(res, 200, await hub.list()); // past conversations
-    if (url.pathname === '/api/chats/search' && get) return send(res, 200, { chats: await hub.search(url.searchParams.get('q') || '') });
+    if (url.pathname === '/api/chats' && get) { const l = await hub.list(); return send(res, 200, { ...l, chats: l.chats.filter((c) => !onBoard(c.id)) }); } // past conversations; a ticket's and a workflow's are on the board
+    if (url.pathname === '/api/chats/search' && get) return send(res, 200, { chats: (await hub.search(url.searchParams.get('q') || '')).filter((c) => !onBoard(c.id)) });
     if (url.pathname === '/api/build' && get) {
       const p = workspace.view().projects.find((x) => x.id === url.searchParams.get('project'));
       return send(res, 200, { build: p?.cwd ? latestBuild(p.cwd, p.build) : null });
     }
-    if (url.pathname === '/api/workspace' && get) return send(res, 200, workspace.view());
+    if (url.pathname === '/api/workspace' && get) { // the chats of a ticket's run come apart from yours
+      const w = workspace.view();
+      return send(res, 200, { ...w, sessions: w.sessions.filter((s) => !boardOnly(s)), steps: w.sessions.filter(boardOnly), tickets: tasks?.news() || [], notices: notices.list() });
+    }
+    if (url.pathname === '/api/notices' && get) { // the Android app asks by itself while its page is closed or asleep
+      const after = url.searchParams.get('after');
+      const agents = [...(tasks?.news() || []), ...workspace.view().sessions].map((x) => ({ key: x.id, state: x.state === 'needs' ? 'blocked' : x.state }));
+      return send(res, 200, forApp({ after: after === null ? null : Number(after), off: (url.searchParams.get('off') || '').split(',') }, notices.list(), agents));
+    }
     if (url.pathname === '/api/uploads' && post) {
       const data = await bytes(req);
       const file = saveUpload(uploads, url.searchParams.get('name') || 'file', data);
@@ -89,12 +152,33 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/files' && get) return send(res, 200, { files: await findFiles(folder(url.searchParams.get('cwd')), (url.searchParams.get('q') || '').slice(0, 200)) });
     if (url.pathname === '/api/changes' && get) return send(res, 200, await changes(folder(url.searchParams.get('cwd'))));
     if (url.pathname === '/api/git' && get) return send(res, 200, await repo(folder(url.searchParams.get('cwd'))));
+    if (url.pathname === '/api/memory' && get) { // read-only, and only for folders you work in
+      const cwd = path.resolve(url.searchParams.get('cwd') || '/');
+      const w = workspace.view();
+      if (![...w.projects, ...w.sessions].some((x) => x.cwd && path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
+      return send(res, 200, await readMemory(home, cwd));
+    }
+    if (url.pathname === '/api/memory' && post) { // edit a memory or a rule file, by name from the list above
+      const b = await body(req);
+      const cwd = path.resolve(String(b.cwd || '/'));
+      const w = workspace.view();
+      if (![...w.projects, ...w.sessions].some((x) => x.cwd && path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
+      await writeMemory(home, cwd, { file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, remove: b.remove === true });
+      return send(res, 200, await readMemory(home, cwd));
+    }
     if (url.pathname === '/api/diff' && get) return send(res, 200, await diffOf(folder(url.searchParams.get('cwd')), url.searchParams.get('source') || 'uncommitted', url.searchParams.get('sha') || ''));
     if (url.pathname === '/api/git/message' && post) return send(res, 200, { message: await suggestMessage(folder((await body(req)).cwd)) });
     if (url.pathname === '/api/git/commit' && post) { const b = await body(req); await commitAll(folder(b.cwd), b.message); return send(res, 200, await repo(b.cwd)); }
     if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd)) }); }
     if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30))));
     if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
+    if (url.pathname === '/api/git/pr/detail' && get) return send(res, 200, await prDetail(folder(url.searchParams.get('cwd')), url.searchParams.get('pr') || ''));
+    if (url.pathname === '/api/git/pr/merge' && post) { // on GitHub only: this folder's branch stays as it is
+      const b = await body(req);
+      const done = await mergePullRequest(folder(b.cwd), { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || '') });
+      tasks?.merged(done.url);
+      return send(res, 200, done);
+    }
     if (url.pathname.startsWith('/api/git/') && post && ['switch', 'push', 'pull'].includes(url.pathname.slice(9))) {
       const action = url.pathname.slice(9);
       const b = await body(req);
@@ -113,11 +197,35 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if ((url.pathname === '/api/terminal/run' || url.pathname === '/api/terminal/read') && post) { // the agent's terminal tools
       const b = await body(req);
-      return send(res, 200, { text: await hub.terminal(String(b.term), url.pathname.slice(14), { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }) });
+      return longPoll(res, b.askId, () => hub.terminal(String(b.term), url.pathname.slice(14), { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }));
+    }
+    const ui = url.pathname.match(/^\/api\/ui\/(\w{1,40})$/);
+    if (ui && post) { // the agent's UI tools
+      const b = await body(req, 3_000_000, fail(400, 'data: images can be up to 2 MB in total per call. Send more calls, or use files from the chat folder.')); // room for 2 MB as base64; the model is told the limit
+      return send(res, 200, { text: await hub.ui(String(b.term), ui[1], b.args && typeof b.args === 'object' ? b.args : {}) }); // never waits: an ask_* answer comes as the next message
     }
     if (url.pathname === '/api/apps/tool' && post) { // the agent's app tools
       const b = await body(req);
-      return send(res, 200, { text: await hub.appTool(String(b.term), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) });
+      return longPoll(res, b.askId, () => hub.appTool(String(b.term), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}));
+    }
+    if (url.pathname === '/api/tickets/tool' && post && tasks) { // the agent's ticket tools
+      const b = await body(req);
+      return longPoll(res, b.askId, () => tasks.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {})); // ticket_create may wait for the person's yes
+    }
+    if (url.pathname.startsWith('/api/workflows/') && drafts) { // workflows being changed, in the editor and the chat beside it
+      const [, , , id, action] = url.pathname.split('/').map(decodeURIComponent);
+      if (get && id === 'options') return send(res, 200, await drafts.options());
+      if (post && id === 'tool') { const b = await body(req); return send(res, 200, { text: await drafts.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) }); }
+      if (get && action === 'draft') return send(res, 200, drafts.view(id));
+      if (post && action === 'draft') { const b = await body(req); return send(res, 200, b.undo ? drafts.undo(id) : b.drop ? drafts.drop(id) : drafts.edit(id, b)); }
+      if (post && action === 'chat') return send(res, 200, { session: drafts.chat(id, { again: (await body(req)).again === true }) });
+    }
+    if (url.pathname.startsWith('/api/ticket-draft') && ticketDrafts) { // the New ticket form's draft and the chat beside it
+      const action = url.pathname.slice('/api/ticket-draft'.length);
+      if (get && !action) return send(res, 200, ticketDrafts.view());
+      if (post && !action) { const b = await body(req); return send(res, 200, b.drop ? ticketDrafts.drop() : ticketDrafts.edit(b)); }
+      if (post && action === '/chat') { const b = await body(req); return send(res, 200, { session: ticketDrafts.chat(String(b.project || ''), { again: b.again === true }) }); }
+      if (post && action === '/tool') { const b = await body(req); return send(res, 200, { text: await ticketDrafts.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) }); }
     }
     if (url.pathname.startsWith('/api/apps') && apps) { // the Apps screen
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | [id] | [id, 'run'] ...
@@ -126,15 +234,36 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (!post && parts[0] === 'runs' && !parts[1]) return send(res, 200, await apps.runs(Number(url.searchParams.get('seconds')) || 604800, url.searchParams.get('flow') || ''));
       if (!post && parts[0] === 'runs') return send(res, 200, await apps.runDetail(parts[1]));
       if (!post && parts[0] === 'flows') return send(res, 200, { flows: await apps.flows() });
+      if (!post && parts.length === 3 && parts[1] === 'call') return send(res, 200, await apps.callStatus(parts[0], parts[2]));
       if (!post && parts.length === 1) return send(res, 200, await apps.get(parts[0]));
       if (post && parts[0] === 'secrets') { const b = await body(req); if (b.remove) await apps.removeSecret(String(b.name)); else await apps.setSecret(String(b.name), b.value); return send(res, 200, { secrets: await apps.secrets() }); }
       if (post && parts.length === 2) {
         const b = await body(req);
         if (parts[1] === 'run') return send(res, 200, await apps.run(parts[0], b.parameters));
+        if (parts[1] === 'call') return send(res, 200, await apps.call(parts[0], b.parameters ?? {})); // from the app's own page
         if (parts[1] === 'settings') { await apps.settings(parts[0], b.parameters); return send(res, 200, {}); }
         if (parts[1] === 'pause') { await apps.pause(parts[0], b.paused === true); return send(res, 200, {}); }
+        if (parts[1] === 'mute') { apps.mute(parts[0], b.muted === true); return send(res, 200, {}); }
         if (parts[1] === 'schedule') { await apps.schedule(parts[0], { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }); return send(res, 200, {}); }
         if (parts[1] === 'delete') { await apps.remove(parts[0]); return send(res, 200, {}); }
+      }
+    }
+    if (url.pathname.startsWith('/api/tasks') && tasks) { // the Tasks screen
+      const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | ['workflows'] | [id, 'stop'] ...
+      if (get && !parts.length) return send(res, 200, tasks.view());
+      if (get && parts.length === 1) return send(res, 200, tasks.detail(parts[0]));
+      if (post && !parts.length) return send(res, 200, { task: await tasks.add(await body(req)) });
+      if (post && parts[0] === 'workflows') { const b = await body(req); if (b.remove) { tasks.removeWorkflow(String(b.remove)); drafts?.forget(String(b.remove)); } else drafts?.drop(tasks.saveWorkflow(b.workflow).id); return send(res, 200, tasks.view()); }
+      if (post && parts[0] === 'board') { tasks.saveBoard((await body(req)).board); return send(res, 200, tasks.view()); }
+      if (post && parts.length === 2) {
+        const b = await body(req);
+        if (parts[1] === 'edit') return send(res, 200, { task: tasks.edit(parts[0], b.fields && typeof b.fields === 'object' ? b.fields : {}) });
+        if (parts[1] === 'move') return send(res, 200, { task: await tasks.move(parts[0], String(b.column || '')) });
+        if (parts[1] === 'approve') return send(res, 200, await tasks.approve(parts[0], String(b.step || '')));
+        if (parts[1] === 'answer') return send(res, 200, { task: await tasks.answer(parts[0], String(b.step || ''), b.answers) });
+        if (parts[1] === 'continue') return send(res, 200, { task: await tasks.resume(parts[0], b.note ?? '') });
+        if (parts[1] === 'stop') { tasks.stop(parts[0]); return send(res, 200, {}); }
+        if (parts[1] === 'remove') { tasks.remove(parts[0]); return send(res, 200, {}); }
       }
     }
     if (url.pathname === '/api/schedules' && post) {
@@ -147,13 +276,13 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       let b = await body(req);
       if (b.chat && !/^(claude|codex):[\w-]{1,100}$/.test(b.chat)) throw fail(400, 'Bad request.');
       if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd), String(b.worktreeName || '')) }; // its own branch and folder
-      return send(res, 200, { session: b.chat ? await workspace.reopen(b.chat) : workspace.createSession(b) });
+      return send(res, 200, { session: b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null }) });
     }
     const session = url.pathname.match(/^\/api\/sessions\/(s_\w{1,40})(?:\/(send|close|fork|resume))?$/);
     if (session && post) {
       const [, id, action] = session;
       const b = await body(req);
-      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files), steer: b.steer === true, decline: b.decline === true }));
+      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
       if (action === 'resume') {
         if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.');
         await workspace.resume(id, b.action);
@@ -210,20 +339,29 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const store = process.env.DATABASE_URL ? createStore(process.env.DATABASE_URL) : null;
   const port = Number(process.env.AGENTS_PORT) || 7690;
   // how an agent's terminal tools reach this service
-  const apps = fake ? fakeApps({ demo: true }) : createApps();
+  const notices = createNotices();
+  const apps = fake ? fakeApps({ demo: true, notices }) : createApps({ notices });
   const bridge = fake ? null : { script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url: `http://127.0.0.1:${port}`, key: process.env.AGENTS_KEY };
   const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider() }, { uploads, store, bridge, apps, notify: fake ? null : notify });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
   }
-  const workspace = createWorkspace({ hub,
+  const workspace = createWorkspace({ hub, notices,
     file: process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'),
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
-  if (!fake) apps.watch(({ app, run }) => notify({ kind: 'failed', title: app, text: run.message }));
-  createServer({ hub, workspace, apps, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
-  const stopAsk = fake ? () => {} : listenAsk();
+  const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
+  setInterval(() => tasks.sweep(), 60_000).unref(); // each ticket's pull request is asked about every few minutes at most
+  const drafts = createDrafts({ workspace, hub, tasks, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'workflow-drafts.json') });
+  const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'ticket-drafts.json') });
+  if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; apps.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
+  apps.watch(({ app, run }) => {
+    notices.add({ kind: 'failed', title: `App failed: ${app}`, text: run.message, url: `/?app=${encodeURIComponent(app)}` });
+    if (!fake) notify({ kind: 'failed', title: app, text: run.message }).catch(() => {}); // ntfy out of reach must not stop the service
+  }, fake ? 1000 : undefined);
+  createServer({ hub, workspace, apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const stopAsk = fake ? () => {} : listenAsk({ tasks, apps });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); process.exit(0); });
 }

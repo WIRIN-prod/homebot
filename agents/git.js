@@ -52,9 +52,53 @@ export async function switchBranch(cwd, branch) {
   catch (e) { throw fail(409, e.message.slice(0, 600)); }
 }
 
-const gh = (cwd) => exec('gh', ['pr', 'view', '--json', 'number,title,state,url'], { cwd, env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
-export async function pullRequest(cwd, view = gh) {
-  try { return JSON.parse(await view(cwd)); } catch { return null; } // none, no GitHub, or gh not signed in
+// gh with its arguments, never through a shell; it must fail rather than ask anything
+const ghRun = (cwd, args, timeout = 30_000) => exec('gh', args, { cwd, timeout, env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
+// which: a pull request's link or number; none means the current branch's
+const PR_RE = /^(?:\d{1,7}|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d{1,7})$/;
+const which = (pr) => { if (pr && !PR_RE.test(String(pr))) throw fail(400, 'Bad pull request.'); return pr ? [String(pr)] : []; };
+export async function pullRequest(cwd, pr = '', run = ghRun) {
+  try { return JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,title,state,url'])); } catch { return null; } // none, no GitHub, or gh not signed in
+}
+
+const METHODS = { squash: 'squashMergeAllowed', rebase: 'rebaseMergeAllowed', merge: 'mergeCommitAllowed' };
+// all a merge dialog shows: the pull request, where it goes, its checks and what GitHub says, and the ways this repository merges
+export async function prDetail(cwd, pr = '', run = ghRun) {
+  let got;
+  try { got = JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,title,url,state,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision'])); }
+  catch (e) { throw e.status ? e : fail(404, e.message.slice(0, 600) || 'No pull request.'); }
+  const slug = got.url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\//)[1];
+  let repo = {};
+  try { repo = JSON.parse(await run(cwd, ['repo', 'view', slug, '--json', 'squashMergeAllowed,rebaseMergeAllowed,mergeCommitAllowed,deleteBranchOnMerge'])); } catch {}
+  const checks = { passed: 0, failed: 0, pending: 0 };
+  for (const c of got.statusCheckRollup || []) {
+    const end = String(c.conclusion || c.state || '').toUpperCase(); // check runs say conclusion, older statuses say state
+    if (['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(end)) checks.passed++;
+    else if (['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(end)) checks.failed++;
+    else checks.pending++;
+  }
+  return {
+    number: got.number, title: got.title, url: got.url, state: got.state, draft: !!got.isDraft, repo: slug,
+    base: got.baseRefName, head: got.headRefName, sha: got.headRefOid, fork: !!got.isCrossRepository,
+    mergeable: got.mergeable, why: blocked[got.mergeStateStatus] || '', checks, review: got.reviewDecision || '',
+    methods: Object.keys(METHODS).filter((m) => repo[METHODS[m]]), deleteBranch: !!repo.deleteBranchOnMerge,
+  };
+}
+// what GitHub's merge state means, in plain words; CLEAN and UNKNOWN need none
+const blocked = { BEHIND: 'The branch is behind its target.', BLOCKED: 'The target branch\'s rules block it (reviews or required checks).', DIRTY: 'It has conflicts with its target.', DRAFT: 'It is a draft.', UNSTABLE: 'Some checks are failing.', HAS_HOOKS: '' };
+
+// GitHub decides; what it says when it refuses is passed on as it is
+export async function mergePullRequest(cwd, { pr = '', method = 'squash', deleteBranch = false, sha = '' } = {}, run = ghRun) {
+  const found = await prDetail(cwd, pr, run);
+  if (found.state !== 'OPEN') throw fail(409, `This pull request is ${found.state.toLowerCase()}.`);
+  if (!found.methods.includes(method)) throw fail(400, `This repository does not allow ${method} merges.`);
+  if (sha && !/^[0-9a-f]{40}$/.test(sha)) throw fail(400, 'Bad commit.');
+  // the commit you saw: if the branch moved on since, GitHub refuses
+  try { await run(cwd, ['pr', 'merge', found.url, `--${method}`, ...(sha ? ['--match-head-commit', sha] : [])], 60_000); } catch (e) { throw refused(e); }
+  // the branch on GitHub only: gh's own --delete-branch would also switch this folder's branch
+  let deleted = false;
+  if (deleteBranch && !found.fork && /^[\w./-]+$/.test(found.head)) deleted = await run(cwd, ['api', '-X', 'DELETE', `repos/${found.repo}/git/refs/heads/${found.head}`]).then(() => true, () => false);
+  return { ...found, state: 'MERGED', deleted };
 }
 
 const refused = (e) => fail(409, e.message.slice(0, 600));

@@ -3,7 +3,9 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fingerprint } from './config.js';
+import { KEEPS } from './check.js';
+import { claudeMcp, fingerprint } from './config.js';
+import { UI_NAMES } from './ui-tools.js';
 
 export const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}\n… (cut)` : s);
 const textOf = (content) => (typeof content === 'string' ? content : (content || []).map((c) => c.text || '').join('\n'));
@@ -13,7 +15,51 @@ const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg
 // what the model can look at directly; every file's path is also in the message text
 export const imageFiles = (files = []) => files.filter((f) => IMAGES[path.extname(f).toLowerCase()] && (fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0) <= 5_000_000);
 
-export const terminalEnv = (t) => ({ HOMEBOT_AGENTS: t.url, HOMEBOT_KEY: t.key, HOMEBOT_TERM: t.term });
+export const terminalEnv = (t) => ({ HOMEBOT_AGENTS: t.url, HOMEBOT_KEY: t.key, HOMEBOT_TERM: t.term, ...(t.kind ? { HOMEBOT_KIND: t.kind } : {}) });
+const allowed = (names) => names.map((n) => `mcp__homebot__${n}`);
+// the chat beside a workflow on the board: no files, no shell, none of your own settings or hooks; only the workflow's tools
+const WORKFLOW_CHAT = {
+  settingSources: [], tools: [], strictMcpConfig: true, allowedTools: allowed(['workflow_get', 'workflow_options', 'workflow_propose', ...UI_NAMES]),
+  systemPrompt: `You help the user set up one workflow of Homebot's board, a software factory. A started ticket runs through the workflow's steps; each step is its own AI chat with its own agent, model, effort, permissions, skills and instructions, and all steps of a ticket share one git worktree. The user sees the workflow as a graph beside this chat.
+
+Call workflow_get before every change, since the user edits it too, and workflow_options before you name a model, effort, skill, permission or column. Make changes with workflow_propose: it shows them as a draft on the graph, and only the user can save it. Never say something is saved.
+
+How a workflow works: edges say which step waits for which; steps with nothing between them run at the same time. A step's prompt is its instructions; it also gets the ticket, the earlier steps' reports and how to report, so do not repeat those. back names an earlier step that fixes what this step finds; after a fix this step checks again, up to three times, then the ticket waits for the user. each gives every sub-ticket its own chat. questions lets a step ask the user; gate makes it wait for the user's OK. Nobody watches a run, so steps normally use auto permissions. A step can also be set up like a whole chat; workflow_options lists these advanced fields under advanced, with what each may hold: system (extra instructions for its system prompt), allow and block (tool names), mcp (only these MCP servers), agents (subagents it may hand work to), turns (a turn limit) and ownSettings (false leaves out the user's own settings and hooks). Codex steps take only system. Name only tools, MCP servers and subagent models that workflow_options lists. Leave a field out to keep it as it is; send it empty (or mcp: null) to clear it. Set these only when asked or clearly needed.
+
+If a request can be read in ways that lead to different workflows, ask first, briefly. Otherwise make the change and say in a sentence or two what is different. Change only what was asked. Write plainly, for someone who does not write code.`,
+};
+// a board step's own setup (tasks.js checkSetup) as SDK options; `servers` gives the MCP servers configured for its folder, by name.
+// Homebot's own server and tools are added by open() and stay, whatever the step blocks or picks.
+export function stepOptions(setup, servers = () => ({})) {
+  if (!setup) return {};
+  const o = {};
+  if (setup.system) o.systemPrompt = { type: 'preset', preset: 'claude_code', append: setup.system };
+  if (setup.allow?.length) o.allowedTools = setup.allow;
+  if (setup.block?.length) o.disallowedTools = setup.block.filter((t) => !KEEPS(t));
+  if (Array.isArray(setup.mcp)) { // only the ones picked, by name from what is configured here; nothing from the UI runs as given
+    const known = servers();
+    o.strictMcpConfig = true;
+    o.mcpServers = Object.fromEntries(setup.mcp.filter((n) => n !== 'homebot' && Object.hasOwn(known, n)).map((n) => [n, known[n]]));
+  }
+  if (setup.agents?.length) o.agents = Object.fromEntries(setup.agents.map((a) => [a.name, { description: a.description, prompt: a.prompt, ...(a.tools?.length ? { tools: a.tools } : {}), ...(a.model ? { model: a.model } : {}) }]));
+  if (setup.turns) o.maxTurns = setup.turns;
+  if (setup.ownSettings === false) o.settingSources = ['project', 'local']; // the project's settings and CLAUDE.md, not yours
+  return o;
+}
+
+// the chat beside the board's New ticket form. It may read the project to understand the ask, and must change nothing. Safest setup:
+// only the read tools exist (`tools`), so there is no Bash, Edit, Write or web to switch on; dontAsk refuses anything not listed in
+// allowedTools without asking; none of your own settings, hooks or MCP servers. Read is allowed by name rather than by a path rule, so
+// it can also read outside the folder; with nothing that writes or sends anything, what it reads only reaches you.
+const READ = ['Read', 'Grep', 'Glob'];
+const TICKET_CHAT = {
+  settingSources: [], tools: READ, strictMcpConfig: true, permissionMode: 'dontAsk', allowedTools: [...READ, ...allowed(['ticket_draft', 'ticket_propose', ...UI_NAMES])],
+  systemPrompt: `You help the user write one ticket for Homebot's board, a software factory: a started ticket is planned, built and reviewed by AI steps that open a pull request. The user sees the New ticket form beside this chat. You work in the project's folder and may read its code to understand the request, but you cannot change anything.
+
+First understand what the user wants and why. Ask about what is unclear, briefly, one or two questions at a time; the ask_choice, ask_confirm and ask_form tools show questions with buttons. Read the code when it helps you write a better ticket. Then call ticket_draft (the form as it is now, the ticket types, points, workflows and the project's tickets) and ticket_propose with the whole ticket: a short title, a description that says what it is, why, and what done looks like (Markdown), the type, story points if the type uses them, priority, labels, a parent ticket if it belongs inside one, and a workflow only if the user wants one other than the type's.
+
+Your proposal fills the form as a draft. You can never create the ticket: the user checks it and presses Add or Add and start. Never say it is created. Change the draft again whenever they ask. Write plainly, for someone who may not write code.`,
+};
 const lines = (sign, text) => (text ? String(text).split('\n').map((l) => `${sign} ${l}`) : []);
 function diffOf(name, input = {}) {
   const edits = name === 'MultiEdit' ? input.edits || [] : name === 'Edit' ? [input] : name === 'Write' ? [{ new_string: input.content }] : [];
@@ -27,6 +73,8 @@ function extras(name, input = {}) {
   if (name === 'TaskCreate') return { todo: { subject: input.subject } };
   if (name === 'TaskUpdate') return { todo: { id: String(input.taskId), status: input.status, subject: input.subject } };
   if (name === 'ExitPlanMode') return { plan: clip(String(input.plan || '')) };
+  const ui = name.startsWith('mcp__homebot__') && name.slice(14);
+  if (UI_NAMES.has(ui)) return { ui: { tool: ui, data: input } }; // the page draws it
   return {};
 }
 
@@ -142,9 +190,15 @@ export function claudeLimits(answer) {
     ...(limits.model_scoped || []).flatMap((m) => window(`Week · ${m.display_name}`, m))];
 }
 
+// Auto memory on, unless the user's own settings already say yes or no. Read at each chat start, not cached.
+export function memorySettings(home) {
+  try { if (JSON.parse(fs.readFileSync(path.join(home, '.claude/settings.json'), 'utf8')).autoMemoryEnabled !== undefined) return {}; } catch {}
+  return { autoMemoryEnabled: true };
+}
+
 export function claudeProvider(sdk, { home = os.homedir() } = {}) {
   const load = async () => sdk || (sdk = await import('@anthropic-ai/claude-agent-sdk'));
-  const base = (cwd) => ({ cwd, settingSources: ['user', 'project', 'local'], systemPrompt: { type: 'preset', preset: 'claude_code' } });
+  const base = (cwd) => ({ cwd, settingSources: ['user', 'project', 'local'], settings: memorySettings(home), systemPrompt: { type: 'preset', preset: 'claude_code' } });
   // the history id of the message before `itemId`'s, '' when there is none
   const uuidOf = (itemId) => String(itemId).split(':')[1] || '';
   return {
@@ -228,7 +282,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       }
       return (await forkSession(id, { dir: cwd, ...(upTo ? { upToMessageId: upTo } : {}) })).sessionId;
     },
-    async open({ id, cwd, mode, model, effort, uploads, terminal, emit, ask }) {
+    async open({ id, cwd, mode, model, effort, kind, setup, uploads, terminal, emit, ask }) {
       const { query } = await load();
       const queue = []; let wake = null, closed = false;
       async function* input() {
@@ -241,7 +295,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       async function canUseTool(name, args, { suggestions, signal }) {
         if (name === 'AskUserQuestion') {
           const reply = await ask({ kind: 'question', title: 'Claude has a question', questions: args.questions.map((q) => ({ key: q.question, header: q.header, question: q.question, options: q.options || [], multiSelect: !!q.multiSelect })) }, signal);
-          if (reply.decision === 'deny') return { behavior: 'deny', message: 'The user did not answer.' };
+          if (reply.decision === 'deny') return { behavior: 'deny', message: reply.message || 'The user did not answer.' };
           return { behavior: 'allow', updatedInput: { ...args, answers: Object.fromEntries(Object.entries(reply.answers || {}).map(([k, v]) => [k, v.join(', ')])) } };
         }
         const plan = name === 'ExitPlanMode';
@@ -249,10 +303,11 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         if (reply.decision === 'deny') return { behavior: 'deny', message: reply.message ? `The user said no: ${reply.message}` : 'The user said no.' };
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
-      const q = query({ prompt: input(), options: { ...base(cwd), ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-        ...(terminal ? { mcpServers: { homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv(terminal) } }, allowedTools: ['terminal_run', 'terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list'].map((n) => `mcp__homebot__${n}`) } : {}),
+      const own = stepOptions(setup, () => claudeMcp(home, cwd));
+      const q = query({ prompt: input(), options: { ...base(cwd), ...own, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+        ...(terminal ? { mcpServers: { ...own.mcpServers, homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv({ ...terminal, kind }) } }, allowedTools: [...(own.allowedTools || []), ...allowed(['terminal_run', 'terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES])] } : {}),
         permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
-        extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}) } });
+        extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}), ...(kind === 'workflow' ? WORKFLOW_CHAT : kind === 'ticket' ? TICKET_CHAT : {}) } });
       const read = claudeReader(emit);
       // was this turn refused because the plan's limit is used up?
       let refused = null, limited = false;
@@ -302,7 +357,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
           if (action === 'stopTask') return q.stopTask(String(args.task));
           throw Object.assign(new Error('That is not supported by Claude.'), { status: 400 });
         },
-        setMode: (mode) => q.setPermissionMode(PERMISSION[mode]), // the running turn follows it too
+        setMode: (mode) => (kind === 'ticket' ? Promise.resolve() : q.setPermissionMode(PERMISSION[mode])), // the running turn follows it too; the ticket chat stays read-only
         stop: () => q.interrupt().catch(() => {}),
         close() { closed = true; wake?.(); q.close?.(); },
       };

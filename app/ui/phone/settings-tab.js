@@ -1,0 +1,78 @@
+'use client';
+
+// The phone's fourth tab: a list whose rows push ?set= screens, and Lock. SettingsScreen is the screen each row pushes.
+import { useState } from 'react';
+import dynamic from 'next/dynamic';
+import { Bell, Blocks, ChevronRight, History, Info, KeyRound, LogOut, Plug, SunMoon } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { SidebarMenu } from '@/components/ui/sidebar';
+import { Switch } from '@/components/ui/switch';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { KindSwitches } from '../agents';
+import AppMenu from '../app-menu';
+import { Secrets } from '../apps-screens';
+import { Problem } from '../forms';
+import { native } from '../../../lib/app';
+import { PhoneHeader, TabPage } from './phone-shell';
+
+const CustomizeTabs = dynamic(() => import('../customize').then((m) => m.CustomizeTabs), { ssr: false });
+
+export const SETTINGS = [
+  ['connectors', 'Connectors', Plug], ['plugins', 'Plugins & skills', Blocks], ['credentials', 'Credentials', KeyRound], ['history', 'History', History],
+  ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
+];
+const GROUPS = [['Agents', 0, 4], ['This app', 4, 7]];
+const Label = ({ children }) => <h2 className="px-4 pt-3 pb-1 text-[11px] font-semibold text-muted-foreground">{children}</h2>;
+const rowClass = 'flex h-11 w-full items-center gap-3 px-4 text-left text-sm hover:bg-accent active:bg-accent [&>svg]:size-4 [&>svg]:shrink-0';
+
+// onOpen(id) pushes ?set=id; onLock signs out
+export default function SettingsTab({ onOpen, onLock }) {
+  return <TabPage title="Settings">
+    {GROUPS.map(([label, from, to]) => <section key={label}><Label>{label}</Label><ul>
+      {SETTINGS.slice(from, to).map(([id, title, Icon]) => <li key={id}><button type="button" className={`settings-row ${rowClass}`} onClick={() => onOpen(id)}>
+        <Icon className="text-muted-foreground" aria-hidden/><span className="flex-1">{title}</span><ChevronRight className="text-muted-foreground" aria-hidden/>
+      </button></li>)}
+    </ul></section>)}
+    <div className="mt-3 border-t"><button type="button" className={rowClass} onClick={onLock}><LogOut className="text-muted-foreground" aria-hidden/><span>Lock</span></button></div>
+  </TabPage>;
+}
+
+function Credentials({ secrets, onChange }) {
+  const [error, setError] = useState('');
+  const act = async (_, fn) => { setError(''); try { await fn(); } catch (e) { setError(e.message); } onChange(); };
+  return <div className="flex flex-col gap-2">
+    <Problem>{error}</Problem>
+    <Secrets secrets={secrets} act={act}/>
+    <p className="text-xs text-muted-foreground">Apps read these by name. Values are never shown again.</p>
+  </div>;
+}
+
+// id: one of SETTINGS; history: the past chats list; notify: useAgents' on, toggle, off, toggleKind, canAllow, allow
+export function SettingsScreen({ id, onBack, history, secrets, onSecrets, notify, theme, onTheme }) {
+  const title = SETTINGS.find(([key]) => key === id)?.[1] || 'Settings';
+  const app = native();
+  const body = {
+    connectors: <CustomizeTabs only={['mcp']}/>,
+    plugins: <CustomizeTabs tab="plugins" only={['plugins', 'skills']}/>,
+    credentials: <Credentials secrets={secrets} onChange={onSecrets}/>,
+    notifications: <div className="flex flex-col gap-3">
+      <label className="flex items-center gap-3 text-sm"><span className="flex-1">Notifications</span>
+        <Switch checked={notify.on} onCheckedChange={notify.toggle} aria-label="Notifications"/></label>
+      <div className="flex flex-col gap-3 border-t pt-3"><KindSwitches notify={notify}/></div>
+      {notify.canAllow && <Button variant="outline" size="sm" className="w-fit" onClick={notify.allow}><Bell data-icon="inline-start"/>Also notify me outside this tab</Button>}
+    </div>,
+    appearance: <ToggleGroup variant="outline" value={[theme || 'dark']} onValueChange={([v]) => v && v !== theme && onTheme()} aria-label="Theme">
+      <ToggleGroupItem value="light">Light</ToggleGroupItem><ToggleGroupItem value="dark">Dark</ToggleGroupItem>
+    </ToggleGroup>,
+    about: <div className="flex flex-col gap-1">
+      <p className="text-sm font-semibold">Homebot</p>
+      <p className="text-xs text-muted-foreground">{app ? `Android app ${app.version()}` : 'In the browser'}</p>
+      <SidebarMenu className="mt-2 -mx-2"><AppMenu/></SidebarMenu>
+    </div>,
+  }[id];
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <PhoneHeader title={title} onBack={onBack}/>
+    {id === 'history' ? <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-2">{history}</div>
+      : <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4">{body || <p className="text-sm text-muted-foreground">Nothing here.</p>}</div>}
+  </div>;
+}

@@ -47,5 +47,11 @@ test('search finds what was said, not tool output, and cannot be steered by wild
   assert.equal((await store.search('%')).filter((h) => h.key === key).length, 0, 'a % is a percent sign, not a wildcard');
   assert.equal((await store.search('99%')).filter((h) => h.key === key).length, 1);
   assert.deepEqual(await store.search('x'), [], 'one letter is too little to search for');
+  // a message an act element sent is found and shown without its mark
+  const marked = `claude:mark-${Date.now()}`;
+  await store.save(marked, { provider: 'claude', cwd: '/home/x', title: 'Marked', created: 8 }, 'v1', [{ id: 'm', kind: 'user', text: 'Bitbucket please\n\n<answer-to>toolu_x</answer-to>' }]);
+  const [hit] = (await store.search('Bitbucket please')).filter((h) => h.key === marked);
+  assert.equal(hit.snippet, 'Bitbucket please');
+  assert.equal((await store.search('answer-to')).filter((h) => h.key === marked).length, 0);
   await store.close();
 });

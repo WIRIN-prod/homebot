@@ -13,7 +13,8 @@ const asks = (p) => p.prompt || p.agent?.state === 'blocked';
 const dotOf = (windows = []) => (windows.some((w) => (w.panes || []).some(asks)) ? 'asking' : windows.some((w) => w.running) ? 'running' : '');
 
 // goto: { window, pane } to show once connected, from the agent list or a notification
-export default function TerminalPane({ session, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
+// tabs: the open terminals' names, for a switcher where there is no workbench tab strip (phones); null hides it
+export default function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
   const host = useRef(null);
   const engine = useRef(null);
   const view = useRef(null);
@@ -36,6 +37,7 @@ export default function TerminalPane({ session, data, sessions, tabs, onSwitch, 
       if (disposed) return;
       engine.current = createTerminal(host.current, {
         session,
+        focus: autoFocus,
         fontSize: Number(localStorage.getItem('homebot-term-font')) || 13,
         getWindow: () => latest.current.win,
         onState: (state, retry = 0) => { setConn(state); setTries(retry); },
@@ -66,8 +68,8 @@ export default function TerminalPane({ session, data, sessions, tabs, onSwitch, 
   return <section className="term-pane flex size-full min-h-0 min-w-0 flex-col bg-neutral-900" aria-label={`Terminal ${session}`}>
     <header className="term-head flex h-12 shrink-0 items-center gap-2 border-b bg-background px-2">
       {nav}
-      <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>
-      <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1">
+      {onShowFiles && <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>}
+      {tabs && <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1">
         <TabsList className="term-tabs max-w-full justify-start overflow-x-auto no-scrollbar" aria-label="Open sessions">
           {tabs.map((name) => {
             const s = sessions.find((x) => x.name === name), on = name === session;
@@ -77,7 +79,7 @@ export default function TerminalPane({ session, data, sessions, tabs, onSwitch, 
             </span>;
           })}
         </TabsList>
-      </Tabs>
+      </Tabs>}
       <Badge variant="outline" className={`term-conn ${conn} ml-auto gap-1.5`} role="status"><StatusDot state={conn === 'ok' ? 'running' : 'asking'}/><span className="max-sm:sr-only">{conn === 'ok' ? 'Connected' : conn === 'wait' ? 'Connecting…' : 'Offline'}</span></Badge>
       {onFullWidth && <Button variant="ghost" size="icon-sm" onClick={onFullWidth} aria-label="Terminal full width" title="Terminal full width"><Maximize2/></Button>}
     </header>

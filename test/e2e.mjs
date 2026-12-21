@@ -184,11 +184,11 @@ try {
     assert.equal(await page.locator('.xterm').count(), 0);
     await page.getByRole('button', { name: 'Close files' }).click();
     await page.locator('.xterm').waitFor();
-    assert.equal(await page.locator('.split-files').isVisible(), false);
+    await page.locator('.split-files').waitFor({ state: 'detached' }); // once the files have slid away
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
     await page.getByRole('button', { name: 'Files', exact: true }).click();
     await page.locator('.split-files').waitFor();
-    assert.equal(await page.locator('.xterm').count(), 0);
+    await page.locator('.xterm').waitFor({ state: 'detached' });
     await page.setViewportSize({ width: 1400, height: 860 });
   });
   await check('a session closed elsewhere closes its pane and stays closed', async () => {
@@ -313,8 +313,14 @@ try {
     await tab('Settings');
     await bell.click();
     assert.equal(await bell.getAttribute('aria-pressed'), 'true');
+    // and a kind at a time, beside the bell
+    const finished = side().getByRole('switch', { name: 'Finished', exact: true });
+    await finished.click();
+    assert.equal(await page.evaluate(() => localStorage.getItem('homebot-notify-off')), 'finished');
+    await finished.click();
+    assert.equal(await finished.getAttribute('aria-checked'), 'true');
   });
-  const tabs = () => page.locator('.term-tabs [role="tab"]');
+  const tabs = () => page.locator('[role=tablist][aria-label="Side tabs"] [role="tab"]');
   const names = () => tabs().allInnerTexts().then((l) => l.map((t) => t.trim()));
   await check('session tabs: open, switch, close without ending the session, Alt shortcuts', async () => {
     await page.evaluate(() => localStorage.removeItem('homebot-tabs'));
@@ -329,7 +335,7 @@ try {
     await tabs().filter({ hasText: 'e2e' }).click();
     assert.equal(await page.evaluate(() => history.length), steps); // no dead Back step
     assert.equal(await tabs().filter({ hasText: 'e2e' }).getAttribute('aria-selected'), 'true');
-    assert.equal(await page.locator('.term-tab .session-dot.asking').count(), 1);
+    assert.equal(await page.locator('.tab-strip .session-dot.asking').count(), 1);
     await page.locator('.xterm').click();
     await page.keyboard.press('Alt+2');
     await page.waitForURL(/term=bot/);
@@ -360,19 +366,23 @@ try {
     await ask.getByRole('button').waitFor({ state: 'detached' });
     await api('/tmux/api/sessions/bot', 'DELETE');
   });
-  await check('phone: a waiting agent shows on the menu button, tabs fit', async () => {
+  await check('phone: a waiting agent shows on Other chats in the Projects tab, nothing scrolls sideways', async () => {
     await api('/tmux/api/sessions', 'POST', { name: 'bot', cwd: DOCS, cmd: './claude' });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${BASE}/?term=e2e`);
     await page.waitForTimeout(3000);
     await enter('bot');
-    await page.locator('[aria-label="Toggle navigation: an agent needs you"]').waitFor({ timeout: 15000 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
     await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-agents.png` });
-    await page.getByRole('button', { name: /Toggle navigation/ }).click();
-    await page.waitForTimeout(500);
+    await page.locator('.phone-stack').getByRole('button', { name: 'Back', exact: true }).first().click();
+    // bot is in no project: Other chats shows it is waiting, and opens onto it
+    await page.locator('.phone-pager section[aria-label=Projects] .project-row[data-project=none]').getByRole('img', { name: 'needs you' }).waitFor({ timeout: 15000 });
+    await page.locator('.phone-pager section[aria-label=Projects] .project-row[data-project=none]').click();
+    await page.locator('.phone-stack .project-screen .session-row', { hasText: 'bot' }).filter({ hasText: 'needs you' }).waitFor({ timeout: 15000 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
     await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-agent-list.png` });
     await page.setViewportSize({ width: 1400, height: 860 });
+    await page.goto(`${BASE}/?term=e2e`);
     await page.locator('.xterm').waitFor();
     await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/agents-desktop.png` });
     await api('/tmux/api/sessions/bot', 'DELETE');

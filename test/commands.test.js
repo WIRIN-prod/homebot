@@ -65,3 +65,10 @@ test('/mcp remove says when there is nothing, or more than one, by that name', a
   await assert.rejects(runHomebotCommand({ mcpRemove: 'x' }, 'claude', '/p', two.api), /more than one/);
   assert.equal(two.calls.length, 1);
 });
+
+test('/ticket (New ticket) asks the agent for one ticket through ticket_create, with your extra words', async () => {
+  const { TICKET, ticketAsk } = await import('../lib/chat.js');
+  assert.ok(TICKET.test('/ticket') && TICKET.test('/ticket make it small') && !TICKET.test('/tickets') && !TICKET.test('a /ticket'));
+  assert.match(ticketAsk(''), /one well-formed ticket for this project's board.*ticket_create.*Create or No\.$/s);
+  assert.match(ticketAsk('make it small'), /\n\nAlso: make it small$/);
+});

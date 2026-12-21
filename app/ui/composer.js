@@ -11,10 +11,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } fro
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { agentApi, fileName, modesFor, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
-
-const draftKey = (id) => `homebot-draft-${id}`;
-// what to put in a session's box when it next opens (editing an earlier message)
-export function setDraft(sessionId, text) { try { sessionStorage.setItem(draftKey(sessionId), text); } catch {} }
+import { keepDraft, readDraft } from '../../lib/drafts';
 
 function ModelMenu({ catalog, model, effort, onChange }) {
   const models = catalog?.models || [];
@@ -49,6 +46,7 @@ function ModelMenu({ catalog, model, effort, onChange }) {
 const HOMEBOT = [
   { insert: '/plugin ', name: '/plugin', description: 'Plugins: open the list, or install, enable, remove', only: 'claude' },
   { insert: '/mcp ', name: '/mcp', description: 'MCP servers: open the list, or add and remove' },
+  { insert: '/ticket ', name: '/ticket', description: 'New ticket: turn this chat into a ticket on the project’s board' },
 ];
 const withOurs = (commands, provider) => {
   const ours = HOMEBOT.filter((c) => !c.only || c.only === provider);
@@ -64,7 +62,7 @@ function typing(text, caret, provider) {
   return file ? { kind: 'file', query: file[1], start: caret - file[1].length - 1 } : null;
 }
 
-export default function Composer({ session, provider, cwd, catalog, busy, canStop, canSteer, deciding, restore, onSend, onStop, onChange, extra }) {
+export default function Composer({ session, provider, cwd, catalog, busy, canStop, canSteer, deciding, answering, restore, onSend, onStop, onChange, extra }) {
   const [text, setText] = useState('');
   const [files, setFiles] = useState([]); // { key, name, path } — no path while uploading
   const [caret, setCaret] = useState(0);
@@ -80,8 +78,13 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     setFiles((old) => [...old, ...paths.map((path) => ({ key: path, name: fileName(path), path }))]);
     box.current?.focus();
   };
+  // the box holds one session's unsent text; saving runs before loading so a switch never stores the old text under the new session
+  const shown = useRef(null);
+  useEffect(() => { if (shown.current === session.id) keepDraft(session.id, text); }, [text, session.id]);
   useEffect(() => {
-    try { const draft = sessionStorage.getItem(draftKey(session.id)); if (draft !== null) { sessionStorage.removeItem(draftKey(session.id)); fill(draft); } } catch {}
+    shown.current = session.id;
+    const { text: words, files: paths } = splitAttached(readDraft(session.id)); // a fork's draft may carry files
+    setText(words); setFiles(paths.map((path) => ({ key: path, name: fileName(path), path })));
   }, [session.id]);
   useEffect(() => { if (restore) restore.messages.forEach(fill); }, [restore]);
 
@@ -173,8 +176,8 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <AttachmentActions><AttachmentAction aria-label={`Remove ${f.name}`} onClick={() => setFiles((old) => old.filter((x) => x.key !== f.key))}><X/></AttachmentAction></AttachmentActions>
       </Attachment>)}
     </AttachmentGroup>}
-    <InputGroup data-shell={shell || undefined} className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30">
-      <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
+    <InputGroup data-shell={shell || undefined} className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30 data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:border-destructive data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:ring-destructive/30">
+      <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={answering ? 'Sending a message answers the question above' : busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(''); }}
         onSelect={(e) => setCaret(e.target.selectionStart)}
         onPaste={(e) => {
@@ -189,11 +192,12 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         {canDictate && <InputGroupButton size="icon-sm" className={cn(listening && 'text-destructive')} onClick={dictate} aria-pressed={listening} aria-label={listening ? 'Stop dictating' : 'Dictate'} title={listening ? 'Stop dictating' : 'Speak your message'}><Mic/></InputGroupButton>}
         {!extra?.side && <>
           <Select value={session.mode} onValueChange={(mode) => onChange({ mode })} items={modes.map(([value, label]) => ({ value, label }))}>
-            <SelectTrigger size="sm" className="min-w-0 shrink" aria-label="Permissions" title="Applies right away, also to the reply that is running"><SelectValue/></SelectTrigger>
+            <SelectTrigger size="sm" className="min-w-0 shrink" aria-label="Permissions" title="Applies right away, also to the reply that is running"><SelectValue className="block! truncate"/></SelectTrigger>
             <SelectContent><SelectGroup>{modes.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent>
           </Select>
           <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>
         </>}
+        {extra?.model && <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>}
         {extra?.info}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {busy && <InputGroupButton size="icon-sm" variant="secondary" onClick={onStop} disabled={!canStop} aria-label="Stop"><Square/></InputGroupButton>}

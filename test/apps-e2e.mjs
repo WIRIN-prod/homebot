@@ -67,6 +67,15 @@ await check('the schedule has presets and is shown in words; settings come as a 
   await page.getByRole('tab', { name: 'Settings' }).click();
   assert.equal(await page.getByLabel('city').inputValue(), 'Mumbai');
 });
+await check('the Notifications switch turns an app\'s notifications off, and it stays off', async () => {
+  const bell = page.getByRole('switch', { name: 'Notifications', exact: true });
+  assert.equal(await bell.getAttribute('aria-checked'), 'true');
+  await bell.click();
+  await page.waitForFunction(() => document.querySelector('.app-status [aria-label="Notifications"]')?.getAttribute('aria-checked') === 'false');
+  await page.reload();
+  await bell.waitFor();
+  assert.equal(await bell.getAttribute('aria-checked'), 'false');
+});
 await check('a failed run shows the error and a button that asks Claude to fix it in a new chat', async () => {
   await page.evaluate(() => fetch('/agents/api/apps/weather/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parameters: { fail: true } }) }));
   await page.locator('.app-failed').waitFor({ timeout: 12000 });
@@ -99,6 +108,7 @@ await check('Runs lists every Prefect flow run, Prefect-style, with a chart and 
 await check('a run opens on its logs, task runs and parameters', async () => {
   await page.locator('.runs-view .run-name', { hasText: 'quiet-lynx' }).click();
   const run = page.locator('.run-view');
+  await run.locator('.run-title', { hasText: 'quiet-lynx' }).waitFor(); // the title comes with the run's details: wait for it before reading
   assert.equal((await run.locator('.run-title').innerText()).trim(), 'quiet-lynx');
   assert.match(await run.locator('.run-logs').innerText(), /INFO[\s\S]*forecast sent to you/);
   await run.getByRole('tab', { name: 'Task Runs' }).click(); assert.match(await run.innerText(), /fetch[\s\S]*save/);
@@ -117,6 +127,58 @@ await check('Flows lists every flow with its last run, deployments and activity;
   await page.locator('.app-flows-row').click();
   await row.getByRole('button', { name: 'weather', exact: true }).last().click();
   await page.locator('.app-pane').waitFor();
+});
+await check('an app with its own page is marked in the list and has Open, which opens the page in a new tab', async () => {
+  await page.locator('.app-row', { hasText: 'Morning weather' }).click();
+  await page.waitForURL(/app=weather/);
+  await page.locator('.app-row', { hasText: 'Morning weather' }).locator('.app-has-page').waitFor();
+  const open = page.locator('.app-pane .app-open');
+  assert.equal(await open.getAttribute('href'), '/apps/weather/');
+  assert.equal(await open.getAttribute('target'), '_blank');
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), open.click()]);
+  await tab.waitForLoadState();
+  assert.equal(new URL(tab.url()).pathname, '/apps/weather/');
+  await tab.close();
+});
+// the app's page: loads under its strict policy, calls its backend and shows the answer, at both sizes
+async function tryPage(context, label) {
+  const p = await context.newPage(); const problems = [];
+  p.on('pageerror', (e) => problems.push(e.message));
+  p.on('console', (m) => { if (/Content Security Policy|Refused/.test(m.text())) problems.push(m.text()); });
+  const r = await p.goto(`${BASE}/apps/weather/`);
+  assert.equal(r.status(), 200);
+  assert.match(r.headers()['content-security-policy'], /default-src 'none'.*connect-src https:\/\/localhost:\d+\/agents\/api\/apps\/weather\//);
+  assert.equal(await p.locator('h1').innerText(), 'Morning weather');
+  assert.match(await p.evaluate(() => getComputedStyle(document.body).fontFamily), /system-ui/, 'its own stylesheet loads');
+  await p.getByLabel('City').fill(label);
+  await p.getByRole('button', { name: 'Get forecast' }).click();
+  await p.locator('#out', { hasText: `Forecast for ${label} is ready.` }).waitFor({ timeout: 15000 });
+  assert.equal((await p.request.get(`${BASE}/apps/weather/main.py`)).status(), 404, 'nothing outside its ui folder');
+  assert.equal((await p.request.get(`${BASE}/apps/weather/%2e%2e/app.json`)).status(), 404);
+  assert.deepEqual(problems, []);
+  await p.screenshot({ path: `${process.env.SHOTS || '/tmp'}/app-page-${label}.png` });
+  await p.close();
+}
+await check('the app\'s page loads, calls its backend and shows the result (desktop)', () => tryPage(page.context(), 'Paris'));
+await check('at phone size the app page has Open, and the app\'s page works', async () => {
+  const phone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const p = await phone.newPage();
+  await p.goto(BASE);
+  await p.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await p.goto(`${BASE}/?app=weather`);
+  const open = p.locator('.app-pane .app-open');
+  await open.waitFor({ timeout: 10000 });
+  assert.ok(await open.isVisible());
+  assert.equal(await open.getAttribute('href'), '/apps/weather/');
+  await p.screenshot({ path: `${process.env.SHOTS || '/tmp'}/apps-phone-open.png` });
+  await tryPage(phone, 'Oslo');
+  await phone.close();
+});
+await check('signed out, the app\'s page and its backend are refused', async () => {
+  const out = await browser.newContext({ ignoreHTTPSErrors: true });
+  for (const u of ['/apps/weather/', '/apps/weather/index.html', '/apps/weather/homebot.js']) assert.equal((await out.request.get(BASE + u)).status(), 401, u);
+  assert.equal((await out.request.post(`${BASE}/agents/api/apps/weather/call`, { data: { parameters: {} } })).status(), 401);
+  await out.close();
 });
 await check('pausing shows as paused; the code tab shows the program; deleting returns to the list', async () => {
   await page.locator('.app-row', { hasText: 'Morning weather' }).click();

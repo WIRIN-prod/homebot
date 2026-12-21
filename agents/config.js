@@ -58,6 +58,18 @@ export function fingerprint(home, agent, cwd) {
   return crypto.createHash('sha1').update(JSON.stringify(seen)).digest('hex');
 }
 
+// Claude's MCP servers that a chat in `cwd` would load, by name: your own, the project's .mcp.json and the folder's own (local), the nearest winning.
+// shortcut: ${VAR} in a .mcp.json is not filled in when a board step picks the server by name; add such a server with its values (Settings) if a step needs it
+export function claudeMcp(home, cwd) {
+  const own = json(path.join(home, '.claude.json')), dirs = above(cwd).reverse();
+  return Object.assign({}, own.mcpServers, ...dirs.map((d) => json(path.join(d, '.mcp.json')).mcpServers), ...dirs.map((d) => own.projects?.[d]?.mcpServers));
+}
+// every Claude MCP server name configured on this machine (yours and the folders'), for the board steps' picker
+export function claudeMcpNames(home) {
+  const own = json(path.join(home, '.claude.json'));
+  return [...new Set([own.mcpServers, ...Object.values(own.projects || {}).map((p) => p?.mcpServers)].flatMap((m) => Object.keys(m || {})))].filter((n) => n !== 'homebot').sort();
+}
+
 export function createConfig({ home = os.homedir(), run = shell(home) } = {}) {
   const row = (agent, name, scope, cwd, s) => ({ agent, name, scope, cwd,
     type: s.type || (s.url ? 'http' : 'stdio'),

@@ -19,6 +19,7 @@ export const FAILED = new Set(['FAILED', 'CRASHED']);
 export const OVERVIEW = '_overview'; // not a valid app id, so it never clashes with one
 export const RUNS = '_runs'; // Prefect-style views share the ?app= slot; app ids never start with "_"
 export const FLOWS = '_flows';
+export const TASKS = '_tasks';
 export const runView = (id) => `_run.${id}`;
 export const dot = (r) => (!r ? '' : r.state === 'RUNNING' || r.state === 'PENDING' ? 'running' : FAILED.has(r.state) ? 'failed' : r.state === 'SCHEDULED' ? 'scheduled' : r.state === 'COMPLETED' ? 'finished' : '');
 export const BAR = { COMPLETED: 'bg-success', FAILED: 'bg-destructive', CRASHED: 'bg-destructive', RUNNING: 'bg-sidebar-primary', PENDING: 'bg-sidebar-primary' };
@@ -49,7 +50,7 @@ export function AppList({ apps, error, active, onOpen }) {
       <EmptyDescription>Ask Claude or Codex in a chat to build one, for example “every morning, fetch the weather and message me”. It tests it first, then it shows up here.</EmptyDescription></EmptyHeader></Empty>}
     <SidebarMenu>{apps.map((a) => <SidebarMenuItem key={a.id}>
       <SidebarMenuButton className="app-row h-auto min-h-12 flex-col items-start gap-0 rounded-none px-3.5 py-2" isActive={active === a.id} onClick={() => onOpen(a.id)}>
-        <span className="flex w-full items-center gap-2"><StatusDot state={dot(a.last)}/><span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>{!a.active && <Badge variant="outline">Paused</Badge>}</span>
+        <span className="flex w-full items-center gap-2"><StatusDot state={dot(a.last)}/><span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>{a.ui && <Badge variant="secondary" className="app-has-page" title="Has its own page">Page</Badge>}{!a.active && <Badge variant="outline">Paused</Badge>}</span>
         <span className="w-full truncate pl-4 text-xs text-muted-foreground">{a.cron ? `${a.cron}${a.timezone ? ` ${a.timezone}` : ''}` : 'Manual'}{a.next ? `, next ${when(a.next)}` : ''}</span>
       </SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu>
   </>;

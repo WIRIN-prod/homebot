@@ -1,19 +1,18 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/source-sans-3";
 @import "@fontsource-variable/cascadia-code";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: "Source Sans 3 Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    /* Source Sans runs small: a step up from Tailwind's own sizes */
-    --text-xs: 0.8125rem;
-    --text-xs--line-height: 1.125rem;
-    --text-sm: 0.9375rem;
-    --text-sm--line-height: 1.375rem;
+    --font-sans: system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
+    /* UI text is 13px, labels 11px */
+    --text-xs: 0.6875rem;
+    --text-xs--line-height: 1rem;
+    --text-sm: 0.8125rem;
+    --text-sm--line-height: 1.25rem;
     --color-bubble: var(--bubble);
     --color-rail: var(--rail);
     --font-mono: "Cascadia Code Variable", "Cascadia Code", "Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -66,6 +65,7 @@
 /* VS Code's Light Modern and Dark Modern, values from microsoft/vscode theme-defaults; syntax colours from Light+/Dark+ */
 :root {
     color-scheme: light;
+    --row: 22px; --tabs: 35px; --status: 22px;
     --background: #ffffff; --foreground: #3b3b3b;
     --card: #f8f8f8; --card-foreground: #3b3b3b;
     --popover: #ffffff; --popover-foreground: #3b3b3b;
@@ -108,7 +108,7 @@
     @apply border-border outline-ring/50;
     }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground text-[13px];
     }
   html {
     @apply font-sans;
@@ -127,7 +127,8 @@ pre code.hljs { padding: 0; background: transparent; }
 .hljs-doctag, .hljs-selector-class, .hljs-selector-id { color: var(--syn-control); }
 .hljs-deletion { color: var(--destructive); }
 @layer components {
-  .markdown-body { @apply w-full min-w-0 text-sm leading-7 wrap-anywhere; }
+  .markdown-body { @apply w-full min-w-0 leading-6 wrap-anywhere; }
+  .chat-text { font-size: 14px; }
   .markdown-body > *:first-child { @apply mt-0; }
   .markdown-body > *:last-child { @apply mb-0; }
   .markdown-body h1 { @apply mt-6 mb-3 text-2xl font-semibold tracking-tight; }
@@ -175,3 +176,20 @@ pre code.hljs { padding: 0; background: transparent; }
 
 /* on a phone the lists are a whole screen, not a drawer over part of one */
 [data-mobile="true"][data-sidebar="sidebar"] { width: 100% !important; max-width: none; }
+
+/* one motion style: 150ms ease-out, shared by popups and sheets; a phone's pushed screens slide in 220ms on the same curve */
+:root { --motion: 150ms; --ease: cubic-bezier(0.2, 0, 0, 1); }
+@keyframes push-in { from { transform: translateX(100%); } }
+@keyframes pop-out { to { transform: translateX(100%); } }
+.push-in { animation: push-in 220ms var(--ease); }
+.pop-out { animation: pop-out 220ms var(--ease) forwards; }
+/* tabs: a tap scrolls smoothly; what scrolls sideways itself keeps its swipe, and the terminal keeps its touches */
+.phone-pager { scroll-behavior: smooth; }
+.phone-pager :is(pre, table, .term-keys, .overflow-x-auto) { overscroll-behavior-x: contain; }
+.phone-pager .xterm { touch-action: pan-y; }
+/* a sideways drag the pager holds back (pager.js) must not turn into the browser's swipe back */
+html:has(.phone-pager) { overscroll-behavior-x: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .phone-pager { scroll-behavior: auto; }
+}

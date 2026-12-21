@@ -8,6 +8,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import ReviewSheet from './review';
+import MergeButton from './merge-pr';
 import { Problem } from './forms';
 import { agentApi, ago } from '../../lib/chat';
 
@@ -41,10 +42,16 @@ export function usePr(cwd, info, round) {
   return got?.key === key ? got.pr : undefined;
 }
 
-export function PrLink({ info, pr }) {
+// cwd: where it can be merged from; an open pull request then gets Merge
+export function PrLink({ info, pr, cwd }) {
+  const [merged, setMerged] = useState('');
   const link = (href, Icon, text, title) => <Button variant="ghost" size="xs" className="git-pr" nativeButton={false} title={title} render={<a href={href} target="_blank" rel="noopener noreferrer"/>}>
     <Icon data-icon="inline-start"/>{text}<ExternalLink data-icon="inline-end"/></Button>;
-  if (pr) return link(pr.url, GitPullRequest, `PR #${pr.number}${pr.state === 'OPEN' ? '' : ` ${pr.state.toLowerCase()}`}`, pr.title);
+  if (pr) {
+    const state = merged === pr.url ? 'MERGED' : pr.state; // GitHub is asked again on the next visit
+    return <>{link(pr.url, GitPullRequest, `PR #${pr.number}${state === 'OPEN' ? '' : ` ${state.toLowerCase()}`}`, pr.title)}
+      {state === 'OPEN' && cwd && <MergeButton cwd={cwd} pr={pr.url} onMerged={() => setMerged(pr.url)}/>}</>;
+  }
   if (pr === undefined || !info.web || info.detached || info.branch === info.main) return null;
   if (!info.upstream) return <span className="git-pr px-2">Push the branch to open a PR</span>;
   return link(`${info.web}/compare/${encodeURIComponent(info.branch)}?expand=1`, GitPullRequest, 'Create PR', 'Opens GitHub, where you write and submit it');
@@ -111,7 +118,7 @@ export default function GitBar({ cwd, round, onComment }) {
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>}
-      <span className="ml-auto flex items-center"><PrLink info={info} pr={pr}/></span>
+      <span className="ml-auto flex items-center"><PrLink info={info} pr={pr} cwd={cwd}/></span>
     </div>
     <Problem>{refused}</Problem>
     <AlertDialog open={pushing} onOpenChange={setPushing}>

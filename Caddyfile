@@ -52,6 +52,18 @@
 		respond 404
 	}
 
+	# an app's own page (its ui folder, read by the agent service, which sets a strict policy): signed-in users only, the same check
+	handle /apps/* {
+		route {
+			forward_auth 127.0.0.1:{$READER_PORT:13000} {
+				uri /api/tmux-auth
+			}
+			rewrite * /ui{uri}
+			request_header Authorization "Bearer {$AGENTS_KEY}"
+			reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
+		}
+	}
+
 	# Prefect's own screens (runs, flow graphs, logs), for signed-in users only. It is served under /prefect, so the path is kept.
 	handle /prefect/* {
 		route {

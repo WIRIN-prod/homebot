@@ -1,0 +1,443 @@
+// The phone layout at 390x844 against the staging stack (test/stage.sh up): four tabs, swipes, pushed screens and Back.
+// Failures are collected, so one run shows all of them.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+
+const BASE = 'https://localhost:18444';
+const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
+const SHOTS = process.env.SHOTS || STAGE;
+const DOCS = `${STAGE}/docs`;
+const PHONE = { ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' };
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+const errors = [], failed = [];
+
+const ctx = await browser.newContext(PHONE);
+const page = await ctx.newPage();
+page.setDefaultTimeout(5000);
+page.on('pageerror', (e) => errors.push(e.message));
+await page.goto(BASE);
+assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
+const post = (path, body, method = 'POST') => page.evaluate(([p, b, m]) => fetch(p, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }).then((r) => r.json().catch(() => ({}))), [path, body, method]);
+const check = async (name, fn) => {
+  try { await fn(); console.log('ok -', name); }
+  catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.stack.split('\n').slice(0, 4).join(' | ')); }
+};
+// a fresh phone, as when a notification or a shared link opens the app cold
+const cold = async (options = {}) => {
+  const c = await browser.newContext({ ...PHONE, ...options, storageState: await ctx.storageState() });
+  const p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', (e) => errors.push(e.message));
+  return [c, p];
+};
+// a real finger: a horizontal touch drag across the element (synthesizeScrollGesture's touch source does not scroll here)
+const swipe = async (p, selector, dx) => {
+  const box = await p.locator(selector).first().boundingBox();
+  const cdp = await p.context().newCDPSession(p);
+  // starts inside the element, however narrow it is
+  const x = Math.round(Math.min(Math.max(box.x + box.width / 2 - dx / 2, box.x + 20), box.x + box.width - 20)), y = Math.round(box.y + Math.min(box.height / 2, 300));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (dx * i) / 10, y }] }); await p.waitForTimeout(16); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await p.waitForTimeout(800);
+};
+
+// a favourite, five idle projects with a chat each (opened in this order), one with no chats, one with a finished chat, one hidden
+const IDLE = ['alpha', 'bravo', 'charlie', 'delta', 'echo'];
+const cap = (id) => id[0].toUpperCase() + id.slice(1);
+await post('/agents/api/projects', { projects: [{ id: 'pocket', label: 'Pocket', cwd: DOCS, fav: true }, ...[...IDLE, 'zulu', 'busy'].map((id) => ({ id, label: cap(id), cwd: DOCS })), { id: 'ghost', label: 'Ghost', cwd: DOCS, hidden: true }] });
+const chatIn = async (project, name) => { const { session: s } = await post('/agents/api/sessions', { provider: 'claude', cwd: DOCS, project }); await post(`/agents/api/sessions/${s.id}`, { name }); return s; };
+const session = await chatIn('pocket', 'pocket chat');
+for (const id of IDLE) { await chatIn(id, `${id} chat`); await new Promise((r) => setTimeout(r, 20)); }
+const busy = await chatIn('busy', 'busy chat');
+await post(`/agents/api/sessions/${busy.id}/send`, { text: 'many' }); // the stand-in answers at once: done, not yet opened
+await post('/tmux/api/sessions/phterm', null, 'DELETE');
+await post('/tmux/api/sessions', { name: 'phterm', cwd: DOCS, project: 'pocket' });
+
+const bar = (p) => p.getByRole('navigation', { name: 'Tabs' });
+
+await check('phone shows five tabs and starts on Projects', async () => {
+  await page.goto(BASE); await page.waitForTimeout(700);
+  const names = await bar(page).getByRole('button').evaluateAll((els) => els.map((e) => e.textContent.trim()));
+  assert.deepEqual(names, ['Projects', 'Overview', 'Board', 'Apps', 'Settings']);
+  assert.equal(await bar(page).getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-current'), 'page');
+  assert.equal(await page.locator('.status-bar').count(), 0, 'no status bar');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+  await page.screenshot({ path: `${SHOTS}/phone-projects.png` });
+});
+
+await check('swiping left moves to Overview and the URL says tab=overview with no new history entry', async () => {
+  await page.goto(BASE); await page.waitForTimeout(700);
+  const before = await page.evaluate(() => history.length);
+  await swipe(page, '.phone-pager', -300);
+  await page.waitForURL(/tab=overview/);
+  assert.equal(await page.evaluate(() => history.length), before, 'replaced, not pushed');
+  assert.equal(await bar(page).getByRole('button', { name: 'Overview', exact: true }).getAttribute('aria-current'), 'page');
+  // a tap on a tab goes there too, and a reload stays on it
+  await bar(page).getByRole('button', { name: 'Apps', exact: true }).tap();
+  await page.waitForURL(/tab=apps/);
+  await page.reload(); await page.waitForTimeout(900);
+  assert.equal(await bar(page).getByRole('button', { name: 'Apps', exact: true }).getAttribute('aria-current'), 'page');
+  assert.ok(await page.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft - 3 * el.clientWidth) < 2; }), 'the pager shows Apps');
+  assert.equal(await page.evaluate(() => history.length), before);
+});
+
+await check('a deep link opens a pushed screen and Back returns to the tab', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?s=${session.id}`);
+    await p.locator('.phone-stack .chat-pane').waitFor();
+    assert.equal(await bar(p).isVisible(), false, 'the pushed screen covers the tab bar');
+    await p.screenshot({ path: `${SHOTS}/phone-chat.png` });
+    await p.goBack();
+    await p.locator('.phone-stack .chat-pane').waitFor({ state: 'detached' });
+    assert.doesNotMatch(p.url(), /s=/);
+    assert.equal(await bar(p).getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-current'), 'page');
+    // the header's back arrow pops a screen pushed from the tab
+    await p.locator('.phone-pager .project-row[data-project=pocket]').tap();
+    await p.locator('.phone-stack .project-screen .chat-row', { hasText: 'pocket chat' }).locator('.session-open').first().tap();
+    await p.locator('.phone-stack .chat-pane').waitFor();
+    await p.locator('.phone-stack').getByRole('button', { name: 'Back', exact: true }).first().tap();
+    await p.locator('.phone-stack .chat-pane').waitFor({ state: 'detached' });
+    await p.locator('.phone-stack .project-screen').getByRole('button', { name: 'Back', exact: true }).tap();
+    await p.locator('.phone-stack .project-screen').waitFor({ state: 'detached' });
+    await bar(p).waitFor();
+  } finally { await c.close(); }
+});
+
+await check('a sideways swipe in a terminal does not change tab', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?term=phterm`);
+    await p.locator('.phone-stack .xterm').waitFor();
+    await p.waitForTimeout(800);
+    await swipe(p, '.xterm', -300);
+    await swipe(p, '.term-keys', -300);
+    assert.doesNotMatch(p.url(), /tab=overview/);
+    assert.ok(await p.locator('.phone-stack .xterm').isVisible(), 'the terminal is still open');
+  } finally { await c.close(); }
+});
+
+await check('reduced motion makes push instant', async () => {
+  const [c, p] = await cold({ reducedMotion: 'reduce' });
+  try {
+    await p.goto(BASE); await p.waitForTimeout(700);
+    await p.locator('.phone-pager .project-row[data-project=pocket]').tap();
+    const ms = await p.locator('.phone-stack .push-in').evaluate((e) => parseFloat(getComputedStyle(e).animationDuration) * 1000);
+    assert.ok(ms <= 0.01, `duration ${ms}ms`);
+  } finally { await c.close(); }
+});
+
+await check('Projects groups favourite and active projects on top, 3 recent, the rest folded', async () => {
+  await page.goto(BASE);
+  const tab = page.locator('.phone-pager section[aria-label=Projects]');
+  const rows = (name) => tab.getByRole('group', { name, exact: true }).locator('.project-row').evaluateAll((els) => els.map((e) => e.dataset.project));
+  await tab.locator('.project-row[data-project=busy]').waitFor();
+  assert.deepEqual(await rows('Active'), ['pocket', 'busy'], 'the favourite, then the project with a finished chat not yet opened');
+  assert.deepEqual(await rows('Recent'), ['echo', 'delta', 'charlie']);
+  const all = tab.getByRole('button', { name: /^All projects \(\d+\)$/ });
+  assert.equal(await all.getAttribute('aria-expanded'), 'false');
+  assert.equal(await tab.locator('.project-row[data-project=alpha]').count(), 0, 'the rest is folded');
+  await all.tap();
+  assert.deepEqual(await rows('All projects'), ['alpha', 'bravo', 'zulu']);
+  assert.deepEqual(await rows('Hidden'), ['ghost']);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+  // opening the finished chat on this phone counts as seen: Busy leaves the top
+  await tab.locator('.project-row[data-project=busy]').tap();
+  await page.locator('.phone-stack .project-screen .chat-row', { hasText: 'busy chat' }).locator('.session-open').tap();
+  await page.locator('.phone-stack .chat-pane').waitFor();
+  await page.goBack(); await page.locator('.phone-stack .project-screen').waitFor();
+  await page.goBack(); await page.locator('.phone-stack .project-screen').waitFor({ state: 'detached' });
+  await page.waitForTimeout(300);
+  assert.deepEqual(await rows('Active'), ['pocket']);
+});
+
+await check("tapping a project opens its chats with a new-chat box; Files shows the folder", async () => {
+  await page.goto(BASE);
+  await page.locator('.phone-pager .project-row[data-project=pocket]').tap();
+  const screen = page.locator('.phone-stack .project-screen');
+  await screen.waitFor();
+  assert.match(page.url(), /project=pocket/);
+  assert.equal(await screen.locator('header h1').textContent(), 'Pocket');
+  assert.deepEqual(await screen.getByRole('group', { name: 'View' }).getByRole('button').allTextContents(), ['Chats', 'Files']);
+  await screen.locator('.chat-row', { hasText: 'pocket chat' }).waitFor();
+  await screen.locator('.session-row', { hasText: 'phterm' }).waitFor(); // its terminal is a row too
+  await screen.getByRole('button', { name: 'Options for Pocket' }).waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${SHOTS}/phone-project.png` });
+  await screen.getByRole('button', { name: 'Files', exact: true }).tap();
+  await screen.getByText('README.md').first().waitFor();
+  assert.equal(await screen.getByRole('button', { name: 'Files', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.screenshot({ path: `${SHOTS}/phone-project-files.png` });
+  await screen.getByRole('button', { name: 'Chats', exact: true }).tap();
+  await screen.getByRole('textbox', { name: 'New chat in Pocket' }).fill('hello from the box');
+  await screen.getByRole('button', { name: 'Send', exact: true }).tap();
+  await page.locator('.phone-stack .chat-pane').waitFor();
+  await page.waitForURL(/s=/);
+  assert.match(page.url(), /project=pocket/, 'pushed over the project');
+  await page.goBack();
+  await screen.locator('.chat-row', { hasText: 'hello from the box' }).first().waitFor(); // listed in the project
+});
+
+await check('a gone project says so', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?project=nope`);
+    await p.locator('.phone-stack').getByText('That project is gone.').waitFor();
+    await p.locator('.phone-stack').getByRole('button', { name: 'Back', exact: true }).first().tap();
+    await p.locator('.phone-stack').waitFor({ state: 'detached' });
+    assert.equal(await bar(p).getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-current'), 'page');
+  } finally { await c.close(); }
+});
+
+await check('a row tapped right after a swipe keeps that tab under the screen, so Back returns to it', async () => {
+  // a chat waiting for an answer: the Overview tab always lists those
+  const asker = await chatIn('', 'asker chat');
+  await post(`/agents/api/sessions/${asker.id}/send`, { text: 'run' });
+  const [c, p] = await cold();
+  try {
+    await p.goto(BASE);
+    await p.locator('.phone-pager section[aria-label=Overview] .session-open', { hasText: 'asker chat' }).first().waitFor({ state: 'attached', timeout: 10000 });
+    // the swipe lands and the row is tapped in the same moment, before the pager's settle (120ms) writes tab=
+    await p.evaluate(() => {
+      const el = document.querySelector('.phone-pager');
+      el.scrollTo({ left: el.clientWidth, behavior: 'instant' });
+      [...el.querySelectorAll('section[aria-label=Overview] .session-open')].find((b) => b.textContent.includes('asker chat')).click();
+    });
+    await p.locator('.phone-stack .chat-pane').waitFor();
+    await p.goBack();
+    await p.locator('.phone-stack .chat-pane').waitFor({ state: 'detached' });
+    assert.match(p.url(), /tab=overview/);
+    assert.equal(await bar(p).getByRole('button', { name: 'Overview', exact: true }).getAttribute('aria-current'), 'page');
+  } finally { await c.close(); }
+});
+
+await check('a chat shows the red 5-hour bar at the share left, with its label', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?s=${session.id}`);
+    const fiveBar = p.locator('.phone-stack .five-hour-bar');
+    await fiveBar.waitFor();
+    const got = await p.evaluate(() => fetch('/agents/api/usage?provider=claude').then((r) => r.json()));
+    const left = 100 - got.windows.find((w) => w.label === '5 hours').used;
+    const ratio = await fiveBar.evaluate((el) => el.querySelector('.five-hour-fill').getBoundingClientRect().width / el.querySelector('.five-hour-track').getBoundingClientRect().width);
+    assert.ok(Math.abs(ratio - left / 100) <= 0.02, `fill ${ratio} for ${left}% left`);
+    assert.match((await fiveBar.locator('.five-hour-label').textContent()).trim(), new RegExp(`^5h ${left}% left · resets `));
+    // directly under the chat's header
+    const [head, top] = await Promise.all([p.locator('.phone-stack .chat-pane header').first().boundingBox(), fiveBar.boundingBox()]);
+    assert.ok(Math.abs(top.y - (head.y + head.height)) <= 1, 'under the header');
+    await p.screenshot({ path: `${SHOTS}/phone-chat-bar.png` });
+  } finally { await c.close(); }
+});
+
+await check('⋯ → Usage opens the meters', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?s=${session.id}`);
+    await p.locator('.phone-stack .chat-pane').waitFor();
+    await p.locator('.phone-stack').getByRole('button', { name: 'Chat options' }).tap();
+    await p.getByRole('menuitem', { name: 'Usage' }).tap();
+    const sheet = p.getByRole('dialog', { name: 'Usage' });
+    await sheet.locator('.usage-window', { hasText: '5 hours' }).waitFor();
+    await sheet.locator('.usage-window', { hasText: 'Week' }).waitFor();
+    assert.match(await sheet.textContent(), /resets in/);
+    await sheet.getByRole('button', { name: 'Token history' }).waitFor();
+    await p.waitForTimeout(400); // the menu has faded and the sheet has slid up
+    await p.screenshot({ path: `${SHOTS}/phone-usage-sheet.png` });
+  } finally { await c.close(); }
+});
+
+await check('no bar when usage is unknown', async () => {
+  const [c, p] = await cold();
+  try {
+    await c.route('**/usage*', (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"Not found."}' }));
+    await p.goto(`${BASE}/?s=${session.id}`);
+    await p.locator('.phone-stack .chat-pane').waitFor();
+    await p.waitForTimeout(1500);
+    assert.equal(await p.locator('.five-hour-bar').count(), 0);
+    assert.doesNotMatch(await p.locator('.phone-stack').textContent(), /NaN/);
+  } finally { await c.close(); }
+});
+
+await check('Overview shows usage, a waiting request with Allow, and a finished chat', async () => {
+  const asker = await chatIn('pocket', 'overview asker');
+  await post(`/agents/api/sessions/${asker.id}/send`, { text: 'run' });
+  const finished = await chatIn('pocket', 'overview finished');
+  await post(`/agents/api/sessions/${finished.id}/send`, { text: 'many' });
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=overview`);
+    const tab = p.locator('.phone-pager section[aria-label=Overview]');
+    const row = tab.locator('.waiting-card', { hasText: 'overview asker' });
+    await row.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 10000 });
+    await tab.locator('.chat-row', { hasText: 'overview finished' }).waitFor();
+    await tab.locator('.usage-window', { hasText: '5 hours' }).waitFor();
+    assert.deepEqual(await tab.locator('h2').allTextContents(), ['Usage', 'Needs you', 'Finished']);
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+    await p.waitForTimeout(300);
+    await p.screenshot({ path: `${SHOTS}/phone-overview.png` });
+    // a sideways drag that starts in the request text stays on this tab, either way
+    await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', -300);
+    await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', 300);
+    assert.match(p.url(), /tab=overview/);
+    assert.ok(await p.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft - el.clientWidth) < 2; }), 'the pager still shows Overview');
+    // not held for good, and a tab a little too wide (large font) still swipes: a plain spot moves on to Board
+    await p.evaluate(() => { const d = document.createElement('div'); d.className = 'too-wide'; d.style.cssText = 'width:420px;height:1px'; document.querySelector('.phone-pager section[aria-label=Overview] h2').after(d); });
+    await swipe(p, '.phone-pager section[aria-label=Overview] h2', -300);
+    await p.waitForFunction(() => /tab=board/.test(location.search), null, { timeout: 5000 });
+    await p.evaluate(() => document.querySelector('.too-wide').remove());
+    await p.getByRole('button', { name: 'Overview', exact: true }).tap();
+    await p.waitForFunction(() => /tab=overview/.test(location.search), null, { timeout: 5000 });
+    // tapping the usage opens the sheet
+    await tab.getByRole('button', { name: 'Usage', exact: true }).tap();
+    await p.getByRole('dialog', { name: 'Usage' }).locator('.usage-window', { hasText: 'Week' }).waitFor();
+    await p.keyboard.press('Escape');
+    await p.getByRole('dialog', { name: 'Usage' }).waitFor({ state: 'detached' });
+    // Allow answers from the list; the finished chat opens when tapped
+    await row.getByRole('button', { name: 'Allow', exact: true }).tap();
+    await row.waitFor({ state: 'detached', timeout: 10000 }); // answered: it leaves Needs you
+    await tab.locator('.chat-row', { hasText: 'overview finished' }).locator('.session-open').tap();
+    await p.locator('.phone-stack .chat-pane').waitFor();
+    assert.match(p.url(), new RegExp(`s=${finished.id}`));
+  } finally { await c.close(); }
+});
+
+await check('Overview never lists a working chat that needs nothing', async () => {
+  const worker = await chatIn('pocket', 'overview worker');
+  await post(`/agents/api/sessions/${worker.id}/send`, { text: 'wait' }); // the stand-in keeps working
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=overview`);
+    const tab = p.locator('.phone-pager section[aria-label=Overview]');
+    await tab.locator('.usage-window').first().waitFor();
+    const state = async () => (await post('/agents/api/workspace', undefined, 'GET')).sessions.find((s) => s.id === worker.id)?.state;
+    assert.equal(await state(), 'working');
+    await p.waitForTimeout(3500); // a workspace poll that knows it is working
+    assert.equal(await tab.getByText('overview worker').count(), 0);
+  } finally { await c.close(); }
+});
+
+await check('every Settings row opens its screen and Back returns', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=settings`);
+    const tab = p.locator('.phone-pager section[aria-label=Settings]');
+    await tab.locator('.settings-row').first().waitFor();
+    const rows = [['Connectors', 'connectors', (s) => s.getByRole('button', { name: 'Add server' })],
+      ['Plugins & skills', 'plugins', (s) => s.getByRole('tab', { name: 'Skills' })],
+      ['Credentials', 'credentials', (s) => s.getByRole('textbox', { name: 'Secret name' })],
+      ['History', 'history', (s) => s.getByRole('textbox', { name: 'Find a past chat' })],
+      ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
+      ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],
+      ['About', 'about', (s) => s.getByText('Homebot', { exact: true })]];
+    assert.deepEqual(await tab.locator('.settings-row').evaluateAll((els) => els.map((e) => e.textContent.trim())), rows.map(([label]) => label));
+    await tab.getByRole('button', { name: 'Lock', exact: true }).waitFor(); // signs out: not pressed here
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+    await p.screenshot({ path: `${SHOTS}/phone-settings.png` });
+    for (const [label, key, inside] of rows) {
+      await tab.locator('.settings-row', { hasText: label }).tap();
+      await p.waitForFunction((k) => new URLSearchParams(location.search).get('set') === k, key, { timeout: 5000 });
+      const screen = p.locator('.phone-stack .phone-screen').last();
+      assert.equal((await screen.locator('header h1').innerText()).trim(), label);
+      await inside(screen).first().waitFor({ timeout: 8000 });
+      assert.equal(await bar(p).isVisible(), false, `${label} covers the tab bar`);
+      await p.goBack();
+      await p.waitForFunction(() => !/set=/.test(location.search), null, { timeout: 5000 });
+      await p.locator('.phone-stack .phone-screen').waitFor({ state: 'detached' });
+      assert.equal(await bar(p).getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-current'), 'page');
+    }
+    // Appearance switches the theme
+    await tab.locator('.settings-row', { hasText: 'Appearance' }).tap();
+    const pick = (name) => p.locator('.phone-stack').getByRole('button', { name, exact: true }).or(p.locator('.phone-stack').getByRole('radio', { name, exact: true })).first().tap();
+    await pick('Light');
+    await p.waitForFunction(() => !document.documentElement.classList.contains('dark'));
+    await pick('Dark');
+    await p.waitForFunction(() => document.documentElement.classList.contains('dark'));
+  } finally { await c.close(); }
+});
+
+await check('Notifications: a switch per kind, kept after a reload; a kind that is off shows nothing', async () => {
+  const [c, p] = await cold();
+  const failRun = () => post('/agents/api/apps/weather/run', { parameters: { fail: true } });
+  const toast = p.locator('.notice', { hasText: 'App failed: weather' });
+  try {
+    await p.goto(`${BASE}/?set=notifications`);
+    const flip = (name) => p.locator('.phone-stack').getByRole('switch', { name, exact: true });
+    const states = async () => Object.fromEntries(await p.locator('.phone-stack').getByRole('switch').evaluateAll((els) => els.map((e) => [e.getAttribute('aria-label'), e.getAttribute('aria-checked')])));
+    await flip('Apps').waitFor({ timeout: 8000 });
+    assert.deepEqual(await states(), { Notifications: 'true', Finished: 'true', 'Needs you': 'true', 'Usage restored': 'true', 'Ticket done': 'true', Apps: 'true' });
+    await p.waitForFunction(() => localStorage.getItem('homebot-notice') !== null);
+    await flip('Apps').tap();
+    await p.reload();
+    await flip('Apps').waitFor({ timeout: 8000 });
+    await p.waitForFunction(() => document.querySelector('.phone-stack [role=switch][aria-label=Apps]').getAttribute('aria-checked') === 'false');
+    assert.equal((await states()).Finished, 'true');
+    await p.screenshot({ path: `${SHOTS}/phone-notifications.png` });
+    const before = await p.evaluate(() => localStorage.getItem('homebot-notice'));
+    await failRun();
+    await p.waitForFunction((b) => localStorage.getItem('homebot-notice') !== b, before, { timeout: 15000 }); // it arrived
+    await p.waitForTimeout(500);
+    assert.equal(await toast.count(), 0);
+    await flip('Apps').tap();
+    await failRun();
+    await toast.waitFor({ timeout: 15000 }); // only the new one
+    assert.equal(await toast.count(), 1);
+    await flip('Notifications').tap(); // the main switch: everything off, the choices stay
+    assert.equal(await toast.count(), 0);
+    assert.equal(await flip('Finished').getAttribute('aria-disabled'), 'true');
+    assert.equal(await p.evaluate(() => localStorage.getItem('homebot-notify')), 'off');
+  } finally { await c.close(); }
+});
+
+await check('History lists past chats and opens one read-only', async () => {
+  const old = await chatIn('pocket', 'history chat');
+  await post(`/agents/api/sessions/${old.id}/send`, { text: 'many' });
+  await new Promise((r) => setTimeout(r, 1500));
+  const chat = (await post('/agents/api/workspace', undefined, 'GET')).sessions.find((s) => s.id === old.id)?.chat;
+  await post(`/agents/api/sessions/${old.id}/close`, {});
+  const title = (await post('/agents/api/chats', undefined, 'GET')).chats.find((x) => x.id === chat)?.title;
+  assert.ok(title, 'the closed chat is a past chat');
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=settings`);
+    await p.locator('.phone-pager section[aria-label=Settings] .settings-row', { hasText: 'History' }).tap();
+    const row = p.locator('.phone-stack .past-row', { hasText: title }).first();
+    await row.waitFor({ timeout: 8000 });
+    await row.tap();
+    await p.waitForFunction((id) => new URLSearchParams(location.search).get('chat') === id, chat, { timeout: 5000 });
+    const pane = p.locator('.phone-stack .chat-pane');
+    await pane.getByRole('button', { name: 'Reopen as session' }).waitFor({ timeout: 8000 });
+    assert.equal(await pane.locator('textarea').count(), 0, 'read-only: no message box');
+    await p.goBack();
+    await p.waitForFunction(() => /set=history/.test(location.search) && !/chat=/.test(location.search), null, { timeout: 5000 });
+    await p.locator('.phone-stack .past-row', { hasText: title }).first().waitFor();
+    await p.goBack();
+    await p.waitForFunction(() => !/set=/.test(location.search), null, { timeout: 5000 });
+    assert.equal(await bar(p).getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-current'), 'page');
+  } finally { await c.close(); }
+});
+
+await check('Apps tab opens an app as a pushed screen', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=apps`);
+    const tab = p.locator('.phone-pager section[aria-label=Apps]');
+    assert.equal((await tab.locator('header h1').innerText()).trim(), 'Apps');
+    await tab.locator('.app-overview-row').waitFor();
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+    await p.waitForTimeout(300);
+    await p.screenshot({ path: `${SHOTS}/phone-apps.png` });
+    await tab.locator('.app-overview-row').tap();
+    await p.waitForFunction(() => /app=_overview/.test(location.search), null, { timeout: 5000 });
+    await p.locator('.phone-stack .phone-screen').waitFor();
+    assert.equal(await bar(p).isVisible(), false, 'the app covers the tab bar');
+    await p.goBack();
+    await p.waitForFunction(() => !/app=/.test(location.search) && /tab=apps/.test(location.search), null, { timeout: 5000 });
+    await p.locator('.phone-stack .phone-screen').waitFor({ state: 'detached' });
+  } finally { await c.close(); }
+});
+
+for (const s of (await post('/agents/api/workspace', undefined, 'GET')).sessions || []) await post(`/agents/api/sessions/${s.id}/close`, {});
+await post('/tmux/api/sessions/phterm', null, 'DELETE');
+await browser.close();
+if (errors.length) failed.push(`page errors: ${errors.join('; ')}`);
+if (failed.length) { console.log(`${failed.length} failed`); process.exit(1); }
+console.log('all phone checks passed');

