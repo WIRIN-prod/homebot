@@ -67,6 +67,12 @@ test('packages that do not install, a sick app and a failed call each fail the t
   assert.equal(containers.size + networks.size, 0, 'nothing is left behind');
 });
 
+test('a Node app with flows gets both kinds of packages', async () => {
+  const { box, ran } = setup();
+  await box.test({ id: 'todo', files: { 'server.js': 'x', 'package.json': '{}', 'requirements.txt': 'httpx' } });
+  assert.deepEqual(ran.filter((a) => a.includes('--rm')).map((a) => a[a.indexOf('-w') + 3]), ['pip', 'npm']);
+});
+
 test('a missing docker is said plainly', async () => {
   const { box, broken } = setup();
   broken.missing = true;

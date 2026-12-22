@@ -133,15 +133,19 @@ export function createAppBox({
   const hashOf = (id, files) => crypto.createHash('sha256').update(JSON.stringify([id, Object.entries(files).sort()])).digest('hex').slice(0, 16);
 
   async function install(id, code, files) {
-    const command = (files['requirements.txt'] || '').replace(/#.*/g, '').trim()
-      ? ['pip', 'install', '--no-cache-dir', '--disable-pip-version-check', '--target', '/app/packages', '-r', 'requirements.txt']
-      : files['package.json'] ? ['npm', 'install', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund'] : null;
-    if (!command) return null;
+    const commands = []; // a Node app with a flows.py has both
+    if ((files['requirements.txt'] || '').replace(/#.*/g, '').trim()) commands.push(['pip', 'install', '--no-cache-dir', '--disable-pip-version-check', '--target', '/app/packages', '-r', 'requirements.txt']);
+    if (files['package.json']) commands.push(['npm', 'install', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund']);
     const container = `${prefix}.install.${id}`;
-    await docker(['rm', '-f', container]);
-    const r = await docker(['run', '--rm', '--name', container, ...await held(id), '-v', `${code}:/app`, '-w', '/app', image, ...command], { timeout: 300_000 });
-    if (r.code) await docker(['rm', '-f', container]); // a timeout ends the command, not the container
-    return r.code ? `The packages could not be installed:\n${clip(r.out, 3000)}` : null;
+    for (const command of commands) {
+      await docker(['rm', '-f', container]);
+      const r = await docker(['run', '--rm', '--name', container, ...await held(id), '-v', `${code}:/app`, '-w', '/app', image, ...command], { timeout: 300_000 });
+      if (r.code) {
+        await docker(['rm', '-f', container]); // a timeout ends the command, not the container
+        return `The packages could not be installed:\n${clip(r.out, 3000)}`;
+      }
+    }
+    return null;
   }
 
   // one request the agent listed; no redirects, so an app cannot send Homebot's request somewhere else
