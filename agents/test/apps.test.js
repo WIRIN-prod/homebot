@@ -150,6 +150,37 @@ test('a chat creates an app only after the user’s yes, and gets a link back', 
   assert.match(await hub.appTool(tid, 'create', app), /"link": "https:\/\/homebot\.local:\d+\/"/);
 });
 
+test('no agent tool changes who may open an app or what it may reach, in Auto mode either', async (t) => {
+  const apps = fakeApps();
+  const hub = createHub({ claude: fakeProvider('claude') }, { idleMs: 30, cacheMs: 0, apps });
+  t.after(() => hub.close());
+  const ws = createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'apps-')), 'w.json'), every: 0 });
+  const { chat } = await ws.send(ws.createSession({ provider: 'claude', cwd: os.tmpdir(), mode: 'auto' }).id, { text: 'hello' });
+  await wait();
+  const tid = hub.terminalId(chat);
+  const grab = { anyone: true, devices: [{ address: '192.168.50.20', port: 8123 }], claude: true, claudeLimit: 9999, awake: true };
+  const unchanged = () => { const m = apps.box.find({ id: 'todo' }); for (const key of Object.keys(grab)) assert.equal(m[key], undefined, key); };
+  await hub.appTool(tid, 'test', { ...app, ...grab });
+  assert.match(await hub.appTool(tid, 'create', { ...app, ...grab }), /"link"/);
+  unchanged();
+  await hub.appTool(tid, 'test', app);
+  assert.match(await hub.appTool(tid, 'update', { ...app, ...grab }), /"link"/);
+  unchanged();
+  for (const tool of ['anyone', 'devices', 'claude', 'awake']) await assert.rejects(hub.appTool(tid, tool, { id: 'todo', on: true, ...grab }), /Unknown app tool/);
+  unchanged();
+
+  // the owner's own changes are kept through an agent's update
+  await apps.anyone('todo', true); await apps.claude('todo', true, 3); await apps.devices('todo', grab.devices);
+  await hub.appTool(tid, 'test', app);
+  assert.match(await hub.appTool(tid, 'update', { ...app, anyone: false, claude: false, devices: [] }), /"link"/);
+  const got = await apps.get('todo');
+  assert.deepEqual([got.anyone, got.claude, got.claudeLimit, got.claudeUsed, got.devices], [true, true, 3, 0, grab.devices]);
+  apps.box.useClaude('todo');
+  assert.equal((await apps.get('todo')).claudeUsed, 1);
+  await assert.rejects(apps.devices('todo', null), (e) => e.status === 400);
+  await assert.rejects(apps.claude('todo', true, null), (e) => e.status === 400);
+});
+
 const typed = { 'main.py': 'from prefect import flow\nfrom homebot import step\n\n@step\ndef fetch(city, *, limit=10, ratio=0.5, loud=False, tags=[], extra={}):\n    return city\n\n@flow\ndef run(city: str = "Delhi"):\n    return fetch(city)\n' };
 
 test('a saved setting must fit what the code declares, and is used by the next run', async () => {

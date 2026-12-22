@@ -319,6 +319,9 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
           start: () => apps.start(id),
           back: () => apps.back(id, Number(b.version), b.data === 'copy'),
           awake: () => apps.awake(id, b.on === true),
+          anyone: () => apps.anyone(id, b.on === true),
+          devices: () => apps.devices(id, b.devices ?? null),
+          claude: () => apps.claude(id, b.on === true, b.limit),
           delete: () => apps.remove(id),
         };
         if (Object.hasOwn(change, action)) { await change[action](); return send(res, 200, {}); }

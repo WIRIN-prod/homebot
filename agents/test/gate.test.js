@@ -99,6 +99,22 @@ test('unknown addresses, stopped apps and calls without a cookie', async () => {
   assert.equal((await gate.check(visit('home.test:18501', '/', { cookie }))).status, 503);
 });
 
+test('an app open to anyone needs no sign-in until the switch is off again; foreign pages stay refused', async () => {
+  const { gate } = setup();
+  const app = apps[0], at = 'todo.home.test:18443';
+  const call = (more = {}) => gate.check(visit(at, '/api/items', { 'sec-fetch-dest': 'empty', ...more }));
+  assert.equal((await call()).status, 401);
+  app.anyone = true;
+  try {
+    assert.deepEqual(await call(), { status: 200, headers: { 'x-homebot-upstream': '10.0.0.2:8000' } });
+    assert.equal((await gate.check(visit('home.test:18500'))).status, 200, 'by port too');
+    assert.equal((await call({ origin: 'https://home.test:18443' })).status, 403);
+    assert.equal((await gate.check(visit('notes.home.test:18443'))).status, 302, 'one app only');
+  } finally { delete app.anyone; }
+  assert.equal((await call()).status, 401, 'at the next request');
+  assert.equal((await gate.check(visit(at))).status, 302);
+});
+
 test('only the address’s own page, or a plain page visit, gets through', async () => {
   const h = (more) => ({ 'x-forwarded-host': 'todo.home.test:18443', ...more });
   const nav = { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };

@@ -681,14 +681,17 @@ export function createAppBox({
     } catch { return []; }
   }
 
-  // counts one question to Claude against the app's daily limit; kept beside the app, where it cannot reach
+  // today's questions to Claude and the daily limit; kept beside the app, where it cannot reach
+  function claudeUse(id) {
+    const m = mustHave(id), day = new Date(now()).toLocaleDateString('en-CA'), used = readJson(appFile(id, 'usage.json'));
+    return { day, used: used?.day === day ? used.count : 0, limit: m.claudeLimit ?? CLAUDE_CALLS };
+  }
+  // counts one question to Claude against the app's daily limit
   function useClaude(id) {
-    const m = mustHave(id);
-    if (m.claude !== true) throw fail(403, 'Claude is off for this app. Turn it on on the app’s page in Homebot.');
-    const limit = m.claudeLimit ?? CLAUDE_CALLS, day = new Date(now()).toLocaleDateString('en-CA'), file = appFile(id, 'usage.json');
-    const used = readJson(file), count = used?.day === day ? used.count : 0;
-    if (count >= limit) throw fail(429, `This app may ask Claude ${limit} times a day, and has.`);
-    writeJson(file, { day, count: count + 1 });
+    if (mustHave(id).claude !== true) throw fail(403, 'Claude is off for this app. Turn it on on the app’s page in Homebot.');
+    const { day, used, limit } = claudeUse(id);
+    if (used >= limit) throw fail(429, `This app may ask Claude ${limit} times a day, and has.`);
+    writeJson(appFile(id, 'usage.json'), { day, count: used + 1 });
   }
 
   const runs = createRuns({ now }), sent = new Map(); // app id: what it reported in the last minute
@@ -786,6 +789,8 @@ export function createAppBox({
       fs.mkdirSync(trash, { recursive: true });
       fs.renameSync(appDir(id), path.join(trash, `${id}-${Date.now()}`));
     }),
+    // opens without signing in to whoever reaches the address; the gate reads it at every request
+    setAnyone: (id, on) => edit(id, (m) => { m.anyone = on === true; }),
     // the devices at home the app may reach; a running app is restarted behind the new fence
     setDevices: (id, devices) => locked(id, async () => {
       const old = mustHave(id), file = path.join(appDir(id), 'app.json');
@@ -853,6 +858,7 @@ export function createAppBox({
     checkFailed,
     hooked,
     useClaude,
+    claudeUse,
     record,
     graph,
     runs: (id, some) => { mustHave(id); return runs.list(appFile(id, 'runs'), some); },

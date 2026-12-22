@@ -18,7 +18,7 @@ import { Problem } from './forms';
 import StatusDot from './status-dot';
 import AppCanvas from './app-canvas';
 import Versions from './app-versions';
-import { addresses, Schedule, Secrets, SettingsForm, specOf, Webhook } from './app-forms';
+import { Access, addresses, Schedule, Secrets, SettingsForm, specOf, Webhook } from './app-forms';
 import { agentApi, ago } from '../../lib/chat';
 import { sayCron } from '../../lib/canvas';
 import { BAD, BAR, FAILED, OK, OVERVIEW, dot, runView, sec, when } from './apps';
@@ -198,8 +198,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
     {at && <p className="app-addresses flex flex-col break-all">{[at.name, at.port].filter(Boolean).map((url) => <a key={url} className="text-link hover:underline" href={url} target="_blank" rel="noopener noreferrer">{url}</a>)}</p>}
     <div className="flex flex-wrap gap-4">
       {runnable && <label className="flex items-center gap-1.5">Enabled<Switch checked={!app.paused} disabled={busy === 'pause'} onCheckedChange={(on) => act('pause', () => agentApi(`apps/${id}/pause`, { paused: !on }))} aria-label="Enabled"/></label>}
-      {!old && <label className="flex items-center gap-1.5" title="Without this it sleeps after 30 minutes unused">Keep awake<Switch checked={!!app.awake} disabled={busy === 'awake'} onCheckedChange={(on) => act('awake', () => agentApi(`apps/${id}/awake`, { on }))} aria-label="Keep awake"/></label>}
-      <label className="flex items-center gap-1.5">Notifications<Switch checked={!app.muted} disabled={busy === 'mute'} onCheckedChange={(on) => act('mute', () => agentApi(`apps/${id}/mute`, { muted: !on }))} aria-label="Notifications"/></label>
+      {old && <label className="flex items-center gap-1.5">Notifications<Switch checked={!app.muted} disabled={busy === 'mute'} onCheckedChange={(on) => act('mute', () => agentApi(`apps/${id}/mute`, { muted: !on }))} aria-label="Notifications"/></label>}
     </div>
   </section>;
   const tabs = old ? [['runs', 'Runs'], ['code', 'Code']] : [['canvas', 'Canvas'], ['runs', 'Runs'], ['settings', 'Settings'], ['versions', 'Versions']];
@@ -270,6 +269,8 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
             {settings.length > 0 && <SettingsForm app={app} items={settings} busy={busy} act={act}/>}
 
             <Secrets app={app} act={act}/>
+
+            <Access key={app.id} app={app} busy={busy} act={act}/>
       </div></TabsContent>}
 
       <TabsContent value={old ? 'code' : 'versions'} className="flex-none"><div className="mx-auto flex max-w-3xl flex-col gap-2 p-3.5">

@@ -1,6 +1,6 @@
 'use client';
 
-// The forms of one app (schedule, webhook, settings, secrets), used by its Settings tab and by the canvas's panel.
+// The forms of one app (schedule, webhook, settings, secrets, access), used by its Settings tab and by the canvas's panel.
 // act(name, fn) runs a change, then reloads and shows what went wrong.
 import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
@@ -97,6 +97,49 @@ function SecretValue({ app, name, busy, act }) {
 export function UsedSecrets({ app, names, busy, act }) {
   return <section className="panel-secrets flex flex-col gap-2" aria-label="Secrets"><h3 className="text-sm font-medium">Secrets</h3>
     {names.map((name) => <SecretValue key={name} app={app} name={name} busy={busy} act={act}/>)}</section>;
+}
+
+// what the app may do and who may open it. Only here: no agent can change these.
+export function Access({ app, busy, act }) {
+  const [device, setDevice] = useState({ address: '', port: '' });
+  const [limit, setLimit] = useState(null); // what is being typed, until the saved one has changed
+  useEffect(() => setLimit(null), [app.claudeLimit]);
+  const devices = app.devices || [];
+  const send = (name, action, body) => act(name, () => agentApi(`apps/${app.id}/${action}`, body));
+  const toggle = (label, checked, name, change) => <label className="flex w-fit items-center gap-2 text-sm font-medium">{label}
+    <Switch checked={checked} disabled={busy === name} onCheckedChange={change} aria-label={label}/></label>;
+  const note = (text) => <p className="text-sm text-muted-foreground">{text}</p>;
+  return <section className="app-access flex flex-col gap-4" aria-label="Access"><h3 className="text-sm font-medium">Access</h3>
+    <div className="flex flex-col gap-1">
+      {toggle('Anyone on my network', !!app.anyone, 'anyone', (on) => send('anyone', 'anyone', { on }))}
+      {note('Opens without signing in, for everyone who can reach its address, also over Tailscale. They can do whatever its page does. Its canvas, settings and runs still need your sign-in.')}
+    </div>
+    <div className="app-devices flex flex-col gap-1.5">
+      <h4 className="text-sm font-medium">Devices at home</h4>
+      {note('The app reaches the internet, but nothing on your home network except what is listed here. A change restarts the app.')}
+      <ul>{devices.map((d, i) => <li key={`${d.address}:${d.port}`} className="flex items-center gap-2 text-sm"><span className="flex-1 font-mono text-xs">{d.address}:{d.port}</span>
+        <Button variant="ghost" size="icon-sm" aria-label={`Remove ${d.address}:${d.port}`} disabled={busy === 'devices'} onClick={() => send('devices', 'devices', { devices: devices.filter((_, j) => j !== i) })}><Trash2/></Button></li>)}</ul>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); act('devices', async () => { await agentApi(`apps/${app.id}/devices`, { devices: [...devices, { address: device.address.trim(), port: Number(device.port) }] }); setDevice({ address: '', port: '' }); }); }}>
+        <Input className="min-w-0 flex-1" aria-label="Device address" placeholder="192.168.1.20" inputMode="decimal" value={device.address} onChange={(e) => setDevice({ ...device, address: e.target.value })}/>
+        <Input className="w-20" aria-label="Device port" placeholder="port" inputMode="numeric" value={device.port} onChange={(e) => setDevice({ ...device, port: e.target.value })}/>
+        <Button type="submit" variant="outline" disabled={!device.address || !device.port || busy === 'devices'}><Plus data-icon="inline-start"/>Allow</Button></form>
+      {busy === 'devices' && <p className="text-sm text-muted-foreground" role="status">Restarting the app…</p>}
+    </div>
+    <div className="app-claude flex flex-col gap-1.5">
+      {toggle('Use Claude', !!app.claude, 'claude', (on) => send('claude', 'claude', { on }))}
+      {note('Lets the app’s steps ask Claude. Each question counts towards your Claude plan’s usage limits.')}
+      <form className="flex flex-wrap items-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); act('claude', async () => { await agentApi(`apps/${app.id}/claude`, { on: !!app.claude, limit: String(limit).trim() ? Number(limit) : null }); }); }}>
+        <label htmlFor="app-claude-limit">Daily limit</label>
+        <Input id="app-claude-limit" className="w-20" inputMode="numeric" value={limit ?? app.claudeLimit} onChange={(e) => setLimit(e.target.value)}/>
+        <Button type="submit" variant="outline" disabled={limit === null || String(limit) === String(app.claudeLimit) || busy === 'claude'}>Save limit</Button>
+        <span className="app-claude-used text-muted-foreground">{app.claudeUsed} used today</span></form>
+    </div>
+    <div className="flex flex-col gap-2">
+      {toggle('Notifications', !app.muted, 'mute', (on) => send('mute', 'mute', { muted: !on }))}
+      {toggle('Keep awake', !!app.awake, 'awake', (on) => send('awake', 'awake', { on }))}
+      {note('Without Keep awake it sleeps after 30 minutes unused.')}
+    </div>
+  </section>;
 }
 
 // all of this app's secrets

@@ -242,6 +242,13 @@ container.
   The protection is removing cookies both ways at Caddy, checking `Origin` and `Sec-Fetch-Site`, and `__Host-` cookies.
   The sign-in cookie changes, so everyone signs in once more.
 
+## Access (built: `app/ui/app-forms.js`, `agents/gate.js`)
+
+- The switches are fields of `app.json`: `anyone`, `devices`, `claude`, `claudeLimit`, beside `muted` and `awake`. Only
+  `/api/apps/<id>/{anyone,devices,claude,mute,awake}` change them; no app tool does, and an update keeps them.
+- `anyone` is read by the gate at every request: the app's address needs no cookie, the rule against foreign pages still
+  holds, and such a visitor can wake a sleeping app. A connection already open (a WebSocket) lasts until it closes.
+
 ## Versions and going back (built: `agents/app-box.js`, `app/ui/app-versions.js`)
 
 - Each update is a new `versions/<n>/` with an entry in `versions.json`. The newest 10 and the running one are kept.

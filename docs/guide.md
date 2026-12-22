@@ -189,6 +189,20 @@ Do it again when `HOMEBOT_SITES` or the ports change; adding an app needs nothin
 
 An app opens only for someone signed in to Homebot. It gets a cookie of its own for that; it never sees Homebot's, and signing out of Homebot ends it too.
 
+### Access
+
+An app's **Settings** tab has an **Access** part. Only you can change it: no agent tool does, in Auto mode either. An
+agent that needs something asks you in words.
+
+- **Anyone on my network** (off at first): the app opens without signing in, for everyone who can reach its address, also
+  over Tailscale. They can do whatever its page does. Its canvas, settings and runs stay behind your sign-in. Turning it
+  off ends visits by signed-out people at their next request.
+- **Devices at home**: the app reaches the internet but nothing on your home network, except the addresses and ports
+  listed here. A change restarts the app.
+- **Use Claude** (off at first): lets the app's steps ask Claude, up to the daily limit (20 unless you set another). The
+  screen shows how many were used today. Each counts towards your Claude plan's usage limits.
+- **Notifications** and **Keep awake**.
+
 ### Versions and going back
 
 Every change you approve is a version, with its date, a one-line reason and the chat it came from. The last 10 are kept. Before an update Homebot also copies the app's data, and keeps the last 3 copies.

@@ -86,7 +86,7 @@ await check('the Notifications switch turns an app\'s notifications off, and it 
   const bell = page.getByRole('switch', { name: 'Notifications', exact: true });
   assert.equal(await bell.getAttribute('aria-checked'), 'true');
   await bell.click();
-  await page.waitForFunction(() => document.querySelector('.app-about [aria-label="Notifications"]')?.getAttribute('aria-checked') === 'false');
+  await page.waitForFunction(() => document.querySelector('.app-access [aria-label="Notifications"]')?.getAttribute('aria-checked') === 'false');
   await page.reload();
   await tab('Settings');
   await bell.waitFor();
@@ -172,6 +172,30 @@ async function tryPage(context, label) {
   await p.screenshot({ path: `${process.env.SHOTS || '/tmp'}/app-page-${label}.png` });
   await p.close();
 }
+// the Access part: a device allowed and removed, Claude and its limit; everything is left as it was
+async function useAccess(p) {
+  const access = p.locator('.app-access');
+  const on = (name, value) => access.locator(`[role=switch][aria-label="${name}"][aria-checked="${value}"]`).waitFor();
+  for (const name of ['Anyone on my network', 'Use Claude', 'Keep awake']) await on(name, false);
+  await access.getByLabel('Device address').fill('192.168.50.20');
+  await access.getByLabel('Device port').fill('8123');
+  await access.getByRole('button', { name: 'Allow' }).click();
+  await access.getByRole('button', { name: 'Remove 192.168.50.20:8123' }).click();
+  await access.getByRole('button', { name: 'Remove 192.168.50.20:8123' }).waitFor({ state: 'detached' });
+  await access.getByRole('switch', { name: 'Use Claude' }).click(); await on('Use Claude', true);
+  const limit = String(Number(await access.getByLabel('Daily limit').inputValue()) + 1);
+  await access.getByLabel('Daily limit').fill(limit);
+  await access.getByRole('button', { name: 'Save limit' }).click();
+  await access.getByRole('button', { name: 'Save limit' }).and(p.locator(':disabled')).waitFor();
+  assert.equal(await access.getByLabel('Daily limit').inputValue(), limit);
+  assert.match(await access.locator('.app-claude-used').innerText(), /used today/);
+  await access.getByRole('switch', { name: 'Use Claude' }).click(); await on('Use Claude', false);
+}
+await check('Access: devices and Claude are changed in the app’s settings (desktop)', async () => {
+  await tab('Settings');
+  await useAccess(page);
+  await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/app-access.png` });
+});
 await check('the app\'s page opens at its address and calls its backend (desktop)', () => tryPage(page.context(), 'Paris'));
 await check('at phone size the app page has Open, and the app\'s page works', async () => {
   const phone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -180,6 +204,12 @@ await check('at phone size the app page has Open, and the app\'s page works', as
   await p.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
   await p.goto(`${BASE}/?app=weather`);
   const open = p.locator('.app-pane .app-open');
+  await open.waitFor({ timeout: 10000 });
+  await p.locator('.app-pane').getByRole('tab', { name: 'Settings', exact: true }).click();
+  await useAccess(p);
+  await p.screenshot({ path: `${process.env.SHOTS || '/tmp'}/app-access-phone.png`, fullPage: true });
+  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll on a phone');
+  await p.goto(`${BASE}/?app=weather`);
   await open.waitFor({ timeout: 10000 });
   assert.ok(await open.isVisible());
   await p.screenshot({ path: `${process.env.SHOTS || '/tmp'}/apps-phone-open.png` });
@@ -192,6 +222,24 @@ await check('signed out, the app\'s page and its backend are refused', async () 
   await p.goto(`https://localhost:${port}/`);
   assert.equal(new URL(p.url()).origin, BASE, 'sent to sign in');
   assert.equal((await out.request.get(`${BASE}/agents/api/apps/weather`)).status(), 401);
+  await out.close();
+});
+await check('“Anyone on my network” opens the app signed out, and turning it off ends that', async () => {
+  await page.locator('.app-row', { hasText: 'Morning weather' }).click();
+  await page.waitForURL(/app=weather/);
+  await tab('Settings');
+  const anyone = page.getByRole('switch', { name: 'Anyone on my network' });
+  await anyone.click();
+  await page.locator('.app-access [aria-label="Anyone on my network"][aria-checked="true"]').waitFor();
+  const out = await browser.newContext({ ignoreHTTPSErrors: true });
+  const p = await out.newPage();
+  await p.goto(`https://localhost:${port}/`);
+  await p.locator('h1', { hasText: 'Morning weather' }).waitFor({ timeout: 15000 });
+  assert.equal((await out.request.get(`${BASE}/agents/api/apps/weather`)).status(), 401, 'its settings and record stay behind the sign-in');
+  await anyone.click();
+  await page.locator('.app-access [aria-label="Anyone on my network"][aria-checked="false"]').waitFor();
+  await p.reload();
+  assert.equal(new URL(p.url()).origin, BASE, 'sent to sign in');
   await out.close();
 });
 await check('an app can be kept awake, and taken back to an earlier version from the Versions tab', async () => {

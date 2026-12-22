@@ -77,8 +77,11 @@ Triggers
 
 Homebot
 - notify(title, text="", link="") sends a notification to the user's phone and Homebot, at most 10 an hour.
-- ask(prompt) asks Claude and returns text. It works only when the user has turned the app's Claude switch on.
+- ask(prompt) asks Claude and returns text. It works only when the user has turned the app's Claude switch on, up to a daily limit.
 - The app reaches the internet, but not devices on the home network unless the user allows them.
+- Only the user can change what an app may do: opening it without sign-in to anyone on their network, the devices at home
+  it may reach, and the Claude switch with its daily limit. They are on the app's Settings tab, under Access, all off at
+  first, and no tool changes them. When an app needs one, ask the user in words (for a device, give its address and port).
 
 app_test builds the app, starts it on empty data and tries what you list in "calls". Always list calls that show it
 works, for example [{"method": "POST", "path": "/api/items", "body": {"text": "milk"}},
@@ -133,7 +136,8 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const { hook, due: _, ...rest } = m;
     const [up, next] = await Promise.all([running(id), box.upcoming(id)]);
     const incomplete = box.graph(id)?.incomplete;
-    return { ...rest, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id), versions: box.versions(id),
+    const { used, limit } = box.claudeUse(id);
+    return { ...rest, claudeUsed: used, claudeLimit: limit, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id), versions: box.versions(id),
       runs: box.runs(id, { limit: 20 }).map(brief), upcoming: next.map((r) => due(id, r)) };
   }
 
@@ -196,6 +200,10 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     start: async (id) => { need(id); await box.start(id); },
     back: async (id, version, copy) => { need(id); await box.goBack(id, version, { copy }); },
     awake: async (id, on) => { need(id); await box.setAwake(id, on); },
+    // the owner's access switches, for the screens only: no agent tool reaches these
+    anyone: async (id, on) => { need(id); await box.setAnyone(id, on); },
+    devices: async (id, devices) => { need(id); await box.setDevices(id, devices); },
+    claude: async (id, on, limit) => { need(id); await box.setClaude(id, on, limit); },
     remove: async (id) => (isOld(id) ? old.remove(id) : (need(id), box.remove(id))),
     hooked: (id, token, raw) => (onBox(id) ? box : old).hooked(id, token, raw),
     notify: (id, message) => (onBox(id) ? box : old).notify(id, message),

@@ -1,5 +1,6 @@
 // Who may open an app at its own address. Caddy asks here before it passes anything to an app's container.
 // An app has no sign-in of Homebot's: it gets a cookie for that one app, made from a one-use token.
+// An app the owner opened to anyone on the network needs neither; the rule against foreign pages still holds.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { COOKIE_NAME } from '../lib/auth.js';
@@ -87,7 +88,7 @@ export function createGate({ box, key, file, sites = process.env.HOMEBOT_SITES |
       let url; try { url = new URL(`https://app${headers['x-forwarded-uri'] || '/'}`); } catch { return noApp(); }
       if (url.pathname === '/_homebot/enter') return enter(id, url.searchParams);
       const visit = method === 'GET' && [undefined, 'document'].includes(headers['sec-fetch-dest']);
-      if (!signedIn(headers, id)) {
+      if (found.app.anyone !== true && !signedIn(headers, id)) { // "anyone": the owner's switch for this one app
         if (!visit) return page(401, 'Sign in required', 'Open the app again.');
         return to(`${found.home}/open-app?${new URLSearchParams({ app: id, by: found.by, to: url.pathname + url.search })}`);
       }
