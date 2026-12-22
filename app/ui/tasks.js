@@ -4,7 +4,6 @@
 // the step that is running. Everything about the ticket is in it: the questions, the plan, the tickets inside it, and every step's chat.
 // Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone one column shows at a time.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ReactFlowProvider } from '@xyflow/react';
 import { ArrowDown, ArrowUp, Bot, ChevronLeft, MessageSquarePlus, MessagesSquare, Plus, Settings2, SquareKanban, Trash2, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,8 +18,10 @@ import StatusDot from './status-dot';
 import { when } from './apps';
 import { Preview } from './files';
 import MergeButton from './merge-pr';
-import { DOT, Field, Graph, NONE, Pick, themeNow, Toggle, WorkflowEditor } from './workflow-editor';
+import { DOT, Field, NONE, Pick, themeNow, Toggle, WorkflowEditor } from './workflow-editor';
 import { AGENT_ICON } from './projects';
+import LiveView from './live-view';
+import { ticketGraph } from '../../lib/live';
 import { agentApi, PROVIDERS } from '../../lib/chat';
 
 const ROLES = [['backlog', 'Backlog (new tickets land here)'], ['todo', 'To-do (waiting to start)'], ['work', 'Working (dropping a card here starts it)'], ['needs', 'Needs you'], ['done', 'Done']];
@@ -347,6 +348,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const parent = t.parent && tickets.find((x) => x.id === t.parent);
   const childTypes = board.types.filter((x) => x.parents.includes(t.type));
   const set = (k) => (v) => setEdit({ ...edit, [k]: v });
+  const graph = t.steps && ticketGraph(t, done);
+  const live = graph?.nodes.map(({ session, ticket, ...n }) => ({ ...n, onOpen: session ? () => onSession(session) : ticket ? () => onOpen(ticket) : undefined }));
   return <div className="flex flex-col gap-6">
     <div className="flex flex-wrap items-center gap-2">
       <TypeTag board={board} t={t}/>
@@ -410,7 +413,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
 
     {t.steps && <section className="flex flex-col gap-2">
       <h4 className="text-xs font-semibold text-muted-foreground">Workflow · {t.workflow.name}</h4>
-      <ReactFlowProvider><Graph wf={t.workflow} board={board} states={t.steps} onSelect={(sid) => t.steps[sid]?.session && onSession(t.steps[sid].session)}/></ReactFlowProvider>
+      <LiveView nodes={live} links={graph.links} label="Live view of the run"/>
       <ol className="flex flex-col divide-y rounded-xl border">{t.workflow.nodes.map((n) => { const s = t.steps[n.id] || {}; return <li key={n.id} className="flex flex-col gap-1 px-3 py-2">
         <div className="flex items-center gap-2">
           <StatusDot state={DOT[sessionsOf(s).some((r) => r.live?.state === 'needs') ? 'needs' : s.state] || ''}/>

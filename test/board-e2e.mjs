@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
-const BASE = 'https://localhost:18444';
+const BASE = process.env.BASE || 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
 const REPO = `${STAGE}/docs/board-repo`;
 const SHOTS = process.env.SHOTS || STAGE;
@@ -187,6 +187,24 @@ await check('each step and sub-ticket has its own chat, reached from the ticket;
   assert.equal(await page.locator('.chat-row', { hasText: 'A coloured banner' }).count(), 0);
   await page.goto(`${BASE}/?s=${t.id}`); // how a notice links to it
   await page.getByRole('heading', { name: 'A coloured banner' }).waitFor();
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+});
+
+await check('the live view shows steps and the tickets inside as nodes; a node opens its chat by mouse and by keyboard', async () => {
+  await page.locator('.ticket-card', { hasText: 'A coloured banner' }).click();
+  const view = page.getByRole('group', { name: 'Live view of the run' });
+  const chat = page.getByRole('region', { name: 'Chat' });
+  for (const name of [/Plan, Done/, /#\d+ Build the first part, Done/, /#\d+ Build the second part, Done/, /Review, Done/, /Publish, Done/]) await view.getByRole('button', { name }).waitFor();
+  await page.screenshot({ path: `${SHOTS}/board-live.png` });
+  await view.getByRole('button', { name: /Build the first part/ }).click();
+  await chat.getByText('Done with my part.').waitFor();
+  await page.goBack();
+  await view.getByRole('button', { name: /Plan, Done/ }).focus();
+  await page.keyboard.press('Tab');
+  assert.match(await page.evaluate(() => document.activeElement.textContent), /Build the first part/, 'Tab goes on the way the work flows');
+  await page.keyboard.press('Enter');
+  await chat.getByText('Done with my part.').waitFor();
+  await page.goBack();
   await page.getByRole('button', { name: 'Back to the board' }).click();
 });
 
@@ -413,6 +431,8 @@ await check('the phone has a Board tab showing one column at a time', async () =
   await phone.getByRole('heading', { name: 'A coloured banner' }).waitFor();
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing spills sideways');
   await phone.screenshot({ path: `${SHOTS}/board-ticket-phone.png` });
+  const node = (name) => phone.getByRole('group', { name: 'Live view of the run' }).getByRole('button', { name }).boundingBox();
+  assert.ok((await node(/Review/)).y > (await node(/Plan/)).y, 'top to bottom on a phone');
   await phone.getByRole('button', { name: 'Workflows' }).click();
   await phone.locator('.react-flow__node', { hasText: 'Review' }).first().waitFor();
   await phone.screenshot({ path: `${SHOTS}/workflow-phone.png` });
