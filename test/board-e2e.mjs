@@ -37,6 +37,9 @@ await post('/agents/api/tasks', { project: 'board', type: 'task', parent: story.
 await post('/agents/api/tasks', { project: 'board', type: 'bug', parent: feature.id, title: 'Reset link expires too early', points: 1 });
 
 const board = page.getByRole('region', { name: 'Board' });
+// a pipeline run left waiting for your OK would count on the Board for every check after it
+const stopRuns = async () => { for (const r of (await post('/agents/api/pipelines')).runs || []) await post(`/agents/api/pipelines/${r.id}/stop`, {}); };
+await stopRuns();
 const inColumn = (c, text) => board.getByRole('region', { name: c }).getByText(text);
 
 await check('the Board rail button opens the board; what is inside a ticket is counted in its card, not shown as cards', async () => {
@@ -532,9 +535,89 @@ await check('on the phone: Talk it through is a Chat tab beside the Form, Add cr
   await ticketCommand(phone, true);
 });
 
+// Pipelines: a project of its own, with a real origin for "Run now" to take merged main from
+const PIPE = `${STAGE}/docs/pipe-repo`;
+rmSync(PIPE, { recursive: true, force: true }); rmSync(`${PIPE}.git`, { recursive: true, force: true });
+execFileSync('git', ['clone', '-q', '--bare', REPO, `${PIPE}.git`]);
+execFileSync('git', ['clone', '-q', `${PIPE}.git`, PIPE]);
+await post('/agents/api/projects', { projects: [{ id: 'board', label: 'Board repo', cwd: REPO }, { id: 'pipe', label: 'Pipe repo', cwd: PIPE, test: 'echo tests ran' }] });
+const pipeline = async () => (await post('/agents/api/pipelines?project=pipe'));
+const names = async () => (await pipeline()).steps.map((s) => `${s.group}:${s.name}`);
+const openPipelines = async (p) => {
+  await p.getByRole('button', { name: 'Pipelines' }).click();
+  await p.locator('#pl-project').click();
+  await p.getByRole('option', { name: 'Pipe repo', exact: true }).click();
+};
+
+await check('a pipeline is made, reordered by keyboard, saved, run by hand and kept from being lost', async () => {
+  await post('/agents/api/pipelines', { project: 'pipe', steps: [] });
+  await page.goto(BASE);
+  await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  await openPipelines(page);
+  const checks = page.getByRole('region', { name: 'Build and test' }), deploys = page.getByRole('region', { name: 'Deploy (after your OK)' });
+  await page.getByRole('button', { name: /Add its test command, echo tests ran/ }).click();
+  await checks.getByRole('button', { name: 'Add a build or test step' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText(/give every step a name/i).waitFor(); // the service's own words, beside Save
+  const added = checks.locator('.pipeline-step').nth(1);
+  await added.getByLabel('Name').fill('Ship');
+  await added.getByLabel('Command').fill('echo shipped');
+  await added.getByRole('button', { name: 'Move Ship up' }).focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await checks.locator('.pipeline-step').first().getByLabel('Name').inputValue(), 'Ship');
+  await checks.getByRole('button', { name: 'Move Ship to Deploy (after your OK)' }).focus();
+  await page.keyboard.press('Space');
+  await deploys.getByText('This restarts Homebot').click();
+  assert.equal(await page.getByRole('button', { name: 'Run now' }).isDisabled(), true, 'only what is saved runs');
+  // leaving asks first; saying no keeps the steps
+  page.once('dialog', (d) => d.dismiss());
+  await page.getByRole('button', { name: 'Workflows' }).click();
+  assert.equal(await deploys.getByLabel('Name').inputValue(), 'Ship');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText('Saved.', { exact: true }).waitFor();
+  assert.deepEqual(await names(), ['check:Tests', 'deploy:Ship']);
+  assert.equal((await pipeline()).steps[1].restarts, true);
+  await page.getByRole('button', { name: 'Run now' }).click();
+  const run = page.getByRole('region', { name: 'Last runs' }).locator('.pipeline-run').first();
+  await run.getByText('Waiting for your OK').waitFor({ timeout: 20_000 });
+  assert.match(await run.innerText(), /[0-9a-f]{7}[\s\S]*\d/);
+  assert.equal(await page.getByRole('button', { name: 'Run now' }).isEnabled(), true);
+  await page.screenshot({ path: `${SHOTS}/pipelines.png`, fullPage: true });
+});
+
+await check('on the phone, by touch: a step is added, moved, saved and removed', async () => {
+  const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'light' })).newPage();
+  phone.setDefaultTimeout(5000);
+  phone.on('pageerror', (e) => errors.push(e.message));
+  await phone.goto(BASE);
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.goto(`${BASE}/?tab=board`);
+  await openPipelines(phone);
+  const checks = phone.getByRole('region', { name: 'Build and test' });
+  await checks.getByRole('button', { name: 'Add a build or test step' }).tap();
+  const added = checks.locator('.pipeline-step').nth(1);
+  await added.getByLabel('Name').fill('Lint');
+  await added.getByLabel('Command').fill('echo lint');
+  await checks.getByRole('button', { name: 'Move Lint up' }).tap();
+  await phone.getByRole('button', { name: 'Save', exact: true }).tap();
+  await phone.getByText('Saved.', { exact: true }).waitFor();
+  assert.deepEqual(await names(), ['check:Lint', 'check:Tests', 'deploy:Ship']);
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing spills sideways');
+  await phone.screenshot({ path: `${SHOTS}/pipelines-phone.png`, fullPage: true });
+  await phone.evaluate(() => { document.documentElement.classList.remove('dark'); document.documentElement.classList.add('light'); });
+  await phone.waitForTimeout(600); // the colours fade over
+  await phone.screenshot({ path: `${SHOTS}/pipelines-phone-light.png` });
+  for (const name of ['Lint', 'Tests', 'Ship']) await phone.getByRole('button', { name: `Remove ${name}` }).tap();
+  await phone.getByRole('button', { name: 'Save', exact: true }).tap();
+  await phone.getByRole('button', { name: /Add its test command/ }).waitFor();
+  assert.deepEqual(await names(), []);
+});
+
 for (const t of (await post('/agents/api/tasks')).tasks) { if (t.state === 'running') await post(`/agents/api/tasks/${t.id}/stop`, {}); if (!t.nested) await post(`/agents/api/tasks/${t.id}/remove`, {}); }
 await post('/agents/api/tasks/workflows', { workflow: original });
 rmSync(`${REPO}-worktrees`, { recursive: true, force: true });
+await stopRuns();
+rmSync(PIPE, { recursive: true, force: true }); rmSync(`${PIPE}.git`, { recursive: true, force: true });
 await browser.close();
 if (errors.length) { console.log('page errors:', errors); failed.push('page errors'); }
 console.log(failed.length ? `${failed.length} failed` : 'all passed');

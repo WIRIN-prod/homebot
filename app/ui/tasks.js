@@ -4,7 +4,7 @@
 // the step that is running. Everything about the ticket is in it: the questions, the plan, the tickets inside it, and every step's chat.
 // Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone one column shows at a time.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, MessageSquarePlus, MessagesSquare, Plus, Settings2, SquareKanban, Trash2, Workflow } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, MessageSquarePlus, MessagesSquare, Plus, Settings2, Rocket, SquareKanban, Trash2, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -22,6 +22,8 @@ import MergeButton from './merge-pr';
 import { DOT, Field, NONE, Pick, themeNow, Toggle, WorkflowEditor } from './workflow-editor';
 import { AGENT_ICON } from './projects';
 import LiveView from './live-view';
+import Pipelines from './pipelines';
+import { mayLeave } from '../../lib/unsaved';
 import { ticketGraph } from '../../lib/live';
 import { agentApi, PROVIDERS } from '../../lib/chat';
 
@@ -496,10 +498,10 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
 export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSession, onAnswer, ticket, onTicket, drawChat, refresh }) {
   const { data, error, load, setData } = useBoard();
   const narrow = useNarrow();
-  const [screen, setScreen] = useState('board'); // board | new | workflows | settings
+  const [screen, setScreen] = useState('board'); // board | new | workflows | pipelines | settings
   const view = ticket ? 'ticket' : screen;
-  useEffect(() => { if (newTicket) { setScreen('new'); onNewTicket?.(); } }, [newTicket, onNewTicket]); // the palette's New ticket
-  const setView = (v) => { setScreen(v); if (ticket) onTicket(''); };
+  useEffect(() => { if (newTicket) { if (mayLeave()) setScreen('new'); onNewTicket?.(); } }, [newTicket, onNewTicket]); // the palette's New ticket
+  const setView = (v) => { if (!mayLeave()) return; setScreen(v); if (ticket) onTicket(''); }; // a pipeline's unsaved steps ask first
   const openTicket = (id) => { setScreen('board'); onTicket(id); };
   const [project, setProject] = useState('');
   const [query, setQuery] = useState('');
@@ -516,6 +518,7 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
         <Input aria-label="Filter tickets" className="h-8 w-36 max-md:h-11 max-md:w-auto max-md:flex-1" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)}/>
       </div>}
       <Button size="sm" variant={view === 'workflows' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'workflows' ? 'board' : 'workflows')}><Workflow/>Workflows</Button>
+      <Button size="sm" variant={view === 'pipelines' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'pipelines' ? 'board' : 'pipelines')}><Rocket/>Pipelines</Button>
       <Button size="sm" variant={view === 'settings' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'settings' ? 'board' : 'settings')} aria-label="Board settings"><Settings2/></Button>
       <Button size="sm" onClick={() => setView('new')}><Plus/>New ticket</Button>
     </header>
@@ -527,6 +530,7 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
         : <Empty className="tickets-empty border"><EmptyHeader><EmptyMedia variant="icon"><SquareKanban/></EmptyMedia><EmptyTitle>No tickets yet</EmptyTitle><EmptyDescription>Say what you want and start it. The AI plans it, asks what it needs to know, builds and reviews it, and opens a pull request.</EmptyDescription></EmptyHeader><EmptyContent><Button onClick={() => setView('new')}><Plus data-icon="inline-start"/>New ticket</Button></EmptyContent></Empty>)}
       {data && view === 'new' && <NewTicket board={data.board} workflows={data.workflows} projects={projects} tickets={data.tasks} initial={project ? { project } : {}} narrow={narrow} drawChat={drawChat} refresh={refresh} onDone={(t) => { load(); openTicket(t.id); }} onCancel={() => setView('board')}/>}
       {data && view === 'workflows' && <WorkflowEditor workflows={data.workflows} board={data.board} narrow={narrow} onSaved={setData} drawChat={drawChat} refresh={refresh}/>}
+      {data && view === 'pipelines' && <Pipelines projects={projects} initial={project}/>}
       {data && view === 'settings' && <Settings board={data.board} workflows={data.workflows} onSaved={(d) => { setData(d); setView('board'); }}/>}
       {data && ticket && <TicketDetail key={ticket} id={ticket} board={data.board} workflows={data.workflows} projects={projects} tickets={data.tasks} onOpen={openTicket} onSession={onSession} onAnswer={onAnswer} onChanged={() => load()}/>}
     </div>
