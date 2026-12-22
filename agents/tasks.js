@@ -259,6 +259,14 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // the smallest tickets inside one, in the order they were made; one that ran by itself counts as one
   const leaves = (t) => children(t).flatMap((k) => (!k.steps && children(k).length ? leaves(k) : [k])).sort((a, b) => a.n - b.n);
   const under = (t, depth = 0) => children(t).sort((a, b) => a.n - b.n).flatMap((k) => [{ t: k, depth }, ...under(k, depth + 1)]);
+  // story points done of the total: the first ticket down that has points, or nothing inside, is what counts. One unsized among them: count tickets.
+  const progress = (t) => {
+    const down = (x) => children(x).flatMap((k) => (k.points != null || !children(k).length ? [k] : down(k)));
+    const counted = down(t);
+    const unit = counted.every((k) => k.points != null) ? 'points' : 'tickets';
+    const sum = (list) => (unit === 'points' ? list.reduce((n, k) => n + k.points, 0) : list.length);
+    return { done: sum(counted.filter(isDone)), total: sum(counted), unit };
+  };
   const todo = (t) => leaves(t).filter((k) => !k.steps && !isDone(k));
   const within = (t, top) => { for (let up = t; up; up = up.parent && find(up.parent)) if (up === top) return true; return false; };
 
@@ -583,7 +591,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     return { ...t, chats: undefined, work: t.work && { ...t.work, notes: undefined },
       steps: t.steps && Object.fromEntries(Object.entries(t.steps).map(([id, s]) => { const { notes, last, ...rest } = s; return [id, { ...rest, ...(s.rounds ? { rounds: s.rounds.map(({ found, fixed, ...r }) => r) } : {}), reported: !!notes, ...(s.state === 'running' && s.chat ? { live: hub.state(s.chat) } : {}) }]; })),
       state: stateOf(t), column: columnOf(t), needs: needsYou(t), line: lineOf(t), nested: !!t.parent && !t.steps, workflowId: t.steps ? t.workflow.id : workflowFor(t),
-      children: all.length, closed: all.filter(isDone).length, childPoints: all.reduce((n, k) => n + (k.points || 0), 0) };
+      children: all.length, closed: all.filter(isDone).length, progress: progress(t) };
   };
   // the project an agent's ticket tools work on: its ticket's, or the project whose folder the chat is in
   const projectOfChat = (chat) => {

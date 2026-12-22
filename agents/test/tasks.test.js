@@ -478,3 +478,32 @@ test('merging from Homebot marks the ticket at once; a failing gh changes nothin
   tasks.merged('https://github.com/o/r/pull/7');
   assert.deepEqual([card(tasks, s.id).column, card(tasks, s.id).line, !!card(tasks, s.id).merged], ['done', 'Merged', true]);
 });
+
+test('progress counts story points done of the total, and tickets while any is unsized', async (t) => {
+  const { tasks } = setup(t);
+  const add = (type, parent, points) => tasks.add({ project: 'p', title: type, type, parent: parent?.id || '', points });
+  const of = (x) => card(tasks, x.id).progress;
+  const epic = await add('epic');
+  assert.deepEqual(of(epic), { done: 0, total: 0, unit: 'points' }, 'nothing inside');
+
+  const feature = await add('feature', epic);
+  const story3 = await add('story', feature, 3);
+  const story5 = await add('story', feature, 5);
+  assert.deepEqual(of(epic), { done: 0, total: 8, unit: 'points' }, 'all sized, through a nested Feature');
+  await tasks.move(story3.id, 'done');
+  assert.deepEqual(of(epic), { done: 3, total: 8, unit: 'points' }, 'moves when an inside ticket is finished');
+
+  await add('task', story5);
+  await add('task', story5);
+  assert.deepEqual(of(epic), { done: 3, total: 8, unit: 'points' }, 'a sized Story counts once, its unsized Tasks not at all');
+  assert.deepEqual(of(story5), { done: 0, total: 2, unit: 'tickets' });
+
+  const own = await tasks.add({ project: 'p', title: 'own run', type: 'story', parent: feature.id, points: 2, workflow: 'software-factory', column: 'planning' });
+  assert.equal(own.state, 'running');
+  assert.deepEqual(of(epic), { done: 3, total: 10, unit: 'points' }, 'one with its own run counts like any other');
+
+  const unsized = await add('story', feature);
+  assert.deepEqual(of(epic), { done: 1, total: 4, unit: 'tickets' });
+  await tasks.move(unsized.id, 'done');
+  assert.deepEqual(of(epic), { done: 2, total: 4, unit: 'tickets' });
+});

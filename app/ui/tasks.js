@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Problem, Rows } from './forms';
@@ -116,6 +117,14 @@ function TypeTag({ board, t }) {
   return <span className={`text-xs font-semibold ${TINT[ty.color] || ''}`}>{ty.name} #{t.n}</span>;
 }
 
+// how far the tickets inside one have got, in story points (in tickets while some are unsized)
+function Inside({ progress: { done, total, unit } }) {
+  const text = `${done} of ${total} ${total === 1 ? unit.slice(0, -1) : unit}`;
+  return <Progress value={done} max={total || 1} aria-label="Done inside" getAriaValueText={() => text} className="w-full gap-1">
+    <span className="text-xs text-muted-foreground tabular-nums">{text}</span>
+  </Progress>;
+}
+
 function Card({ board, t, all, onOpen, onDrag }) {
   const parent = t.parent && all.find((x) => x.id === t.parent);
   return <button type="button" draggable={t.state !== 'running'} onDragStart={(e) => { e.dataTransfer.setData('text/plain', t.id); onDrag?.(t.id); }} onClick={() => onOpen(t.id)}
@@ -129,11 +138,8 @@ function Card({ board, t, all, onOpen, onDrag }) {
       {t.state !== 'idle' && <StatusDot state={DOT[t.needs ? 'needs' : t.state]}/>}
     </div>
     <span className="line-clamp-2 text-sm">{t.title}</span>
-    {(parent || t.children > 0) && <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      {parent && <span className="min-w-0 truncate">in {typeOf(board, parent).name} #{parent.n}</span>}
-      <span className="flex-1"/>
-      {t.children > 0 && <span className="tabular-nums" title="Done inside / inside">{t.closed}/{t.children}{t.childPoints ? ` · ${t.childPoints} pts` : ''}</span>}
-    </div>}
+    {parent && <span className="truncate text-xs text-muted-foreground">in {typeOf(board, parent).name} #{parent.n}</span>}
+    {t.children > 0 && <Inside progress={t.progress}/>}
     {t.line && <span className={`truncate text-xs ${t.needs || t.state === 'failed' ? 'text-warning' : t.pr ? 'text-success' : 'text-muted-foreground'}`}>{t.line}</span>}
   </button>;
 }
@@ -338,8 +344,9 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
     {t.work?.notes && <section className="flex flex-col gap-1"><div className="flex items-center gap-2"><h4 className="flex-1 text-xs font-semibold text-muted-foreground">What was built</h4>{t.work.session && <Button size="sm" variant="ghost" onClick={() => onSession(t.work.session)}>Open chat</Button>}</div><Markdown text={t.work.notes}/></section>}
 
     {(t.inside.length > 0 || childTypes.length > 0) && <section className="flex flex-col gap-1">
-      <div className="flex items-center gap-2"><h4 className="flex-1 text-xs font-semibold text-muted-foreground">Inside ({t.closed}/{t.children} done{t.childPoints ? ` · ${t.childPoints} points` : ''})</h4>
+      <div className="flex items-center gap-2"><h4 className="flex-1 text-xs font-semibold text-muted-foreground">Inside</h4>
         {childTypes.length > 0 && <Button size="sm" variant="ghost" onClick={() => setAdding(!adding)}><Plus/>Add inside</Button>}</div>
+      {t.children > 0 && <Inside progress={t.progress}/>}
       {adding && <div className="rounded border p-3"><TicketForm board={board} workflows={workflows} projects={projects} tickets={tickets} initial={{ project: t.project, type: childTypes[0].id, parent: t.id }}
         onDone={() => { setAdding(false); load(); onChanged('add'); }} onCancel={() => setAdding(false)}/></div>}
       <ul className="ticket-inside flex flex-col divide-y rounded-xl border empty:hidden">{t.inside.map((k) => { const chat = k.work?.session || (k.steps && Object.values(k.steps).findLast((s) => s.session)?.session); return <li key={k.id} className="flex items-center pr-1 hover:bg-accent" style={{ paddingLeft: `${k.depth}rem` }}>

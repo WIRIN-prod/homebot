@@ -45,7 +45,8 @@ await check('the Board rail button opens the board; what is inside a ticket is c
   for (const c of ['Backlog', 'To-do', 'Planning', 'Building', 'Review', 'Needs you', 'Done']) await board.getByRole('region', { name: c }).waitFor();
   await inColumn('Backlog', 'User accounts').waitFor();
   for (const t of ['Password reset', 'Send a reset email', 'Email template']) assert.equal(await board.getByText(t).count(), 0);
-  assert.match(await board.locator('.ticket-card', { hasText: 'User accounts' }).innerText(), /Epic #\d+[\s\S]*0\/2/);
+  assert.match(await board.locator('.ticket-card', { hasText: 'User accounts' }).innerText(), /Epic #\d+[\s\S]*0 of 4 points/);
+  assert.equal(await board.locator('.ticket-card', { hasText: 'User accounts' }).getByRole('progressbar', { includeHidden: true }).getAttribute('aria-valuetext'), '0 of 4 points');
   await page.screenshot({ path: `${SHOTS}/board.png` });
   await board.locator('.ticket-card', { hasText: 'User accounts' }).click();
   await page.locator('.ticket-inside').getByRole('button', { name: /Email template/ }).waitFor();
