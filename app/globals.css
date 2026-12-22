@@ -216,7 +216,17 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   .phone-pager { scroll-behavior: auto; }
+  .stagger > *, .pane-in, .panel-in { animation: none !important; }
 }
+
+/* motion: panes fade in, side panels slide, list items rise and fade (first 8 only, 20ms apart). Reduce-motion above shortens all of them to nothing. */
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(4px); } }
+.pane-in { animation: fade-in var(--motion) var(--ease); }
+.panel-in { animation: push-in var(--motion-panel) var(--ease); }
+.stagger > * { animation: rise-in var(--motion-panel) var(--ease) backwards; }
+.stagger > :nth-child(2) { animation-delay: 20ms; } .stagger > :nth-child(3) { animation-delay: 40ms; } .stagger > :nth-child(4) { animation-delay: 60ms; }
+.stagger > :nth-child(5) { animation-delay: 80ms; } .stagger > :nth-child(6) { animation-delay: 100ms; } .stagger > :nth-child(7) { animation-delay: 120ms; } .stagger > :nth-child(8) { animation-delay: 140ms; }
 
 /* glass: translucent popover with blur; "glass-lg" is for desktop only, a phone keeps the solid popover colour (no blur cost) */
 @utility glass {

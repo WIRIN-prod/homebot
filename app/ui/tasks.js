@@ -12,7 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Problem } from './forms';
+import { Problem, Rows } from './forms';
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import StatusDot from './status-dot';
 import { when } from './apps';
 import { Preview } from './files';
@@ -280,7 +281,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const [sure, setSure] = useState(false);
   const load = useCallback(() => agentApi(`tasks/${id}`).then(setT, (e) => setError(e.message)), [id]);
   useEffect(() => { setT(null); setEdit(null); load(); const i = setInterval(load, 5000); return () => clearInterval(i); }, [load]);
-  if (!t) return error ? <Problem>{error}</Problem> : <Skeleton className="h-40"/>;
+  if (!t) return error ? <Problem onRetry={() => { setError(''); load(); }}>{error}</Problem> : <Rows n={4} className="h-10"/>;
   const act = (what, body = {}) => agentApi(`tasks/${t.id}/${what}`, body).then(() => { setError(''); onChanged(what); load(); return true; }, (e) => { setError(e.message); });
   const saveEdit = () => act('edit', { fields: { ...edit, ...('labels' in edit ? { labels: edit.labels.split(',').map((l) => l.trim()).filter(Boolean) } : {}) } }).then((ok) => ok && setEdit(null));
   const firstWork = board.columns.find((c) => c.role === 'work');
@@ -383,7 +384,7 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
     onDragOver={(e) => { e.preventDefault(); setOver(c.id); }} onDragLeave={() => setOver('')} onDrop={(e) => { e.preventDefault(); setOver(''); onMove(e.dataTransfer.getData('text/plain'), c.id); }}>
     {!narrow && <h3 className="flex items-center gap-2 px-1 py-1 text-xs font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>
       <span className="rounded-full bg-muted px-2 tabular-nums" title={c.wip ? 'Working here / limit' : 'Cards'}>{c.wip ? `${busy(c)}/${c.wip}` : list.length}</span></h3>}
-    <div className="flex min-h-12 flex-col gap-2 overflow-y-auto">{list.map((t) => <Card key={t.id} board={board} t={t} all={tickets} onOpen={onOpen}/>)}</div>
+    <div className="stagger flex min-h-12 flex-col gap-2 overflow-y-auto">{list.map((t) => <Card key={t.id} board={board} t={t} all={tickets} onOpen={onOpen}/>)}</div>
   </section>; };
   if (narrow) {
     const c = board.columns.find((x) => x.id === col) || board.columns[0];
@@ -409,7 +410,7 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
   const [problem, setProblem] = useState('');
   const tickets = useMemo(() => (data?.tasks || []).filter((t) => (!project || t.project === project) && (!query || `#${t.n} ${t.title} ${(t.labels || []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))), [data, project, query]);
   const move = (id, column) => id && agentApi(`tasks/${id}/move`, { column }).then(() => { setProblem(''); load(); }, (e) => setProblem(e.message));
-  return <section className="tasks-pane flex h-full min-h-0 flex-col" aria-label="Board">
+  return <section className="tasks-pane pane-in flex h-full min-h-0 flex-col" aria-label="Board">
     <header className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
       {nav}
       {view !== 'board' ? <Button size="sm" variant="ghost" onClick={() => setView('board')} aria-label="Back to the board"><ChevronLeft/>Board</Button> : <><SquareKanban className="size-4 text-muted-foreground"/><h2 className="font-semibold">Board</h2></>}
@@ -423,11 +424,11 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
       <Button size="sm" onClick={() => setView('new')}><Plus/>New ticket</Button>
     </header>
     <div className={`min-h-0 flex-1 p-3 ${view === 'workflows' || view === 'new' || (view === 'board' && !narrow) ? 'overflow-hidden' : 'overflow-auto'}`}>
-      <Problem>{error || problem}</Problem>
+      <Problem onRetry={error ? load : undefined}>{error || problem}</Problem>
       {data && !data.ready && <Problem>Workflows run on Prefect, which reaches Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide). You can still plan on the board.</Problem>}
-      {!data && !error && <Skeleton className="h-40"/>}
+      {!data && !error && <div className="flex gap-3">{[0, 1, 2].map((i) => <div key={i} className="flex w-72 flex-col gap-2 rounded-xl bg-muted/40 p-2"><Skeleton className="h-6 w-24"/><Skeleton className="h-20"/><Skeleton className="h-20"/></div>)}</div>}
       {data && view === 'board' && (data.tasks.length ? <Columns board={data.board} tickets={tickets} narrow={narrow} onOpen={openTicket} onMove={move}/>
-        : <p className="text-sm text-muted-foreground">No tickets yet. Press <b>New ticket</b>, say what you want, and start it. The AI plans it and asks you what it needs to know; after your answers it splits the work, builds and reviews it, and opens a pull request. Its card shows where it is, and everything about it is inside the ticket.</p>)}
+        : <Empty className="tickets-empty border"><EmptyHeader><EmptyMedia variant="icon"><SquareKanban/></EmptyMedia><EmptyTitle>No tickets yet</EmptyTitle><EmptyDescription>Say what you want and start it. The AI plans it, asks what it needs to know, builds and reviews it, and opens a pull request.</EmptyDescription></EmptyHeader><EmptyContent><Button onClick={() => setView('new')}><Plus data-icon="inline-start"/>New ticket</Button></EmptyContent></Empty>)}
       {data && view === 'new' && <NewTicket board={data.board} workflows={data.workflows} projects={projects} tickets={data.tasks} initial={project ? { project } : {}} narrow={narrow} drawChat={drawChat} refresh={refresh} onDone={(t) => { load(); openTicket(t.id); }} onCancel={() => setView('board')}/>}
       {data && view === 'workflows' && <WorkflowEditor workflows={data.workflows} board={data.board} narrow={narrow} onSaved={setData} drawChat={drawChat} refresh={refresh}/>}
       {data && view === 'settings' && <Settings board={data.board} workflows={data.workflows} onSaved={(d) => { setData(d); setView('board'); }}/>}

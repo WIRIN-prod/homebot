@@ -15,7 +15,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Problem, useLast } from './forms';
+import { Problem, Rows, useLast } from './forms';
 import { agentApi, pairs, PROVIDERS, shortened, splitCommand } from '../../lib/chat';
 
 // loads when shown, and again after a change; one thing at a time
@@ -100,7 +100,7 @@ function Servers({ onAsk }) {
     </div>
     <Problem>{error || data?.error}</Problem>
     {adding && <AddServer folders={data?.folders || []} busy={busy} onCancel={() => setAdding(false)} onAdd={async (body) => { if (await act('add', 'config/mcp', body)) setAdding(false); }}/>}
-    {!data && !error && <Spinner/>}
+    {!data && !error && <Rows/>}
     {data?.servers.length === 0 && <Muted>No servers added yet.</Muted>}
     {data?.servers.map((s) => <Row key={`${s.agent}:${s.scope}:${s.cwd}:${s.name}`} className="config-server">
       <div className="min-w-0 flex-1">
@@ -123,7 +123,7 @@ function Skills() {
     <Button size="sm" variant="outline" className="self-start" disabled={!!busy} onClick={async () => { const r = await act('reload', 'config/reload', {}); if (r) setReloaded(r.chats); }}>{busy ? <Spinner data-icon="inline-start"/> : <RefreshCw data-icon="inline-start"/>}Reload in open chats</Button>
     <Problem>{error}</Problem>
     {reloaded !== null && <Muted>{reloaded ? `Reloaded in ${reloaded} running ${reloaded === 1 ? 'chat' : 'chats'}.` : 'No chat is running; the next one reads them fresh.'}</Muted>}
-    {!data && !error && <Spinner/>}
+    {!data && !error && <Rows/>}
     {data?.skills.length === 0 && <Muted>No skills of your own yet.</Muted>}
     {data?.skills.map((s) => <Row key={`${s.agent}:${s.where}:${s.name}`} className="config-skill">
       <div className="min-w-0 flex-1">
@@ -153,7 +153,7 @@ function Plugins({ onAsk }) {
   const have = new Set((data?.installed || []).map((p) => p.id));
   return <div className="flex flex-col gap-2">
     <Problem>{error || trouble}</Problem>
-    {!data && !error && <Spinner/>}
+    {!data && !error && <Rows/>}
     {data?.installed.map((p) => <Row key={`${p.id}:${p.scope}`} className="config-plugin">
       <div className="min-w-0 flex-1"><div className="truncate font-medium">{p.id}</div><div className="truncate text-xs text-muted-foreground">{p.version}{p.scope !== 'user' && ` · ${p.scope}: change it with claude plugin in that folder`}</div></div>
       {busy.endsWith(`:${p.id}`) && <Spinner/>}

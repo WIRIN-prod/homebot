@@ -4,9 +4,8 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Problem } from './forms';
+import { Problem, Rows } from './forms';
 import { agentApi } from '../../lib/chat';
 
 const fmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
@@ -33,7 +32,7 @@ export default function UsageHistory() {
           {[7, 30, 90].map((n) => <ToggleGroupItem key={n} value={String(n)}>{n} days</ToggleGroupItem>)}
         </ToggleGroup>
         <Problem>{error}</Problem>
-        {!got && !error && <Spinner/>}
+        {!got && !error && <Rows/>}
         {got && !got.days.length && <p className="text-sm text-muted-foreground">Nothing was used in this period.</p>}
         <ul className="flex flex-col gap-1.5">
           {got?.days.slice().reverse().map((d) => <li key={d.day} className="usage-day grid grid-cols-[5rem_1fr_auto] items-center gap-2 text-xs">

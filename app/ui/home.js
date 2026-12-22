@@ -145,7 +145,7 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   const openChatFor = (chat) => { const s = open.get(chat.id); return s ? onOpenChat(s.id) : onReopen(chat.id, chat.archived); };
   const nothing = loaded && !waiting.length && !asking.length && !running.length && !busy.length;
 
-  return <section className="home flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
+  return <section className="home pane-in flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
     <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-2 pr-3 pl-3">
       {nav}
       <h1 className="flex-1 text-lg font-semibold tracking-tight">Home</h1>
@@ -153,8 +153,8 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
     </header>
     <div className="@container min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto grid w-full max-w-5xl gap-4 p-4 @3xl:grid-cols-[minmax(0,1fr)_16rem] @3xl:items-start">
-        <div className="flex min-w-0 flex-col gap-4">
-          <Problem>{workspace.error || failed}</Problem>
+        <div className="stagger flex min-w-0 flex-col gap-4">
+          <Problem onRetry={workspace.refresh}>{workspace.error || failed}</Problem>
           <Section className="home-now" title="Now" empty={nothing && 'Nothing is waiting or running.'}>
             <SidebarMenu>
               {!loaded && <SidebarMenuSkeleton/>}

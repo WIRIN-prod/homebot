@@ -380,7 +380,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   const sessionPanel = (onClose) => <SessionPanel chatId={id} live={!!session} cwd={cwd} round={round} tasks={tasks} plan={planOf(items)} drawTask={draw} onClose={onClose} onMemory={onMemory && cwd ? () => onMemory(cwd) : null}
     onReview={() => setPanel('changes')} onCompact={() => act(`chats/${id}/control`, { action: 'compact' })}/>;
 
-  return <section className={`${side ? 'side-chat' : 'chat-pane'} flex size-full min-h-0 min-w-0 flex-col bg-background`} aria-label={side ? 'Side chat' : 'Chat'}>
+  return <section className={`${side ? 'side-chat panel-in' : 'chat-pane pane-in'} flex size-full min-h-0 min-w-0 flex-col bg-background`} aria-label={side ? 'Side chat' : 'Chat'}>
     {!side && phone && <>
       <PhoneHeader title={session?.name || past?.title || 'Past chat'} sub={project || shortened(cwd, '')} onBack={() => history.back()}
         menu={<ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onReload={reloadSkills} onRestart={restart} live={!!session}

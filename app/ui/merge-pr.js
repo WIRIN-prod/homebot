@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Problem } from './forms';
+import { Problem, Rows } from './forms';
 import { agentApi } from '../../lib/chat';
 
 const METHODS = { squash: 'Squash and merge', rebase: 'Rebase and merge', merge: 'Merge commit' };
@@ -55,7 +55,7 @@ export default function MergeButton({ cwd, pr = '', onMerged }) {
           <AlertDialogTitle className="wrap-anywhere">{d ? `Merge PR #${d.number} into ${d.base}?` : 'Merge pull request'}</AlertDialogTitle>
           <AlertDialogDescription className="wrap-anywhere">{d ? <><a className="underline" href={d.url} target="_blank" rel="noopener noreferrer">{d.title}</a>{` · from ${d.head}`}</> : !problem && 'Asking GitHub…'}</AlertDialogDescription>
         </AlertDialogHeader>
-        {!d && !problem && <Spinner/>}
+        {!d && !problem && <Rows/>}
         {d && <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
           <dt className="text-muted-foreground">State</dt><dd>{d.draft ? 'Draft' : d.state.toLowerCase()}</dd>
           <dt className="text-muted-foreground">Checks</dt><dd className={d.checks.failed ? 'text-destructive' : ''}>{checksLine(d.checks)}</dd>
