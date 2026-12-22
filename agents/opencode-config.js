@@ -240,18 +240,26 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
       write(file, unmask(text, current || ''), current);
       return show(scope, folders);
     },
-    // one setting, for the forms; no value removes it
-    edit(scope, at, value, folders = []) {
-      if (!Array.isArray(at) || !at.length || !at.every((p) => typeof p === 'string' || Number.isInteger(p))) throw fail(400, 'Bad request.');
+    // what the files say, secrets included: for this service's own use, never for an answer
+    values(scope, folders = []) {
+      const text = contents(real(locate(scope, folders).file));
+      return text?.trim() && !read(text).errors.length ? parse(text, [], PARSE) : {};
+    },
+    // settings, for the forms: [path, value] pairs written together; no value removes one
+    editMany(scope, changes, folders = []) {
+      const fits = ([at]) => Array.isArray(at) && at.length && at.every((p) => typeof p === 'string' || Number.isInteger(p));
+      if (!changes.every(fits)) throw fail(400, 'Bad request.');
       const { file } = locate(scope, folders);
       const current = contents(real(file));
-      const start = current?.trim() ? current : '{}\n';
-      if (read(start).errors.length) throw fail(409, `${file} is broken, so it was not changed. ${problem(start)}`);
-      let text;
-      try { text = value === undefined ? without(start, at) : applyEdits(start, modify(start, at, value, { formattingOptions: { insertSpaces: !/^\t/m.test(start), tabSize: 2, eol: start.includes('\r\n') ? '\r\n' : '\n' } })); }
-      catch { throw fail(400, `${at.join('.')} cannot be set in this file.`); }
+      let text = current?.trim() ? current : '{}\n';
+      if (read(text).errors.length) throw fail(409, `${file} is broken, so it was not changed. ${problem(text)}`);
+      for (const [at, value] of changes) {
+        try { text = value === undefined ? without(text, at) : applyEdits(text, modify(text, at, value, { formattingOptions: { insertSpaces: !/^\t/m.test(text), tabSize: 2, eol: text.includes('\r\n') ? '\r\n' : '\n' } })); }
+        catch { throw fail(400, `${at.join('.')} cannot be set in this file.`); }
+      }
       write(file, unmask(text, current || ''), current);
       return show(scope, folders);
     },
+    edit(scope, at, value, folders = []) { return this.editMany(scope, [[at, value]], folders); },
   };
 }

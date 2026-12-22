@@ -323,6 +323,7 @@ await check('every Settings row opens its screen and Back returns', async () => 
     await tab.locator('.settings-row').first().waitFor();
     const rows = [['Connectors', 'connectors', (s) => s.getByRole('button', { name: 'Add server' })],
       ['Plugins & skills', 'plugins', (s) => s.getByRole('tab', { name: 'Skills' })],
+      ['OpenCode providers', 'providers', (s) => s.locator('.providers')],
       ['Credentials', 'credentials', (s) => s.getByRole('textbox', { name: 'Secret name' })],
       ['History', 'history', (s) => s.getByRole('textbox', { name: 'Find a past chat' })],
       ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],

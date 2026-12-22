@@ -12,6 +12,7 @@ import { codexProvider } from './codex.js';
 import { createOpencode } from './opencode-server.js';
 import { createOpencodeConfig } from './opencode-config.js';
 import { opencodeProvider } from './opencode.js';
+import { createProviders } from './opencode-providers.js';
 import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { createStore } from './store.js';
@@ -81,6 +82,7 @@ const mode = (value) => { if (value !== undefined && !MODES.includes(value)) thr
 export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), ready = () => [], home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
+  const providers = opencode && createProviders({ oc: opencode, config: opencodeConfig, tasks });
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
 
   // a tool call that waits for the person answers "still waiting" after `poll`, and the tool server asks again with the same askId,
@@ -141,6 +143,17 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (get && action === 'status') return send(res, 200, opencode.status());
       if (post && action === 'install') { opencode.install().catch((e) => console.error(e.message)); return send(res, 200, opencode.status()); } // a long download: the page watches the status
       if (post && action === 'restart') { await opencode.restart(); return send(res, 200, opencode.status()); }
+      if (get && action === 'providers') return send(res, 200, await providers.list());
+      if (get && action === 'providers/known') return send(res, 200, await providers.known());
+      if (get && action === 'providers/uses') return send(res, 200, await providers.uses(url.searchParams.get('id') || ''));
+      if (post && action.startsWith('providers/')) {
+        const b = await body(req), what = action.slice('providers/'.length);
+        if (what === 'save') return send(res, 200, await providers.save(b));
+        if (what === 'test') return send(res, 200, await providers.test(b));
+        if (what === 'models') return send(res, 200, await providers.readModels(b));
+        if (what === 'remove') return send(res, 200, await providers.remove(String(b.id || '')));
+        if (what === 'default') return send(res, 200, await providers.setDefault(b.model));
+      }
     }
     if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length));
     if (url.pathname === '/api/chats' && get) { const l = await hub.list(); return send(res, 200, { ...l, chats: l.chats.filter((c) => !onBoard(c.id)) }); } // past conversations; a ticket's and a workflow's are on the board

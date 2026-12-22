@@ -8,11 +8,11 @@ import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, Comma
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { modelGroups } from '../../lib/chat';
 
-export default function ModelPicker({ models, model, effort, label, onPick, onEffort }) {
+export default function ModelPicker({ models, model, effort, label, onPick, onEffort, name = 'Model and effort' }) {
   const [open, setOpen] = useState(false);
   const efforts = (models.find((m) => m.value === (model || '')) || models[0])?.efforts || [];
   return <>
-    <Button variant="ghost" size="sm" className="model-menu min-w-0 shrink rounded-full border bg-muted/50 max-md:h-11" onClick={() => setOpen(true)} aria-label="Model and effort" title="Applies from your next message">
+    <Button variant="ghost" size="sm" className="model-menu min-w-0 shrink rounded-full border bg-muted/50 max-md:h-11" onClick={() => setOpen(true)} aria-label={name} title={name === 'Model and effort' ? 'Applies from your next message' : name}>
       <span className="truncate">{label}{effort && ` · ${effort}`}</span><ChevronDown data-icon="inline-end"/>
     </Button>
     <CommandDialog open={open} onOpenChange={setOpen} title="Model" description="Search the models of your providers" className="model-picker">

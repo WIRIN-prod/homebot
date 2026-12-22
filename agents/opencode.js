@@ -64,7 +64,7 @@ export function sessionRules(mode, configured, always = [], uploads = '') {
 }
 
 // a project's config is loaded in the background when it is first asked about; until then it has no rules and no models
-async function loaded(c, location) {
+export async function loaded(c, location) {
   for (const until = Date.now() + 15_000; ;) {
     if ((await c.plugin.list({ location })).data.some((p) => p.id === 'opencode.config.policy')) return;
     if (Date.now() > until) throw fail(503, 'OpenCode did not load this folder’s settings.');

@@ -127,7 +127,7 @@ export function createOpencode({ env = process.env, home = env.HOME || os.homedi
           if (e.type === 'server.connected') { if (connected) tell({ type: 'homebot.reconnected' }); connected = true; first(); }
           tell(e);
         }
-      } catch (e) { if (!signal.aborted) console.error(`OpenCode events: ${e.message}`); }
+      } catch (e) { if (!signal.aborted && !closed) console.error(`OpenCode events: ${e.message}`); }
       await sleep(Math.min(pause, 1000), signal);
     }
   }
@@ -222,6 +222,12 @@ export function createOpencode({ env = process.env, home = env.HOME || os.homedi
   }
 
   return {
+    home,
+    // a second server with its own empty home, for trying a provider without touching this one's config, keys or log
+    sandbox(tmp) {
+      const bare = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('XDG_')));
+      return createOpencode({ env: { ...bare, HOME: tmp }, home: tmp, dir, pause, readyWait });
+    },
     status,
     install,
     installed: has,

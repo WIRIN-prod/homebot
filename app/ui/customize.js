@@ -1,6 +1,6 @@
 'use client';
 
-// What the agents are set up with: MCP servers, skills and plugins. Changes go through `claude` and `codex`.
+// What the agents are set up with: MCP servers, skills and plugins, changed through `claude` and `codex`, and OpenCode's providers.
 import { useCallback, useEffect, useState } from 'react';
 import { Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -16,6 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Problem, Rows, useLast } from './forms';
+import Providers from './providers';
 import { agentApi, pairs, PROVIDERS, shortened, splitCommand } from '../../lib/chat';
 
 // loads when shown, and again after a change; one thing at a time
@@ -183,7 +184,7 @@ function Plugins({ onAsk }) {
   </div>;
 }
 
-const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins] };
+const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins], providers: ['Providers', Providers] };
 
 // the tabs without the dialog, for a phone's Settings screens; one tab shows without the tab list
 export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
@@ -200,7 +201,7 @@ export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
 export default function Customize({ open, onClose, tab = 'mcp' }) {
   return <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
     <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-2xl">
-      <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What Claude and Codex on this server can use.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What the agents on this server can use.</DialogDescription></DialogHeader>
       <CustomizeTabs tab={tab}/>
     </DialogContent>
   </Dialog>;

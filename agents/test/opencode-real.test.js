@@ -22,6 +22,7 @@ const CALLS = {
 };
 let calls = 0;
 const model = () => http.createServer(async (req, res) => {
+  if (req.method !== 'POST') return res.writeHead(404).end(); // OpenCode also looks around for a website, for the provider's icon
   let body = ''; for await (const c of req) body += c;
   const b = JSON.parse(body || '{}'), last = b.messages.at(-1);
   const said = JSON.stringify(b.messages.findLast((m) => m.role === 'user')?.content || '');
