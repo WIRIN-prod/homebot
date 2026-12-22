@@ -130,6 +130,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
 
   // puts a question to the person and waits for the answer
   function raise(chat, ask, signal) {
+    // an OpenCode step in Auto never waits: what is asked about whatever the mode (sudo, deleting an app) is refused there
+    if (ask.stay && chat.provider === 'opencode' && chat.mode === 'auto' && unattended(chat)) return Promise.resolve({ decision: 'deny', message: 'Not allowed: this needs a person, and nobody watches a ticket’s step.' });
     return new Promise((resolve) => {
       const id = `ask${++asks}`;
       const answer = (reply) => { chat.asks.delete(id); resolve(reply); };
@@ -473,10 +475,10 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (op === 'read') return terminal.screen(tid).catch(() => 'The terminal has not been used yet.');
       if (!command.trim() || command.length > 4000) throw fail(400, 'Give a command.');
       if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
-      if (chat.session?.denies?.(command)) return 'Not allowed: your OpenCode settings deny this command.';
+      if (chat.session?.denies?.(command)) return 'Not allowed: this step or your OpenCode settings deny this command.';
       if (chat.mode !== 'auto' || confirm || terminal.NEEDS_YOU.test(command)) {
         const reply = await raise(chat, { kind: 'permission', title: 'Run in the terminal?', detail: command, ...(confirm || terminal.NEEDS_YOU.test(command) ? { stay: true } : {}) });
-        if (reply.decision === 'deny') return 'The user said no.';
+        if (reply.decision === 'deny') return reply.message || 'The user said no.';
       }
       const r = await terminal.run(tid, chat.cwd, command);
       if (r.status === 'waiting') note(chat, `Waiting for you in the terminal “${tid}”: type the password there.`);
@@ -512,7 +514,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
         if (chat.mode !== 'auto' || tool === 'delete') {
           const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.description || a.name || a.id || ''), ...(tool === 'delete' ? { stay: true } : {}) });
-          if (reply.decision === 'deny') return 'The user said no.';
+          if (reply.decision === 'deny') return reply.message || 'The user said no.';
         }
       }
       const out = { guide: () => apps.guide(), test: () => apps.test(a), list: () => apps.list(), get: () => apps.get(a.id, { withUi: true }), logs: async () => apps.runDetail(a.run || (await apps.get(a.id)).runs[0]?.id),

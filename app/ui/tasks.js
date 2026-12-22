@@ -356,7 +356,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         <div className="flex items-center gap-2">
           <StatusDot state={DOT[s.live?.state === 'needs' ? 'needs' : s.state] || ''}/>
           <div className="min-w-0 flex-1"><div className="text-sm font-medium">{n.name}</div>
-            <div className="truncate text-xs text-muted-foreground">{s.state === 'gated' ? 'Waiting for your OK to start' : s.state === 'asking' ? 'Waiting for your answers' : s.state === 'running' && (s.sub || s.fix) ? t.line : s.live?.state === 'needs' ? `Needs you: ${s.live.line}` : s.live?.line || s.line || s.state}</div></div>
+            <div className={`text-xs text-muted-foreground ${s.state === 'failed' ? 'break-words' : 'truncate'}`}>{s.state === 'gated' ? 'Waiting for your OK to start' : s.state === 'asking' ? 'Waiting for your answers' : s.state === 'running' && (s.sub || s.fix) ? t.line : s.live?.state === 'needs' ? `Needs you: ${s.live.line}` : s.live?.line || s.line || s.state}</div></div>
           {s.state === 'gated' && <Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button>}
           {s.session && <Button size="sm" variant="ghost" onClick={() => onSession(s.session)}>Open chat</Button>}
         </div>

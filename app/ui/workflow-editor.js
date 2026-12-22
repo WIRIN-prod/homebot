@@ -17,7 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Problem } from './forms';
 import StatusDot from './status-dot';
 import useAutoConfirm from './auto-confirm';
-import { agentApi, modesFor, PROVIDERS } from '../../lib/chat';
+import { agentApi, modesFor, PROVIDERS, STEP_SETUP } from '../../lib/chat';
 
 export const DOT = { needs: 'asking', gated: 'asking', asking: 'asking', running: 'running', done: 'finished', failed: 'failed', stopped: 'failed', waiting: '', idle: '' };
 export const NONE = '-';
@@ -113,9 +113,9 @@ function Names({ id, what, values, offered, max, known = true, free = false, onC
 
 const Skills = ({ node, agent, onChange }) => <Names id="step-skills" what="skill" values={node.skills} offered={agent?.skills || []} max={10} known={!!agent && !agent.error} onChange={onChange}/>;
 
-// the tools a list may name: Claude's own, and every tool of an MCP server configured here
-const toolChoices = (options) => [...(options?.tools || []).map((name) => ({ name })), ...(options?.mcp || []).map((m) => ({ name: `mcp__${m}`, description: `Every tool of the ${m} MCP server` }))];
-const CLAUDE_ONLY = ['allow', 'block', 'mcp', 'agents', 'turns', 'ownSettings'];
+// the tools a list may name: the agent's own; where MCP servers can be picked, also every tool of each one configured here
+const toolChoices = (options, provider) => [...(options?.agents.find((a) => a.provider === provider)?.tools || []).map((name) => ({ name })),
+  ...(STEP_SETUP[provider].includes('mcp') ? options?.mcp || [] : []).map((m) => ({ name: `mcp__${m}`, description: `Every tool of the ${m} MCP server` }))];
 
 // a subagent the step may hand work to
 function Subagent({ i, agent, tools, models, onChange, onRemove }) {
@@ -130,32 +130,30 @@ function Subagent({ i, agent, tools, models, onChange, onRemove }) {
   </fieldset>;
 }
 
-// everything else a Claude chat can be set up with; Codex takes only the extra instructions
+// everything else a chat can be set up with, as far as the step's agent can keep it
 function Advanced({ node, options, onChange }) {
   const set = (k) => (v) => onChange({ ...node, [k]: v });
-  const claude = node.provider === 'claude', tools = toolChoices(options), agents = node.agents || [];
-  const count = (claude ? ['system', ...CLAUDE_ONLY] : ['system']).filter((k) => (Array.isArray(node[k]) ? k === 'mcp' || node[k].length : k === 'ownSettings' ? node[k] === false : !!node[k])).length;
+  const fields = STEP_SETUP[node.provider], has = (k) => fields.includes(k), tools = toolChoices(options, node.provider), agents = node.agents || [];
+  const count = fields.filter((k) => (Array.isArray(node[k]) ? k === 'mcp' || node[k].length : k === 'ownSettings' ? node[k] === false : !!node[k])).length;
   const [open, setOpen] = useState(count > 0);
   return <div className="step-advanced flex flex-col gap-3 sm:col-span-2">
     <Button variant="ghost" size="sm" className="self-start" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide advanced' : 'Advanced'}{count ? ` (${count} set)` : ''}</Button>
     {open && <div className="grid gap-3 rounded border p-3 sm:grid-cols-2">
       <Field id="step-system" label="Extra instructions, added to the agent’s system prompt" className="sm:col-span-2"><Textarea id="step-system" value={node.system || ''} rows={3} maxLength={4000} onChange={(e) => set('system')(e.target.value)}/></Field>
-      {claude && <>
-        <Field label="Tools it may use without asking" className="sm:col-span-2"><Names id="step-allow" what="allowed tool" values={node.allow || []} offered={tools} max={30} known={false} free onChange={set('allow')}/></Field>
-        <Field label="Tools it may not use (Homebot’s own always stay)" className="sm:col-span-2"><Names id="step-block" what="blocked tool" values={node.block || []} offered={tools} max={30} known={false} free onChange={set('block')}/></Field>
-        <div className="flex flex-col gap-2 sm:col-span-2">
-          <Toggle id="step-mcp-only" label="Only the MCP servers I pick (off: all of mine)" checked={Array.isArray(node.mcp)} onChange={(v) => { const { mcp, ...rest } = node; onChange(v ? { ...rest, mcp: [] } : rest); }}/>
-          {Array.isArray(node.mcp) && <Names id="step-mcp" what="MCP server" values={node.mcp} offered={(options?.mcp || []).map((name) => ({ name }))} max={20} known={!!options?.mcp} onChange={set('mcp')}/>}
-        </div>
-        <Field id="step-turns" label="Turn limit (empty: none)"><Input id="step-turns" type="number" min={1} max={500} value={node.turns ?? ''} onChange={(e) => set('turns')(e.target.value === '' ? undefined : Number(e.target.value))}/></Field>
-        <div className="flex items-end"><Toggle id="step-own" label="Load my own settings and hooks" checked={node.ownSettings !== false} onChange={(v) => set('ownSettings')(v ? undefined : false)}/></div>
-        <div className="flex flex-col gap-2 sm:col-span-2">
-          <span className="text-xs text-muted-foreground">Subagents it may hand work to</span>
-          {agents.map((a, i) => <Subagent key={i} i={i} agent={a} tools={tools} models={options?.subagentModels || ['inherit', 'opus', 'sonnet', 'haiku']}
-            onChange={(next) => set('agents')(agents.map((x, j) => (j === i ? next : x)))} onRemove={() => set('agents')(agents.filter((_, j) => j !== i))}/>)}
-          <Button size="sm" variant="outline" className="self-start" disabled={agents.length >= 8} onClick={() => set('agents')([...agents, { name: '', description: '', prompt: '', tools: [], model: '' }])}><Plus/>Add subagent</Button>
-        </div>
-      </>}
+      {has('allow') && <Field label="Tools it may use without asking" className="sm:col-span-2"><Names id="step-allow" what="allowed tool" values={node.allow || []} offered={tools} max={30} known={false} free onChange={set('allow')}/></Field>}
+      {has('block') && <Field label="Tools it may not use (Homebot’s own always stay)" className="sm:col-span-2"><Names id="step-block" what="blocked tool" values={node.block || []} offered={tools} max={30} known={false} free onChange={set('block')}/></Field>}
+      {has('mcp') && <div className="flex flex-col gap-2 sm:col-span-2">
+        <Toggle id="step-mcp-only" label="Only the MCP servers I pick (off: all of mine)" checked={Array.isArray(node.mcp)} onChange={(v) => { const { mcp, ...rest } = node; onChange(v ? { ...rest, mcp: [] } : rest); }}/>
+        {Array.isArray(node.mcp) && <Names id="step-mcp" what="MCP server" values={node.mcp} offered={(options?.mcp || []).map((name) => ({ name }))} max={20} known={!!options?.mcp} onChange={set('mcp')}/>}
+      </div>}
+      {has('turns') && <Field id="step-turns" label="Turn limit (empty: none)"><Input id="step-turns" type="number" min={1} max={500} value={node.turns ?? ''} onChange={(e) => set('turns')(e.target.value === '' ? undefined : Number(e.target.value))}/></Field>}
+      {has('ownSettings') && <div className="flex items-end"><Toggle id="step-own" label="Load my own settings and hooks" checked={node.ownSettings !== false} onChange={(v) => set('ownSettings')(v ? undefined : false)}/></div>}
+      {has('agents') && <div className="flex flex-col gap-2 sm:col-span-2">
+        <span className="text-xs text-muted-foreground">Subagents it may hand work to</span>
+        {agents.map((a, i) => <Subagent key={i} i={i} agent={a} tools={tools} models={options?.subagentModels || ['inherit', 'opus', 'sonnet', 'haiku']}
+          onChange={(next) => set('agents')(agents.map((x, j) => (j === i ? next : x)))} onRemove={() => set('agents')(agents.filter((_, j) => j !== i))}/>)}
+        <Button size="sm" variant="outline" className="self-start" disabled={agents.length >= 8} onClick={() => set('agents')([...agents, { name: '', description: '', prompt: '', tools: [], model: '' }])}><Plus/>Add subagent</Button>
+      </div>}
     </div>}
   </div>;
 }
@@ -169,17 +167,25 @@ function StepForm({ wf, node, board, options, onChange, onRemove }) {
   const effortsOf = (model) => agent?.models.find((m) => m.value === model)?.efforts || [];
   const earlier = new Set(); const walk = (id) => { for (const e of wf.edges) if (e.to === id && !earlier.has(e.from)) { earlier.add(e.from); walk(e.from); } }; walk(node.id);
   const nameOf = (id) => wf.nodes.find((n) => n.id === id)?.name || id;
+  // another agent: its own models, skills and tool names. OpenCode starts in Auto, unless the step only reads
+  const move = (provider) => {
+    if (provider === node.provider) return;
+    const mode = provider === 'opencode' && node.mode !== 'read' ? 'auto' : modesFor(provider).some(([m]) => m === node.mode) ? node.mode : 'edits';
+    const kept = Object.fromEntries(Object.entries(node).filter(([k]) => k === 'system' || !STEP_SETUP.claude.includes(k)));
+    guard(provider, mode, () => onChange({ ...kept, provider, model: '', effort: '', skills: [], mode }));
+  };
   const backs = [[NONE, 'Nowhere'], ...wf.nodes.filter((n) => earlier.has(n.id) && n.id !== node.id).map((n) => [n.id, n.name])];
   return <div className="step-form grid shrink-0 gap-3 rounded border p-3 sm:grid-cols-2">
     <Field id="step-name" label="Step name"><Input id="step-name" value={node.name} maxLength={40} onChange={(e) => set('name')(e.target.value)}/></Field>
     <Field id="step-agent" label="Agent"><Pick id="step-agent" value={node.provider} items={Object.entries(PROVIDERS)}
-      onChange={(provider) => provider !== node.provider && onChange({ ...Object.fromEntries(Object.entries(node).filter(([k]) => provider === 'claude' || !CLAUDE_ONLY.includes(k))), provider, model: '', effort: '', skills: [], mode: provider !== 'claude' && node.mode === 'auto' ? 'edits' : node.mode })}/></Field>
+      onChange={move}/></Field>
     <Field id="step-model" label="Model"><Pick id="step-model" value={node.model || NONE} items={withOwn(models, node.model, known)}
       onChange={(v) => { const model = v === NONE ? '' : v; onChange({ ...node, model, effort: effortsOf(model).includes(node.effort) ? node.effort : '' }); }}/></Field>
     <Field id="step-effort" label="Effort"><Pick key={node.model || NONE} id="step-effort" value={node.effort || NONE} onChange={(v) => set('effort')(v === NONE ? '' : v)} items={withOwn([[NONE, 'Default'], ...effortsOf(node.model).map((e) => [e, e[0].toUpperCase() + e.slice(1)])], node.effort, known)}/></Field>
     {agent?.error && <p className="text-xs text-muted-foreground sm:col-span-2">{PROVIDERS[node.provider]}’s models and skills could not be read: {agent.error} What is set here stays as it is.</p>}
     <Field id="step-mode" label="Permissions"><Pick id="step-mode" value={node.mode} onChange={(mode) => guard(node.provider, mode, () => set('mode')(mode))} items={modesFor(node.provider)}/></Field>
     {confirmAuto}
+    {node.provider === 'opencode' && node.mode === 'auto' && <p className="step-auto-warning text-xs text-warning sm:col-span-2">Every command runs with your full user rights, without asking, and nothing checks it. Only denies in your OpenCode settings and the tools blocked below hold it back.</p>}
     <Field id="step-column" label="Card sits in, while this step runs"><Pick id="step-column" value={node.column || NONE} onChange={(v) => set('column')(v === NONE ? '' : v)} items={withOwn([[NONE, 'Where it already is'], ...board.columns.filter((c) => c.role === 'work').map((c) => [c.id, c.name])], node.column, true)}/></Field>
     <Field id="step-back" label="Sends work back to, when it finds something wrong" className="sm:col-span-2"><Pick id="step-back" value={node.back || NONE} onChange={(v) => set('back')(v === NONE ? '' : v)} items={backs.some(([v]) => v === (node.back || NONE)) ? backs : [...backs, [node.back, `${nameOf(node.back)} (not before this step)`]]}/>
       {node.back && <p className="text-xs text-muted-foreground">{nameOf(node.back)} fixes it in a fresh chat, then this step checks again: up to three times, then the ticket needs you.</p>}</Field>
@@ -188,7 +194,7 @@ function StepForm({ wf, node, board, options, onChange, onRemove }) {
     <div className="sm:col-span-2"><Toggle id="step-questions" label="This step may ask me questions" checked={!!node.questions} onChange={set('questions')}/></div>
     <div className="sm:col-span-2"><Toggle id="step-each" label="A fresh chat for each ticket inside (off: one chat for the whole ticket)" checked={!!node.each} onChange={set('each')}/></div>
     <Field id="step-prompt" label="What this step does" className="sm:col-span-2"><Textarea id="step-prompt" value={node.prompt} rows={4} onChange={(e) => set('prompt')(e.target.value)}/></Field>
-    <Advanced node={node} options={options} onChange={onChange}/>
+    <Advanced key={node.provider} node={node} options={options} onChange={onChange}/>
     <div className="sm:col-span-2"><Button variant="outline" size="sm" onClick={onRemove}><Trash2/>Remove step</Button></div>
   </div>;
 }

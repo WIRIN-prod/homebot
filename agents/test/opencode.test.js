@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHub } from '../hub.js';
-import { opencodeProvider } from '../opencode.js';
-import { modeFits, MODEL_RE } from '../check.js';
+import { opencodeProvider, sessionRules } from '../opencode.js';
+import { KEEPS, modeFits, MODEL_RE } from '../check.js';
+import { createWorkspace } from '../workspace.js';
+import { checkWorkflow, createTasks, DEFAULT } from '../tasks.js';
 
 const sleep = (ms = 25) => new Promise((r) => setTimeout(r, ms));
 const DENY = { action: 'shell', resource: 'git push *', effect: 'deny' };
@@ -286,7 +288,7 @@ test('a failed turn shows the provider’s message without the keys, and the hub
   const clean = 'Incorrect API key: [key] / [key] / [key]';
   const snap = await c.view();
   assert.equal(snap.items.at(-1).text, clean);
-  assert.deepEqual(ends, [[null, clean]]);
+  assert.deepEqual(ends, [[null, `The provider refused the key. ${clean}`]]);
   assert.doesNotMatch(JSON.stringify([snap, await opencodeProvider(oc).history(c.sid)]), /SECRET|sk-proj/);
 });
 
@@ -544,4 +546,99 @@ test('a subagent is a card holding its own steps, live and after a reload', asyn
   const stored = await opencodeProvider(c.oc).history(c.sid);
   assert.deepEqual(stored.map((i) => [i.kind, i.parent || '']), [['user', ''], ['tool', ''], ['assistant', 'msg_a:call_s']]);
   assert.deepEqual([stored[1].status, stored[1].output, stored[1].agent.ms], ['ok', 'Child done.', 2000]);
+});
+
+// ---- board steps ----
+
+const opencodeSteps = (more = {}) => ({ ...DEFAULT, nodes: DEFAULT.nodes.map((n) => ({ ...n, provider: 'opencode', model: '', questions: false, ...more })) });
+
+test('an OpenCode step keeps its extra instructions, allowed and blocked tools, and nothing it cannot keep to one chat', () => {
+  const all = { system: 'S', allow: ['shell(npm test *)'], block: ['webfetch'], mcp: ['github'], turns: 3, ownSettings: false, agents: [{ name: 'a', description: 'd', prompt: 'p' }] };
+  const n = checkWorkflow(opencodeSteps(all), ['opencode']).nodes[0];
+  assert.deepEqual([n.mode, n.system, n.allow, n.block, n.mcp, n.turns, n.ownSettings, n.agents], ['auto', 'S', ['shell(npm test *)'], ['webfetch'], undefined, undefined, undefined, undefined]);
+  for (const tool of ['homebot_ticket_report', 'homebot', 'homebot_show_card(x)']) assert.throws(() => checkWorkflow(opencodeSteps({ block: [tool] }), ['opencode']), /cannot be blocked/, tool);
+  assert.ok(!KEEPS('shell') && !KEEPS('homebotany'));
+});
+
+test('a step’s blocked tools are said last, so nothing gives them back, and Homebot’s own stay', () => {
+  const setup = { allow: ['shell(npm test *)', 'webfetch'], block: ['webfetch', 'write', 'homebot_ticket_report'] };
+  for (const mode of ['ask', 'edits', 'read', 'auto']) {
+    const rules = sessionRules(mode, [DENY], [{ action: 'webfetch', resource: '*', effect: 'allow' }], '', '', setup);
+    assert.deepEqual([effect(rules, 'webfetch', 'x'), effect(rules, 'edit', 'a.js'), effect(rules, 'homebot_ticket_report', '*'), effect(rules, 'shell', 'git push origin main')], ['deny', 'deny', 'allow', 'deny'], mode);
+    assert.equal(effect(rules, 'shell', 'npm test --x'), 'allow', mode);
+  }
+});
+
+function board(t, oc) {
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-steps-'));
+  const hub = createHub({ opencode: opencodeProvider(oc, { settle: 10 }) }, { uploads: '/up', cacheMs: 0 });
+  t.after(() => hub.close());
+  const workspace = createWorkspace({ hub, file: path.join(at, 'w.json'), every: 0 });
+  workspace.saveProjects([{ id: 'p', label: 'P', cwd: at }]);
+  const tasks = createTasks({ workspace, hub, apps: { runTask: async () => ({ run: 'r' }) }, addWorktree: async () => fs.mkdtempSync(path.join(at, 'wt-')), file: path.join(at, 'tasks.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
+  tasks.saveWorkflow(opencodeSteps());
+  return { hub, tasks };
+}
+const until = async (f) => { for (let i = 0; i < 200; i++) { const v = await f(); if (v) return v; await sleep(5); } assert.fail(`never: ${f}`); };
+
+for (const [name, error, why] of [
+  ['a wrong key', { type: 'provider.auth', message: 'Incorrect API key: CONFIGSECRET99' }, 'The provider refused the key. Incorrect API key: [key]'],
+  ['an empty quota', { type: 'provider.quota', message: 'You exceeded your current quota' }, 'The provider’s quota or spending limit is used up. You exceeded your current quota'],
+  ['a missing model', { type: 'provider.no-route', message: 'Model unavailable: acme/gone' }, 'That model or provider is not set up any more. Model unavailable: acme/gone'],
+]) {
+  test(`${name} fails the step at once with the reason and without the key, and Continue runs it again`, async (t) => {
+    const oc = server({ providers: { acme: { settings: { apiKey: 'CONFIGSECRET99' } } } });
+    const { tasks } = board(t, oc);
+    const s = await tasks.add({ project: 'p', title: 'Go', text: '' });
+    await tasks.move(s.id, 'planning');
+    await tasks.start(s.id, 'plan');
+    const run = async (n, outcome, err) => {
+      await until(() => oc.of('prompt').length === n);
+      const sessionID = oc.of('prompt')[n - 1].sessionID, session = oc.sessions.get(sessionID);
+      session.messages.push({ id: `msg_i${n}`, type: 'idle', outcome, ...(err ? { error: err } : {}) });
+      oc.emit('session.execution.started', { sessionID });
+      oc.emit(`session.execution.${outcome}`, { sessionID, ...(err ? { error: err } : {}) });
+    };
+    await run(1, 'failed', error);
+    await until(() => tasks.detail(s.id).state === 'failed');
+    const d = tasks.detail(s.id);
+    assert.deepEqual([d.steps.plan.state, d.steps.plan.line, (await tasks.status(s.id, 'plan')).state], ['failed', why, 'failed']);
+    assert.doesNotMatch(JSON.stringify(d), /CONFIGSECRET/);
+    await sleep(50);
+    assert.equal(oc.of('prompt').length, 1, 'not nudged to go on');
+    // fixed: Continue starts the step again, and it can finish
+    await tasks.resume(s.id);
+    await tasks.start(s.id, 'plan');
+    await until(() => oc.of('prompt').length === 2);
+    const { chat } = tasks.view().tasks[0].steps.plan;
+    await tasks.tool({ key: chat, cwd: '/' }, 'ticket_report', { notes: 'Planned.' });
+    await run(2, 'succeeded');
+    await until(() => tasks.detail(s.id).steps.plan.state === 'done');
+  });
+}
+
+test('a step that reported and then lost its provider is failed, not done', async (t) => {
+  const oc = server();
+  const { tasks } = board(t, oc);
+  const s = await tasks.add({ project: 'p', title: 'Go', text: '' });
+  await tasks.move(s.id, 'planning');
+  await tasks.start(s.id, 'plan');
+  await until(() => oc.of('prompt').length === 1);
+  const { chat } = tasks.view().tasks[0].steps.plan, { sessionID } = oc.of('prompt')[0];
+  await tasks.tool({ key: chat, cwd: '/' }, 'ticket_report', { notes: 'Planned.' });
+  oc.emit('session.execution.started', { sessionID });
+  oc.emit('session.execution.failed', { sessionID, error: { type: 'provider.quota', message: 'quota' } });
+  await until(() => tasks.detail(s.id).state === 'failed');
+});
+
+test('in Auto a ticket’s step is never held for a permission: what would be asked whatever the mode is refused', async (t) => {
+  const oc = server();
+  const { hub, tasks } = board(t, oc);
+  const s = await tasks.add({ project: 'p', title: 'Go', text: '' });
+  await tasks.move(s.id, 'planning');
+  await tasks.start(s.id, 'plan');
+  await until(() => oc.of('prompt').length === 1);
+  const { sessionID } = oc.of('prompt')[0];
+  assert.match(await hub.terminal(sessionID, 'run', { command: 'sudo true' }), /nobody watches/);
+  assert.equal(tasks.detail(s.id).needs, false);
 });

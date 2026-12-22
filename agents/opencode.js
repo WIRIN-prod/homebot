@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { clip, imageFiles, summarize } from './claude.js';
-import { fail } from './check.js';
+import { fail, KEEPS } from './check.js';
 import { toolsFor } from './homebot-tools.js';
 import { UI_NAMES } from './ui-tools.js';
 
@@ -16,6 +16,11 @@ export const scrubber = (secrets = []) => {
   const known = secrets.filter((s) => typeof s === 'string' && s.length >= 6).sort((a, b) => b.length - a.length);
   return (text) => known.reduce((t, s) => t.split(s).join('[key]'), String(text ?? '')).replace(KEYLIKE, '[key]');
 };
+
+// a failed turn in plain words, before what the provider said
+const WHY = { 'provider.auth': 'The provider refused the key.', 'provider.quota': 'The provider’s quota or spending limit is used up.', 'provider.invalid-request': 'The provider refused the request: check the model.',
+  'provider.rate-limit': 'The provider’s rate or spending limit was reached.',
+  'provider.no-route': 'That model or provider is not set up any more.', 'provider.transport': 'The provider could not be reached.' };
 
 // ---- messages ----
 // one function for what is live and what is stored, so ids and text match after a reload
@@ -97,7 +102,14 @@ const OTHERS = ['homebot_workflow_*', 'homebot_ticket_draft', 'homebot_ticket_pr
 const CLOSED = [rule('read', '*opencode-bridge/tools.json', 'deny'), rule('edit', '*opencode-bridge/tools.json', 'deny'), rule('external_directory', '*/opencode-bridge/*', 'deny')];
 
 // The last matching rule wins and session rules beat the config, so what the user configured is said again after the mode's rules.
-export function sessionRules(mode, configured, always = [], uploads = '', kind = '') {
+// a board step's allowed or blocked tools (tasks.js checkSetup) as rules: shell, or narrowed as shell(git push *)
+const stepRules = (tools = [], effect) => tools.filter((t) => !KEEPS(t)).map((t) => {
+  const [, name, resource = '*'] = t.match(/^([^(]+)(?:\((.+)\))?$/);
+  return rule(name === 'write' || name === 'patch' ? 'edit' : name, resource, effect);
+});
+
+export function sessionRules(mode, configured, always = [], uploads = '', kind = '', setup = null) {
+  const blocked = stepRules(setup?.block, 'deny'); // said last, so nothing gives them back
   const denies = configured.filter((r) => r.effect === 'deny');
   const env = (effect) => [rule('read', '*.env', effect), rule('read', '*.env.*', effect), rule('read', '*.env.example', 'allow')];
   const files = uploads ? [rule('external_directory', `${uploads}/*`, 'allow')] : [];
@@ -106,15 +118,15 @@ export function sessionRules(mode, configured, always = [], uploads = '', kind =
     ...(kind === 'ticket' ? [...['read', 'glob', 'grep'].map((a) => rule(a, '*', 'allow')), ...env('deny'), ...files] : []), ...denies, ...CLOSED];
   // Homebot asks by itself where its tools need it
   const homebot = [rule('homebot_*', '*', 'allow'), ...OTHERS];
-  if (mode === 'auto') return [rule('*', '*', 'allow'), ...configured.map((r) => (r.effect === 'ask' ? { ...r, effect: 'allow' } : r)), ...OTHERS, ...CLOSED];
+  if (mode === 'auto') return [rule('*', '*', 'allow'), ...configured.map((r) => (r.effect === 'ask' ? { ...r, effect: 'allow' } : r)), ...OTHERS, ...CLOSED, ...blocked];
   const own = [rule('*', '*', 'ask'), ...['read', 'glob', 'grep', 'question', 'skill'].map((a) => rule(a, '*', 'allow')),
     ...env('ask'), ...files, ...(mode === 'edits' ? [rule('edit', '*', 'allow')] : mode === 'read' ? [rule('edit', '*', 'deny')] : [])];
   const kept = mode === 'read' ? denies : configured;
-  const mine = always.filter((r) => mode !== 'read' || r.action !== 'edit');
+  const mine = [...always, ...stepRules(setup?.allow, 'allow')].filter((r) => mode !== 'read' || r.action !== 'edit');
   // what was allowed "always" sits above the configured asks, and below the denies and their exceptions
   const from = kept.findIndex((r) => r.effect === 'deny');
   const after = from < 0 ? [] : kept.slice(from).filter((r) => r.effect !== 'ask');
-  return [...own, ...kept, ...homebot, ...after.filter((r) => /^(\*|homebot)/.test(r.action)), ...(mine.length ? [...mine, ...after] : []), ...CLOSED];
+  return [...own, ...kept, ...homebot, ...after.filter((r) => /^(\*|homebot)/.test(r.action)), ...(mine.length ? [...mine, ...after] : []), ...CLOSED, ...blocked];
 }
 
 // whether your shell rules deny a command. OpenCode applies them to its own shell only, not to Homebot's shared terminal.
@@ -288,7 +300,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         if (want && (model || effort || has) && (has?.providerID !== want.providerID || has?.id !== want.id || (has?.variant || '') !== (want.variant || ''))) await c.session.switchModel({ sessionID: id, model: want });
       }
       let configured = [];
-      const rules = async () => sessionRules(current, configured = await configuredRules(c, location, session?.agent), always, uploads, kind);
+      const rules = async () => sessionRules(current, configured = await configuredRules(c, location, session?.agent), always, uploads, kind, setup);
       if (!id) {
         const ref = model || effort ? await chosen(c, location, model, effort) : null;
         session = await c.session.create({ location, permissions: await rules(), ...(ref ? { model: ref } : {}) });
@@ -455,7 +467,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         }
         if (/^session\.execution\.(succeeded|failed|interrupted)$/.test(type)) {
           running.delete(sid);
-          if (sid === sessionID && type.endsWith('failed')) failure = scrub(data.error?.message || 'OpenCode could not finish.');
+          if (sid === sessionID && type.endsWith('failed')) failure = [WHY[data.error?.type], scrub(data.error?.message || 'OpenCode could not finish.')].filter(Boolean).join(' ');
           if (sid !== sessionID) {
             over.set(sid, ended(type.split('.').at(-1), said.get(sid) || ''));
             if (cards.has(sid)) item(cards.get(sid));
@@ -551,7 +563,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
           throw fail(400, 'OpenCode cannot do that.');
         },
         setMode(next) { current = next; return apply(); },
-        denies: (command) => denied(configured, command),
+        denies: (command) => denied([...configured, ...stepRules(setup?.block, 'deny')], command),
         async stop() {
           stopping = true;
           try {

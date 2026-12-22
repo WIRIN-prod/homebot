@@ -10,6 +10,6 @@ export const MODEL_RE = /^[\w.:/@-]{1,128}$/; // OpenCode's are provider/model, 
 export const CHAT = '(?:claude|codex|opencode):[\\w-]{1,100}';
 export const CHAT_RE = new RegExp(`^${CHAT}$`);
 // what a board step keeps whatever it blocks: Homebot's own tools (ticket_report above all) and the search that may be needed to load them
-export const KEEPS = (tool) => /^mcp__(homebot($|__|\()|\*)/i.test(tool) || /^ToolSearch\b/.test(tool);
+export const KEEPS = (tool) => /^(mcp__(homebot($|__|\()|\*)|homebot($|_|\())/i.test(tool) || /^ToolSearch\b/.test(tool);
 export const fail = (status, message) => Object.assign(new Error(message), { status });
 export const isFolder = (p) => typeof p === 'string' && path.isAbsolute(p) && (() => { try { return fs.statSync(p).isDirectory(); } catch { return false; } })();
