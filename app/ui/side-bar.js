@@ -21,10 +21,10 @@ function Drawer({ signal }) {
 
 function RailButton({ label, short = label, icon: Icon, active, count, className, onClick }) {
   return <Button variant="ghost" onClick={onClick} aria-label={label} aria-current={active ? 'page' : undefined} title={label}
-    className={cn('relative h-12 w-full flex-col focus-visible:bg-sidebar-accent focus-visible:ring-0 gap-0.5 rounded-none border-0 border-l-2 border-transparent text-muted-foreground max-md:h-14 max-md:flex-1 max-md:border-t-2 max-md:border-l-0', active && 'border-l-sidebar-primary text-accent-foreground max-md:border-t-sidebar-primary', className)}>
+    className={cn('relative h-12 w-full flex-col gap-0.5 rounded-none text-muted-foreground before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-[image:var(--accent-gradient)] before:opacity-0 before:transition-opacity focus-visible:bg-sidebar-accent focus-visible:ring-0 max-md:h-14 max-md:flex-1 max-md:before:inset-x-3 max-md:before:inset-y-auto max-md:before:top-0 max-md:before:h-0.5 max-md:before:w-auto', active && 'text-accent-foreground before:opacity-100', className)}>
     <Icon className="size-5"/>
     <span className="text-xs md:hidden" aria-hidden="true">{short}</span>
-    {count > 0 && <span className="count-pill absolute top-1.5 left-1/2 ml-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-[0.6875rem] font-bold text-background">{count}</span>}
+    {count > 0 && <span className="count-pill absolute top-1.5 left-1/2 ml-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-xs font-bold text-background">{count}</span>}
   </Button>;
 }
 
@@ -32,7 +32,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
   const [tab, setTab] = useState(initialTab);
   const { isMobile } = useSidebar();
   const covered = atHome && !isMobile; // Home is what you are on, not the list beside it
-  const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="h-10 rounded-none px-3.5" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
+  const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="px-3" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
   const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={tab === key && !covered} onClick={() => { setTab(key); if (key === 'chats' && covered) onNewChat(); if (key === 'apps') onApps(); }} {...extra}/>;
   return <>
     <Drawer signal={moves}/>
@@ -49,8 +49,8 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
           {rail('more', { short: 'More', className: 'md:mt-auto' })}
         </nav>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-1 pr-2 pl-3.5">
-            <h2 className="flex-1 text-lg font-bold">{TABS[tab][0]}</h2>
+          <header className="flex h-(--tabs) shrink-0 items-center gap-1 pr-2 pl-4">
+            <h2 className="flex-1 text-base font-semibold tracking-tight">{TABS[tab][0]}</h2>
             {(tab === 'chats' || tab === 'files') && <Button variant="ghost" size="icon-sm" onClick={onSearch} aria-label="Search" title="Search ( / )"><Search/></Button>}
             {tab === 'chats' && <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm"/>} aria-label="New session" title="New session in this folder"><Plus/></DropdownMenuTrigger>
@@ -74,7 +74,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
             <SidebarMenu className={cn(tab !== 'more' && 'hidden')}>
               {row('notify', notify.on ? 'Notifications: on' : 'Notifications: off', notify.on ? Bell : BellOff, notify.toggle, { 'aria-label': 'Agent notifications', 'aria-pressed': notify.on })}
               <SidebarMenuItem className="flex flex-col gap-3 py-2 pr-3.5 pl-9.5"><KindSwitches notify={notify}/></SidebarMenuItem>
-              <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="h-10 rounded-none px-3.5" onClick={() => onCustomize()}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>
+              <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="px-3" onClick={() => onCustomize()}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>
               <AppMenu/>
               {row('theme', theme === 'dark' ? 'Light theme' : 'Dark theme', theme === 'dark' ? Sun : Moon, onTheme)}
               {row('lock', 'Lock library', LogOut, onLock)}

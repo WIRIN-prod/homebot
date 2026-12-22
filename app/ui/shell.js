@@ -343,10 +343,10 @@ export default function Shell({ hostRoot, home }) {
   }
 
   const section = (label, children, open = false) => <Collapsible defaultOpen={open} render={<SidebarGroup className="px-0 py-0.5"/>}>
-    <SidebarGroupLabel render={<CollapsibleTrigger/>} className="group/section h-[22px] cursor-pointer rounded-none px-3.5 text-[11px] font-semibold [&>svg]:size-3"><span className="flex-1 text-left">{label}</span><ChevronRight className="group-data-panel-open/section:rotate-90"/></SidebarGroupLabel>
+    <SidebarGroupLabel render={<CollapsibleTrigger/>} className="group/section h-(--row) cursor-pointer rounded-none px-4 text-xs font-medium text-muted-foreground [&>svg]:size-3"><span className="flex-1 text-left">{label}</span><ChevronRight className="group-data-panel-open/section:rotate-90"/></SidebarGroupLabel>
     <CollapsibleContent><SidebarGroupContent>{children}</SidebarGroupContent></CollapsibleContent>
   </Collapsible>;
-  const place = (key, label, Icon, active, onClick, title) => <SidebarMenuItem key={key}><SidebarMenuButton className="rounded-none border-l-2 border-transparent pl-3.5 data-active:border-sidebar-primary" isActive={active} onClick={onClick} title={title}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
+  const place = (key, label, Icon, active, onClick, title) => <SidebarMenuItem key={key}><SidebarMenuButton className="pl-3" isActive={active} onClick={onClick} title={title}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
   const filesList = <>
     <SidebarMenu>{place('all', 'All files', Home, showFiles && !path && !file, () => navigate({ path: '' }))}</SidebarMenu>
     {projects.length > 0 && section('Projects', <SidebarMenu>{shownProjects(projects).filter((p) => p.cwd).map((p) => place(p.id, p.label, Folder, showFiles && hereOnDisk === p.cwd, () => browse(p.cwd), p.cwd))}</SidebarMenu>, true)}
@@ -463,8 +463,8 @@ export default function Shell({ hostRoot, home }) {
       history={pastChats}/>
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
-      <div className="title-bar flex h-[35px] shrink-0 items-center justify-center border-b bg-sidebar px-2">
-        <Button variant="outline" size="sm" className="h-6 w-full max-w-md justify-start text-muted-foreground" onClick={openSearch}><Search data-icon="inline-start"/><span className="flex-1 truncate text-left">Search files, chats, commands</span><Kbd>Ctrl K</Kbd></Button>
+      <div className="title-bar flex h-(--tabs) shrink-0 items-center justify-center border-b bg-sidebar px-2">
+        <Button variant="outline" size="sm" className="h-8 w-full max-w-md justify-start rounded-lg text-muted-foreground" onClick={openSearch}><Search data-icon="inline-start"/><span className="flex-1 truncate text-left">Search files, chats, commands</span><Kbd>Ctrl K</Kbd></Button>
       </div>
       <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1"
         onLayoutChanged={(layout) => { if (layout.editor && layout.panel) try { localStorage.setItem('homebot-panel-size', layout.panel); } catch {} }}>
@@ -492,7 +492,7 @@ export default function Shell({ hostRoot, home }) {
           {/* one session in one place: a second view of the tab on show would fight it over the window size */}
           {panel === term ? <Empty className="h-full"><EmptyHeader><EmptyTitle>{panel} is open as a tab.</EmptyTitle></EmptyHeader></Empty>
             : <TerminalPane key={panel} session={panel} autoFocus={false} data={sessions.find((s) => s.name === panel) || null} refresh={refresh} sessions={sessions} tabs={null}
-              nav={<><span className="truncate text-[11px] font-semibold">Terminal · {panel}</span><Button variant="ghost" size="icon-xs" onClick={() => setPanel('')} aria-label="Close panel" title="Close panel (Ctrl+`)"><X/></Button></>}
+              nav={<><span className="truncate text-xs font-semibold">Terminal · {panel}</span><Button variant="ghost" size="icon-xs" onClick={() => setPanel('')} aria-label="Close panel" title="Close panel (Ctrl+`)"><X/></Button></>}
               onGone={() => { showToast(`Session ${panel} ended`); setPanel(''); }} onWent={() => {}} toast={showToast}/>}
         </div>
       </ResizablePanel>}

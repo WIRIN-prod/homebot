@@ -26,11 +26,11 @@ export const isPushed = (route) => PUSHED.some((key) => (key === 'path' ? route.
 
 // the header of every pushed screen: back, a title, a small line under it, a ⋯ menu
 export function PhoneHeader({ title, sub, onBack, menu }) {
-  return <header className="flex h-12 shrink-0 items-center gap-1 border-b pr-2 pl-1">
+  return <header className="flex h-(--tabs) shrink-0 items-center gap-1 border-b pr-2 pl-1">
     <BackButton onBack={onBack}/>
     <div className="min-w-0 flex-1">
       <h1 className="truncate text-sm font-semibold">{title}</h1>
-      {sub && <p className="truncate text-[11px] text-muted-foreground">{sub}</p>}
+      {sub && <p className="truncate text-xs text-muted-foreground">{sub}</p>}
     </div>
     {menu}
   </header>;
@@ -38,7 +38,7 @@ export function PhoneHeader({ title, sub, onBack, menu }) {
 
 // a tab's page: its title bar, and a scroller that never scrolls sideways (that would hold the tab swipe)
 export const TabPage = ({ title, children }) => <div className="flex min-h-0 flex-1 flex-col">
-  <header className="flex h-12 shrink-0 items-center border-b px-4"><h1 className="text-base font-bold">{title}</h1></header>
+  <header className="flex h-(--tabs) shrink-0 items-center border-b px-4"><h1 className="text-base font-semibold tracking-tight">{title}</h1></header>
   <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">{children}</div>
 </div>;
 
@@ -51,9 +51,9 @@ export default function PhoneShell({ route, navigate, tabs, screen, screenKey })
   const go = useCallback((to) => { if (to && to !== phoneTab(route)) navigate({ tab: to === 'projects' ? '' : to }, { replace: true }); }, [route, navigate]);
   return <div className="phone relative flex h-dvh w-full flex-col overflow-hidden bg-background">
     <Pager pages={TABS.map((id) => ({ id, label: LABEL[id], node: tabs[id] }))} active={tab} onSettle={go} locked={pushed}/>
-    <nav aria-label="Tabs" className={`grid h-[calc(56px+env(safe-area-inset-bottom))] shrink-0 grid-cols-5 border-t bg-sidebar pb-[env(safe-area-inset-bottom)] ${pushed ? 'invisible' : ''}`}>
+    <nav aria-label="Tabs" className={`grid h-[calc(64px+env(safe-area-inset-bottom))] shrink-0 grid-cols-5 gap-1 border-t bg-sidebar px-2 pt-1.5 pb-[env(safe-area-inset-bottom)] ${pushed ? 'invisible' : ''}`}>
       {TABS.map((id) => { const Icon = ICON[id], on = id === tab; return <button key={id} type="button" onClick={() => go(id)} aria-current={on ? 'page' : undefined}
-        className={`flex flex-col items-center justify-center gap-1 text-[11px] ${on ? 'font-semibold text-sidebar-primary' : 'text-muted-foreground'}`}>
+        className={`flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl text-xs transition-colors active:scale-[0.98] ${on ? 'bg-sidebar-primary/12 font-semibold text-sidebar-primary' : 'text-muted-foreground'}`}>
         <Icon className="size-5" aria-hidden/>{LABEL[id]}
       </button>; })}
     </nav>
