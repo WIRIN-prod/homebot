@@ -1,13 +1,18 @@
 // What git says about a session's folder, and the one thing Homebot changes there: the branch.
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { fail } from './check.js';
 
 const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
   execFile(command, args, { maxBuffer: 4_000_000, timeout: 15_000, ...options },
     (error, out, err) => (error ? reject(new Error(String(err || error.message).trim())) : resolve(out)));
 });
-// a repository's own settings must not make reading it (or switching) run a program
-const git = (cwd, ...args) => exec('git', ['-C', cwd, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', ...args]);
+// a repository's own settings must not make reading it (or switching) run a program, or hide its new files
+const SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', '-c', 'status.showUntrackedFiles=normal'];
+const git = (cwd, ...args) => exec('git', ['-C', cwd, ...SAFE, ...args]);
+// rewriting a branch or a working folder can take a while
+const slow = (cwd, ...args) => exec('git', ['-C', cwd, ...SAFE, ...args], { timeout: 120_000 });
 // talking to a remote can take a while, and must fail rather than wait for a password nobody can type
 const remote = (cwd, ...args) => exec('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args], { timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
 const maybe = (cwd, ...args) => git(cwd, ...args).catch(() => '');
@@ -123,7 +128,7 @@ export async function pullBranch(cwd) {
 
 const MAX_DIFF = 400_000;
 // git exits 1 for "there are differences" with --no-index, so the output counts either way
-const keep = (cwd, args) => new Promise((resolve) => execFile('git', ['-C', cwd, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', ...args],
+const keep = (cwd, args) => new Promise((resolve) => execFile('git', ['-C', cwd, ...SAFE, ...args],
   { maxBuffer: 8_000_000, timeout: 15_000 }, (_e, out) => resolve(out || '')));
 
 // source: 'uncommitted' (with new files), 'branch' (everything since the main branch) or 'commit' (one, by hash)
@@ -171,12 +176,101 @@ export async function createPullRequest(cwd) {
   catch (e) { throw refused(e); }
 }
 
-// a folder of its own on a new branch, so two chats in one project cannot step on each other
-export async function addWorktree(cwd, name) {
+// a folder of its own on a new branch, so two chats in one project cannot step on each other.
+// sub: cwd is a parent ticket's worktree; the new one goes next to it, from its branch, and the same name opens the same one again
+export async function addWorktree(cwd, name, { sub = false } = {}) {
   const found = await repo(cwd);
   if (!found.repo) throw fail(400, 'Worktrees need a git repository.');
-  const slug = `${String(name || 'chat').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'chat'}-${Math.random().toString(36).slice(2, 6)}`;
-  const dir = `${found.root}-worktrees/${slug}`;
-  try { await git(found.root, 'worktree', 'add', '-b', `homebot/${slug}`, dir); } catch (e) { throw refused(e); }
+  if (sub && found.detached) throw fail(409, 'The parent ticket\'s folder is not on a branch.');
+  const plain = String(name || 'chat').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'chat';
+  const slug = sub ? plain : `${plain}-${Math.random().toString(36).slice(2, 6)}`;
+  const dir = sub ? `${found.root}--${slug}` : `${found.root}-worktrees/${slug}`;
+  const branch = sub ? `${found.branch}--${slug}` : `homebot/${slug}`;
+  let had = false;
+  if (sub) {
+    await maybe(found.root, 'worktree', 'prune'); // forgets only folders that are gone
+    if (lines(await git(found.root, 'worktree', 'list', '--porcelain')).includes(`worktree ${dir}`)) return dir;
+    had = !!(await maybe(found.root, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`));
+  }
+  try { await git(found.root, 'worktree', 'add', ...(had ? [dir, branch] : ['-b', branch, dir])); } catch (e) { throw refused(e); }
   return dir;
+}
+
+// ---- joining a sub-ticket's worktree back into its parent's
+
+// one join or close at a time for each parent
+const queues = new Map();
+const inTurn = (key, work) => {
+  const next = (queues.get(key) || Promise.resolve()).then(work, work);
+  queues.set(key, next.catch(() => {}));
+  return next;
+};
+const gitPath = async (cwd, name) => path.resolve(cwd, (await git(cwd, 'rev-parse', '--git-path', name)).trim());
+const rebasing = async (cwd) => fs.existsSync(await gitPath(cwd, 'rebase-merge')) || fs.existsSync(await gitPath(cwd, 'rebase-apply'));
+const names = async (cwd, ...args) => lines(await git(cwd, 'diff', '--name-only', '--no-renames', ...args));
+// the parent's branch, and the sub-ticket's if `dir` really is one of its worktrees
+async function pair(parent, dir) {
+  const branch = (await maybe(parent, 'symbolic-ref', '--quiet', '--short', 'HEAD')).trim();
+  if (!branch) throw fail(409, 'The parent ticket\'s folder is not on a branch.');
+  // mid-rebase there is no current branch; git keeps its name in head-name
+  let own = (await maybe(dir, 'symbolic-ref', '--quiet', '--short', 'HEAD')).trim();
+  if (!own && await rebasing(dir)) own = fs.readFileSync(await gitPath(dir, 'rebase-merge/head-name'), 'utf8').trim().replace('refs/heads/', '');
+  if (!own.startsWith(`${branch}--`)) throw fail(400, 'That folder is not a sub-ticket of this one.');
+  return { branch, own };
+}
+
+// brings the sub-ticket's work onto the parent's branch without a merge commit:
+// { state: 'joined' | 'nothing' } or { state: 'conflict', files }, with the rebase left open in `dir`
+export function joinWorktree(parent, dir, message) {
+  return inTurn(path.resolve(parent), async () => {
+    const { branch } = await pair(parent, dir);
+    // the files that may hold markers are kept in the worktree's git folder, so a restart does not forget them
+    const note = await gitPath(dir, 'homebot-conflicts');
+    let clashed = [];
+    try { clashed = JSON.parse(fs.readFileSync(note, 'utf8')); } catch {}
+    const open = await rebasing(dir);
+    const unmerged = await names(dir, '--diff-filter=U');
+    if (open || unmerged.length) return { state: 'conflict', files: unmerged.length ? unmerged : clashed };
+    if ((await git(dir, 'status', '--porcelain')).trim()) await commitAll(dir, message);
+    if (clashed.length) {
+      // only marker lines this branch added; --check exits non-zero when it finds any
+      const found = await keep(dir, ['diff', '--check', `${branch}...HEAD`, '--', ...clashed]);
+      const files = [...new Set([...found.matchAll(/^(.+):\d+: leftover conflict marker$/gm)].map((m) => m[1]))];
+      if (files.length) return { state: 'conflict', files };
+    }
+    // every file both sides changed: a rebase may stop more than once, and we only see the first
+    const base = (await git(dir, 'merge-base', branch, 'HEAD')).trim();
+    const theirs = new Set(await names(dir, base, branch));
+    const both = (await names(dir, base, 'HEAD')).filter((f) => theirs.has(f));
+    try { await slow(dir, '-c', 'rerere.enabled=false', '-c', 'rebase.updateRefs=false', 'rebase', '--merge', '--no-autostash', branch); }
+    catch (e) {
+      const files = await names(dir, '--diff-filter=U');
+      if (!files.length) { await maybe(dir, 'rebase', '--abort'); throw refused(e); }
+      fs.writeFileSync(note, JSON.stringify([...new Set([...clashed, ...both, ...files])]));
+      return { state: 'conflict', files };
+    }
+    const count = Number((await git(dir, 'rev-list', '--count', `${branch}..HEAD`)).trim());
+    if (count) {
+      try { await slow(parent, 'merge', '--ff-only', '--no-autostash', (await git(dir, 'rev-parse', 'HEAD')).trim()); } catch (e) { throw refused(e); }
+    }
+    fs.rmSync(note, { force: true });
+    return { state: count ? 'joined' : 'nothing' };
+  });
+}
+
+// removes the worktree and its branch only when nothing would be lost; never forced
+export function closeWorktree(parent, dir) {
+  return inTurn(path.resolve(parent), async () => {
+    const kept = (why) => ({ closed: false, why });
+    if (!fs.existsSync(dir)) return kept('That folder is not there.');
+    try {
+      const { branch, own } = await pair(parent, dir);
+      if (await rebasing(dir)) return kept('A rebase is still open there.');
+      if ((await git(dir, 'status', '--porcelain')).trim()) return kept('It has uncommitted work.');
+      if (Number((await git(parent, 'rev-list', '--count', `${branch}..${own}`)).trim())) return kept('It has commits that are not joined into the parent.');
+      await git(parent, 'worktree', 'remove', dir);
+      await git(parent, 'branch', '-d', own);
+    } catch (e) { return kept(e.message.slice(0, 600)); }
+    return { closed: true };
+  });
 }
