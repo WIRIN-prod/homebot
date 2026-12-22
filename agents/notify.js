@@ -12,6 +12,6 @@ export async function notify({ kind, title, text }, send = fetch, url = topic())
   if (!url) return false;
   const latin1 = (s) => String(s).replace(/[^\x20-\x7e]/g, '').slice(0, 100);
   const r = await send(url, { method: 'POST', body: String(text || '').slice(0, 300) || title,
-    headers: { Title: latin1(kind === 'needs' ? `Needs you: ${title}` : kind === 'failed' ? `App failed: ${title}` : `Done: ${title}`), Tags: kind === 'needs' ? 'raising_hand' : kind === 'failed' ? 'warning' : 'white_check_mark', Priority: kind === 'done' ? '3' : '4' } });
+    headers: { Title: latin1(kind === 'needs' ? `Needs you: ${title}` : kind === 'failed' ? `App failed: ${title}` : kind === 'broke' ? `Failed: ${title}` : `Done: ${title}`), Tags: kind === 'needs' ? 'raising_hand' : kind === 'failed' || kind === 'broke' ? 'warning' : 'white_check_mark', Priority: kind === 'done' ? '3' : '4' } });
   return r.ok;
 }

@@ -187,7 +187,7 @@ export function checkBoard(b, workflows) {
   return { columns, types, points: [...new Set(b.points)].sort((x, y) => x - y), sessions };
 }
 
-export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, checkBranch = null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
+export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, merged = null, checkBranch = null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
   homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
   let state;
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
@@ -370,8 +370,10 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   }
 
   // a pull request merged here or on GitHub: the ticket says so and goes to Done, wherever you had put it
-  function markMerged(t) {
+  function markMerged(t, base) {
     if (t.merged) return;
+    // before the ticket says merged: a stop in between asks again, and the pipeline starts once for a pull request
+    try { merged?.({ ticket: t.id, n: t.n, title: t.title, project: t.project, pr: t.pr, base }); } catch (e) { console.error(e); }
     const was = doneFrom(t);
     Object.assign(t, { merged: now(), updated: now() });
     if (!isDone(t)) Object.assign(t, { column: firstOf('done').id, moved: now() });
@@ -383,7 +385,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   function checkMerged(t, every) {
     if (!t.pr || t.merged || !t.cwd || now() - (t.asked || 0) < every) return;
     t.asked = now();
-    Promise.resolve().then(() => pullRequest(t.cwd, t.pr)).then((pr) => { if (pr?.state === 'MERGED' && find(t.id) === t) markMerged(t); }, () => {});
+    Promise.resolve().then(() => pullRequest(t.cwd, t.pr)).then((pr) => { if (pr?.state === 'MERGED' && find(t.id) === t) markMerged(t, pr.baseRefName); }, () => {});
   }
 
   // a step's chat has nobody to answer an act element, and its turn ending moves the workflow on
@@ -847,7 +849,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     // every minute or so, from the service: tickets whose pull request may have been merged on GitHub
     sweep: () => state.tasks.forEach((t) => checkMerged(t, SWEEP)),
     // merged from Homebot: the ticket knows at once
-    merged: (url) => state.tasks.filter((t) => t.pr === url).forEach(markMerged),
+    merged: (url, base) => state.tasks.filter((t) => t.pr === url).forEach((t) => markMerged(t, base)),
     // a chat of some ticket's run: it is reached from the ticket and left out of the chat lists
     owns: (chat) => !!ticketOfChat(chat),
     // tickets as the page wants them. One that started needing you since the last call gets its notice here: pages and apps call this every few seconds.

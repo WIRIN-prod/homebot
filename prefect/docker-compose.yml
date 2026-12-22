@@ -30,13 +30,13 @@ services:
       PREFECT_API_URL: http://server:4200/prefect/api
       PIP_ROOT_USER_ACTION: ignore
     # the work pool is created on first start; apps are the folders under ~/.config/homebot/apps
-    command: sh -c "prefect work-pool inspect homebot >/dev/null 2>&1 || prefect work-pool create homebot --type process; exec prefect worker start --pool homebot --type process --limit 3 --with-healthcheck"
+    command: sh -c "prefect work-pool inspect homebot >/dev/null 2>&1 || prefect work-pool create homebot --type process; exec prefect worker start --pool homebot --type process --limit 8 --with-healthcheck"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health')"]
       interval: 30s
       retries: 3
     volumes: ["${HOMEBOT_APPS:-${HOME}/.config/homebot/apps}:/apps"]
-    mem_limit: 1g
+    mem_limit: 2g
     pids_limit: 256
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
