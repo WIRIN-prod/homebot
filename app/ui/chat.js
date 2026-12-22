@@ -104,7 +104,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
     return <Message className="msg-user group/msg" align="end"><MessageContent className="items-end gap-1">
       {files.length > 0 && <AttachmentGroup className="max-w-full">{files.map((f) => <Attachment key={f} size="xs" title={f}><AttachmentMedia><FileText/></AttachmentMedia><AttachmentContent><AttachmentTitle>{fileName(f)}</AttachmentTitle></AttachmentContent></Attachment>)}</AttachmentGroup>}
       {runs.map((r, i) => <ShellRun key={i} run={r}/>)}
-      {text && <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="chat-text rounded-[10px] rounded-br-sm bg-bubble! whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>}
+      {text && <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="chat-text rounded-2xl rounded-br-md bg-bubble! px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>}
       <div className="msg-actions flex justify-end">
         <Action label="Copy message" onClick={() => copy(text)}><Copy/></Action>
         {onEdit && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
@@ -177,7 +177,7 @@ function Act({ ui, answer, onSend }) {
     if (!ok) { sent.current = false; setBusy(false); }
     return ok;
   };
-  return <div className={cn('chat-asked rounded-lg border bg-card px-3 py-2.5', !answer && 'border-l-2 border-l-primary')}>
+  return <div className={cn('chat-asked rounded-xl border bg-card px-4 py-3 shadow-sm', !answer && 'border-l-2 border-l-primary')}>
     <Element ui={ui} answer={answer} onAnswer={answer || busy || !onSend ? null : send}/>
   </div>;
 }
@@ -414,7 +414,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       <Follow when={sent}/>
       <MessageScroller className="min-h-0 flex-1">
         <MessageScrollerViewport>
-          <MessageScrollerContent className="mx-auto w-full max-w-[calc(50%+24rem)] gap-0 p-4 *:mb-6 *:last:mb-0">
+          <MessageScrollerContent className="mx-auto w-full max-w-[792px] gap-0 p-4 *:mb-6 *:last:mb-0">
             {id && !view && !sending && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24 w-full"/></div>}
             {!id && !sending && <Empty className="chat-empty">
               <EmptyHeader><EmptyMedia variant="icon"><AgentIcon className={agentTone}/></EmptyMedia><EmptyTitle className="wrap-anywhere">{hello || <>{PROVIDERS[provider]} is ready in <span className="font-mono text-link">{libraryPath(hostRoot, cwd) || cwd}</span></>}</EmptyTitle></EmptyHeader>
@@ -436,7 +436,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     </MessageScrollerProvider>
     </ElementContext>
     </div>
-    <div className="mx-auto flex w-full max-w-[calc(50%+24rem)] shrink-0 flex-col gap-2 p-3 pt-0">
+    <div className="mx-auto flex w-full max-w-[792px] shrink-0 flex-col gap-2 p-3 pt-0">
       {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => answerAsk(ask, reply)}/>)}
       {session?.resume && <Alert className="chat-resume flex flex-wrap items-center gap-2">
         <AlertDescription className="min-w-48 flex-1">Usage limit reached. This chat continues by itself in {resetsIn(session.resume.at, Date.now())}, at {new Date(session.resume.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.</AlertDescription>
@@ -447,7 +447,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       </Alert>}
       {(notice || commands.notice) && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice || notice}</MarkerContent></Marker>}
       {(error || commands.error) && <Alert variant="destructive" className="chat-error"><AlertDescription>{error || commands.error}</AlertDescription></Alert>}
-      {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">
+      {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-xl border border-dashed px-3 py-1 text-sm">
         <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(splitAnswer(q.text).text).text}</span>
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}

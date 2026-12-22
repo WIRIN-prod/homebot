@@ -18,7 +18,7 @@ function ModelMenu({ catalog, model, effort, onChange }) {
   const chosen = models.find((m) => m.value === (model || '')) || models.find((m) => m.value === '');
   const label = chosen?.value === (model || '') ? chosen.short || chosen.label : model || 'Model';
   return <DropdownMenu>
-    <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="model-menu min-w-0 shrink"/>} aria-label="Model and effort" title="Applies from your next message">
+    <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="model-menu min-w-0 shrink rounded-full border bg-muted/50 max-md:h-11"/>} aria-label="Model and effort" title="Applies from your next message">
       <span className="truncate">{label}{effort && ` · ${effort}`}</span><ChevronDown data-icon="inline-end"/>
     </DropdownMenuTrigger>
     <DropdownMenuContent className="w-64" side="top">
@@ -162,7 +162,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
   const shell = /^!/.test(text); // `!command` runs in the terminal, so the box says so
   const modes = modesFor(provider);
   return <div className="composer flex flex-col gap-2" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); attach(e.dataTransfer.files); }}>
-    {suggestions.length > 0 && <div className="suggestions flex max-h-56 flex-col overflow-auto rounded-lg border bg-popover p-1 shadow-md" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
+    {suggestions.length > 0 && <div className="suggestions flex max-h-56 flex-col overflow-auto rounded-xl border bg-popover p-1 shadow-lg" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
       {suggestions.map((s, i) => <Button key={s.insert} variant="ghost" size="sm" role="option" aria-selected={i === picked} className={cn('h-auto shrink-0 justify-start gap-2 py-1.5 text-left', i === picked && 'bg-muted')}
         onMouseDown={(e) => e.preventDefault()} onClick={() => accept(s)}>
         <span className="shrink-0 font-mono text-xs text-link">{s.name}</span>{s.description && <span className="truncate text-xs font-normal text-muted-foreground">{s.description}</span>}
@@ -176,7 +176,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <AttachmentActions><AttachmentAction aria-label={`Remove ${f.name}`} onClick={() => setFiles((old) => old.filter((x) => x.key !== f.key))}><X/></AttachmentAction></AttachmentActions>
       </Attachment>)}
     </AttachmentGroup>}
-    <InputGroup data-shell={shell || undefined} className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30 data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:border-destructive data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:ring-destructive/30">
+    <InputGroup data-shell={shell || undefined} className="rounded-xl bg-card shadow-md focus-within:shadow-[var(--glow)] has-disabled:bg-card dark:bg-card has-disabled:opacity-100 data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30 data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:border-destructive data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:ring-destructive/30">
       <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={answering ? 'Sending a message answers the question above' : busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(''); }}
         onSelect={(e) => setCaret(e.target.selectionStart)}

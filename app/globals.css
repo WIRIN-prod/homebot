@@ -150,7 +150,7 @@ pre code.hljs { padding: 0; background: transparent; }
 .hljs-deletion { color: var(--destructive); }
 @layer components {
   .markdown-body { @apply w-full min-w-0 leading-6 wrap-anywhere; }
-  .chat-text { font-size: 14px; }
+  .chat-text { font-size: 15px; line-height: 1.65; }
   .markdown-body > *:first-child { @apply mt-0; }
   .markdown-body > *:last-child { @apply mb-0; }
   .markdown-body h1 { @apply mt-6 mb-3 text-2xl font-semibold tracking-tight; }
@@ -175,8 +175,9 @@ pre code.hljs { padding: 0; background: transparent; }
   .markdown-body :not(pre) > code { @apply rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.85em]; color: var(--syn-string); }
   .markdown-body li::marker { color: var(--primary); }
   .markdown-body strong { color: var(--accent-foreground); }
-  .markdown-body pre, .source-code { @apply my-3 max-w-full overflow-auto rounded-md border bg-sidebar p-4 font-mono text-xs leading-relaxed text-foreground; tab-size: 2; }
-  .code-block { @apply my-3 overflow-hidden rounded-md border bg-sidebar; }
+  .markdown-body pre, .source-code { @apply my-3 max-w-full overflow-auto rounded-xl border bg-sidebar p-4 font-mono text-xs leading-relaxed text-foreground; tab-size: 2; }
+  .code-block { @apply my-3 overflow-hidden rounded-xl border bg-sidebar; }
+  .code-block > div:first-child { @apply h-9 bg-muted/50; }
   .markdown-body .code-block pre { @apply m-0 rounded-none border-0; }
   .markdown-body pre code, .markdown-body pre code.hljs, .source-code code.hljs { @apply overflow-visible bg-transparent p-0; }
   .source-code { @apply m-0 min-h-60 whitespace-pre; }
