@@ -315,7 +315,7 @@ In Prefect, each step of a run is a task run named after the step, and while a s
 
 ## Android
 
-An Android app that opens your Homebot, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See [`android/README.md`](../android/README.md).
+An Android app that opens your Homebot and your apps, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See [`android/README.md`](../android/README.md).
 
 ## Requirements
 

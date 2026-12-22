@@ -82,6 +82,11 @@ import tailnet.Tailnet;
 /** Homebot in a window of its own: finds whichever of the server's addresses answers, and shows it. */
 public class MainActivity extends Activity {
     private final List<String> sites = new ArrayList<>();
+    private Sites known;               // which addresses are Homebot's, and which an app's
+    private FrameLayout root;
+    private WebView appWeb;            // an app's page, in a window of its own with nothing of the phone's; else null
+    private LinearLayout appScreen;    // that window and its way back
+    private volatile boolean onHomebot; // the page in `web` is Homebot's: only then does the bridge answer
     private final ExecutorService background = Executors.newCachedThreadPool();
     private static final int PICK_FILES = 1, ASK_NOTIFY = 2;
     private static final int BACKGROUND = Color.rgb(30, 30, 30); // the theme's #1e1e1e
@@ -119,8 +124,9 @@ public class MainActivity extends Activity {
         sites.addAll(lines(this, "sites.txt"));
         volumeScript = String.join("\n", lines(this, "volume.js"));
         backScript = String.join("\n", lines(this, "back.js"));
+        known = known(this, sites);
 
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.setBackgroundColor(BACKGROUND);
         web = new WebView(this);
         web.setBackgroundColor(BACKGROUND);
@@ -193,6 +199,8 @@ public class MainActivity extends Activity {
     /** What the app remembers, shared with KeepAlive. The name is the one getPreferences used before 1.4.0. */
     static SharedPreferences saved(Context context) { return context.getSharedPreferences("MainActivity", MODE_PRIVATE); }
 
+    static Sites known(Context context, List<String> sites) { return new Sites(sites, lines(context, "app-ports.txt").get(0)); }
+
     static boolean onTailnet(String site) {
         String host = Uri.parse(site).getHost();
         if (host == null) return false;
@@ -205,11 +213,10 @@ public class MainActivity extends Activity {
     /** crashed: shows why it failed; null when there is no screen to show it on, and then a later call may try again. */
     static void startTailnet(Context context, List<String> sites, Consumer<String> crashed) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return; // older WebView: the Tailscale app it is
+        Sites known = known(context, sites);
         StringBuilder allowed = new StringBuilder();
         for (String each : sites) {
-            if (!onTailnet(each)) continue;
-            Uri url = Uri.parse(each);
-            allowed.append(url.getHost()).append(':').append(url.getPort() < 0 ? 443 : url.getPort()).append('\n');
+            if (onTailnet(each)) for (String address : known.reach(each)) allowed.append(address).append('\n');
         }
         if (allowed.length() == 0 || tailnetTried) return; // already running (or failed) in this process: reuse it
         // a crash in the Go part takes the whole app down: if the last start never got past it, skip it this time and say why
@@ -312,6 +319,7 @@ public class MainActivity extends Activity {
         setIntent(intent);
         take(intent);
         String path = linkIn(intent);
+        if (path != null || Intent.ACTION_SEND.equals(intent.getAction()) || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) closeApp();
         if (path == null) return;
         // connected: load it on the site (and proxy route) already in use; otherwise connect() picks it up
         if (!site.isEmpty() && !connecting && offline.getVisibility() != View.VISIBLE) web.loadUrl(site + path);
@@ -456,6 +464,7 @@ public class MainActivity extends Activity {
 
     private void connect() {
         if (connecting) return;
+        closeApp(); // it may be on an address that no longer answers
         connecting = true;
         show("Looking for Homebot…", false);
         SharedPreferences saved = saved(this);
@@ -493,10 +502,21 @@ public class MainActivity extends Activity {
                 offline.setVisibility(View.GONE);
                 Runnable load = () -> web.loadUrl(found + (path.startsWith("/") ? path : "/"));
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) load.run();
-                else if (through) ProxyController.getInstance().setProxyOverride(new ProxyConfig.Builder().addProxyRule("127.0.0.1:" + tunnelPort).build(), this::runOnUiThread, load);
+                else if (through) ProxyController.getInstance().setProxyOverride(tailnetProxy(), this::runOnUiThread, load);
                 else ProxyController.getInstance().clearProxyOverride(this::runOnUiThread, load);
             });
         });
+    }
+
+    // Only the tailnet's addresses go through the proxy, which refuses everything else: an app's page may load from the internet.
+    // shortcut: a WebView too old for reverse bypass sends everything to the proxy, and such loads fail when away from home
+    private ProxyConfig tailnetProxy() {
+        ProxyConfig.Builder config = new ProxyConfig.Builder().addProxyRule("127.0.0.1:" + tunnelPort);
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS)) {
+            config.setReverseBypassEnabled(true);
+            for (String each : sites) if (onTailnet(each)) config.addBypassRule(Uri.parse(each).getHost());
+        }
+        return config.build();
     }
 
     private void show(String message, boolean canRetry) {
@@ -506,15 +526,91 @@ public class MainActivity extends Activity {
         offline.setVisibility(View.VISIBLE);
     }
 
-    private boolean ours(Uri url) {
-        String origin = url.getScheme() + "://" + url.getAuthority();
-        return sites.contains(origin);
+    private boolean ours(Uri url) { return known.kind(url.toString()) == Sites.Kind.HOMEBOT; }
+
+    /** Another app, or anything else on the web, opens outside; nothing else (a phone call, another app's link) opens at all. */
+    private void browse(Uri url) {
+        String scheme = url.getScheme();
+        if ("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme)) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, url)); } catch (Exception ignored) { /* nothing can open it */ }
+        }
     }
 
-    /** What the page can ask of the phone: window.HomebotNative. Only Homebot's own pages run scripts here. */
+    /** An app gets a window of its own: no script bridge, notifications, sharing or downloads, only the file picker. */
+    private void openApp(Uri url) {
+        closeApp();
+        appWeb = new WebView(this);
+        WebSettings settings = appWeb.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setGeolocationEnabled(false);
+        appWeb.setWebChromeClient(new Chooser());
+        appWeb.setDownloadListener((from, agent, disposition, type, length) -> toast("The Android app can't download from apps. Open this one in your browser."));
+
+        Button back = new Button(this);
+        back.setText("← Homebot");
+        back.setOnClickListener((v) -> closeApp());
+        TextView where = new TextView(this); // whose page this is
+        where.setTextColor(Color.rgb(229, 229, 229));
+        where.setSingleLine();
+        where.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        where.setPadding(24, 0, 24, 0);
+        where.setText(url.getAuthority());
+        appWeb.setWebViewClient(new AppClient(where));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(back);
+        bar.addView(where, new LinearLayout.LayoutParams(0, -2, 1));
+        appScreen = new LinearLayout(this);
+        appScreen.setOrientation(LinearLayout.VERTICAL);
+        appScreen.setBackgroundColor(BACKGROUND);
+        appScreen.addView(bar);
+        appScreen.addView(appWeb, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(appScreen);
+        web.setVisibility(View.INVISIBLE); // hidden from screen readers and the keyboard too
+        appWeb.requestFocus();
+        appWeb.loadUrl(url.toString());
+    }
+
+    private void closeApp() {
+        if (appWeb == null) return;
+        root.removeView(appScreen);
+        ((ViewGroup) appWeb.getParent()).removeView(appWeb);
+        appWeb.destroy();
+        appWeb = null;
+        appScreen = null;
+        web.setVisibility(View.VISIBLE);
+    }
+
+    private class AppClient extends WebViewClient {
+        private final TextView where;
+
+        AppClient(TextView where) { this.where = where; }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri url = request.getUrl();
+            Sites.Kind kind = known.kind(url.toString());
+            // frames are the app's own business (an embedded map, say): there is nothing here for them to reach
+            if (!request.isForMainFrame() || kind == Sites.Kind.APP || known.signsIn(url.toString())) return false;
+            if (view != appWeb) return true;
+            if (kind == Sites.Kind.HOMEBOT) closeApp(); // a link back: Homebot is shown as it was left, never at the app's choice of page
+            else browse(url);
+            return true;
+        }
+
+        @Override
+        public void doUpdateVisitedHistory(WebView view, String url, boolean reload) { where.setText(Uri.parse(url).getAuthority()); }
+    }
+
+    /** What the page can ask of the phone: window.HomebotNative. It answers only while the page is Homebot's by its full address. */
     private class Bridge {
         @JavascriptInterface
         public String version() {
+            if (!onHomebot) return "0";
             try {
                 return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
             } catch (PackageManager.NameNotFoundException e) {
@@ -523,14 +619,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void setVolumeScroll(boolean on) { volumeScroll = on; }
+        public void setVolumeScroll(boolean on) { if (onHomebot) volumeScroll = on; }
 
         @JavascriptInterface
-        public boolean canNotify() { return Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED; }
+        public boolean canNotify() { return onHomebot && allowedToNotify(); }
+
+        private boolean allowedToNotify() { return Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED; }
 
         @JavascriptInterface
         public void askNotify() {
-            if (!canNotify()) runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, ASK_NOTIFY));
+            if (onHomebot && !allowedToNotify()) runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, ASK_NOTIFY));
         }
 
         @JavascriptInterface
@@ -549,10 +647,10 @@ public class MainActivity extends Activity {
 
         /** Since 1.4.0: which notifications you want, for when the page is closed. See KeepAlive.watch and noticed. */
         @JavascriptInterface
-        public void watch(boolean on, String off) { KeepAlive.watch(MainActivity.this, on, off); }
+        public void watch(boolean on, String off) { if (onHomebot) KeepAlive.watch(MainActivity.this, on, off); }
 
         @JavascriptInterface
-        public long noticed(long id) { return KeepAlive.noticed(MainActivity.this, id); }
+        public long noticed(long id) { return onHomebot ? KeepAlive.noticed(MainActivity.this, id) : id; }
     }
 
     @Override
@@ -658,7 +756,18 @@ public class MainActivity extends Activity {
 
     private class Client extends WebViewClient {
         @Override
-        public void onPageStarted(WebView view, String url, Bitmap icon) { pageReady = false; }
+        public void onPageStarted(WebView view, String url, Bitmap icon) {
+            pageReady = false;
+            onHomebot = url != null && ours(Uri.parse(url));
+            // a way in that shouldOverrideUrlLoading never saw: an app must not load beside the bridge
+            if (url != null && known.kind(url) == Sites.Kind.APP) {
+                view.stopLoading();
+                openApp(Uri.parse(url));
+            }
+        }
+
+        @Override
+        public void doUpdateVisitedHistory(WebView view, String url, boolean reload) { onHomebot = url != null && ours(Uri.parse(url)); }
 
         @Override
         public void onPageFinished(WebView view, String url) {
@@ -667,15 +776,13 @@ public class MainActivity extends Activity {
             deliver();
         }
 
-        // only your server's pages stay in the app; other links open in the browser
+        // Homebot's pages stay here, apps open in their own window, other links open in the browser
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
             if (ours(url)) return false;
-            String scheme = url.getScheme();
-            if ("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme)) {
-                try { startActivity(new Intent(Intent.ACTION_VIEW, url)); } catch (Exception ignored) { /* nothing can open it */ }
-            }
+            if (known.kind(url.toString()) != Sites.Kind.APP) browse(url);
+            else if (request.isForMainFrame() || request.hasGesture()) openApp(url);
             return true;
         }
 
@@ -721,6 +828,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (web != null) {
+            closeApp();
             ((ViewGroup) web.getParent()).removeView(web);
             web.destroy();
         }
@@ -737,7 +845,7 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
-        if (volumeScroll && offline.getVisibility() != View.VISIBLE && (key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+        if (volumeScroll && appWeb == null && offline.getVisibility() != View.VISIBLE && (key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) { // holding the button repeats
                 web.evaluateJavascript(volumeScript + "(" + (key == KeyEvent.KEYCODE_VOLUME_UP ? -1 : 1) + ")", null);
             }
@@ -749,6 +857,10 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        if (appWeb != null) {
+            if (appWeb.canGoBack()) appWeb.goBack(); else closeApp();
+            return;
+        }
         if (offline.getVisibility() == View.VISIBLE) {
             super.onBackPressed();
             return;

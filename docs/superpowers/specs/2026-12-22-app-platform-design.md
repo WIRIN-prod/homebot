@@ -242,6 +242,14 @@ container.
   The protection is removing cookies both ways at Caddy, checking `Origin` and `Sec-Fetch-Site`, and `__Host-` cookies.
   The sign-in cookie changes, so everyone signs in once more.
 
+## In the Android app (built: `android/.../Sites.java`, `MainActivity.java`)
+
+- `Sites` says by the full address what a page is: Homebot, an app (a Homebot host with a pool port, or one label under a
+  Homebot name on Homebot's port) or other. `build.sh` puts `HOMEBOT_APP_PORTS` into the APK.
+- An app opens in a second WebView with no script bridge. The one Homebot page it may show is `/open-app`, for the
+  sign-in. The bridge in Homebot's WebView answers only while its page is Homebot's.
+- On a tailnet the built-in proxy also allows the pool's ports, and only tailnet hosts are sent through it.
+
 ## Access (built: `app/ui/app-forms.js`, `agents/gate.js`)
 
 - The switches are fields of `app.json`: `anyone`, `devices`, `claude`, `claudeLimit`, beside `muted` and `awake`. Only
