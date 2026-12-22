@@ -162,7 +162,7 @@ Caddy uses the host's network so each address gets its own certificate from the 
 
 Small web apps that the agents write for you: each has its own page, backend, saved data and address, and runs in a container of its own. Describe one in a chat ("a to-do list I can open on my phone", "every morning, fetch the weather and tell me"). The agent builds it, tries it in a throwaway container and asks you before keeping it, or before changing, running or deleting it. Apps live in `~/.config/homebot/webapps`, and need Docker for the user the agent service runs as.
 
-Under **Apps** in the sidebar (a tab on a phone) each app has its status, its addresses and **Open**, its runs with their output, **Run now**, and under **Settings** its schedule, webhook, settings and secrets. **Change with agent** opens a chat about it. Deleting moves the app and its data aside; nothing is erased.
+Under **Apps** in the sidebar (a tab on a phone) an app opens on its **Canvas**: what starts it (page clicks, the schedule, the webhook) and the steps each one leads to, left to right, with what the latest run or an earlier one did to each. Above it are **Open**, **Run** and **Change with agent**, which opens a chat about it. Beside the canvas, **Runs** has each run’s output, **Settings** its addresses, switches, schedule, webhook, settings and secrets, and **Versions** its code. Deleting moves the app and its data aside; nothing is erased.
 
 - **Secrets** belong to one app. You type the values on the app's page; the agents see only the names.
 - **Run history and notifications** need the ask endpoint: set `ASK_BIND` and `ASK_KEY` (see [Board](#board)). Each app gets a key of its own that works for that app only. Without it apps still run, but show no runs.

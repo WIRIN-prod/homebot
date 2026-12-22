@@ -304,6 +304,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (get && parts.length === 3 && parts[1] === 'call') return send(res, 200, await apps.old.callStatus(parts[0], parts[2])); // an old app's page
       if (get && parts.length === 3 && parts[1] === 'runs') return send(res, 200, apps.runOf(parts[0], parts[2]));
       if (get && parts.length === 1) return send(res, 200, await apps.get(parts[0]));
+      if (get && parts.length === 2 && parts[1] === 'canvas') return send(res, 200, apps.canvas(parts[0], url.searchParams.get('run') || ''));
       if (post && parts.length === 2) {
         const [id, action] = parts, b = await body(req);
         if (action === 'run') return send(res, 200, await apps.run(id, b.parameters, b.flow && String(b.flow)));

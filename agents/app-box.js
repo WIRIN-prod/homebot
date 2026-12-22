@@ -474,10 +474,10 @@ export function createAppBox({
     if (why) writeJson(file, { ...graph, incomplete: why });
   }
 
-  // the running version's graph, each path with what starts it now (schedules and the webhook are settings, not code);
+  // one version's graph (the running one unless another is asked for), each path with what starts it now (schedules and the webhook are settings, not code);
   // null for a version that was kept before graphs
-  function graph(id) {
-    const m = mustHave(id), kept = readJson(graphFile(id, m.version));
+  function graph(id, version) {
+    const m = mustHave(id), v = version || m.version, kept = readJson(graphFile(id, v));
     if (!kept) return null;
     const triggers = (p) => {
       if (p.type === 'page') return [{ type: 'page', method: p.method, path: p.path }];
@@ -486,7 +486,7 @@ export function createAppBox({
       return [...(schedule ? [{ type: 'schedule', ...schedule }] : []), ...((m.webhook ? m.webhook === p.name : m.hook && p.name === 'run') ? [{ type: 'webhook', on: !!m.hook }] : []),
         ...(from.length ? [{ type: 'job', from }] : []), { type: 'hand' }];
     };
-    return { version: m.version, ...(kept.incomplete ? { incomplete: kept.incomplete } : {}), steps: kept.steps, paths: kept.paths.map((p) => ({ ...p, triggers: triggers(p) })) };
+    return { version: v, ...(kept.incomplete ? { incomplete: kept.incomplete } : {}), steps: kept.steps, paths: kept.paths.map((p) => ({ ...p, triggers: triggers(p) })) };
   }
 
   const seen = new Set(), since = new Map(), from = now(); // failed runs already told, and up to when each app was asked

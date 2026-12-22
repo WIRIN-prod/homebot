@@ -142,6 +142,19 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
       logs: [...printed.split('\n'), ...(r.error ? [r.error] : [])].filter(Boolean).map((message) => ({ logger: 'prefect.flow_runs', message })) };
   }
 
+  // what the canvas polls, read from files only: the graph, the recent runs and one run's steps. Without a run asked
+  // for it is the newest one of the running version, so after an update the new code shows, idle.
+  function canvas(id, run) {
+    const m = need(id);
+    const list = box.runs(id, { limit: 20 });
+    const pick = run || (list[0] && (!list[0].version || list[0].version === m.version) ? list[0].run : '');
+    const r = pick ? box.runOf(id, pick) : null;
+    const step = (s) => ({ name: s.name, status: s.status, ms: s.ended ? Math.max(0, s.ended - s.started) : 0, ...(s.error ? { error: s.error } : {}) });
+    return { version: m.version, graph: box.graph(id, r?.version), runs: list.map((x) => ({ ...brief(x), version: x.version })),
+      run: r && { ...brief(r), run: r.run, trigger: r.trigger, name: r.name, version: r.version, status: r.status, started: r.started, ...(r.ended ? { ended: r.ended } : {}),
+        ...(r.error ? { error: r.error } : {}), ...(r.dropped ? { dropped: r.dropped } : {}), steps: r.steps.map(step) } };
+  }
+
   const summary = (m) => ({ id: m.id, name: m.name, version: m.version, ...links(m) });
   const keep = async (args, how) => { if (how === 'create') fresh(args.id); else need(args.id); return summary(await box[how](args)); };
 
@@ -154,6 +167,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     list: async () => [...await Promise.all(box.list().map((m) => row(m.id))), ...await oldRows()].sort((a, b) => a.name.localeCompare(b.name)),
     get,
     runOf,
+    canvas,
     // for the agents: one run in full, and what the app's container printed
     async logs(id, run) {
       if (isOld(id)) return old.runDetail(run || (await old.get(id)).runs[0]?.id);

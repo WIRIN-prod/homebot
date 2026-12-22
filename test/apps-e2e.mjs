@@ -12,6 +12,8 @@ page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(BASE);
 await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
 await page.reload();
+const tab = (name) => page.locator('.app-pane').getByRole('tab', { name, exact: true }).click();
+const run = () => page.locator('.app-pane').getByRole('button', { name: 'Run', exact: true });
 const check = async (name, fn) => { try { await fn(); console.log('ok -', name); } catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.stack.split('\n').slice(0, 4).join(' | ')); } };
 
 await check('the Apps rail button lists the apps with their schedule', async () => {
@@ -27,7 +29,7 @@ await check('the Apps tab opens a dashboard: run bars, state counts, runs by app
   assert.match(await dash.locator('.state-tab[aria-label^="Completed"]').getAttribute('aria-label'), /Completed: [1-9]/);
   await dash.locator('.app-group', { hasText: 'Morning weather' }).waitFor();
   assert.match(await dash.locator('.steps-card').innerText(), /[1-9]/);
-  await dash.locator('.running-row', { hasText: '1 of 1 apps running' }).waitFor();
+  await dash.locator('.running-row', { hasText: '4 of 4 apps running' }).waitFor();
   await dash.locator('.app-group button').first().click();
   await dash.getByRole('button', { name: 'Open app' }).waitFor();
 });
@@ -37,22 +39,23 @@ await check('an app opens on its status, what it said last time, and what it sti
   assert.equal((await page.locator('.app-status-title').innerText()).trim(), 'Last run succeeded');
   assert.match(await page.locator('.app-status').innerText(), /Every day at 07:00/);
   assert.match(await page.locator('.app-need').innerText(), /weather-key/);
-  assert.equal(await page.getByRole('button', { name: 'Run now' }).isDisabled(), true);
+  assert.equal(await run().isDisabled(), true);
+  await tab('Runs');
   assert.match(await page.locator('.app-output').innerText(), /forecast sent to you/);
 });
 await check('a missing secret is added in place, and then it can run', async () => {
   await page.getByLabel('Value for weather-key').fill('abc');
   await page.locator('.app-need').getByRole('button', { name: 'Save' }).click();
   await page.locator('.app-need').waitFor({ state: 'detached' });
-  assert.equal(await page.getByRole('button', { name: 'Run now' }).isDisabled(), false);
+  assert.equal(await run().isDisabled(), false);
 });
-await check('Run now adds a run to the history', async () => {
-  await page.getByRole('tab', { name: 'Runs' }).click();
+await check('Run adds a run to the history', async () => {
+  await tab('Runs');
   const before = await page.locator('.app-run').count();
-  await page.getByRole('button', { name: 'Run now' }).click();
+  await run().click();
   await page.waitForFunction((n) => document.querySelectorAll('.app-run').length > n, before, { timeout: 12000 });
   await page.locator('.app-run button').first().click();
-  await page.locator('.app-steps').getByText('fetch').waitFor();
+  await page.locator('.app-steps').getByText('fetch_forecast').waitFor();
 });
 await check('an old app is listed as not moved yet: it can be run, but not changed', async () => {
   await page.locator('.app-row', { hasText: 'Old digest' }).locator('.app-old').waitFor();
@@ -60,12 +63,13 @@ await check('an old app is listed as not moved yet: it can be run, but not chang
   await page.locator('.app-not-moved').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Change with agent' }).count(), 0);
   assert.equal(await page.getByRole('tab', { name: 'Settings' }).count(), 0);
-  assert.equal(await page.getByRole('button', { name: 'Run now' }).isDisabled(), false);
+  assert.equal(await run().isDisabled(), false);
+  assert.equal(await page.getByRole('tab', { name: 'Canvas' }).count(), 0, 'nothing to draw it from');
   await page.locator('.app-row', { hasText: 'Morning weather' }).click();
   await page.waitForURL(/app=weather/);
 });
 await check('the schedule has presets and is shown in words; settings come as a form and are kept', async () => {
-  await page.getByRole('tab', { name: 'Settings' }).click();
+  await tab('Settings');
   await page.getByRole('button', { name: 'Weekdays at 09:00' }).click();
   assert.equal(await page.getByLabel('Cron').inputValue(), '0 9 * * 1-5');
   await page.getByRole('button', { name: 'Save schedule' }).click();
@@ -74,15 +78,17 @@ await check('the schedule has presets and is shown in words; settings come as a 
   await page.getByRole('button', { name: 'Save settings' }).click();
   await page.waitForTimeout(1200);
   await page.reload();
-  await page.getByRole('tab', { name: 'Settings' }).click();
+  await tab('Settings');
   assert.equal(await page.getByLabel('city').inputValue(), 'Mumbai');
 });
 await check('the Notifications switch turns an app\'s notifications off, and it stays off', async () => {
+  await tab('Settings');
   const bell = page.getByRole('switch', { name: 'Notifications', exact: true });
   assert.equal(await bell.getAttribute('aria-checked'), 'true');
   await bell.click();
-  await page.waitForFunction(() => document.querySelector('.app-status [aria-label="Notifications"]')?.getAttribute('aria-checked') === 'false');
+  await page.waitForFunction(() => document.querySelector('.app-about [aria-label="Notifications"]')?.getAttribute('aria-checked') === 'false');
   await page.reload();
+  await tab('Settings');
   await bell.waitFor();
   assert.equal(await bell.getAttribute('aria-checked'), 'false');
 });
@@ -149,6 +155,7 @@ await check('an app with its own page is marked in the list and has Open, with b
   const open = page.locator('.app-pane .app-open');
   port = Number(new URL(await open.getAttribute('href')).port);
   assert.equal(await open.getAttribute('target'), '_blank');
+  await tab('Settings');
   assert.deepEqual(await page.locator('.app-addresses a').allInnerTexts(), [`https://weather.localhost:18444/`, `https://localhost:${port}/`]);
 });
 // the app's page at its own address: signs in on the way, calls its backend and shows the answer, at both sizes
@@ -187,12 +194,13 @@ await check('signed out, the app\'s page and its backend are refused', async () 
   assert.equal((await out.request.get(`${BASE}/agents/api/apps/weather`)).status(), 401);
   await out.close();
 });
-await check('pausing shows as paused; the code tab shows the program; deleting returns to the list', async () => {
+await check('pausing shows as paused; the Versions tab shows the program; deleting returns to the list', async () => {
   await page.locator('.app-row', { hasText: 'Morning weather' }).click();
   await page.waitForURL(/app=weather/);
+  await tab('Settings');
   await page.getByRole('switch', { name: 'Enabled' }).click();
   await page.waitForFunction(() => document.querySelector('.app-status-title')?.innerText.trim() === 'Paused', null, { timeout: 12000 });
-  await page.getByRole('tab', { name: 'Code' }).click();
+  await tab('Versions');
   await page.locator('.app-code').getByText('def run').first().waitFor();
   await page.getByRole('button', { name: 'More' }).click();
   page.once('dialog', (d) => d.accept());

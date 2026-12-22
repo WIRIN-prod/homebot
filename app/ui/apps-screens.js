@@ -17,7 +17,9 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Textarea } from '@/components/ui/textarea';
 import { Problem } from './forms';
 import StatusDot from './status-dot';
+import AppCanvas from './app-canvas';
 import { agentApi, ago } from '../../lib/chat';
+import { sayCron } from '../../lib/canvas';
 import { BAD, BAR, FAILED, OK, OVERVIEW, dot, runView, sec, when } from './apps';
 
 // each bar is one run, newest on the right; the dots on the left are runs still to come
@@ -121,19 +123,6 @@ function addresses(app) {
   return { port: `https://${hostname}:${app.port}/`, name: /^[\d.]+$|^\[/.test(hostname) ? '' : `https://${app.id}.${host}/` };
 }
 
-// "0 10,15 * * *" as words; anything it cannot read stays as the cron
-export function sayCron(cron) {
-  if (!cron) return 'Manual only';
-  const [min, hour, dom, mon, dow] = cron.trim().split(/\s+/);
-  const every = /^\*\/(\d+)$/.exec(min);
-  if (every && hour === '*' && dom === '*' && mon === '*' && dow === '*') return `Every ${every[1]} minutes`;
-  if (/^\d+$/.test(min) && hour === '*' && dom === '*' && mon === '*' && dow === '*') return min === '0' ? 'Every hour' : `Every hour at :${min.padStart(2, '0')}`;
-  if (/^\d+$/.test(min) && /^\d+(,\d+)*$/.test(hour || '') && dom === '*' && mon === '*' && ['*', '1-5'].includes(dow)) {
-    const times = hour.split(',').map((h) => `${h.padStart(2, '0')}:${min.padStart(2, '0')}`);
-    return `${dow === '*' ? 'Every day' : 'Weekdays'} at ${times.length > 1 ? `${times.slice(0, -1).join(', ')} and ${times.at(-1)}` : times[0]}`;
-  }
-  return cron;
-}
 const PRESETS = [['', 'Manual only'], ['0 * * * *', 'Every hour'], ['*/15 * * * *', 'Every 15 minutes'], ['0 9 * * *', 'Daily at 09:00'], ['0 9 * * 1-5', 'Weekdays at 09:00']];
 
 function Log({ detail }) {
@@ -150,7 +139,7 @@ function Steps({ steps }) {
     {i > 0 && <span aria-hidden="true" className="text-muted-foreground">then</span>}<Badge variant={OK.has(s.state) ? 'secondary' : BAD.has(s.state) ? 'destructive' : 'outline'}>{s.name}{s.runs > 1 ? ` x${s.runs}` : ''}</Badge></li>)}</ol> : null;
 }
 
-function Run({ run, url, onOpen }) {
+function Run({ run, url, onOpen, onShow }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState(null);
   useEffect(() => { if (open) agentApi(url).then(setDetail, () => setDetail({ steps: [], logs: [] })); }, [open, url]);
@@ -159,7 +148,8 @@ function Run({ run, url, onOpen }) {
       <StatusDot state={dot(run)}/><span className="flex-1">{when(run.at)}</span><span className="text-muted-foreground">{run.name}{run.seconds ? `, ${sec(run.seconds)}` : ''}</span>
     </button>
     {open && (detail ? <div className="flex flex-col gap-2 pt-2 pl-4"><Steps steps={detail.steps}/><Log detail={detail}/>
-      {onOpen && <Button variant="link" size="sm" className="h-auto w-fit p-0 text-xs" onClick={() => onOpen(runView(run.id))}>Open run</Button>}</div> : <Skeleton className="mt-2 h-12"/>)}
+      {onOpen && <Button variant="link" size="sm" className="h-auto w-fit p-0 text-xs" onClick={() => onOpen(runView(run.id))}>Open run</Button>}
+      {onShow && <Button variant="link" size="sm" className="h-auto w-fit p-0 text-xs" onClick={() => onShow(run.id)}>Show on canvas</Button>}</div> : <Skeleton className="mt-2 h-12"/>)}
   </li>;
 }
 
@@ -211,7 +201,9 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
   const [busy, setBusy] = useState('');
   const [values, setValues] = useState(null);
   const [sec_, setSec] = useState({});
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState('canvas');
+  const [chosen, setChosen] = useState(''); // the run on the canvas; '' is the newest
+  const [nudge, setNudge] = useState(0);
   const [copied, setCopied] = useState(false);
   const load = useCallback(async () => {
     try {
@@ -222,7 +214,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
       setValues((v) => v ?? structuredClone(a.settings || {}));
     } catch (e) { setError(e.message); }
   }, [id]);
-  useEffect(() => { setApp(null); setLast(null); setValues(null); setTab('overview'); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { setApp(null); setLast(null); setValues(null); setTab('canvas'); setChosen(''); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
   const act = async (name, fn) => { setBusy(name); setError(''); try { await fn(); await load(); onReload(); } catch (e) { setError(e.message); } finally { setBusy(''); } };
   if (!app) return <div className="flex flex-col gap-3 p-4">{nav}<Problem>{error}</Problem>{!error && <Skeleton className="h-24"/>}</div>;
 
@@ -250,12 +242,29 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
     : ['finished', 'Running', 'It is ready to open.'];
   const next = upcoming[0] && !app.paused ? ` Next: ${when(upcoming[0].at)}.` : '';
 
+  // what it is, where it is, and whether it runs and notifies
+  const about = <section className="app-about flex flex-col gap-2 text-sm" aria-label="About this app">
+    {app.description && <p>{app.description}</p>}
+    {at && <p className="app-addresses flex flex-col break-all">{[at.name, at.port].filter(Boolean).map((url) => <a key={url} className="text-link hover:underline" href={url} target="_blank" rel="noopener noreferrer">{url}</a>)}</p>}
+    <div className="flex flex-wrap gap-4">
+      {runnable && <label className="flex items-center gap-1.5">Enabled<Switch checked={!app.paused} disabled={busy === 'pause'} onCheckedChange={(on) => act('pause', () => agentApi(`apps/${id}/pause`, { paused: !on }))} aria-label="Enabled"/></label>}
+      <label className="flex items-center gap-1.5">Notifications<Switch checked={!app.muted} disabled={busy === 'mute'} onCheckedChange={(on) => act('mute', () => agentApi(`apps/${id}/mute`, { muted: !on }))} aria-label="Notifications"/></label>
+    </div>
+  </section>;
+  const tabs = old ? [['runs', 'Runs'], ['code', 'Code']] : [['canvas', 'Canvas'], ['runs', 'Runs'], ['settings', 'Settings'], ['versions', 'Versions']];
+  const shown = tabs.some(([v]) => v === tab) ? tab : tabs[0][0];
+  const stopped = !old && !app.running;
+
   return <section className="app-pane flex h-full min-h-0 flex-col" aria-label={app.name}>
     <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2">
-      {nav}<Workflow className="size-4 text-muted-foreground"/><h2 className="min-w-0 flex-1 truncate font-semibold">{app.name}</h2>
+      {nav}<Workflow className="size-4 text-muted-foreground"/>
+      <div className="min-w-40 flex-1"><h2 className="truncate font-semibold">{app.name}</h2>
+        <p className="app-status flex items-baseline gap-1.5 text-xs text-muted-foreground"><StatusDot state={status[0]} className="self-center"/>
+          <span className="line-clamp-2"><span className="app-status-title font-medium text-foreground">{status[1]}</span>{` · ${status[2]}${next}${runnable ? ` ${sayCron(mainCron)}${mainCron && zone ? `, ${zone}` : ''}.` : ''}`}</span></p></div>
       {!old && <Button size="sm" variant="outline" onClick={() => ask(`Change my Homebot app “${app.name}” (id ${id}). First read it with app_get. What I want changed: `)}><MessageCircle data-icon="inline-start"/>Change with agent</Button>}
       {href && <Button size="sm" variant="outline" className="app-open" nativeButton={false} render={<a href={href} target="_blank" rel="noopener noreferrer"/>}>Open<ExternalLink data-icon="inline-end"/></Button>}
-      {runnable && <Button size="sm" disabled={busy === 'run' || missing.length > 0} title={missing.length ? 'Add its secrets first' : undefined} onClick={() => act('run', () => agentApi(`apps/${id}/run`, { parameters: {} }))}><Play data-icon="inline-start"/>Run now</Button>}
+      {runnable && <Button size="sm" disabled={busy === 'run' || missing.length > 0} title={missing.length ? 'Add its secrets first' : undefined}
+        onClick={() => act('run', async () => { setChosen(''); setTimeout(() => setNudge((n) => n + 1), 200); await agentApi(`apps/${id}/run`, { parameters: {} }); setNudge((n) => n + 1); })}><Play data-icon="inline-start"/>Run</Button>}
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost"/>} aria-label="More"><MoreHorizontal/></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48"><DropdownMenuGroup>
@@ -263,24 +272,12 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
         </DropdownMenuGroup></DropdownMenuContent>
       </DropdownMenu>
     </header>
-    <div className="min-h-0 flex-1 overflow-auto p-3.5">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4">
+    <Tabs value={shown} onValueChange={setTab} className="min-h-0 flex-1 gap-0 overflow-auto">
+      {(error || old || stopped || missing.length > 0 || failed) && <div className="flex flex-col gap-2 px-3.5 pt-2.5">
         <Problem>{error}</Problem>
-        <div className="app-status flex items-start gap-3">
-          <StatusDot state={status[0]} className="mt-2.5 size-3"/>
-          <div className="min-w-0 flex-1"><p className="app-status-title text-xl font-semibold">{status[1]}</p>
-            <p className="text-sm text-muted-foreground">{status[2]}{next}{runnable ? ` ${sayCron(mainCron)}${mainCron && zone ? `, ${zone}` : ''}.` : ''}</p>
-            {app.description && <p className="pt-1 text-sm">{app.description}</p>}
-            {at && <p className="app-addresses flex flex-col pt-1 text-sm break-all">{[at.name, at.port].filter(Boolean).map((url) => <a key={url} className="text-link hover:underline" href={url} target="_blank" rel="noopener noreferrer">{url}</a>)}</p>}</div>
-          <div className="flex shrink-0 flex-col items-end gap-2 pt-1 text-sm">
-          {runnable && <label className="flex items-center gap-1.5">Enabled<Switch checked={!app.paused} disabled={busy === 'pause'} onCheckedChange={(on) => act('pause', () => agentApi(`apps/${id}/pause`, { paused: !on }))} aria-label="Enabled"/></label>}
-          <label className="flex items-center gap-1.5">Notifications<Switch checked={!app.muted} disabled={busy === 'mute'} onCheckedChange={(on) => act('mute', () => agentApi(`apps/${id}/mute`, { muted: !on }))} aria-label="Notifications"/></label>
-          {!old && !app.running && <Button size="sm" variant="outline" disabled={busy === 'start'} onClick={() => act('start', () => agentApi(`apps/${id}/start`, {}))}>Start</Button>}
-          </div>
-        </div>
-
         {old && <Alert className="app-not-moved"><AlertTitle>Not moved yet</AlertTitle><AlertDescription>This app still runs the old way, as before. It can be changed once it has been moved to the new platform.</AlertDescription></Alert>}
-
+        {stopped && <Alert className="app-stopped"><AlertTitle>Not running</AlertTitle><AlertDescription>{app.stopped || 'Its container is not running.'}</AlertDescription>
+          <AlertAction><Button size="sm" variant="outline" disabled={busy === 'start'} onClick={() => act('start', () => agentApi(`apps/${id}/start`, {}))}>Start</Button></AlertAction></Alert>}
         {missing.length > 0 && <Alert className="app-need"><AlertTitle>Add {missing.length > 1 ? `${missing.length} secrets` : 'a secret'} before it can run</AlertTitle>
           <AlertDescription className="flex flex-col gap-2">
             <span>Keys and passwords belong to this app alone. The agents never see the values.</span>
@@ -294,25 +291,27 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
           <AlertDescription><span className="line-clamp-3 break-words">{last.run.message || 'No message. The log has the details.'}</span></AlertDescription>
           {!old && <AlertAction><Button size="sm" variant="outline" onClick={() => ask(`My Homebot app “${app.name}” (id ${id}) failed on ${when(last.run.at)} with: ${last.run.message || 'no message'}. Read the run with app_logs, find the cause, fix it, test it with app_test and update the app.`)}><MessageCircle data-icon="inline-start"/>Ask Claude to fix it</Button></AlertAction>}</Alert>}
 
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="runs">Runs</TabsTrigger>{!old && <TabsTrigger value="settings">Settings</TabsTrigger>}<TabsTrigger value="code">Code</TabsTrigger></TabsList>
+      </div>}
+      <TabsList className="mx-3.5 my-2 shrink-0">{tabs.map(([v, l]) => <TabsTrigger key={v} value={v}>{l}</TabsTrigger>)}</TabsList>
 
-          <TabsContent value="overview" className="flex flex-col gap-4 pt-3">
+      {!old && <TabsContent value="canvas" className="flex min-h-80 flex-col border-t"><AppCanvas id={id} chosen={chosen} onChoose={setChosen} nudge={nudge} onNews={load}/></TabsContent>}
+
+      <TabsContent value="runs" className="flex-none"><div className="mx-auto flex max-w-3xl flex-col gap-4 p-3.5">
+        {old && about}
             {last ? <div className="flex flex-col gap-2"><h3 className="text-sm font-medium">{running ? 'Output so far' : 'What it said last time'}<span className="font-normal text-muted-foreground"> ({when(last.run.at)})</span></h3>
               {last.detail ? <><Steps steps={last.detail.steps}/><Log detail={last.detail}/></> : <Skeleton className="h-24"/>}</div>
-              : <p className="text-sm text-muted-foreground">{runnable ? 'Nothing yet. Press Run now, and its output shows up here.' : 'Nothing yet. What you do on its page shows up here.'}</p>}
+              : <p className="text-sm text-muted-foreground">{runnable ? 'Nothing yet. Press Run, and its output shows up here.' : 'Nothing yet. What you do on its page shows up here.'}</p>}
             {past.length > 0 && <div className="flex flex-col gap-1.5"><h3 className="text-sm font-medium">Recent runs<span className="font-normal text-muted-foreground"> ({past.filter((r) => FAILED.has(r.state)).length} of {past.length} failed)</span></h3>
               <RunBars runs={[...past].reverse()} label={`${past.length} recent runs`}/></div>}
-            {upcoming.length > 0 && !app.paused && <div><h3 className="pb-1 text-sm font-medium">Coming up</h3><ul>{upcoming.slice(0, 3).map((r) => <li key={r.id} className="flex items-center gap-2 border-b py-2 text-sm"><StatusDot state="scheduled"/><span>{when(r.at)}</span></li>)}</ul></div>}
-          </TabsContent>
-
-          <TabsContent value="runs" className="pt-3">
+        <div>
             {upcoming.length > 0 && <div className="pb-3"><h3 className="pb-1 text-sm font-medium text-muted-foreground">Upcoming</h3><ul>{upcoming.map((r) => <li key={r.id} className="flex items-center gap-2 border-b py-2 text-sm"><StatusDot state="scheduled"/><span className="flex-1">{when(r.at)}</span><span className="text-muted-foreground">Scheduled</span></li>)}</ul></div>}
             <h3 className="pb-1 text-sm font-medium text-muted-foreground">History</h3>
-            <ul>{past.map((r) => <Run key={r.id} run={r} url={runUrl(app, id, r.id)} onOpen={old ? onOpen : undefined}/>)}</ul>{!past.length && <p className="text-sm text-muted-foreground">It has not run yet.</p>}
-          </TabsContent>
+            <ul>{past.map((r) => <Run key={r.id} run={r} url={runUrl(app, id, r.id)} onOpen={old ? onOpen : undefined} onShow={old ? undefined : (run) => { setChosen(run); setTab('canvas'); }}/>)}</ul>{!past.length && <p className="text-sm text-muted-foreground">It has not run yet.</p>}
+        </div>
+      </div></TabsContent>
 
-          {!old && <TabsContent value="settings" className="flex flex-col gap-6 pt-3">
+      {!old && <TabsContent value="settings" className="flex-none"><div className="mx-auto flex max-w-3xl flex-col gap-6 p-3.5">
+            {about}
             {flows.map((flow) => <Schedule key={flow} app={app} flow={flow} title={flows.length > 1 ? `Schedule: ${flow}` : 'Schedule'} busy={busy} act={act}/>)}
 
             {app.flows && <section className="app-hook flex flex-col gap-2" aria-label="Webhook">
@@ -331,15 +330,14 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
               })}>Save settings</Button></section>}
 
             <Secrets app={app} act={act}/>
-          </TabsContent>}
+      </div></TabsContent>}
 
-          <TabsContent value="code" className="flex flex-col gap-2 pt-3">
+      <TabsContent value={old ? 'code' : 'versions'} className="flex-none"><div className="mx-auto flex max-w-3xl flex-col gap-2 p-3.5">
+        {!old && <h3 className="app-version text-sm font-medium">Version {app.version}<span className="font-normal text-muted-foreground"> (running)</span></h3>}
             {old ? <><pre className="app-code overflow-auto rounded-md bg-muted p-3 text-xs">{app.code}</pre>{app.requirements && <pre className="rounded-md bg-muted p-3 text-xs">{app.requirements}</pre>}</>
               : Object.entries(app.files).map(([name, text]) => <div key={name} className="flex flex-col gap-1"><h3 className="font-mono text-xs text-muted-foreground">{name}</h3><pre className="app-code max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs">{text}</pre></div>)}
             <p className="text-xs text-muted-foreground">The agent tests every change before it is applied.</p>
-          </TabsContent>
-        </Tabs>
-      </div>
-    </div>
+      </div></TabsContent>
+    </Tabs>
   </section>;
 }

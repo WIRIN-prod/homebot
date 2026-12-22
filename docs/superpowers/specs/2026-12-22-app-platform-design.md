@@ -192,6 +192,15 @@ What the run history reads now, and the canvas later.
 - A loop or a helper is followed as written. A route added another way (`add_api_route`, `include_router(prefix=)`) is
   not seen; its runs mark the canvas incomplete.
 
+## The canvas (built: `app/ui/app-canvas.js`, `lib/canvas.js`)
+
+- `GET /api/apps/<id>/canvas[?run=<id>]` (`api.canvas`): the graph, the last 20 runs and one run's steps (status, time,
+  error; no input or output), read from files only. Without `run` it is the newest run of the running version. A run of
+  an older version brings that version's graph. The screen asks every 2 s, every 0.7 s while a run is going.
+- `lib/canvas.js`: `layout` (one lane per path, a column by longest way from the trigger, long connections in rows of
+  their own) and `runState` (the record names steps, not nodes: a step drawn twice is placed by what ran before it).
+- A click on a step does nothing yet: the step panel is the next ticket.
+
 ## Networks and the fence (built: `apps-runtime/fence.sh`, `agents/app-box.js`)
 
 One Docker network per app with a small range set explicitly (such as a /28); Docker's default ranges are large and run

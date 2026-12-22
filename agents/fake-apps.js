@@ -16,7 +16,13 @@ const DEMO = {
   id: 'weather', name: 'Morning weather', description: 'Fetches the forecast and sends it to you', secrets: ['weather-key'],
   schedules: { run: { cron: '0 7 * * *', timezone: 'Asia/Kolkata' } }, webhook: 'run', settings: { run: { city: 'Delhi' } },
   files: {
-    'main.py': 'from prefect import flow\nfrom homebot import app, step\n\n@step\ndef forecast(city):\n    return f"Forecast for {city} is ready."\n\n@flow\ndef run(city: str = "Delhi"):\n    return forecast(city)\n\n@app.get("/api/forecast")\ndef ask(city: str):\n    return {"text": forecast(city)}\n',
+    'main.py': 'from prefect import flow\nfrom homebot import app, data_dir, notify, step\n\n'
+      + '@step\ndef fetch_forecast(city):\n    "Gets the day’s forecast."\n    return f"Forecast for {city} is ready."\n\n'
+      + '@step\ndef warn_of_rain(report):\n    notify("Take an umbrella", report)\n\n'
+      + '@step\ndef summarise(report):\n    return report\n\n'
+      + '@step\ndef save(text):\n    (data_dir / "last.txt").write_text(text)\n\n'
+      + '@flow\ndef run(city: str = "Delhi"):\n    report = fetch_forecast(city)\n    if "rain" in report:\n        warn_of_rain(report)\n    save(summarise(report))\n\n'
+      + '@app.get("/api/forecast")\ndef ask(city: str):\n    return {"text": summarise(fetch_forecast(city))}\n',
     'requirements.txt': 'requests\n',
     'ui/index.html': '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Morning weather</title><link rel="stylesheet" href="style.css"></head>\n'
       + '<body><main><h1>Morning weather</h1><form id="ask"><label for="city">City</label><input id="city" value="Delhi"><button>Get forecast</button></form><pre id="out" aria-live="polite"></pre></main>\n'
@@ -27,6 +33,22 @@ const DEMO = {
       + "  const r = await fetch('api/forecast?city=' + encodeURIComponent(document.getElementById('city').value));\n  out.textContent = (await r.json()).text;\n});\n",
   },
 };
+// for the canvas: a page with no backend, one step, and a long flow with branches and a loop
+const PAGE = '<!doctype html><meta charset="utf-8"><title>Tally</title><button onclick="this.textContent++">0</button>\n';
+const newsroom = [
+  'from prefect import flow', 'from homebot import app, ask, notify, step', '',
+  ...['load_settings', 'read_sources', 'fetch_page', 'pick_headlines', 'drop_seen', 'score_story', 'translate', 'fix_dates', 'group_topics', 'choose_top', 'write_summary', 'add_links',
+    'render_digest', 'check_length', 'shorten', 'save_digest', 'update_archive', 'send_digest', 'record_sent', 'report_problem']
+    .map((n) => `@step\ndef ${n}(x=None):\n    return ${n === 'write_summary' ? 'ask(x)' : n === 'send_digest' ? 'notify(x)' : 'x'}\n`),
+  '@flow', 'def run(language: str = "en"):', '    settings = load_settings()', '    for source in read_sources(settings):', '        story = drop_seen(pick_headlines(fetch_page(source)))',
+  '        score_story(story)', '    if language != "en":', '        translate()', '    else:', '        fix_dates()', '    digest = render_digest(add_links(write_summary(choose_top(group_topics()))))',
+  '    if check_length(digest):', '        shorten(digest)', '    try:', '        update_archive(save_digest(digest))', '        record_sent(send_digest(digest))', '    except Exception:', '        report_problem()', '',
+].join('\n');
+const MORE = [
+  { id: 'tally', name: 'Tally counter', description: 'A button that counts', files: { 'ui/index.html': PAGE, 'main.py': 'from homebot import app\n' } },
+  { id: 'reading', name: 'Reading list', files: { 'main.py': 'from homebot import app, step\n\n@step\ndef list_books():\n    return []\n\n@app.get("/api/books")\ndef books():\n    return list_books()\n' } },
+  { id: 'newsroom', name: 'Morning digest', files: { 'main.py': newsroom } },
+];
 const names = ['giga-jackalope', 'fragrant-fossa', 'neat-mouflon', 'calm-otter', 'brisk-heron'];
 
 // docker: containers remember their code; each gets an address that says which app it is
@@ -64,13 +86,30 @@ function fakeFlows(docker, box) {
     const flow = url.pathname === '/hook' ? 'run' : url.pathname.match(/^\/run\/(\w+)/)?.[1];
     if (!flow) return json({ ok: true });
     let sent; try { sent = JSON.parse(body || '{}'); } catch { sent = {}; }
-    const run = crypto.randomUUID(), at = Date.now(), error = sent.fail ? 'RuntimeError: boom' : '';
+    let at = Date.now();
+    const run = crypto.randomUUID(), error = sent.fail ? 'RuntimeError: boom' : '';
     if (!c.id.startsWith('test.')) {
-      box().record(c.id, { run, seq: at * 1000 + ++runs, trigger: url.pathname === '/hook' ? 'webhook' : 'hand', name: flow, version: 1, status: error ? 'failed' : 'ok', started: at - 2000, ended: at, error,
-        steps: ['fetch', 'save'].map((name) => ({ name, status: error && name === 'save' ? 'failed' : 'ok', started: at - 1000, ended: at })), log: 'forecast sent to you' });
-      if (error) failed.set(c.id, [...failed.get(c.id) || [], { id: run, flow, message: error }]);
+      // the steps of the flow as the canvas draws them; { slow: ms } goes through them one by one, that long each
+      const names = box().graph(c.id)?.paths.find((p) => p.name === flow)?.nodes.map((n) => n.step) || [];
+      const version = box().find({ id: c.id }).version, trigger = url.pathname === '/hook' ? 'webhook' : 'hand';
+      const report = (steps, more) => box().record(c.id, { run, seq: Date.now() * 1000 + ++runs % 1000, trigger, name: flow, version, steps, ...more });
+      const done = () => {
+        report(names.map((name, i) => ({ name, status: error && i === names.length - 1 ? 'failed' : 'ok', started: at - 1000, ended: at, ...(error && i === names.length - 1 ? { error } : {}) })),
+          { status: error ? 'failed' : 'ok', started: at - 2000, ended: at, error, log: 'forecast sent to you' });
+        if (error) failed.set(c.id, [...failed.get(c.id) || [], { id: run, flow, message: error }]);
+      };
+      const slow = Number(sent.slow) || 0;
+      if (!slow) done();
+      else {
+        const walk = (i) => {
+          if (i >= names.length) { at = Date.now(); return done(); }
+          report(names.slice(0, i + 1).map((name, j) => ({ name, status: j < i ? 'ok' : 'running', started: at + j * slow, ...(j < i ? { ended: at + (j + 1) * slow } : {}) })), { status: 'running', started: at });
+          setTimeout(() => { if (box().find({ id: c.id })) walk(i + 1); }, slow).unref();
+        };
+        walk(0);
+      }
     }
-    return json({ run, state: 'COMPLETED' }, url.pathname === '/hook' ? 202 : 200);
+    return json({ run, state: sent.slow ? 'RUNNING' : 'COMPLETED' }, url.pathname === '/hook' ? 202 : 200);
   };
 }
 
@@ -155,7 +194,10 @@ export function fakeApps({ demo = false, notices = null, now = Date.now, ...opti
     }).listen(0, '127.0.0.1');
     server.unref();
     box.address = async (id) => (box.find({ id }) ? `127.0.0.1:${server.address().port}` : '');
-    api.test(DEMO).then(() => api.create(DEMO)).then(() => api.run(DEMO.id, {})).catch((e) => console.error('demo app:', e.message));
+    (async () => {
+      for (const app of [DEMO, ...MORE]) { await api.test(app); await api.create(app); }
+      await api.run(DEMO.id, {});
+    })().catch((e) => console.error('demo apps:', e.message));
   }
   return api;
 }

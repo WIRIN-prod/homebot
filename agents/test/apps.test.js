@@ -9,7 +9,7 @@ import { fakeApps } from '../fake-apps.js';
 import { createHub } from '../hub.js';
 import { fakeProvider } from '../fake.js';
 
-const files = { 'main.py': 'from prefect import flow\nfrom homebot import app\n\n@flow\ndef run(city: str = "Delhi"):\n    return city\n', 'ui/index.html': '<p>hi</p>' };
+const files = { 'main.py': 'from prefect import flow\nfrom homebot import app, step\n\n@step\ndef fetch(city):\n    return city\n\n@step\ndef save(text):\n    return text\n\n@flow\ndef run(city: str = "Delhi"):\n    return save(fetch(city))\n', 'ui/index.html': '<p>hi</p>' };
 const wait = () => new Promise((r) => setTimeout(r, 50));
 const app = { id: 'todo', name: 'To-do', description: 'A list', files, secrets: ['key'], schedules: { run: { cron: '0 9 * * *', timezone: 'UTC' } }, settings: { run: { city: 'Delhi' } } };
 const made = async (extra = {}) => { const apps = fakeApps(); assert.equal((await apps.test({ ...app, ...extra })).passed, true); return { apps, answer: await apps.create({ ...app, ...extra }) }; };
@@ -45,6 +45,33 @@ test('it runs by hand, the run is on record with its steps, and the dashboard co
   const logs = await apps.logs('todo');
   assert.equal(logs.run.status, 'failed');
   assert.match(logs.containerLog, /printed/);
+});
+
+test('the canvas gets the graph, the runs and one run’s steps; a run from an older version brings that version’s graph', async () => {
+  const { apps } = await made();
+  const empty = apps.canvas('todo');
+  assert.deepEqual([empty.version, empty.graph.paths[0].name, empty.runs, empty.run], [1, 'run', [], null]);
+  const { run } = await apps.run('todo', { fail: true });
+  const seen = apps.canvas('todo');
+  assert.deepEqual([seen.run.run, seen.run.name, seen.run.trigger, seen.run.status], [run, 'run', 'hand', 'failed']);
+  assert.deepEqual(seen.run.steps.map((s) => [s.name, s.status, s.ms]), [['fetch', 'ok', 1000], ['save', 'failed', 1000]]);
+  assert.deepEqual([seen.runs[0].id, seen.runs[0].state, seen.runs[0].version], [run, 'FAILED', 1]);
+  const next = { ...app, files: { ...files, 'main.py': files['main.py'].replaceAll('save', 'keep') } };
+  await apps.test(next); await apps.update(next);
+  const now = apps.canvas('todo');
+  assert.deepEqual([now.version, now.graph.version, now.run, Object.keys(now.graph.steps)], [2, 2, null, ['fetch', 'keep', 'run']], 'the last run was the old code’s, so the canvas shows the new code, idle');
+  const then = apps.canvas('todo', run);
+  assert.deepEqual([then.graph.version, then.run.version, Object.keys(then.graph.steps)], [1, 1, ['fetch', 'save', 'run']]);
+  assert.throws(() => apps.canvas('todo', 'gone'), (e) => e.status === 404);
+});
+
+test('a slow stand-in run is seen moving from step to step', async () => {
+  const { apps } = await made();
+  await apps.run('todo', { slow: 40 });
+  assert.deepEqual(apps.canvas('todo').run.steps.map((s) => s.status), ['running']);
+  await new Promise((r) => setTimeout(r, 140));
+  const done = apps.canvas('todo').run;
+  assert.deepEqual([done.status, done.steps.map((s) => s.status)], ['ok', ['ok', 'ok']]);
 });
 
 test('secrets are per app: names only, and values hidden in the container log', async () => {
