@@ -9,7 +9,7 @@ import UsageSheet from './usage-sheet';
 import { PROVIDERS } from '../../../lib/chat';
 
 const DAY = 86_400_000;
-const Label = ({ children }) => <h2 className="px-4 pt-3 pb-1 text-[11px] font-semibold text-muted-foreground">{children}</h2>;
+const Label = ({ children }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{children}</h2>;
 
 // onEditChat: rename or close from a row's menu (Shell's chat dialog)
 export default function OverviewTab({ workspace, onAnswer, onOpenChat, onEditChat }) {

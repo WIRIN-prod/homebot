@@ -86,7 +86,7 @@ export function ChatRows({ sessions, active, now, onOpen, onEdit, onFlag }) {
 
 function Group({ label, children, className }) {
   return <SidebarGroup className="px-0 py-0.5">
-    <SidebarGroupLabel className="h-[22px] rounded-none px-3.5 text-[11px] font-semibold">{label}</SidebarGroupLabel>
+    <SidebarGroupLabel className="h-8 rounded-none px-3.5 text-xs font-semibold">{label}</SidebarGroupLabel>
     <SidebarGroupContent><SidebarMenu className={className}>{children}</SidebarMenu></SidebarGroupContent>
   </SidebarGroup>;
 }

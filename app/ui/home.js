@@ -16,10 +16,10 @@ import UsageHistory from './usage-history';
 import { useUsage, windowsOf } from './usage';
 import { agentApi, ago, isClutter, latestByProject, projectFor, PROVIDERS, relOf, resetsIn, shownProjects } from '../../lib/chat';
 
-// a plain headed list, as dense as the side bar
-const Section = ({ title, className, empty, children }) => <section className={cn('flex flex-col', className)} aria-label={title}>
-  <h2 className="flex h-[22px] items-center px-3.5 text-[11px] font-semibold text-muted-foreground">{title}</h2>
-  {empty ? <p className="px-3.5 py-0.5 text-muted-foreground">{empty}</p> : children}
+// a card with a title row
+const Section = ({ title, className, empty, children }) => <section className={cn('flex flex-col rounded-xl border bg-card pb-2 shadow-xs', className)} aria-label={title}>
+  <h2 className="flex h-10 items-center px-3.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{title}</h2>
+  {empty ? <p className="px-3.5 py-1 text-muted-foreground">{empty}</p> : children}
 </section>;
 
 // the newest thing said in a chat; asked again when the chat moves on
@@ -146,13 +146,13 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   const nothing = loaded && !waiting.length && !asking.length && !running.length && !busy.length;
 
   return <section className="home flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
-    <header className="flex min-h-12 shrink-0 items-center gap-2 border-b py-1.5 pr-2 pl-3">
+    <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-2 pr-3 pl-3">
       {nav}
-      <h1 className="flex-1 text-base font-bold">Home</h1>
+      <h1 className="flex-1 text-lg font-semibold tracking-tight">Home</h1>
       <Button size="sm" onClick={() => onNewChat()}><Plus data-icon="inline-start"/>New chat</Button>
     </header>
     <div className="@container min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto grid w-full max-w-5xl gap-4 py-2 @3xl:grid-cols-[minmax(0,1fr)_16rem] @3xl:items-start">
+      <div className="mx-auto grid w-full max-w-5xl gap-4 p-4 @3xl:grid-cols-[minmax(0,1fr)_16rem] @3xl:items-start">
         <div className="flex min-w-0 flex-col gap-4">
           <Problem>{workspace.error || failed}</Problem>
           <Section className="home-now" title="Now" empty={nothing && 'Nothing is waiting or running.'}>

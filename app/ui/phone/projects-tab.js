@@ -33,7 +33,7 @@ function Row({ id, label, fav, sessions, seen, now, onOpen }) {
   </button></li>;
 }
 
-const Label = ({ children, ...props }) => <h2 className="px-4 pt-3 pb-1 text-[11px] font-semibold text-muted-foreground" {...props}>{children}</h2>;
+const Label = ({ children, ...props }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground" {...props}>{children}</h2>;
 
 // workspace: useWorkspace(); terminals: tmux sessions; onOpen(projectId), 'none' for chats in no project
 export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, onAdd }) {

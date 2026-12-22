@@ -190,8 +190,8 @@ pre code.hljs { padding: 0; background: transparent; }
 
   .term-root, .term-xt { @apply size-full; }
   .term-root { touch-action: none; }
-  .term-menu { @apply fixed z-60 grid min-w-36 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md; }
-  .term-menu button { @apply h-10 cursor-pointer rounded-md px-3 text-left text-sm; }
+  .term-menu { @apply fixed z-60 grid min-w-36 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg; }
+  .term-menu button { @apply h-10 cursor-pointer rounded-lg px-3 text-left text-sm; }
   .term-menu button:hover, .term-menu button:focus-visible { @apply bg-accent outline-none; }
 }
 /* extra keys for touch keyboards; a mouse and keyboard don't need them */

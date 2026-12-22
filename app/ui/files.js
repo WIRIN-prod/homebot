@@ -236,7 +236,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
             const Icon=item.kind==='folder'?Folder:(FILE_ICON[item.kind]||FileText);
             return <tr key={item.path} className="file-card cursor-pointer border-b hover:bg-accent" onClick={()=>onNavigate(item.kind==='folder'?{path:item.path}:{file:item.path})}>
               {/* the button is for the keyboard; a click anywhere in the row reaches the same handler */}
-              <td className="py-2 pr-2 pl-4 @max-lg:py-3"><button type="button" className="flex w-full cursor-pointer items-center gap-2.5 text-left"><Icon className="size-4 shrink-0" aria-hidden="true"/><span className="truncate" title={item.name}>{item.name}</span></button></td>
+              <td className="py-2.5 pr-2 pl-4 @max-lg:py-3"><button type="button" className="flex w-full cursor-pointer items-center gap-2.5 text-left"><Icon className="size-4 shrink-0" aria-hidden="true"/><span className="truncate" title={item.name}>{item.name}</span></button></td>
               <td className={CELL}>{niceBytes(item.size)}</td>
               <td className={CELL}>{changed(item.modified)}</td>
             </tr>;
@@ -245,7 +245,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
           <EmptyHeader><EmptyMedia variant="icon"><FolderOpen/></EmptyMedia><EmptyTitle>{filter?'Nothing matches that filter':'This folder is empty'}</EmptyTitle><EmptyDescription>{filter?'Try a shorter name or clear the filter.':'There is nothing to preview here.'}</EmptyDescription></EmptyHeader>
           <EmptyContent>{filter?<Button variant="outline" size="sm" onClick={()=>setFilter('')}>Clear filter</Button>:<Button variant="outline" size="sm" onClick={onSearch}><Search data-icon="inline-start"/>Search files</Button>}</EmptyContent>
         </Empty>}
-      </section>:<section className="mx-auto w-full max-w-4xl p-4">
+      </section>:<section className="mx-auto w-full max-w-4xl p-4 md:p-6">
         <Card>
           <CardHeader>
             <CardTitle className="wrap-anywhere">{file.name}</CardTitle>
