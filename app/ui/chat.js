@@ -146,18 +146,22 @@ function Ask({ ask, onAnswer }) {
     </CardFooter>
   </Card>;
   const answers = Object.fromEntries(ask.questions.map((q) => [q.key, other[q.key]?.trim() ? [other[q.key].trim()] : picked[q.key] || []]));
+  const missing = ask.questions.some((q) => !q.optional && !answers[q.key].length);
   return <Card size="sm" className="chat-ask max-h-[50dvh] border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardContent className="min-h-0 overflow-auto">
+      {ask.message && <p className="mb-3 text-sm whitespace-pre-wrap wrap-anywhere">{ask.message}</p>}
       <FieldGroup>
         {ask.questions.map((q) => <div key={q.key} className="flex flex-col gap-2">
           <Choices question={q.question} options={q.options} multiple={q.multiSelect} value={other[q.key]?.trim() ? [] : picked[q.key] || []} disabled={busy}
             onValueChange={(value) => { setOther((old) => ({ ...old, [q.key]: '' })); setPicked((old) => ({ ...old, [q.key]: value })); }}/>
-          <Input value={other[q.key] || ''} onChange={(e) => setOther((old) => ({ ...old, [q.key]: e.target.value }))} placeholder="Something else…" aria-label={`Your own answer: ${q.question}`}/>
+          {/* a link is shown in full and opened only by you */}
+          {q.link && (/^https?:/i.test(q.link) ? <a href={q.link} target="_blank" rel="noopener noreferrer" className="msg-link text-sm wrap-anywhere">{q.link}</a> : <span className="font-mono text-xs wrap-anywhere">{q.link}</span>)}
+          {!q.fixed && <Input value={other[q.key] || ''} onChange={(e) => setOther((old) => ({ ...old, [q.key]: e.target.value }))} placeholder={q.optional ? 'Optional' : 'Something else…'} aria-label={`Your own answer: ${q.question}`}/>}
         </div>)}
       </FieldGroup>
     </CardContent>
     <CardFooter className="gap-2">
-      <Button size="sm" disabled={busy || Object.values(answers).some((a) => !a.length)} onClick={() => answer({ decision: 'allow', answers })}>Send answer</Button>
+      <Button size="sm" disabled={busy || missing} onClick={() => answer({ decision: 'allow', answers })}>Send answer</Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => answer({ decision: 'deny' })}>Skip</Button>
     </CardFooter>
   </Card>;
@@ -459,7 +463,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       </div>)}
       {!side && cwd && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
       {session && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setCatalogRound((n) => n + 1)} onCustomize={onCustomize}/>}
-      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
+      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider !== 'codex' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, model: !!hello, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}
@@ -481,7 +485,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     {phone && <UsageSheet open={usage} onClose={() => setUsage(false)} providers={[provider]}/>}
     {session && !side && <>
       <ContextDialog chatId={id} open={panel === 'context'} onClose={() => setPanel('')}/>
-      <McpDialog chatId={id} open={panel === 'mcp'} onClose={() => setPanel('')} onRestart={restart}/>
+      <McpDialog chatId={id} provider={provider} open={panel === 'mcp'} onClose={() => setPanel('')} onRestart={restart}/>
       <ChangesSheet cwd={cwd} open={panel === 'changes'} onClose={() => setPanel('')}/>
       <RestoreDialog chatId={id} item={restoring} onClose={() => setRestoring(null)}/>
       <Sheet open={!!sideChat} onOpenChange={(next) => !next && closeSide()}>

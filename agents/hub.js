@@ -369,9 +369,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const permission = decline && [...chat.asks.values()].find((a) => a.ask.kind === 'permission');
       if (permission) { permission.resolve({ decision: 'deny', message: text }); askList(chat); return { queued: false, declined: true }; }
       // into the turn that is running, where the agent can take it up
-      // Claude takes it into the turn that is running, as Claude Code does; Codex and a waiting question queue it
+      // Claude and OpenCode take it into the turn that is running; Codex and a waiting question queue it
       // an act element's answer is not: Claude Code stores a steered message as an attachment, not as a user message, so it would not show as answered after a reload
-      if (chat.provider === 'claude' && chat.working && !chat.asks.size && chat.session && !answer) {
+      if (chat.provider !== 'codex' && chat.working && !chat.asks.size && chat.session && !answer) {
         chat.session.send(text, files);
         (chat.steered ||= []).push({ id: `q${++queued}`, text, files: files || [] }); // kept until the turn ends, in case the limit refuses it
         return { queued: false, steered: true };
@@ -458,7 +458,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     catalog(provider, cwd) {
       if (!providers[provider]) throw fail(400, 'Unknown agent.');
       const at = `${provider}\n${cwd}`, hit = catalogs.get(at);
-      if (hit && Date.now() - hit.at < 300_000) return hit.value;
+      // a provider that reads its own config afresh is asked every time, so a changed config shows
+      if (hit && !providers[provider].uncached && Date.now() - hit.at < 300_000) return hit.value;
       const value = providers[provider].catalog(cwd).catch((e) => { catalogs.delete(at); throw fail(502, e.message); });
       catalogs.set(at, { at: Date.now(), value });
       return value;

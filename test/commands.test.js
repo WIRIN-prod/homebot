@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { homebotCommand, runHomebotCommand, sessionCommand } from '../lib/chat.js';
+import { homebotCommand, noImages, runHomebotCommand, sessionCommand } from '../lib/chat.js';
 
 const run = (text, provider = 'claude') => homebotCommand(text, provider, '/work');
 
@@ -93,4 +93,22 @@ test('/clear, /model, /effort and /rename are Homebot\'s own in a Claude chat', 
   assert.equal(own('/clearly not'), null);
   assert.equal(own('please /clear'), null);
   assert.equal(sessionCommand('/clear', 'codex', models), null, 'Codex keeps its own');
+});
+
+test('the same four are Homebot\'s own in an OpenCode chat, where nothing is passed on for the model to answer', () => {
+  const models = [{ value: '', label: 'M (default)', short: 'M', efforts: ['high'] }];
+  const own = (text) => sessionCommand(text, 'opencode', models, '');
+  assert.deepEqual(own('/clear'), { clear: '' });
+  assert.deepEqual(own('/rename Fix'), { set: { name: 'Fix' } });
+  assert.deepEqual(own('/effort high'), { set: { effort: 'high' } });
+  for (const text of ['/model', '/model nope', '/effort', '/rename']) assert.ok(own(text).error, text);
+  assert.equal(own('/compact'), null);
+});
+
+test('a picture for a model that takes none is said before sending', () => {
+  const models = [{ value: '', images: true }, { value: 'a/text', images: false }];
+  assert.ok(noImages(models, 'a/text', [{ name: 'shot.PNG' }]));
+  assert.ok(!noImages(models, 'a/text', [{ name: 'notes.txt' }]));
+  assert.ok(!noImages(models, '', [{ name: 'shot.png' }]));
+  assert.ok(!noImages(undefined, '', [{ name: 'shot.png' }]));
 });

@@ -7,7 +7,7 @@ import { cn } from 'cn';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Progress } from '@/components/ui/progress';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Spinner } from '@/components/ui/spinner';
@@ -31,8 +31,10 @@ export function ChatMenu({ provider, started, thinking, onThinking, onOpen, onFo
       <DropdownMenuGroup>
         <DropdownMenuItem disabled={!started} onClick={onFork}><GitFork/>Fork chat</DropdownMenuItem>
         <DropdownMenuItem disabled={!started} onClick={onSide}><MessagesSquare/>Side chat</DropdownMenuItem>
-        <DropdownMenuItem disabled={!started} onClick={onReload}><BookOpen/>Reload skills and plugins</DropdownMenuItem>
-        <DropdownMenuItem disabled={!started} onClick={onRestart} title="Reloads skills, plugins, MCP servers and settings"><RotateCw/>Restart {PROVIDERS[provider]} (reload)</DropdownMenuItem>
+        {provider === 'opencode' ? <DropdownMenuLabel className="font-normal">OpenCode reads changed settings and skills by itself.</DropdownMenuLabel> : <>
+          <DropdownMenuItem disabled={!started} onClick={onReload}><BookOpen/>Reload skills and plugins</DropdownMenuItem>
+          <DropdownMenuItem disabled={!started} onClick={onRestart} title="Reloads skills, plugins, MCP servers and settings"><RotateCw/>Restart {PROVIDERS[provider]} (reload)</DropdownMenuItem>
+        </>}
         <DropdownMenuCheckboxItem checked={thinking} onCheckedChange={onThinking}><Brain/>Show thinking</DropdownMenuCheckboxItem>
       </DropdownMenuGroup></>}
     </DropdownMenuContent>
@@ -77,7 +79,8 @@ export function ContextDialog({ chatId, open, onClose }) {
   </Dialog>;
 }
 
-export function McpDialog({ chatId, open, onClose, onRestart }) {
+export function McpDialog({ chatId, provider, open, onClose, onRestart }) {
+  const shared = provider === 'opencode'; // one server for every chat: connecting is for the folder, and nothing is restarted
   const load = useCallback(async () => (await agentApi(`chats/${chatId}/control`, { action: 'mcp' })).result, [chatId]);
   const { data, error, reload, fail } = useLoaded(open, load);
   const [busy, setBusy] = useState('');
@@ -88,7 +91,7 @@ export function McpDialog({ chatId, open, onClose, onRestart }) {
   }
   return <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
     <DialogContent className="flex max-h-[85dvh] flex-col">
-      <DialogHeader><DialogTitle>MCP servers</DialogTitle><DialogDescription>For this chat. Add or remove servers under Customize in the sidebar.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>MCP servers</DialogTitle><DialogDescription>{shared ? 'Shared by every OpenCode chat in this folder. Add or remove servers in OpenCode’s config.' : 'For this chat. Add or remove servers under Customize in the sidebar.'}</DialogDescription></DialogHeader>
       <Problem>{error}</Problem>
       <div className="flex min-h-0 flex-col gap-3 overflow-auto">
         {data === undefined && !error && <Rows/>}
@@ -96,7 +99,7 @@ export function McpDialog({ chatId, open, onClose, onRestart }) {
         {data?.map((s) => <div key={s.name} className="mcp-server flex items-center gap-2 text-sm">
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium">{s.name}</div>
-            <div className="truncate text-xs text-muted-foreground" title={s.error}>{s.tools} {s.tools === 1 ? 'tool' : 'tools'}{s.error && ` · ${s.error}`}</div>
+            <div className="truncate text-xs text-muted-foreground" title={s.error}>{s.tools === undefined ? s.error : <>{s.tools} {s.tools === 1 ? 'tool' : 'tools'}{s.error && ` · ${s.error}`}</>}</div>
           </div>
           <Badge variant={s.status === 'failed' ? 'destructive' : 'secondary'}>{s.status}</Badge>
           {busy === s.name ? <Spinner/> : s.canControl && <>
@@ -105,7 +108,7 @@ export function McpDialog({ chatId, open, onClose, onRestart }) {
           </>}
         </div>)}
       </div>
-      <DialogFooter><Button variant="outline" onClick={() => { onClose(); onRestart(); }}><RotateCw data-icon="inline-start"/>Restart agent</Button></DialogFooter>
+      {!shared && <DialogFooter><Button variant="outline" onClick={() => { onClose(); onRestart(); }}><RotateCw data-icon="inline-start"/>Restart agent</Button></DialogFooter>}
     </DialogContent>
   </Dialog>;
 }

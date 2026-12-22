@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { createHub } from '../hub.js';
 import { opencodeProvider } from '../opencode.js';
 import { modeFits, MODEL_RE } from '../check.js';
@@ -15,7 +17,7 @@ const effect = (rules, action, resource) => rules.findLast((r) => wild(r.action,
 function server({ permissions = [DENY], agentRules = [], providers = {}, credentials = [] } = {}) {
   const listeners = new Set(), sessions = new Map(), calls = [], pending = { permission: [], form: [] };
   let n = 0;
-  const emit = (type, data) => { for (const fn of [...listeners]) fn({ type, data }); };
+  const emit = (type, data, more) => { for (const fn of [...listeners]) fn({ type, data, ...more }); };
   const missing = () => Object.assign(new Error('Session not found'), { _tag: 'SessionNotFoundError' });
   const get = (id) => { const s = sessions.get(id); if (!s) throw missing(); return s; };
   const log = (name, args) => calls.push([name, structuredClone(args)]);
@@ -42,12 +44,23 @@ function server({ permissions = [DENY], agentRules = [], providers = {}, credent
       async list(a) { log('list', a); const data = [...sessions.values()].filter((s) => (a.parentID === null ? !s.parentID : a.parentID ? s.parentID === a.parentID : true)); return { data: a.cursor ? [] : data, cursor: {} }; },
       async update({ sessionID, ...more }) { log('update', { sessionID, ...more }); Object.assign(get(sessionID), more); },
       prompt: async (a) => log('prompt', a),
+      command: async (a) => log('command', a),
+      compact: async (a) => log('compact', a),
+      async fork(a) { log('fork', a); const from = get(a.sessionID); const s = { ...structuredClone(from), id: `ses_${++n}`, running: false }; sessions.set(s.id, s); return s; },
       interrupt: async (a) => log('interrupt', a),
       active: async () => Object.fromEntries([...sessions.values()].filter((s) => s.running).map((s) => [s.id, { type: 'running' }])),
       switchModel: async (a) => log('switchModel', a),
-      form: { list: async ({ sessionID }) => pending.form.filter((f) => f.sessionID === sessionID), reply: async (a) => log('form.reply', a), cancel: async (a) => log('form.cancel', a) },
+      form: { list: async ({ sessionID }) => pending.form.filter((f) => f.sessionID === sessionID), reply: async (a, o) => log('form.reply', o ? { ...a, ...o } : a), cancel: async (a) => log('form.cancel', a) },
     },
-    experimental: { session: { instructions: { entry: { put: async (a) => log('instructions', a) } } } },
+    experimental: {
+      session: { instructions: { entry: { put: async (a) => log('instructions', a) } },
+        contextUsage: async () => ({ window: { measured: 5000, limit: 100000 }, buckets: [{ id: 'chat', tokens: 1200 }, { id: 'cm_catalog', tokens: 10 }] }) },
+      mcp: { connect: async (a) => log('mcp.connect', a.server), disconnect: async (a) => log('mcp.disconnect', a.server) },
+    },
+    command: { list: async () => ({ data: [{ name: 'greet', description: 'Say hello' }] }) },
+    skill: { list: async () => ({ data: [{ id: 'shout', name: 'shout', description: 'Loud', path: '/s/SKILL.md' }, { id: 'browser', name: 'Browser', path: 'skill://browser/SKILL.md' }] }) },
+    mcp: { list: async () => ({ data: [{ name: 'a', status: { status: 'connected' } }, { name: 'b', status: { status: 'failed', error: 'no such program' } }] }) },
+    form: { list: async () => ({ data: [] }) },
   };
   return {
     client: async () => client, installed: () => true, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
@@ -349,4 +362,186 @@ test('the catalog groups models under their provider’s name', async () => {
   client.provider = { list: async () => ({ data: [{ id: 'acme', name: 'Acme AI' }] }) };
   const got = await opencodeProvider(oc).catalog(os.tmpdir());
   assert.deepEqual(got.models.map((m) => m.group), [undefined, 'Acme AI']);
+});
+
+// ---- questions ----
+const form = async (c, f, more = {}) => {
+  c.oc.emit('form.created', { form: { id: 'frm_1', sessionID: c.sid, title: 'Questions', fields: [], ...f } }, more);
+  await sleep();
+  return (await c.view()).asks[0];
+};
+const MCP = { sessionID: 'global', title: 't is requesting input', metadata: { kind: 'mcp-elicitation', server: 't', message: 'Who are you?' },
+  fields: [{ key: 'name', title: 'Name', type: 'string', required: true }, { key: 'age', type: 'integer' }, { key: 'ok', type: 'boolean' },
+    { key: 'why', type: 'string', required: true, when: [{ key: 'ok', op: 'eq', value: true }] }, { key: 'secret', type: 'string', hidden: true },
+    { key: 'site', type: 'external', url: 'https://example.com/login' }] };
+
+test('an MCP server’s question shows its message and link, takes what it needs, and is answered for its folder', async (t) => {
+  const c = await chat(t);
+  c.start();
+  const ask = await form(c, MCP, { location: { directory: os.tmpdir() } });
+  assert.equal(ask.message, 't: Who are you?');
+  const by = Object.fromEntries(ask.questions.map((q) => [q.key, q]));
+  assert.deepEqual(Object.keys(by), ['name', 'age', 'ok', 'why', 'site']);
+  assert.deepEqual(ask.questions.filter((q) => q.optional).map((q) => q.key), ['age', 'ok', 'why', 'site']);
+  assert.deepEqual([by.ok.fixed, by.ok.options.map((o) => o.label)], [true, ['Yes', 'No']]);
+  assert.deepEqual([by.site.link, by.site.options.map((o) => o.label)], ['https://example.com/login', ['Done']]);
+  c.hub.answer(c.id, ask.id, { decision: 'allow', answers: { name: ['Bo'], age: ['7'], ok: ['No'], why: ['because'], site: ['Done'] } });
+  await sleep();
+  assert.deepEqual(c.oc.of('form.reply'), [{ sessionID: 'global', formID: 'frm_1', answer: { name: 'Bo', age: 7, ok: false, site: true },
+    headers: { 'x-opencode-directory': encodeURIComponent(os.tmpdir()) } }]);
+});
+
+test('a question of another folder is not shown here', async (t) => {
+  const c = await chat(t);
+  c.start();
+  assert.equal(await form(c, MCP, { location: { directory: '/elsewhere' } }), undefined);
+});
+
+test('No cancels a question, and so does Stop', async (t) => {
+  const c = await chat(t);
+  c.start();
+  const ask = await form(c, { fields: [{ key: 'q0', type: 'string' }] });
+  c.hub.answer(c.id, ask.id, { decision: 'deny' });
+  await sleep();
+  assert.equal(c.oc.of('form.cancel').length, 1);
+  c.oc.emit('form.created', { form: { id: 'frm_2', sessionID: c.sid, fields: [{ key: 'q0', type: 'string' }] } });
+  await sleep();
+  c.hub.stop(c.id);
+  await sleep();
+  assert.deepEqual(c.oc.of('form.cancel').map((f) => f.formID), ['frm_1', 'frm_2']);
+});
+
+test('a server that stops during a question takes the question away and says so', async (t) => {
+  const c = await chat(t);
+  c.start();
+  await form(c, { fields: [{ key: 'q0', type: 'string' }] });
+  c.session.running = false;
+  c.oc.emit('homebot.reconnected');
+  await sleep();
+  const snap = await c.view();
+  assert.deepEqual([snap.asks, snap.state], [[], 'idle']);
+  assert.match(snap.items.at(-1).text, /stopped before the reply finished/);
+  assert.deepEqual([c.oc.of('form.reply'), c.oc.of('form.cancel')], [[], []]);
+});
+
+// ---- messages, commands, compact ----
+test('a message sent during a reply goes into the running turn', async (t) => {
+  const c = await chat(t);
+  c.start();
+  assert.deepEqual(await c.hub.send(c.id, 'also this'), { queued: false, steered: true });
+  await sleep();
+  assert.deepEqual(c.oc.of('prompt').map((p) => [p.text, p.delivery]), [['hi', undefined], ['also this', 'steer']]);
+  assert.equal((await c.view()).state, 'working');
+});
+
+test('/compact, a command and a skill each reach OpenCode their own way; anything else is a message', async (t) => {
+  const c = await chat(t);
+  await c.end();
+  for (const text of ['/compact', '/greet Bob', '/shout now', '/nothing here']) { await c.hub.send(c.id, text); await sleep(); await c.end(); }
+  assert.deepEqual(c.oc.of('compact'), [{ sessionID: c.sid }]);
+  assert.deepEqual(c.oc.of('command'), [{ sessionID: c.sid, name: 'greet', text: 'Bob' }]);
+  assert.deepEqual(c.oc.of('prompt').slice(1).map((p) => [p.text, p.skills]), [['/shout now', [{ id: 'shout' }]], ['/nothing here', undefined]]);
+});
+
+test('a compaction that fails says why', async (t) => {
+  const c = await chat(t);
+  await c.end();
+  await c.hub.control(c.id, 'compact');
+  await sleep();
+  c.session.messages.push({ id: 'msg_c', type: 'compaction', status: 'failed', error: { message: 'summary did not match' } });
+  await c.end();
+  assert.ok((await c.view()).items.some((i) => i.text === 'Could not compact: summary did not match'));
+});
+
+test('context, MCP servers and reload answer; nothing is “not supported”', async (t) => {
+  const c = await chat(t);
+  await c.end();
+  assert.deepEqual(await c.hub.control(c.id, 'context'), { used: 5000, max: 100000, percent: 5, parts: [{ id: 'chat', name: 'Messages', tokens: 1200 }, { id: 'cm_catalog', name: 'Code Mode tools', tokens: 10 }] });
+  assert.deepEqual(await c.hub.control(c.id, 'mcp'), [{ name: 'a', status: 'connected', error: '', canControl: true }, { name: 'b', status: 'failed', error: 'no such program', canControl: true }]);
+  await c.hub.control(c.id, 'mcpToggle', { name: 'a', enabled: false });
+  await c.hub.control(c.id, 'mcpReconnect', { name: 'b' });
+  assert.deepEqual(c.oc.calls.filter((x) => x[0].startsWith('mcp.')), [['mcp.disconnect', 'a'], ['mcp.disconnect', 'b'], ['mcp.connect', 'b']]);
+  assert.equal(await c.hub.control(c.id, 'reload'), null);
+});
+
+test('the catalog lists OpenCode’s commands and skills, and which models take images', async () => {
+  const oc = server();
+  oc.api.model.list = async () => ({ data: [{ providerID: 'acme', id: 'org/m2@x', name: 'M Two', capabilities: { input: ['text'] } }] });
+  const got = await opencodeProvider(oc).catalog(os.tmpdir());
+  assert.deepEqual(got.commands.map((x) => x.name), ['/compact', '/greet', '/shout']);
+  assert.deepEqual(got.models.map((m) => m.images), [false, false]);
+});
+
+test('a picture is not attached for a model that takes none', async (t) => {
+  const picture = path.join(os.tmpdir(), `oc-${process.pid}.png`);
+  fs.writeFileSync(picture, 'x');
+  t.after(() => fs.rmSync(picture));
+  for (const [input, files] of [[['text'], undefined], [['text', 'image'], 1]]) {
+    const oc = server();
+    oc.api.model.list = async () => ({ data: [{ providerID: 'acme', id: 'org/m2@x', capabilities: { input } }] });
+    const c = await chat(t, { oc, files: [picture] });
+    assert.equal(c.oc.of('prompt')[0].files?.length, files);
+  }
+});
+
+test('a rule added to the config applies from the next message', async (t) => {
+  const permissions = [DENY];
+  const c = await chat(t, { oc: server({ permissions }), mode: 'auto' });
+  await c.end();
+  permissions.push({ action: 'shell', resource: 'rm *', effect: 'deny' });
+  await c.hub.send(c.id, 'again', 'auto');
+  await sleep();
+  assert.equal(effect(c.session.permissions, 'shell', 'rm -rf x'), 'deny');
+});
+
+// ---- fork ----
+test('a fork gets its own rules again and none of the original’s Always', async (t) => {
+  const c = await chat(t);
+  c.start();
+  const ask = await c.asked();
+  c.hub.answer(c.id, ask.id, { decision: 'always' });
+  await sleep();
+  await c.end();
+  const forked = await c.hub.fork(c.id, '');
+  const session = c.oc.sessions.get(forked.slice('opencode:'.length));
+  assert.equal(effect(session.permissions, 'shell', 'touch b'), 'ask');
+  assert.deepEqual(session.metadata.homebot.always, []);
+  assert.equal(await c.hub.fork(c.id, 'msg_u0'), '', 'before the first message there is nothing to keep');
+  await assert.rejects(c.hub.fork(c.id, 'msg_gone'), /no longer in the conversation/);
+  c.session.messages.push({ id: 'msg_u9', type: 'user', text: 'more' });
+  await c.hub.fork(c.id, 'msg_u9');
+  assert.deepEqual(c.oc.of('fork').at(-1), { sessionID: c.sid, before: 'msg_u9' });
+});
+
+// ---- subagents ----
+test('a subagent is a card holding its own steps, live and after a reload', async (t) => {
+  const c = await chat(t);
+  c.start();
+  const input = { agent: 'general', description: 'child job', prompt: 'do it' };
+  const step = (sid, type, data) => c.oc.emit(`session.${type}`, { sessionID: sid, assistantMessageID: sid === c.sid ? 'msg_a' : 'msg_k', ...data });
+  step(c.sid, 'tool.input.started', { id: 'call_s', name: 'subagent' });
+  step(c.sid, 'tool.called', { id: 'call_s', input });
+  const child = { id: 'ses_child', parentID: c.sid, agent: 'general', location: c.session.location, messages: [], running: true, time: { created: 1000 } };
+  c.oc.sessions.set('ses_child', child);
+  c.oc.emit('session.created', { sessionID: 'ses_child', parentID: c.sid, agent: 'general' });
+  step(c.sid, 'tool.progress', { id: 'call_s', metadata: { sessionID: 'ses_child', status: 'running' } });
+  step(c.sid, 'tool.success', { id: 'call_s', content: [{ type: 'text', text: 'working in the background' }], metadata: { sessionID: 'ses_child', status: 'running' } });
+  step('ses_child', 'execution.started', {});
+  step('ses_child', 'text.started', { ordinal: 0 });
+  step('ses_child', 'text.ended', { ordinal: 0, text: 'Child done.' });
+  const card = async () => (await c.view()).items.find((i) => i.agent);
+  assert.deepEqual([(await card()).name, (await card()).summary, (await card()).agent.type, (await card()).status], ['Agent', 'child job', 'general', 'running']);
+  child.running = false; child.outcome = 'succeeded'; child.time.idle = 3000;
+  child.messages.push({ id: 'msg_ku', type: 'user', text: 'do it' }, { id: 'msg_k', type: 'assistant', content: [{ type: 'text', text: 'Child done.' }] });
+  step('ses_child', 'execution.succeeded', {});
+  await sleep();
+  assert.deepEqual([(await card()).status, (await card()).output], ['ok', 'Child done.']);
+  c.session.messages.push({ id: 'msg_a', type: 'assistant', content: [{ type: 'tool', id: 'call_s', name: 'subagent', state: { status: 'completed', input, content: [], metadata: { sessionID: 'ses_child', status: 'running' } } }] });
+  await c.end();
+  await sleep(50);
+  const inside = await c.hub.inside(c.id, 'msg_a:call_s');
+  assert.deepEqual(inside.map((i) => [i.kind, i.text]), [['assistant', 'Child done.']]);
+  const stored = await opencodeProvider(c.oc).history(c.sid);
+  assert.deepEqual(stored.map((i) => [i.kind, i.parent || '']), [['user', ''], ['tool', ''], ['assistant', 'msg_a:call_s']]);
+  assert.deepEqual([stored[1].status, stored[1].output, stored[1].agent.ms], ['ok', 'Child done.', 2000]);
 });

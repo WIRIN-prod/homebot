@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
-import { agentApi, fileName, modesFor, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
+import { agentApi, fileName, modesFor, noImages, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
 import { keepDraft, readDraft } from '../../lib/drafts';
 import useAutoConfirm from './auto-confirm';
 import ModelPicker from './model-picker';
@@ -48,13 +48,17 @@ function ModelMenu({ catalog, model, effort, onChange }) {
 
 // Homebot does these itself, so it offers them itself
 const HOMEBOT = [
-  { insert: '/plugin ', name: '/plugin', description: 'Plugins: open the list, or install, enable, remove', only: 'claude' },
+  { insert: '/plugin ', name: '/plugin', description: 'Plugins: open the list, or install, enable, remove', only: ['claude'] },
   { insert: '/mcp ', name: '/mcp', description: 'MCP servers: open the list, or add and remove', not: 'opencode' },
   { insert: '/ticket ', name: '/ticket', description: 'New ticket: turn this chat into a ticket on the project’s board' },
-  { insert: '/clear ', name: '/clear', hint: '[name]', aliases: ['new', 'reset'], description: 'New chat in this folder with the same settings; this one stays in the list', only: 'claude' },
+  { insert: '/clear ', name: '/clear', hint: '[name]', aliases: ['new', 'reset'], description: 'New chat in this folder with the same settings; this one stays in the list', only: ['claude', 'opencode'] },
+  // Claude lists these three itself
+  { insert: '/model ', name: '/model', hint: '<name>', description: 'Change the model', only: ['opencode'] },
+  { insert: '/effort ', name: '/effort', hint: '<level>', description: 'Change the effort', only: ['opencode'] },
+  { insert: '/rename ', name: '/rename', hint: '<name>', description: 'Rename this chat', only: ['opencode'] },
 ];
 const withOurs = (commands, provider) => {
-  const ours = HOMEBOT.filter((c) => (!c.only || c.only === provider) && c.not !== provider);
+  const ours = HOMEBOT.filter((c) => (!c.only || c.only.includes(provider)) && c.not !== provider);
   return [...ours, ...commands.filter((c) => !ours.some((o) => o.name === c.name))];
 };
 
@@ -175,6 +179,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
       </Button>)}
     </div>}
     {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    {noImages(catalog?.models, session.model, files) && <p className="text-sm text-muted-foreground" role="status">This model cannot look at images: it only gets the file’s path. Pick a model that takes images.</p>}
     {files.length > 0 && <AttachmentGroup>
       {files.map((f) => <Attachment key={f.key} size="sm" state={f.path ? 'done' : 'uploading'}>
         <AttachmentMedia>{f.path ? <FileText/> : <Spinner/>}</AttachmentMedia>
