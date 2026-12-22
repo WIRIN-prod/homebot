@@ -21,10 +21,11 @@ Files, AI agents, terminals and scheduled jobs: in your browser, on your network
 
 |   |   |
 |---|---|
-| **Chat with your agents** | Claude Code and Codex in tabs, right beside your files. Approve every command with one tap. |
+| **Chat with your agents** | Claude Code, Codex and OpenCode in tabs, right beside your files. Approve commands with one tap. |
 | **Browse everything** | Markdown, code, diagrams, PDFs and media, all rendered. Read-only, so nothing gets broken. |
 | **Real terminals** | tmux sessions that keep running after you close the tab. It knows when an agent needs you. |
 | **Apps on a schedule** | Ask an agent for a small job, and it builds, tests and schedules it for you. |
+| **Your own key** | No subscription needed: add a provider, a company gateway or a local model in Homebot, and chat through [OpenCode](docs/guide.md#opencode-your-own-key-or-model). |
 | **Customize** | MCP servers, skills and plugins, shared with your terminal setup. |
 | **On your phone** | Phone-friendly layout, a terminal key bar, and an Android app you build yourself. |
 
@@ -38,7 +39,7 @@ Files, AI agents, terminals and scheduled jobs: in your browser, on your network
 ### Yours, all of it
 
 - Runs on **your** machine, reached only from **your** network
-- Uses the agent sign-ins you already have
+- Uses the agent sign-ins you already have, or your own API key
 - Stores no conversations of its own
 - One passphrase, HTTPS everywhere
 
@@ -54,10 +55,10 @@ cp .env.example .env        # fill in your passphrase and secrets
 docker compose up -d --build
 ```
 
-Then open **https://homebot.local:18443**. The full setup for agents, terminals and apps is in the **[guide](docs/guide.md)**.
+Then open **https://homebot.local:18443**. The full setup for agents, terminals and apps is in the **[guide](docs/guide.md)**. With no Claude or Codex sign-in, start the agent service, then open **Customize** → **Providers** and [add your key](docs/guide.md#opencode-your-own-key-or-model).
 
 > [!WARNING]
-> Homebot gives whoever signs in a shell on your server. Keep it on a trusted network and never expose it to the internet. See [SECURITY.md](SECURITY.md).
+> Homebot gives whoever signs in a shell on your server. Keep it on a trusted network and never expose it to the internet. OpenCode's Auto mode runs commands with no sandbox and no safety check. See [SECURITY.md](SECURITY.md).
 
 <div align="center">
 

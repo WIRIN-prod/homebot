@@ -227,7 +227,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/git/message' && post) return send(res, 200, { message: await suggestMessage(folder((await body(req)).cwd), helpers.ask) });
     if (url.pathname === '/api/git/commit' && post) { const b = await body(req); await commitAll(folder(b.cwd), b.message); return send(res, 200, await repo(b.cwd)); }
     if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd)) }); }
-    if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30))));
+    if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode));
     if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
     if (url.pathname === '/api/git/pr/detail' && get) return send(res, 200, await prDetail(folder(url.searchParams.get('cwd')), url.searchParams.get('pr') || ''));
     if (url.pathname === '/api/git/pr/merge' && post) { // on GitHub only: this folder's branch stays as it is

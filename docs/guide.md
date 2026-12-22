@@ -1,11 +1,11 @@
 # Homebot guide
 
-A self-hosted web OS for your home server: browse your files, chat with Claude Code and Codex, run terminals, and schedule small apps, all from one signed-in page on your own network. It is a Next.js app behind Caddy (HTTPS), run with Docker Compose, plus a small agent service on the host.
+A self-hosted web OS for your home server: browse your files, chat with Claude Code, Codex and OpenCode, run terminals, and schedule small apps, all from one signed-in page on your own network. It is a Next.js app behind Caddy (HTTPS), run with Docker Compose, plus a small agent service on the host.
 
 | Folder | What it is |
 |---|---|
 | `app/`, `components/`, `lib/` | The web app |
-| `agents/` | The host service that runs Claude Code, Codex and the Apps |
+| `agents/` | The host service that runs Claude Code, Codex, OpenCode and the Apps |
 | `prefect/` | The Prefect stack that runs and schedules the Apps |
 | `android/` | The Android app (build it yourself, see [`android/README.md`](../android/README.md)) |
 | `tmuxlab/` | The terminal server Homebot's terminals run on |
@@ -23,20 +23,21 @@ A self-hosted web OS for your home server: browse your files, chat with Claude C
 
 ## Chats
 
-Talk to Claude Code and Codex as chats beside your files: live replies, Allow/Deny buttons, questions and stop. Homebot stores no conversations itself.
+Talk to Claude Code, Codex and [OpenCode](#opencode-your-own-key-or-model) as chats beside your files: live replies, Allow/Deny buttons, questions and stop. Homebot stores no conversations itself. None of the three has to be set up for the others to work.
 
 - **Projects** are folders. Make one from the folder you are browsing, or with **New project** and the folder browser. Opening a project shows its files.
-- **Sessions** (Claude, Codex or terminal) are opened in a project or a folder and stay until you close them. A chat's agent keeps running meanwhile.
-- **History** holds past conversations from both agents; any of them can be reopened as a session.
-- **Composer:** model, effort and permissions (Auto is Claude only; there is no bypass mode), `/` commands, `@` files, attachments, and messages queued while a reply runs. A changed setting applies from the next message.
+- **Sessions** (Claude, Codex, OpenCode or terminal) are opened in a project or a folder and stay until you close them. A chat's agent keeps running meanwhile.
+- **History** holds past conversations from all agents; any of them can be reopened as a session.
+- **Composer:** model, effort and permissions (Auto is for Claude, which checks what it runs, and OpenCode, which [does not](#opencode-your-own-key-or-model); Codex has no Auto), `/` commands, `@` files, attachments, and messages queued while a reply runs. A changed setting applies from the next message.
 - **Unsent text stays:** what you type in a chat's message box (the side chat and the Board's chats too) is kept for that chat when you go to another page or reload, until you send it or close the chat. It is kept in this browser only.
 - **Chat menu:** context and compact, MCP servers, changes in the folder (git), fork, side chat, and **Restart**, which reloads skills, plugins, MCP servers and settings.
-- **Usage limits:** a small card shows what is left of your plan's 5-hour and weekly limits. A chat stopped by a limit carries on by itself a minute after it resets (it is told to continue, not to start over); you can continue at once or call it off. Either way one notification says when the usage is back.
+- **Usage limits:** a small card shows what is left of your plan's 5-hour and weekly limits. A chat stopped by a limit carries on by itself a minute after it resets (it is told to continue, not to start over); you can continue at once or call it off. Either way one notification says when the usage is back. OpenCode has no plan, so no limit card.
+- **Token history:** **Token history**, under **Usage left** on Home (on a phone, **Overview**; where plan limits show there, tap them first): tokens per day for each agent, cached reads left out. OpenCode also shows the cost it works out from model prices; a model without a price says **cost not known**.
 - **On a message:** copy, edit and resend (in a fork, the original is kept), and for Claude restore the files to before it. Restoring covers Claude's editing tools only, not what a command changed.
 - **Uploads** are written to `~/homebot-uploads` (`AGENTS_UPLOADS` to change), 20 MB a file. Nothing removes them; delete them when you no longer need them.
 - Projects and open sessions are kept in `~/.config/homebot/workspace.json`. On first start, tmuxlab's projects are copied there.
 
-The agents run on the host in a small service (`agents/`), outside Docker, using the sign-ins `claude` and `codex` already have there.
+The agents run on the host in a small service (`agents/`), outside Docker. Claude and Codex use the sign-ins `claude` and `codex` already have there; OpenCode needs neither.
 
 ```sh
 cd agents && npm install
@@ -63,7 +64,73 @@ A subagent appears as a card with its type, task, tool count, time and current a
 
 **Customize** in the sidebar lists and changes what Claude and Codex can use. It runs `claude mcp`, `claude plugin` and `codex mcp`, so the app and a terminal share one set of settings. Variable values, header values and address paths are never sent to the browser. Open chats restart on the same conversation at their next message when MCP or plugin settings have changed (not while a background task runs). Note that `claude mcp add` without `-s user` applies only to the folder you run it in. Adding a server or installing a plugin runs code on this machine, with your rights. Browser sign-ins (OAuth) are still done in a terminal.
 
-**Memory and rules** (a project's ⋯ menu, the chat panel, or **Show memory** in the command palette) shows what the agents read for that project, and lets you edit it: your `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md`, the project's `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules/*.md` and `AGENTS.md` (Claude Code reads it too), your `~/.codex/AGENTS.md`, and Claude's auto memory for the project. **+** starts a new rule file or memory. Files are written only by name from that list, never through a symlink, and their text never goes into the browser's storage. Running chats keep what they read when they started.
+OpenCode's MCP servers are on the same **MCP servers** tab; its sign-ins are done there, after **Check connections**. Everything else of OpenCode's is under its [own tabs](#opencode-your-own-key-or-model).
+
+**Memory and rules** (a project's ⋯ menu, the chat panel, or **Show memory** in the command palette) shows what the agents read for that project, and lets you edit it: your `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md`, the project's `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules/*.md` and `AGENTS.md` (Claude Code reads it too), your `~/.codex/AGENTS.md`, your `~/.config/opencode/AGENTS.md`, and Claude's auto memory for the project. **+** starts a new rule file or memory. Files are written only by name from that list, never through a symlink, and their text never goes into the browser's storage. Running chats keep what they read when they started.
+
+## OpenCode: your own key or model
+
+OpenCode is the third agent, for an API key of your own, a company gateway or a local model. It needs no Claude or Codex sign-in, and no terminal once the agent service runs.
+
+**OpenCode has no sandbox and no safety check.** In **Auto** it runs every command with your full user rights on this server, without asking, except what your OpenCode settings deny. Nothing else looks at the commands. The first time you choose Auto for OpenCode, Homebot asks you to confirm it with **Use Auto**.
+
+**Set it up:** **Customize** → **Providers** (on a phone, **Settings** → **OpenCode providers**) → **Set up OpenCode**. Homebot downloads the pinned version (about 270 MB, checked against a known hash) to `~/.local/share/homebot/opencode`, and starts, restarts and stops it by itself. Its server listens on `127.0.0.1` only, behind a password made at each start. OpenCode's free models are switched off, so a chat cannot end up on an outside service nobody chose. If the page does not show the providers by itself after the download, press **Show providers**.
+
+**Add a known provider:** **Add provider** → **Known provider**, pick it from the search, type the **Key** (and whatever else it asks for), press **Test**, then **Save**.
+
+**Add your own address** (a gateway, or a local model with an OpenAI-compatible or Anthropic-compatible API): **Add provider** → **Own address**. Give a **Name**, choose **OpenAI-compatible** or **Anthropic-compatible**, fill **API address** (such as `http://127.0.0.1:11434/v1`), **Key** if it needs one, **Extra headers (optional)** and **Models**: one id per line, or `id = Shown name`, or press **Read from the address**. Then **Test** and **Save**. **Test** says whether the address, the key or the model is wrong; it sends one short request, which can cost a very small amount.
+
+**Sign in with an account** instead of a key, where OpenCode supports it: pick the provider, choose **Sign in** (shown beside **API key** when both work), press **Sign in** and open the sign-in page it gives you. If you use Homebot from another computer than the server, the page you end on will not load: copy its whole address into **Address the browser ended on** and press **Finish**. A provider with several accounts lists them; **Use** switches between them.
+
+Then pick **Default model** on the same page, and choose **OpenCode** wherever you choose an agent. A provider's pencil edits it and its bin removes it, with its keys and sign-ins.
+
+### Where keys and settings are kept
+
+| What | Where |
+|---|---|
+| Keys and account sign-ins | OpenCode's own store, under `~/.local/share/opencode`. Homebot never sends a saved key back to the browser. |
+| Settings for all projects | `~/.config/opencode/opencode.jsonc` (or `.json`), with agents, commands, skills and `AGENTS.md` beside it |
+| Settings for one project | `opencode.jsonc` in the project or its `.opencode/` folder, which may be committed with the project |
+| The previous version of a file saved in the editor | `~/.local/share/homebot/opencode-config-backups` |
+
+OpenCode in a terminal on this server, run as the same user, uses the same files, keys and sign-ins. A key is readable by that user only, and so by anything that runs commands as that user, an agent included.
+
+### Settings and the config editor
+
+**Customize** → **OpenCode** (on a phone, **Settings** → **OpenCode settings**). Choose **All projects** or one project, then:
+
+- **Forms:** default and small model, permissions, agents, commands, skills, skill folders, instructions and plugins. MCP servers are under **Customize** → **MCP servers**. Forms keep settings they do not know about.
+- **Config file:** the whole file, for every other setting. **All settings** lists them; choosing one adds it to the text or jumps to it. It checks as you type and will not **Save** a file with a mistake. Saved keys show as dots and are kept. **Undo last save** puts the previous file back.
+
+Open chats pick up changes at your next message. Where one may need more, the editor offers **Restart OpenCode**.
+
+**Deny a command:** **Permissions** → **Add rule**, **Action** `shell`, **What it applies to** such as `git push *`, **Effect** **Deny**, **Save**. The last matching rule wins, so keep general rules above it. A deny holds in every permission mode, Auto included. A rule matches the text of a command, so it guards against accidents, not against a model that writes the same thing another way.
+
+### Chats
+
+Live replies, tool steps, file changes, **Allow**, **Deny** and **Allow for session** (for that chat only), questions, stop, images, model and effort, compact, fork, side chat, history, resuming after a restart, and Homebot's own tools. The permission modes are **Ask before acting**, **Allow edits**, **Read only / plan** and **Auto (no safety check)**.
+
+Not in OpenCode chats: restoring files to before a message (Claude only), a plan limit bar, and **Restart** or **Reload** in the chat menu (OpenCode reads changed settings by itself). Deny rules apply to OpenCode's shell and to Homebot's terminal tool.
+
+### Without Claude
+
+On a server where Claude is not set up, these use OpenCode: the chat beside the New ticket form, the chat beside the workflow editor, suggested commit messages, and the short AI answers apps ask for (your small model where one is set, else the default). Board workflows start with Claude steps: open the workflow under **Workflows**, press **Switch all to OpenCode**, then **Save workflow**.
+
+### Moving to a newer OpenCode
+
+The version is fixed, and Homebot relies on parts of OpenCode's API that it marks experimental. To move:
+
+1. In `agents/opencode-server.js`, set `VERSION` and every entry of `HASHES` (`npm view @opencode/cli-<name>@<version> dist.integrity`).
+2. In `agents/`, `npm install @opencode/client@<the same version> --save-exact`.
+3. Replace `agents/opencode-config.schema.json` with that version's schema, from <https://opencode.ai/config.json>. That address serves the newest one, so check it matches.
+4. Download it into a throwaway folder and run the tests against the real program. Do not deploy unless they pass:
+
+```sh
+cd agents
+export OPENCODE_DIR=$(mktemp -d)
+node -e "import('./opencode-server.js').then((m) => m.createOpencode({ dir: process.env.OPENCODE_DIR, home: process.env.OPENCODE_DIR }).install())"
+node --test test/opencode*-real.test.js
+```
 
 ## Terminal
 
@@ -135,13 +202,14 @@ The **Board** (its own button in the rail, its own tab on the phone) is a softwa
 - **Starting a ticket is your OK** for the agents to push that ticket's own branch and open its pull request, even where a project's rules say to ask before pushing. They are told that nothing else is approved: no other branch, merge, release or deploy. Steps run in **Auto** mode. To be asked first, turn on **Wait for my OK** for Publish under **Workflows**.
 - **The ticket holds everything**: your answers, each step's report (the plan first), the tickets inside it, the branch, the pull request link, and the chat of every step and sub-ticket. These chats are opened from the ticket and do not show in the chat lists or History.
 - **Tickets** have a type, a title, a description (Markdown), story points, a priority and labels. By default an **Epic** holds **Features**, a Feature holds **Stories** and **Bugs**, and a Story or Bug holds **Tasks**. What is inside a ticket shows in it and is counted on its card. **Run on its own** gives an inside ticket its own worktree and pull request; the ticket around it then leaves it alone.
-- **Agents add tickets too.** Every Claude and Codex chat in a project gets `ticket_list`, `ticket_create` and `ticket_update`. In your own chats `ticket_create` first shows you the whole ticket (type, title, description, points, priority, labels, parent, workflow), and you answer **Create** or **No**. In Auto mode it is created without asking. The agent can also choose a workflow and ask to start the ticket at once. Your Create, or Auto mode, is the OK for that. These tickets land in the Backlog, marked with a robot. Tickets from a step go inside its ticket, without asking.
+- **Agents add tickets too.** Every chat in a project gets `ticket_list`, `ticket_create` and `ticket_update`. In your own chats `ticket_create` first shows you the whole ticket (type, title, description, points, priority, labels, parent, workflow), and you answer **Create** or **No**. In Auto mode it is created without asking. The agent can also choose a workflow and ask to start the ticket at once. Your Create, or Auto mode, is the OK for that. These tickets land in the Backlog, marked with a robot. Tickets from a step go inside its ticket, without asking.
 - **From a chat:** type `/ticket` (New ticket) in a chat that is in a project. Its agent turns the conversation into one ticket, which you then answer Create or No to. Words after `/ticket` go along too, such as `/ticket keep it small`. In a chat outside every project it says so and sends nothing.
 - **If something breaks:** a step that stops without a report is sent back once, then fails. After a restart of Homebot a running step carries on. A used-up plan limit pauses it until the limit resets.
-- **Everything is a setting.** **Board settings** changes the columns (name, kind, order, a limit on how many steps work there at once, and whether the AI picks up what lands in a To-do or Backlog column), the ticket types (name, colour, which types they go inside, their workflow, whether they have points) and the point scale. **Workflows** opens the editor: each step has its own agent, model, effort, permissions, skills and instructions, picked from what Claude and Codex offer here (a value no longer offered is shown as such and kept), the column its card sits in, which earlier step it **sends work back to**, and whether it waits for your OK, may ask you questions, and gets a fresh chat for each ticket inside. Drag from a step's right edge to another step to make it wait for the first; steps with nothing between them run at the same time.
-- **A step is a whole agent.** **Advanced** in a step's form sets it up like a chat of its own: **extra instructions** added to its system prompt, **tools it may use without asking** and **tools it may not use** (Claude's tools, an MCP server's tools, or a narrowed one such as `Bash(npm test:*)`; Homebot's own tools, which it reports with, always stay), **only the MCP servers you pick** (by name, from those set up under Settings; off means all of yours), a **turn limit**, whether **your own settings and hooks** load (the project's always do), and **subagents** it may hand work to (name, when to use it, instructions, tools, model). Codex steps show only the extra instructions, which is what Codex takes. A step without these runs as before. An MCP server picked by name is the one set up for the ticket's folder; one that is not set up there is left out.
+- **Everything is a setting.** **Board settings** changes the columns (name, kind, order, a limit on how many steps work there at once, and whether the AI picks up what lands in a To-do or Backlog column), the ticket types (name, colour, which types they go inside, their workflow, whether they have points) and the point scale. **Workflows** opens the editor: each step has its own agent, model, effort, permissions, skills and instructions, picked from what its agent offers here (a value no longer offered is shown as such and kept), the column its card sits in, which earlier step it **sends work back to**, and whether it waits for your OK, may ask you questions, and gets a fresh chat for each ticket inside. Drag from a step's right edge to another step to make it wait for the first; steps with nothing between them run at the same time.
+- **A step is a whole agent.** **Advanced** in a step's form sets it up like a chat of its own: **extra instructions** added to its system prompt, **tools it may use without asking** and **tools it may not use** (Claude's tools, an MCP server's tools, or a narrowed one such as `Bash(npm test:*)`; Homebot's own tools, which it reports with, always stay), **only the MCP servers you pick** (by name, from those set up under Settings; off means all of yours), a **turn limit**, whether **your own settings and hooks** load (the project's always do), and **subagents** it may hand work to (name, when to use it, instructions, tools, model). Codex steps show only the extra instructions, which is what Codex takes; OpenCode steps show the extra instructions and the two tool lists, in OpenCode's names (such as `shell(npm test *)`). A step without these runs as before. An MCP server picked by name is the one set up for the ticket's folder; one that is not set up there is left out.
+- **OpenCode steps** start in **Auto**, unless the step only reads: every command runs with your full rights and [nothing checks it](#opencode-your-own-key-or-model). Only your OpenCode deny rules and the step's blocked tools hold it back. What would need a person, such as `sudo`, is refused. A refused key, a spending limit or a provider error shows as the ticket's problem, never as a finished step.
 - **Merge from Homebot.** An open pull request has **Merge** beside it: on a ticket next to its **Pull request** link, and in a chat's git bar next to **PR #n**. It shows the pull request, the branch it goes into, its checks, its review, whether GitHub says it can merge (and why not), and only the ways the repository allows; **Squash and merge** is chosen when allowed. **Delete the branch afterwards** deletes it on GitHub only; your folder keeps its branch. Nothing happens until you press the button that names the action, such as **Squash and merge into main**. When GitHub refuses (failing checks, a required review, a straight-line history), its own words are shown. A ticket whose pull request was merged, here or on GitHub, says **Merged** and goes to Done: Homebot checks when you open the ticket, and every few minutes for tickets with an open pull request.
-- **Set a workflow up by chat.** Beside the graph (on the phone, the **Chat** tab) is a Claude chat about that workflow. Say what you want; it sees the real models, skills and columns, and each change shows on the graph as a draft with **Undo**. It cannot touch files, run commands or save: only your **Save workflow** keeps a change, and **Discard** goes back to what is saved. Your own edits and the chat's go into the same draft, which is kept until you save or discard it. **New chat** starts the conversation over. These chats do not show in the chat lists or History.
+- **Set a workflow up by chat.** Beside the graph (on the phone, the **Chat** tab) is a chat about that workflow (Claude, or OpenCode [where Claude is not set up](#without-claude)). Say what you want; it sees the real models, skills and columns, and each change shows on the graph as a draft with **Undo**. It cannot touch files, run commands or save: only your **Save workflow** keeps a change, and **Discard** goes back to what is saved. Your own edits and the chat's go into the same draft, which is kept until you save or discard it. **New chat** starts the conversation over. These chats do not show in the chat lists or History.
 
 Prefect runs each ticket's workflow as the `homebot-task` flow, which Homebot deploys itself. The flow reaches Homebot through the ask endpoint, so add these to `~/.config/homebot/agents.env` and restart the agent service:
 

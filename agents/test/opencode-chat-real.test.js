@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { createHub } from '../hub.js';
 import { opencodeProvider } from '../opencode.js';
 import { createOpencode } from '../opencode-server.js';
+import { usageHistory } from '../usage-history.js';
 
 // one tool, `ask`, which asks the person: for a name, or (once the file `url` exists) to open a link
 const MCP = `
@@ -124,10 +125,17 @@ test('with the real OpenCode: questions, commands, skills, subagents, compact, f
   await say('/compact');
   assert.match(view.items.at(-1).text, /^Could not compact: /);
 
+  // token history from the real stats: each reply is 1230 tokens, and a model without a price has no known cost
+  const used = async () => (await usageHistory(7, fs.mkdtempSync(path.join(home, 'h-')), oc)).days.reduce((n, d) => n + d.opencode, 0);
+  const [today] = (await usageHistory(7, fs.mkdtempSync(path.join(home, 'h-')), oc)).days;
+  assert.ok(today.opencode >= 1230 && today.unpriced && !today.cost, JSON.stringify(today));
+  const before = await used();
+
   const users = view.items.filter((i) => i.kind === 'user');
   const forked = await hub.fork(id, users[1].id);
   const copy = (await snapshot(forked)).items.filter((i) => i.kind === 'user');
   assert.deepEqual(copy.map((i) => i.text), [users[0].text]);
+  assert.equal(await used(), before, 'a fork’s copied messages are counted once');
   await hub.send(forked, 'carry on', 'ask');
   await sleep(200);
   await until(() => true);

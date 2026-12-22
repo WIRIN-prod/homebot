@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createHub } from '../hub.js';
 import { claudeProvider, claudeLimits } from '../claude.js';
 import { codexProvider, codexLimits } from '../codex.js';
 import { fakeProvider } from '../fake.js';
+import { usageHistory } from '../usage-history.js';
 
 const at = '2026-12-03T04:49:59.940Z';
 
@@ -46,4 +50,50 @@ test('the hub asks at most once a minute, and again after a failure', async (t) 
   await hub.usage('claude'); await hub.usage('claude');
   assert.equal(calls, 2);
   assert.throws(() => hub.usage('nobody'), (e) => e.status === 400);
+});
+
+// OpenCode's stats as the real one answers them: `from` counts, `to` does not, a fork's copies are already left out
+function pretendOpencode(steps) {
+  const stats = async ({ from = 0, to = Infinity }) => {
+    const got = steps.filter((s) => s.at >= from && s.at < to);
+    return { activity: [...new Set(got.map((s) => new Date(s.at).toISOString().slice(0, 10)))].map((date) => ({ date, steps: 1 })),
+      models: got.map((s) => ({ cost: s.cost, tokens: { input: s.input, output: s.output, reasoning: s.reasoning || 0, cache: { read: 5000, write: s.write || 0 } } })) };
+  };
+  return { installed: () => true, client: async () => ({ experimental: { session: { stats } } }) };
+}
+const emptyHome = (t) => { const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-')); t.after(() => fs.rmSync(home, { recursive: true, force: true })); return home; };
+const noon = (daysAgo) => Math.floor(Date.now() / 86_400_000 - daysAgo) * 86_400_000 + 43_200_000;
+const date = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+test('token history: OpenCode per day, cached reads left out, and cost only where a price is known', async (t) => {
+  const got = await usageHistory(7, emptyHome(t), pretendOpencode([
+    { at: noon(2), input: 100, output: 10, reasoning: 5, write: 1, cost: 0.5 },
+    { at: noon(2), input: 100, output: 10, cost: 0.25 },
+    { at: noon(1), input: 200, output: 20, cost: 0 },                       // a model without a price
+    { at: noon(1), input: 1, output: 1, cost: 0.1 },
+    { at: noon(40), input: 9, output: 9, cost: 9 },                         // before the period
+  ]));
+  assert.deepEqual(got.days, [
+    { day: date(noon(2)), claude: 0, codex: 0, opencode: 226, cost: 0.75, unpriced: false },
+    { day: date(noon(1)), claude: 0, codex: 0, opencode: 222, cost: 0.1, unpriced: true }]);
+  assert.equal(got.problem, undefined);
+});
+
+test('token history: an OpenCode that is not installed is not started and not shown', async (t) => {
+  const got = await usageHistory(7, emptyHome(t), { installed: () => false, client: () => assert.fail('it was started') });
+  assert.deepEqual(got.days, []);
+  assert.doesNotMatch(JSON.stringify(got), /opencode/i);
+});
+
+test('token history: an OpenCode that does not answer leaves the rest, says so, and is asked again', async (t) => {
+  const home = emptyHome(t);
+  const dir = path.join(home, '.claude/projects/p');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 's.jsonl'), JSON.stringify({ timestamp: new Date().toISOString(), message: { id: 'm', usage: { input_tokens: 3, output_tokens: 4 } } }));
+  const broken = await usageHistory(7, home, { installed: () => true, client: async () => { throw new Error('secret detail'); } });
+  assert.equal(broken.days[0].claude, 7);
+  assert.equal(broken.problem, 'OpenCode’s usage could not be read.');
+  const again = await usageHistory(7, home, pretendOpencode([{ at: noon(1), input: 1, output: 1, cost: 1 }]));
+  assert.equal(again.problem, undefined);
+  assert.equal(again.days.length, 2);
 });
