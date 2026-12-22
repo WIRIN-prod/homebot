@@ -30,7 +30,7 @@ const ASSIGNED = /^([\w-]*(?:authorization|key|token|secret|passw|cookie)[\w-]*\
 const NAMED = /^(providers?|mcp|mcp\.servers|agents?|commands?|.*\.models)$/;
 const onlyReferences = (v) => /^\s*(bearer|basic|token)?\s*$/i.test(v.replace(/\{(env|file):[^}]*\}/g, ''));
 
-function hidden(value, secret, previous) {
+export function hidden(value, secret, previous) {
   if (!value || onlyReferences(value)) return value;
   if (secret || KEYLIKE.test(value) || (previous !== undefined && FLAG.test(previous) && !previous.includes('='))) return MASK;
   let out = value.replace(URL_USER, `$1${MASK}@`).replace(URL_QUERY, `$1${MASK}`);
@@ -183,10 +183,11 @@ const contents = (file) => { try { return fs.readFileSync(file, 'utf8').replace(
 const revisionOf = (text) => (text === null ? 'new' : crypto.createHash('sha256').update(text).digest('hex'));
 
 export function createOpencodeConfig({ home = os.homedir(), env = process.env, backups = path.join(home, '.local/share/homebot/opencode-config-backups') } = {}) {
+  const global = path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode');
   // scope: '' for all projects, or a project's folder; `folders` are the ones the user works in
   function locate(scope, folders) {
     let places;
-    if (!scope) places = NAMES.map((n) => path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode', n));
+    if (!scope) places = NAMES.map((n) => path.join(global, n));
     else {
       const dir = path.resolve(String(scope));
       if (!folders.some((f) => path.resolve(f) === dir)) throw fail(404, 'No project or chat uses that folder.');
@@ -231,6 +232,7 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
   }
 
   return {
+    global, // the folder of the all-projects config and Markdown files
     read: show,
     save(scope, text, revision, folders = []) {
       if (typeof text !== 'string') throw fail(400, 'Bad request.');

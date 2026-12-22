@@ -69,7 +69,7 @@ export default function MemoryPane({ cwd, nav }) {
         </form>}
         {['Global', 'Project'].map((scope) => <div key={scope} className="mb-4 rounded-xl border bg-card p-1 shadow-xs">
           {heading(`${scope === 'Global' ? 'Your rules (every project)' : 'Project rules'}`, addButton(scope.toLowerCase(), `New ${scope.toLowerCase()} rule file`))}
-          {data.instructions.filter((i) => i.scope === scope).map((i) => row(i.id, i.label, i.exists ? i.path : 'not created yet', { body: i.body, target: { rule: i.id }, removable: i.id.startsWith('rule:'), exists: i.exists }))}
+          {data.instructions.filter((i) => i.scope === scope).map((i) => row(i.id, i.label, i.exists ? i.path : 'not created yet', { body: i.body, target: { rule: i.id }, removable: i.id.startsWith('rule:'), exists: i.exists, note: i.note }))}
         </div>)}
         {heading('Claude’s memory for this project', addButton('memory', 'New memory file'))}
         {data.memories.length === 0 && <p className="px-2 text-muted-foreground">Claude hasn't saved anything for this project yet.</p>}
@@ -83,6 +83,7 @@ export default function MemoryPane({ cwd, nav }) {
             {draft == null && !open.cut && <Button size="sm" variant="ghost" onClick={() => setDraft(open.text ?? open.body)}><Pencil/>{open.exists ? 'Edit' : 'Create'}</Button>}
             {open.removable && draft == null && <Button size="sm" variant="ghost" onClick={remove} disabled={busy}><Trash2/>Remove</Button>}
           </div>
+          {open.note && <p className="text-xs text-muted-foreground">{open.note}</p>}
           {open.cut && <p className="text-xs text-muted-foreground">Over 256 KB: shown cut, so it can’t be edited here.</p>}
           {draft != null ? <>
             <Textarea aria-label={`Edit ${open.title}`} className="min-h-80 font-mono text-xs" value={draft} onChange={(e) => setDraft(e.target.value)}/>

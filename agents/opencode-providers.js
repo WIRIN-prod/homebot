@@ -46,7 +46,8 @@ function checkAddress(value) {
 }
 
 export function createProviders({ oc, config, tasks = null, settle = 3000, wait = 30_000 }) {
-  const location = () => ({ directory: oc.home });
+  // a project's MCP server signs in from its own folder
+  const location = (directory) => ({ directory: directory || oc.home });
   const entries = () => config.values('').providers || {};
   const open = async () => { const c = await oc.client(); await loaded(c, location()); return c; };
   const integrations = async (c) => (await c.integration.list({ location: location() })).data;

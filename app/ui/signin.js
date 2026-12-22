@@ -35,7 +35,8 @@ function Question({ field: f, value, onChange }) {
   return <Field><FieldLabel htmlFor={id}>{f.title}</FieldLabel>{control}{f.description && <FieldDescription>{f.description}</FieldDescription>}</Field>;
 }
 
-export default function SignIn({ provider, methods, onDone, onCancel }) {
+// directory: the project whose MCP server this is; a model provider has none
+export default function SignIn({ provider, directory, methods, onDone, onCancel }) {
   const [id, setId] = useState(methods[0].id);
   const [answers, setAnswers] = useState({});
   const [label, setLabel] = useState('');
@@ -46,7 +47,7 @@ export default function SignIn({ provider, methods, onDone, onCancel }) {
   const [error, setError] = useState('');
   const running = useRef(null); // cancelled if the form goes away, so it does not hold its port
   const method = methods.find((m) => m.id === id) || methods[0];
-  const at = attempt && { provider, attemptID: attempt.attemptID, type: attempt.type };
+  const at = attempt && { provider, attemptID: attempt.attemptID, type: attempt.type, directory };
   const stop = () => { if (running.current) agentApi('opencode/providers/signin/cancel', running.current).catch(() => {}); running.current = null; };
   useEffect(() => stop, []);
 
@@ -70,9 +71,9 @@ export default function SignIn({ provider, methods, onDone, onCancel }) {
     e.preventDefault();
     setBusy(true); setError('');
     try {
-      const a = await agentApi('opencode/providers/signin/start', { provider, method: method.id, answers, label, ...(method.command ? { command: method.command } : {}) });
+      const a = await agentApi('opencode/providers/signin/start', { provider, directory, method: method.id, answers, label, ...(method.command ? { command: method.command } : {}) });
       if (a.done) return onDone();
-      running.current = { provider, attemptID: a.attemptID, type: a.type };
+      running.current = { provider, directory, attemptID: a.attemptID, type: a.type };
       setState({ status: 'pending' }); setCode(''); setAttempt(a);
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }

@@ -40,22 +40,22 @@ function answersFor(method, given = {}) {
   return answers;
 }
 
+// the ways to sign in that an integration lists, device codes first
+export const signinMethods = (integration) => (integration?.methods || []).filter((m) => KINDS.includes(m.type))
+  .sort((a, b) => byDevice(b) - byDevice(a))
+  .map((m) => ({ id: m.id, type: m.type, label: m.label, fields: (m.form || []).filter((f) => !f.hidden).map(field), ...(m.command ? { command: m.command } : {}) }));
+
 export function createSignins({ open, location, shown }) {
   const pasted = new Map(); // attempt → what was pasted, to scrub from later messages
-
-  // the ways to sign in that an integration lists, device codes first
-  const methods = (integration) => (integration?.methods || []).filter((m) => KINDS.includes(m.type))
-    .sort((a, b) => byDevice(b) - byDevice(a))
-    .map((m) => ({ id: m.id, type: m.type, label: m.label, fields: (m.form || []).filter((f) => !f.hidden).map(field), ...(m.command ? { command: m.command } : {}) }));
 
   const words = (text, secrets) => scrubber(secrets)(text).slice(0, 600);
   async function ask(secrets, work) {
     try { return await work(); }
     catch (e) { if (e.status) throw e; throw fail(400, `OpenCode: ${words(e.message, secrets)}`); }
   }
-  const attemptIn = (c, { provider, attemptID, type }) => {
+  const attemptIn = (c, { provider, attemptID, type, directory }) => {
     if (typeof provider !== 'string' || typeof attemptID !== 'string') throw fail(400, 'Unknown sign-in.');
-    return [type === 'command' ? c.integration.command : c.integration.oauth, { integrationID: provider, attemptID, location: location() }];
+    return [type === 'command' ? c.integration.command : c.integration.oauth, { integrationID: provider, attemptID, location: location(directory) }];
   };
   const gone = (e) => /not found/i.test(`${e._tag || ''} ${e.message}`);
 
@@ -64,13 +64,13 @@ export function createSignins({ open, location, shown }) {
   }
 
   return {
-    methods,
-    async start({ provider, method, answers, command, label }) {
+    methods: signinMethods,
+    async start({ provider, method, answers, command, label, directory }) {
       const c = await open();
-      const integration = (await c.integration.list({ location: location() })).data.find((i) => i.id === provider);
+      const integration = (await c.integration.list({ location: location(directory) })).data.find((i) => i.id === provider);
       const found = integration?.methods.find((m) => KINDS.includes(m.type) && m.id === method);
       if (!found) throw fail(404, 'No such sign-in.');
-      const input = { integrationID: provider, methodID: method, location: location(), ...(typeof label === 'string' && label.trim() ? { label: label.trim().slice(0, 60) } : {}) };
+      const input = { integrationID: provider, methodID: method, location: location(directory), ...(typeof label === 'string' && label.trim() ? { label: label.trim().slice(0, 60) } : {}) };
       return ask([], async () => {
         if (found.type === 'command') {
           // what runs is what was shown

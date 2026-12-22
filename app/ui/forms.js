@@ -36,5 +36,9 @@ export const Problem = ({ children, onRetry }) => {
   </Alert>;
 };
 
+// a line of a settings list, and the small print under one
+export const Row = ({ className = '', children }) => <div className={`flex min-h-11 items-center gap-3 rounded-xl border bg-card px-4 py-2 text-sm shadow-xs ${className}`}>{children}</div>;
+export const Muted = ({ children }) => <p className="text-sm text-muted-foreground">{children}</p>;
+
 // Placeholder shaped like a list of rows, so the content swaps in without the page jumping.
 export const Rows = ({ n = 3, className = 'h-8' }) => <div className="flex flex-col gap-2" role="status" aria-label="Loading">{Array.from({ length: n }, (_, i) => <Skeleton key={i} className={className}/>)}</div>;

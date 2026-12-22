@@ -11,6 +11,7 @@ import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
 import { createOpencode } from './opencode-server.js';
 import { createOpencodeConfig } from './opencode-config.js';
+import { createSettings } from './opencode-settings.js';
 import { TOOL_ROUTES, toolKey, writeBridge } from './homebot-tools.js';
 import { opencodeProvider } from './opencode.js';
 import { createProviders } from './opencode-providers.js';
@@ -80,7 +81,7 @@ function servePage(req, res, apps, rest) {
 
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), ready = () => [], home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
   const providers = opencode && createProviders({ oc: opencode, config: opencodeConfig, tasks });
@@ -112,7 +113,12 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
   async function settings(req, res, url, name) {
     if (req.method === 'GET') {
       if (name === 'opencode') return send(res, 200, { ...opencodeConfig.read(url.searchParams.get('project') || '', folders()), folders: folders() });
-      if (name === 'mcp') return send(res, 200, { ...await config.mcpList(folders()), folders: folders() });
+      if (name === 'mcp') {
+        const found = await config.mcpList(folders());
+        return send(res, 200, { ...found, servers: [...found.servers, ...opencodeSettings.mcpRows(folders())], folders: folders() });
+      }
+      if (name === 'opencode/settings') return send(res, 200, { ...opencodeSettings.view(url.searchParams.get('project') || '', folders()), folders: folders() });
+      if (name === 'opencode/loaded') return send(res, 200, await opencodeSettings.loaded(url.searchParams.get('project') || '', folders()));
       if (name === 'skills') return send(res, 200, { skills: config.skills(folders()) });
       if (name === 'plugins') return send(res, 200, await config.plugins());
       if (name === 'plugins/search') return send(res, 200, { plugins: await config.pluginSearch((url.searchParams.get('q') || '').slice(0, 100)) });
@@ -120,8 +126,20 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       const b = await body(req);
       if (name === 'opencode') return send(res, 200, opencodeConfig.save(b.project || '', b.text, b.revision, folders()));
       if (name === 'opencode/edit') return send(res, 200, opencodeConfig.edit(b.project || '', b.path, b.value, folders()));
-      if (name === 'mcp') { await config.mcpAdd(b); return send(res, 200, {}); }
-      if (name === 'mcp/remove') { await config.mcpRemove(b); return send(res, 200, {}); }
+      if (name === 'opencode/settings') { opencodeSettings.save(b, folders()); return send(res, 200, {}); }
+      if (name === 'mcp') {
+        if (!Array.isArray(b.agents) || !b.agents.includes('opencode')) { await config.mcpAdd(b); return send(res, 200, {}); }
+        const others = b.agents.filter((a) => a !== 'opencode');
+        opencodeSettings.mcpAdd(b, folders(), true); // refused before anything is added anywhere
+        if (others.length) await config.mcpAdd({ ...b, agents: others });
+        opencodeSettings.mcpAdd(b, folders());
+        return send(res, 200, {});
+      }
+      if (name === 'mcp/remove') {
+        if (b.agent === 'opencode') opencodeSettings.save({ section: 'mcp', op: 'remove', name: b.name, project: b.cwd }, folders());
+        else await config.mcpRemove(b);
+        return send(res, 200, {});
+      }
       if (name === 'mcp/check') return send(res, 200, { servers: await config.mcpCheck(String(b.cwd || '')) });
       if (name === 'plugins') { await config.pluginDo(b); await hub.reload(); return send(res, 200, {}); }
       if (name === 'reload') return send(res, 200, { chats: await hub.reload() });
@@ -156,6 +174,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
         if (what === 'remove') return send(res, 200, await providers.remove(String(b.id || '')));
         if (what === 'default') return send(res, 200, await providers.setDefault(b.model));
         const s = providers.signins; // a pasted code is in b: it goes nowhere but to these
+        if (b.directory && !folders().includes(b.directory)) throw fail(404, 'No project or chat uses that folder.');
         if (['signin/start', 'signin/status', 'signin/complete', 'signin/cancel'].includes(what)) return send(res, 200, await s[what.slice('signin/'.length)](b));
         if (what === 'accounts/activate') return send(res, 200, await s.activate(String(b.id || '')));
         if (what === 'accounts/remove') return send(res, 200, await s.removeAccount(String(b.id || '')));
