@@ -1,0 +1,129 @@
+# App platform: design
+
+2026-12-22. Apps become small web apps with their own page, backend, saved data and address, each in a container of its
+own, shown on an n8n-style canvas. An agent builds them; the user sees and adjusts.
+
+This note is what the building tickets follow. Correct it when something turns out different. **Built** says what
+exists; the rest is the plan.
+
+## Decisions
+
+- One container per app: page, backend, saved data. One image for all apps.
+- Backends in Python and Node.js. The page is any HTML, CSS and JavaScript. Prefect flows stay Python, so a Node app
+  with a schedule or webhook has a small `flows.py` beside its `server.js`.
+- Page clicks call steps directly. Prefect starts only in apps that have a schedule, webhook or background flow.
+- The canvas is read from the code of the running version, without running it. Code that cannot be read clearly fails
+  the app's test. Hand-building by drag and drop is not the goal.
+- Home network devices are off by default and allowed one by one (address and port). Every app can use the internet.
+- Claude inside an app is a switch per app, off at first, with a daily limit (20 calls). On for `dhan-digest`.
+- Secrets belong to one app. Each app gets a limited key of its own, never the master key.
+- Apps sleep after 30 minutes without use, with a "keep awake" switch per app.
+- Only people signed in to Homebot open an app, with a per-app switch for "anyone on my network" (which includes people
+  on the Tailscale network). Nothing is opened to the internet.
+
+## Folders
+
+    ~/.config/homebot/webapps/<id>/
+      app.json          name, settings, declared secrets, switches
+      secrets.json      {"name": "value"}, readable by the owner only
+      versions/<n>/     main.py or server.js, requirements.txt or package.json, packages, ui/
+      data/             the only thing the app can write; kept over restarts and updates
+
+Never inside `~/.config/homebot/apps`: the old shared worker has that folder mounted writable.
+
+`<id>` is lowercase letters, digits and dashes, starting with a letter, 2 to 41 characters (as today).
+
+`app.json` so far:
+
+    { "id": "todo", "name": "To-do", "settings": { "<step name>": { "<argument>": value } }, "secrets": ["name"] }
+
+## The image and the container (built: `apps-runtime/`)
+
+`apps-runtime/Dockerfile` is the Prefect image plus `iptables` and Node.js 24. Packages an app needs go into its
+version folder (`packages/`), never into the image. Check it with `apps-runtime/test.sh` (needs Docker).
+
+| In the container | From | Access |
+|---|---|---|
+| `/app` | `versions/<n>/` | read-only |
+| `/data` | `data/` | read and write |
+| `/homebot/app.json`, `/homebot/secrets.json` | the two files above | read-only |
+| `/tmp` | tmpfs | read and write |
+
+The container runs with a read-only root file system, no capabilities, `no-new-privileges`, limits on memory and
+processes, and as the agent service's user id (`--user`). Homebot writes `app.json` and `secrets.json` **in place**
+(never by renaming a new file over them: a mounted single file would keep showing the old one). Both are read on every
+use, so a change needs no restart.
+
+The environment can override the folders (`HOMEBOT_APP`, `HOMEBOT_DATA`, `HOMEBOT_CONFIG`) and the port
+(`HOMEBOT_PORT`, 8000).
+
+The fence (below) changes the start: it begins as root, sets the network rules, then drops to the normal user.
+
+## What a runner does (both languages)
+
+One port, 8000:
+
+- `GET /_homebot/health` answers `{"ok": true}`. `/_homebot/` belongs to Homebot.
+- The app's routes, by convention under `/api/`.
+- `ui/` at `/`, `index.html` for folders. Nothing outside it: no `..`, no links that lead out, and not `ui` itself
+  being a link.
+- Every failure is JSON `{"error": "..."}` with a fitting status; the app keeps running. Secret values are replaced by
+  `•••` in the message (the container's own log is not filtered).
+
+## An app in Python (built)
+
+    from homebot import app, step, secret, data_dir
+
+    @step
+    def summarise(rows, *, limit=10):      # keyword-only arguments with plain defaults are the step's settings
+        ...
+
+    @app.get("/api/summary")               # what the page calls; app is a FastAPI app
+    def summary():
+        return summarise(load())
+
+- A setting's value is what the caller passes, else the value saved under `settings.<function name>` in `app.json`,
+  else the default. So step names are unique in an app.
+- A route calls steps; it is not itself a `@step`.
+- `secret("name")` raises a clear error when the secret is missing or empty.
+- `data_dir` is the kept folder. SQLite from the standard library works there.
+- Sample: `apps-runtime/examples/todo/`.
+- Memory with FastAPI and uvicorn serving the sample: about 36 MiB. No Prefect process runs.
+
+The old format (`run()` with `@flow`, `@task`, `Secret.load`, and `from homebot import notify, result`) keeps working,
+so `dhan-digest` moves without a code change. The image's `homebot.py` therefore has to provide `notify` and `result`
+too (not yet built).
+
+## Networks and the fence
+
+One Docker network per app with a small range set explicitly (such as a /28); Docker's default ranges are large and run
+out after a few dozen networks. Inside the container, rules set by root at start refuse the home network and Homebot's
+own services except what the app is given. The internet and the ask endpoint stay open. The app's user cannot change
+the rules.
+
+## Addresses and sign-in
+
+Browser → Caddy → `/gate` in the agent service (who is this, which app, wake it) → Caddy passes the request to the
+container.
+
+- Each app has `<app>.<Homebot name>` (one wildcard DNS entry) and a plain link: the usual Homebot address with a port of
+  its own, which also works by IP address and over Tailscale. Ports are listed one by one in Caddy.
+- The same host is **not** a boundary: browsers treat another port or a sub-name as the same site and send cookies.
+  The protection is removing cookies both ways at Caddy, checking `Origin` and `Sec-Fetch-Site`, and `__Host-` cookies.
+  The sign-in cookie changes, so everyone signs in once more.
+
+## Runs, versions and sleep
+
+- Run and step history is kept by Homebot, so it shows while an app sleeps or is broken. Secrets are hidden in it.
+- Each update is a new `versions/<n>/`; going back is running an earlier one.
+- A sleeping app wakes on the next visit. Schedules and webhooks still run on time.
+- Prefect adds about 290 MB and takes 17 seconds to start the first time, 4 after that.
+
+## Rules while building
+
+- Never touch the live Prefect, its worker, `homebot-task`, the live agent service or the real `dhan-digest`. Test
+  against a stage with its own names, ports, networks and folders.
+- `runTask` in `agents/apps.js` keeps behaving as it does now.
+- The repository is public: only made-up apps, names and addresses.
+- Desktop and phone change together.
+- Containers share one kernel: strong separation for apps the user asked for, not a safe place for hostile software.
