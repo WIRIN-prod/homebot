@@ -193,15 +193,18 @@ async function restAndGoBack() {
   const id = 'napper', files = { 'main.py': 'from prefect import flow\nfrom homebot import notify\n@flow\ndef run():\n    notify("napper ran")\n' };
   await keep('create', id, files, []);
   notices.length = 0;
-  // the next full five minutes that is more than two and a half away, so there is time to fall asleep first
-  const due = Math.ceil((Date.now() + 150_000) / 300_000) * 300_000;
-  await quick.setSchedule(id, 'run', { cron: '*/5 * * * *' });
+  // one time of day, so no earlier mark of the schedule can fire first: the next full minute far enough away to fall asleep before it
+  const due = Math.ceil((Date.now() + 150_000) / 60_000) * 60_000, at = new Date(due);
+  await quick.setSchedule(id, 'run', { cron: `${at.getUTCMinutes()} ${at.getUTCHours()} * * *` });
   await nap(id, 60);
   assert.ok(Date.now() < due - 60_000, 'asleep well before the run');
+  assert.equal(titled('napper ran').length, 0, 'nothing ran before it slept');
   step(`asleep, due in ${Math.round((due - Date.now()) / 1000)} s`);
   await until(async () => { await quick.tick(); return titled('napper ran').length; }, 'the scheduled run', (due - Date.now()) / 1000 + 90);
   const late = (Date.now() - due) / 1000;
-  assert.ok(late < 20, `it ran ${late} s late`);
+  assert.ok(late >= 0 && late < 20, `it ran ${late} s after its time`);
+  await new Promise((ok) => setTimeout(ok, 5000));
+  assert.equal(titled('napper ran').length, 1, 'once');
   await nap(id, 60);
   const withFlows = await woken(id);
   console.log(`sleep: slept, woken for a visit (page only ${pageOnly} s, with flows ${withFlows} s), scheduled run ${late.toFixed(1)} s after its time; going back with and without the data OK`);

@@ -110,13 +110,17 @@ def sync_deployments():
         want = [(s["cron"], s.get("timezone") or "UTC", not quiet)] if s.get("cron") else []
         has = [(x["schedule"].get("cron"), x["schedule"].get("timezone"), x["active"]) for x in d["schedules"]]
         if want == has:
-            continue  # writing it again would drop a run that is due but not yet taken
-        if want:
+            pass  # writing it again would drop a run that is due but not yet taken
+        elif want:
             cron, zone, active = want[0]
             api("PATCH", f"/deployments/{d['id']}", {"schedules": [{"active": active, "schedule": {"cron": cron, "timezone": zone}}]})
         else:
             for x in d["schedules"]:  # an empty list changes nothing
                 api("DELETE", f"/deployments/{d['id']}/schedules/{x['id']}")
+        if want:
+            # registering or changing a flow dropped its coming runs: laid out now, not when Prefect's loop next comes
+            # round, or one due in those seconds is lost. A run already there is not made twice.
+            api("POST", f"/deployments/{d['id']}/schedule", {})
 
 
 def clear_orphans():

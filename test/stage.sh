@@ -17,7 +17,28 @@ export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PO
   HOMEBOT_WEBAPPS="$STAGE/webapps" HOMEBOT_APP_PREFIX=homebot-stage-app HOMEBOT_APP_NET=10.214 HOMEBOT_APP_IMAGE=homebot-stage-app:latest \
   HOMEBOT_APP_PORTS=18600-18607
 HOMEBOT_APP_SITES="$(node scripts/app-sites.mjs | cut -d= -f2-)"; export HOMEBOT_APP_SITES
-compose() { docker compose -p homebot-webos --env-file /dev/null "$@"; }
+# a compose project per worktree, so "down" only ever removes what this worktree started
+PROJECT="homebot-stage-$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' -)"
+compose() { docker compose -p "$PROJECT" --env-file /dev/null "$@"; }
+# the folder, ports and container names are the same for every worktree: one stage at a time.
+# It is taken by its containers, by its agent service (stages from before the owner file), or by the owner file that "up"
+# writes before it starts anything, so two cannot start at once while images are still building.
+not_taken() {
+  other=$(docker ps -a --filter "name=^($CADDY_NAME|$READER_NAME|$DB_NAME)\$" --format '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.project.working_dir"}}' | grep -v "^$PROJECT " | head -n 1)
+  other=${other#* }
+  pid=$(cat "$STAGE/agents.pid" 2>/dev/null) && dir=$(readlink "/proc/$pid/cwd") && [ "$dir" != "$(pwd -P)" ] && other=$dir
+  owner=$(cat "$STAGE/owner" 2>/dev/null) && [ "$owner" != "$PWD" ] && other=$owner
+  [ -z "$other" ] || { echo "a stage is already running: $other (stop it there first; if that worktree is gone, remove $STAGE/owner)" >&2; exit 1; }
+}
+claim() {
+  mkdir -p "$STAGE"
+  (set -C; echo "$PWD" > "$STAGE/owner") 2>/dev/null || true
+  not_taken
+}
+no_apps() {
+  [ -z "$(docker ps -aq --filter "label=homebot.app=$HOMEBOT_APP_PREFIX")" ] ||
+    { echo "stage app containers already exist: another run is under way, or one left them (\"$0 down\" in its worktree removes them)" >&2; exit 1; }
+}
 engine_start() {
   (cd "$TMUXLAB_DIR" && TMUXLAB_SOCKET=tlstage TMUXLAB_HOME="$STAGE/conf" TMUXLAB_TOKEN="${STAGE_ENGINE_TOKEN:-stage-token-1234}" PORT=7682 HOST=127.0.0.1 \
     nohup node server.js > "$STAGE/engine.log" 2>&1 & echo $! > "$STAGE/engine.pid")
@@ -52,8 +73,11 @@ apps_down() { # only containers and networks carrying the stage's label
   docker network ls -q --filter "label=homebot.app=$HOMEBOT_APP_PREFIX" | xargs -r docker network rm
 }
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
+case "${1:-}" in up|down|apps|gate|move|whole|engine-stop|engine-start) not_taken ;; esac
+case "${1:-}" in apps|move|whole) no_apps ;; esac
 case "${1:-}" in
   up)
+    claim
     mkdir -p "$STAGE/apk" "$STAGE/conf" "$STAGE/docs/a b/it's ü"
     printf '# Staging note\n\nA file to read beside the terminal.\n' > "$STAGE/docs/a b/it's ü/note.md"
     printf '# Welcome\n' > "$STAGE/docs/README.md"
@@ -78,7 +102,8 @@ AGENT
     apps_down
     engine_stop
     agents_stop
-    tmux -L tlstage kill-server 2>/dev/null || true ;;
+    tmux -L tlstage kill-server 2>/dev/null || true
+    rm -f "$STAGE/owner" ;;
   agents) agents_start ;; # the stand-ins again, after test/opencode-e2e.mjs had the port
   agents-stop) agents_stop ;;
   engine-stop) engine_stop ;;

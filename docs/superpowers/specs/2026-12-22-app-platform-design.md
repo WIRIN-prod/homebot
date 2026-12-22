@@ -150,6 +150,12 @@ An app has flows when `main.py` has a `@flow`, or it has a `flows.py` (Node). Ho
 - One container at a time runs the flows (a lock in `data/`): during an update the new version serves pages at once and
   takes over the flows when the old one is gone. A test container runs no schedule.
 - A run cut off by a restart is marked crashed at the next start, or it would hold its flow's place for good.
+- Registering the flows at a start drops their coming runs. The app lays them out again itself (`POST
+  /deployments/<id>/schedule`) before it says it is ready, because Prefect's own scheduler can take over 5 s and a run
+  due in that gap was lost. This was also why `test_9` in `python/test_flows.py` was flaky: it stopped the app 4 s after
+  setting the schedule, once before the run existed (measured: laid out after 1.0 to 5.4 s). It now waits for the run,
+  restarts three times and checks the run is there each time. It then passed 5 times in a row, and 6 parallel runs of
+  all the flow tests passed.
 - A typed secret is copied into the app's own Prefect once; what the app saves later stays until another is typed.
 - A route starts a job with `start("flow", **arguments)` and reads it with `run_state(id)` (`start`, `runState` in Node).
   A route calls steps, never a flow or task directly.
@@ -308,6 +314,9 @@ Kept by Homebot, so it shows while an app sleeps or is broken (built, above).
 - Containers share one kernel: strong separation for apps the user asked for, not a safe place for hostile software.
 
 ## The whole thing
+
+One stage at a time: its folder, ports and container names are the same in every worktree, so `test/stage.sh` refuses
+while another worktree's stage is running. Its compose project is named after the worktree.
 
 `test/stage.sh whole` (after `up`): one app from a chat to asleep, woken, webhook, schedule and another app crashing, with
 real containers, the stage's Caddy and a browser.

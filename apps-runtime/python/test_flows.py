@@ -306,9 +306,15 @@ class Flows(unittest.TestCase):
         self.assertEqual(self.scheduled(), [])
         until(lambda: 2 < time.time() % 60 < 30, 90)  # room before and after the turn of the minute
         self.configure("app.json", self.manifest(schedules={"run": {"cron": "* * * * *", "timezone": "Asia/Kolkata"}}))
-        time.sleep(4)
         at = (int(time.time()) // 60 + 1) * 60
         due = time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at))
+        laid_out = lambda: any(r["expected_start_time"] == due and r["state_type"] == "SCHEDULED" for r in self.app.runs())
+        until(laid_out, 30, 0.1)
+        # registering the flows again drops the coming runs: they are back before the app says it is ready
+        for _ in range(3):
+            self.app.stop()
+            type(self).app = Instance(self.root, 8100).ready()
+            self.assertTrue(laid_out(), "a run due now would be missed")
         self.app.stop()  # down when it is due
         time.sleep(at + 1 - time.time())
         type(self).app = Instance(self.root, 8100).ready()
