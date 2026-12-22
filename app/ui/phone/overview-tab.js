@@ -21,7 +21,7 @@ export default function OverviewTab({ workspace, onAnswer, onOpenChat, onEditCha
   const needs = workspace.sessions.filter((s) => s.state === 'needs');
   const finished = workspace.sessions.filter((s) => s.state === 'done' && now - (s.updated || 0) < DAY)
     .sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 10);
-  const quiet = workspace.loaded && !usage.length && !needs.length && !finished.length;
+  const quiet = workspace.loaded && !needs.length && !finished.length; // said also under the usage, so the tab never looks unfinished
   return <div className="flex min-h-0 flex-1 flex-col">
     <header className="flex h-12 shrink-0 items-center border-b px-4"><h1 className="text-base font-bold">Overview</h1></header>
     <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
@@ -39,7 +39,7 @@ export default function OverviewTab({ workspace, onAnswer, onOpenChat, onEditCha
         <Label>Finished</Label>
         <SidebarMenu><ChatRows sessions={finished} now={now} onOpen={onOpenChat} onEdit={onEditChat}/></SidebarMenu>
       </section>}
-      {quiet && <p className="p-8 text-center text-sm text-muted-foreground">All quiet.</p>}
+      {quiet && <p className="p-8 text-center text-sm text-muted-foreground">All quiet: nothing needs you, and nothing finished in the last day.</p>}
     </div>
     <UsageSheet open={sheet} onClose={() => setSheet(false)} providers={usage.map(([p]) => p)}/>
   </div>;

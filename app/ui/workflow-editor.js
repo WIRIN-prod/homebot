@@ -75,7 +75,7 @@ export function Graph({ wf, board, states = null, selected = '', onSelect, onCha
     if (gone.size) onChange({ ...wf, edges: wf.edges.filter((e) => !gone.has(`${e.from}>${e.to}`)) });
   };
   return <div className="h-64 min-h-0 shrink-0 overflow-hidden rounded border md:h-80">
-    <ReactFlow key={wf.nodes.map((n) => n.id).join()} nodes={nodes} edges={edges} nodeTypes={TYPES} colorMode={themeNow()} fitView proOptions={{ hideAttribution: true }}
+    <ReactFlow key={wf.nodes.map((n) => n.id).join()} nodes={nodes} edges={edges} nodeTypes={TYPES} colorMode={themeNow()} fitView minZoom={0.2} proOptions={{ hideAttribution: true }}
       nodesDraggable={editable} nodesConnectable={editable} elementsSelectable deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
       onNodeClick={(_, n) => onSelect?.(n.id)} onPaneClick={() => onSelect?.('')}
       onNodesChange={editable ? onNodesChange : undefined} onEdgesChange={editable ? onEdgesChange : undefined}

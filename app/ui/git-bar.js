@@ -103,7 +103,7 @@ export default function GitBar({ cwd, round, onComment }) {
       {info.behind > 0 && <Button variant="ghost" size="xs" className="git-pull" disabled={!!busy} onClick={() => sync('pull')}>{busy === 'pull' ? <Spinner data-icon="inline-start"/> : <ArrowDownToLine data-icon="inline-start"/>}Pull</Button>}
       {info.dirty > 0
         ? <Button variant="ghost" size="xs" className="git-changes text-warning" onClick={() => setChanges(true)}>{info.dirty} uncommitted</Button>
-        : <Button variant="ghost" size="xs" className="git-changes" onClick={() => setChanges(true)}>Nothing uncommitted. Review</Button>}
+        : <Button variant="ghost" size="xs" className="git-changes" title="Review changes and recent commits" onClick={() => setChanges(true)}>Nothing uncommitted</Button>}
       {last && <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="git-commits min-w-0 max-w-72 shrink"/>} aria-label="Recent commits" title={last.subject}>
           <span className="truncate">Last: {last.subject}</span><ChevronDown data-icon="inline-end"/>
