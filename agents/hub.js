@@ -38,7 +38,9 @@ function page(items, before) {
 }
 
 // what a list shows under a chat: the words, without the markdown around them
-const plain = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#>\[\]]+/g, '').replace(/\s+/g, ' ').trim();
+// a reply as one line for previews and phone notices: no code blocks or bullets, a heading ends with a colon
+export const plain = (text) => text.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/^\s*#+\s*(.*?)[\s:.]*$/gm, '$1:').replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '')
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#>\[\]]+/g, '').replace(/\s+/g, ' ').replace(/^:\s*/, '').trim();
 
 export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = realTerminal, bridge = null, notify = null, apps = null } = {}) {
   const lists = new Map();

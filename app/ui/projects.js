@@ -160,9 +160,9 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
     const here = !!p.cwd && p.cwd === folder;
     const open = folded[p.id] ?? (mine.chats.length + mine.shells.length > 0 || here);
     return <SidebarMenuItem key={p.id} className={cn('project', p.hidden && 'opacity-60')} data-project={p.id}>
-      <div className="flex items-center gap-1 pr-2">
+      <div className={cn('relative flex items-center gap-1 pr-2', here && 'bg-sidebar-accent before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-[image:var(--accent-gradient)]')}>
         <Button variant="ghost" size="icon-xs" className="ml-1" onClick={() => setOpen(p.id, !open)} aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${p.label}`}><ChevronRight className={cn(open && 'rotate-90')}/></Button>
-        <SidebarMenuButton className="project-name min-w-0 flex-1 rounded-none pl-1 font-semibold" isActive={here} onClick={() => { if (!p.cwd) return setOpen(p.id, !open); setOpen(p.id, true); onFolder(p.cwd); }} title={p.cwd || p.label}><span>{p.label}</span>{p.fav && <Star className="fav-star shrink-0 fill-current" aria-label="Favourite"/>}</SidebarMenuButton>
+        <SidebarMenuButton className="project-name min-w-0 flex-1 rounded-none pl-1 font-semibold before:hidden data-active:bg-transparent" isActive={here} onClick={() => { if (!p.cwd) return setOpen(p.id, !open); setOpen(p.id, true); onFolder(p.cwd); }} title={p.cwd || p.label}><span>{p.label}</span>{p.fav && <Star className="fav-star shrink-0 fill-current" aria-label="Favourite"/>}</SidebarMenuButton>
         {p.id !== 'none' && <>
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs"/>} aria-label={`New in ${p.label}`}><Plus/></DropdownMenuTrigger>

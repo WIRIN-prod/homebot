@@ -103,7 +103,7 @@ function Settings({ board, workflows, onSaved }) {
 const NO_WORKFLOW = '_none';
 const workflowItems = (board, workflows, type) => {
   const own = workflows.find((w) => w.id === typeOf(board, { type }).workflow);
-  return [[NONE, own ? `The type’s (${own.name})` : 'None: worked inside its parent'], ...workflows.map((w) => [w.id, w.name]), ...(own ? [[NO_WORKFLOW, 'None: worked inside its parent']] : [])];
+  return [[NONE, own ? `${own.name} (the type’s)` : 'None: worked inside its parent'], ...workflows.map((w) => [w.id, w.name]), ...(own ? [[NO_WORKFLOW, 'None: worked inside its parent']] : [])];
 };
 const fromPick = (w) => (w === NONE ? '' : w);
 // the workflow id a ticket would run, or ''
@@ -296,11 +296,11 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
     <div className="flex flex-wrap items-center gap-2">
       <TypeTag board={board} t={t}/>
       {t.author === 'ai' && <Badge variant="outline"><Bot/>Added by the AI</Badge>}
-      <Badge variant={t.state === 'failed' ? 'destructive' : 'secondary'}>{board.columns.find((c) => c.id === t.column)?.name}{['running', 'failed', 'stopped'].includes(t.state) ? ` · ${t.state}` : ''}</Badge>
+      {['running', 'failed', 'stopped'].includes(t.state) && <Badge variant={t.state === 'failed' ? 'destructive' : 'secondary'}>{board.columns.find((c) => c.id === t.column)?.name} · {t.state}</Badge>}
       <span className="flex-1"/>
       {t.pr && <a className="text-xs text-primary underline" href={t.pr} target="_blank" rel="noreferrer noopener">{t.merged ? 'Pull request (merged)' : 'Pull request'}</a>}
       {t.pr && !t.merged && t.cwd && <MergeButton cwd={t.cwd} pr={t.pr} onMerged={() => { onChanged('merge'); load(); }}/>}
-      {!t.steps && firstWork && <div className="w-52"><Pick label="Workflow it runs" value={t.chosen || NONE} onChange={(w) => act('edit', { fields: { workflow: fromPick(w) } })} items={workflowItems(board, workflows, t.type)}/></div>}
+      {!t.steps && firstWork && <div className="w-60 max-w-full"><Pick label="Workflow it runs" value={t.chosen || NONE} onChange={(w) => act('edit', { fields: { workflow: fromPick(w) } })} items={workflowItems(board, workflows, t.type)}/></div>}
       {t.state === 'idle' && runnable && firstWork && <Button size="sm" variant={t.parent ? 'outline' : 'default'} title={t.parent ? 'Its own worktree and pull request, apart from the ticket it is in' : undefined} onClick={() => act('move', { column: firstWork.id })}>{t.parent ? 'Run on its own' : 'Start'}</Button>}
       {t.state === 'running' ? <Button size="sm" variant="outline" onClick={() => act('stop')}>Stop</Button>
         : <div className="w-44"><Pick label="Move to" value={t.column} onChange={(column) => act('move', { column })} items={board.columns.map((c) => [c.id, c.id === t.column ? `In ${c.name}` : `Move to ${c.name}`])}/></div>}

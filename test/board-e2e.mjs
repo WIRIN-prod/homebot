@@ -81,7 +81,7 @@ const startShown = (p) => p.getByRole('button', { name: 'Add and start' }).isVis
 const pickWorkflow = async (p) => {
   await p.getByRole('button', { name: 'New ticket' }).click();
   await p.getByLabel('Title').fill('Run a task alone');
-  assert.match(await p.locator('#tk-workflow').innerText(), /The type’s \(\w/);
+  assert.match(await p.locator('#tk-workflow').innerText(), /\w \(the type’s\)/);
   await chooseIn(p, '#tk-workflow', 'None: worked inside its parent');
   assert.equal(await startShown(p), false, 'none chosen');
   await chooseIn(p, '#tk-type', 'Task');
