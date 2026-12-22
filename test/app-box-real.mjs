@@ -24,7 +24,7 @@ assert.ok(home && bridge, 'the fence test needs a home network address and a Doc
 // the real ask endpoint, on a Docker gateway as the live one is; only Claude is a stand-in
 const askKey = 'stage-ask-key-0123456789', notices = [];
 let box;
-const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id) } });
+const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } });
 await new Promise((ok) => askServer.listen(0, bridge, ok));
 servers.push(askServer);
 const asked = { address: bridge, port: askServer.address().port };
@@ -105,6 +105,15 @@ async function flows() {
   await box.hooked(id, hook, '{"text":"from the webhook"}');
   const got = await until(() => titled('DELHI 16')[0], 'the webhook run');
   assert.equal(got.text, 'from the webhook');
+
+  // Homebot has a record of it, and of a click, with the secret hidden
+  const recorded = (find) => until(() => box.runs(id).find((r) => r.status !== 'running' && find(r)), 'its record').then((r) => box.runOf(id, r.run));
+  const flowRun = await recorded((r) => r.trigger === 'webhook');
+  assert.deepEqual([flowRun.name, flowRun.status, flowRun.version, flowRun.steps.map((s) => s.name)], ['run', 'ok', 1, ['shout']]);
+  assert.equal(await ask(id, '/api/double?n=4'), '8');
+  const click = await recorded((r) => r.trigger === 'page');
+  assert.deepEqual([click.name, click.steps[0].input, click.steps[0].output], ['GET /api/double', { n: 4 }, 8]);
+  assert.doesNotMatch(JSON.stringify([flowRun, click]), /not-a-real-token/);
 
   // a click is answered while a flow runs, with the flows' server and runner beside the page
   const running = inside('/run/slow?wait=60');

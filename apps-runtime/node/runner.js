@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
 import { HttpError, hideSecrets, routes } from './homebot.js';
+import { context, Run, startSending } from './record.js';
 
 const folder = process.env.HOMEBOT_APP || '/app';
 const ui = join(folder, 'ui');
@@ -80,12 +81,23 @@ async function answer(req, res) {
   const matching = routes.filter((r) => r.pattern.test(path));
   const found = matching.find((r) => r.method === req.method);
   if (found) {
-    const value = await found.handler({
+    const given = {
       params: { ...found.pattern.exec(path).groups },
       query: Object.fromEntries(new URLSearchParams(search)),
       headers: req.headers,
       body: await body(req),
-    });
+    };
+    // a run by a page click, kept if it runs a step or fails
+    const run = new Run('page', `${req.method} ${found.path}`);
+    let value;
+    try {
+      value = await context.run({ run }, () => found.handler(given));
+    } catch (e) {
+      if (!(e instanceof HttpError && e.status < 500)) run.fail(`${e?.name ?? 'Error'}: ${e?.message ?? e}`);
+      throw e;
+    } finally {
+      run.end();
+    }
     return send(res, 200, value);
   }
 
@@ -108,6 +120,8 @@ await import(pathToFileURL(join(folder, 'server.js')).href);
 
 // after the import, so an app that cannot load still fails; a later stray error must not stop it
 process.on('uncaughtException', (e) => console.error(e));
+
+startSending(); // what ran, here and in the flows, told to Homebot
 
 createServer((req, res) => {
   answer(req, res).catch((e) => {

@@ -58,8 +58,8 @@ async function start(app, data = tmp(), config = tmp()) {
       await new Promise((r) => setTimeout(r, 50));
     }
   }
-  const stop = () => new Promise((done) => { running.delete(child); child.on('exit', done); child.kill(); });
-  return { call, configure, stop, data, config };
+  const stop = (signal) => new Promise((done) => { running.delete(child); child.on('exit', done); child.kill(signal); });
+  return { call, configure, stop: () => stop(), kill: () => stop('SIGKILL'), data, config };
 }
 
 test('the two to-do samples have the same page', () => {
@@ -274,7 +274,7 @@ test('a Node app reaches Homebot with its own key, and its flows beside the page
     after(() => server.close());
   });
   const ask = await listen((url) => (url === '/ask/made-up' ? [429, { error: 'Enough for today.' }] : [200, { sent: true }]));
-  const flows = await listen((url) => (url === '/run/sync' ? [200, { run: 'r1' }] : [200, { run: 'r1', state: 'RUNNING' }]));
+  const flows = await listen((url) => (url === '/run/sync?trigger=page' ? [200, { run: 'r1' }] : [200, { run: 'r1', state: 'RUNNING' }]));
 
   const app = tmp(), config = tmp();
   writeFileSync(join(app, 'app.json'), JSON.stringify({ backend: 'server.js' }));
@@ -292,11 +292,246 @@ app.get('/api/state', async () => runState('r1'));`);
   assert.match((await s.call('/api/ask')).json.error, /Homebot refused: Enough for today/);
   assert.equal((await s.call('/api/start')).json, 'r1');
   assert.equal((await s.call('/api/state')).json.state, 'RUNNING');
-  assert.deepEqual(seen, [
+  assert.deepEqual(seen.filter(([, url]) => !url.startsWith('/record/')), [
     ['POST', '/notify/made-up', 'Bearer app-key', { title: 'hello', text: 'there', link: '/?app=made-up' }],
     ['POST', '/ask/made-up', 'Bearer app-key', { prompt: '2+2?', model: 'haiku' }],
-    ['POST', '/run/sync', undefined, { city: 'Pune' }],
+    ['POST', '/run/sync?trigger=page', undefined, { city: 'Pune' }],
     ['GET', '/runs/r1', undefined, ''],
   ]);
   await s.stop();
 });
+
+// ---- the record of what ran (python/record.py, node/record.js) ----
+
+const RECORDED = {
+  'main.py': `
+import logging
+from concurrent.futures import ThreadPoolExecutor
+import asyncio, time
+from fastapi import HTTPException
+from homebot import app, step, secret
+
+@step
+def double(n, *, times=2):
+    print("doubling", n, "with", secret("token"))
+    return {"result": n * times, "token": secret("token")}
+
+@step
+def fail(why):
+    raise ValueError(why + " " + secret("token"))
+
+@step
+async def slow(label):
+    print("start", label)
+    await asyncio.sleep(0.2)
+    print("end", label)
+    return label
+
+@step
+def stuck():
+    time.sleep(600)
+
+@app.get("/api/double/{n}")
+def get_double(n: int):
+    print("outside a step")
+    return double(n)
+
+@app.get("/api/fail")
+def get_fail():
+    return fail(secret("token") + " broke")
+
+@app.get("/api/broken")
+def get_broken():
+    raise KeyError(secret("token"))
+
+@app.get("/api/slow/{label}")
+async def get_slow(label: str):
+    return await slow(label)
+
+@app.get("/api/both")
+async def get_both():
+    return await asyncio.gather(slow("x"), slow("y"))
+
+@app.get("/api/stuck")
+def get_stuck():
+    return stuck()
+
+@app.get("/api/quiet")
+def get_quiet():
+    return 1
+
+@app.get("/api/refused")
+def get_refused():
+    raise HTTPException(403, "no")
+`,
+  'server.js': `
+import { app, step, secret, HttpError } from 'homebot';
+
+const double = step('double', (n, { times }) => {
+  console.log('doubling', n, 'with', secret('token'));
+  return { result: n * times, token: secret('token') };
+}, { settings: { times: 2 } });
+const fail = step('fail', (why) => { throw new Error(why + ' ' + secret('token')); });
+const slow = step('slow', async (label) => {
+  console.log('start', label);
+  await new Promise((r) => setTimeout(r, 200));
+  console.log('end', label);
+  return label;
+});
+const stuck = step('stuck', () => new Promise(() => {}));
+
+app.get('/api/double/{n}', ({ params }) => { console.log('outside a step'); return double(Number(params.n)); });
+app.get('/api/fail', () => fail(secret('token') + ' broke'));
+app.get('/api/broken', () => { throw new Error(secret('token')); });
+app.get('/api/slow/{label}', ({ params }) => slow(params.label));
+app.get('/api/both', () => Promise.all([slow('x'), slow('y')]));
+app.get('/api/stuck', () => stuck());
+app.get('/api/quiet', () => 1);
+app.get('/api/refused', () => { throw new HttpError(403, 'no'); });
+`,
+};
+
+// a stand-in Homebot: keeps the newest report of each run, as app-runs.js does
+function standIn(port = 0) {
+  const runs = new Map(), sent = [], keys = new Set();
+  let mode = 'ok';
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (d) => { raw += d; });
+    req.on('end', () => {
+      if (mode === 'hang') return;
+      if (mode === 'down') return res.writeHead(503).end('{}');
+      const report = JSON.parse(raw);
+      keys.add(`${req.url} ${req.headers.authorization}`);
+      sent.push(report);
+      if (!(runs.get(report.run)?.seq >= report.seq)) runs.set(report.run, report);
+      res.writeHead(200).end('{}');
+    });
+  });
+  return new Promise((done) => server.listen(port, '127.0.0.1', () => {
+    after(() => server.close());
+    done({
+      runs, sent, keys,
+      url: `http://127.0.0.1:${server.address().port}`,
+      set: (value) => { mode = value; },
+      async until(count, check = () => true) {
+        for (let i = 0; i < 400; i++) {
+          const found = [...runs.values()].filter((r) => r.status !== 'running' && check(r));
+          if (found.length >= count) return found.sort((a, b) => a.started - b.started);
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        throw new Error(`not reported: ${JSON.stringify([...runs.values()])}`);
+      },
+    });
+  }));
+}
+
+for (const backend of Object.keys(RECORDED)) {
+  describe(`record of runs: ${backend}`, () => {
+    const set = async () => {
+      const home = await standIn();
+      const app = tmp(), config = tmp(), data = tmp();
+      writeFileSync(join(app, backend), RECORDED[backend]);
+      writeFileSync(join(app, 'app.json'), JSON.stringify({ id: 'made-up', backend }));
+      writeFileSync(join(config, 'ask.json'), JSON.stringify({ url: home.url, app: 'made-up', key: 'app-key' }));
+      writeFileSync(join(config, 'secrets.json'), JSON.stringify({ token: 's3cr3t-value' }));
+      process.env.HOMEBOT_VERSION = '7';
+      return { home, app, config, data, s: await start(app, data, config) };
+    };
+    const outbox = (data) => { try { return readdirSync(join(data, '.homebot', 'outbox')); } catch { return []; } };
+
+    test('a click that runs a step: trigger, step, input, output, printed lines and version, without secrets', async () => {
+      const { home, s, data } = await set();
+      assert.equal((await s.call('/api/quiet')).status, 200);
+      assert.equal((await s.call('/api/refused')).status, 403);
+      assert.equal((await s.call('/api/double/4')).json.result, 8);
+      const [run] = await home.until(1);
+      assert.equal(home.runs.size, 1, 'a request that ran nothing is not a run');
+      assert.deepEqual([...home.keys], ['/record/made-up Bearer app-key']);
+      assert.deepEqual([run.trigger, run.name, run.version, run.status], ['page', 'GET /api/double/{n}', 7, 'ok']);
+      assert.ok(run.ended >= run.started);
+      const [step] = run.steps;
+      assert.deepEqual([step.name, step.status, step.input, step.output], ['double', 'ok', backend === 'main.py' ? { n: 4 } : 4, { result: 8, token: '•••' }]);
+      assert.equal(step.log, 'doubling 4 with •••\n');
+      assert.doesNotMatch(JSON.stringify(home.sent), /s3cr3t/);
+      for (let i = 0; outbox(data).length && i < 100; i++) await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(outbox(data), []);
+      await s.stop();
+    });
+
+    test('a broken ask file costs the record, not the click', async () => {
+      const { s, config } = await set();
+      writeFileSync(join(config, 'ask.json'), '{');
+      assert.equal((await s.call('/api/double/4')).status, 200);
+      await s.stop();
+    });
+
+    test('failures, and calls at the same time each get their own record', async () => {
+      const { home, s } = await set();
+      await s.call('/api/fail');
+      await s.call('/api/broken');
+      const [fail, broken] = await home.until(2);
+      assert.deepEqual([fail.status, fail.steps[0].status], ['failed', 'failed']);
+      assert.match(fail.steps[0].error, /^\w*Error: ••• broke •••$/);
+      assert.match(fail.error, /broke/);
+      assert.deepEqual([broken.status, broken.steps], ['failed', []]);
+      assert.match(broken.error, /•••/);
+      assert.doesNotMatch(JSON.stringify(home.sent), /s3cr3t/);
+      home.runs.clear();
+      await Promise.all(['a', 'b', 'c'].map((l) => s.call(`/api/slow/${l}`)).concat(s.call('/api/both')));
+      const runs = await home.until(4);
+      assert.deepEqual(runs.map((r) => r.steps.map((x) => x.log).sort().join('')).sort(),
+        ['start a\nend a\n', 'start b\nend b\n', 'start c\nend c\n', 'start x\nend x\nstart y\nend y\n']);
+      await s.stop();
+    });
+
+    test('the answer does not wait for Homebot, and nothing is lost or doubled while it is away', async () => {
+      const { home, s, data } = await set();
+      home.set('hang');
+      const began = Date.now();
+      assert.equal((await s.call('/api/double/1')).status, 200);
+      assert.ok(Date.now() - began < 1000, 'the click waited');
+      home.set('down'); // restarting in the middle of a run
+      const during = s.call('/api/slow/during');
+      assert.equal((await during).status, 200);
+      assert.equal((await s.call('/api/double/2')).status, 200);
+      assert.ok(outbox(data).length >= 2);
+      home.set('ok');
+      await home.until(3);
+      assert.equal(home.runs.size, 3);
+      await s.stop();
+    });
+
+    test('a crash in the middle of a run leaves it to be sent at the next start, still unfinished', async () => {
+      const { home, app, config, data, s } = await set();
+      home.set('down');
+      s.call('/api/stuck').catch(() => {});
+      for (let i = 0; !outbox(data).length && i < 100; i++) await new Promise((r) => setTimeout(r, 20));
+      await s.kill();
+      home.set('ok');
+      const again = await start(app, data, config);
+      for (let i = 0; !home.runs.size && i < 200; i++) await new Promise((r) => setTimeout(r, 50));
+      const [run] = home.runs.values();
+      assert.deepEqual([run.status, run.steps[0].name, run.steps[0].status], ['running', 'stuck', 'running']);
+      await again.stop();
+    });
+
+    test('a report a flow process left in the outbox is sent too', async () => {
+      const { home, s, data } = await set();
+      mkdirSync(join(data, '.homebot', 'outbox'), { recursive: true });
+      writeFileSync(join(data, '.homebot', 'outbox', 'flowrun.5.json'), JSON.stringify({ run: 'flowrun', seq: 5, status: 'ok', started: 1 }));
+      assert.deepEqual((await home.until(1)).map((r) => r.run), ['flowrun']);
+      await s.stop();
+    });
+
+    test('long values and many steps are cut', async () => {
+      const { home, s } = await set();
+      await s.call(`/api/slow/${'y'.repeat(9000)}`);
+      const [run] = await home.until(1);
+      assert.ok(JSON.stringify(run).length < 20_000);
+      assert.match(run.steps[0].output, /… \(cut\)$/);
+      await s.stop();
+    });
+  });
+}

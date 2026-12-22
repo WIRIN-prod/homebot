@@ -1,13 +1,13 @@
 // A one-question endpoint for apps: text in, a model's answer out. No tools, no files, no sessions.
-// With `tasks`, also the three calls the task flow makes to walk a task's steps. With `apps`, also the notifications the apps send, and
-// with `apps.useClaude`, an app's own questions, each with that app's key.
+// With `tasks`, also the three calls the task flow makes to walk a task's steps. With `apps`, also the notifications the apps send,
+// with `apps.useClaude`, an app's own questions, and with `apps.record`, the reports of its runs, each with that app's key.
 // It listens on the Docker network's gateway only, so the apps' worker can reach it and nothing else can.
 import crypto from 'node:crypto';
 import http from 'node:http';
 
 const MODELS = new Set(['haiku', 'sonnet', 'opus']);
 const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-// an app's own key: made from ASK_KEY, but it opens only /notify/<that app> and /ask/<that app>
+// an app's own key: made from ASK_KEY, but it opens only /notify/, /ask/ and /record/<that app>
 export const notifyKey = (key, app) => crypto.createHmac('sha256', key).update(`notify:${app}`).digest('hex');
 // where the programs in the Docker network reach this endpoint; empty when it is not set up
 export const askUrl = () => (process.env.ASK_BIND && process.env.ASK_KEY ? `http://${process.env.ASK_BIND}:${Number(process.env.ASK_PORT) || 7692}` : '');
@@ -19,13 +19,19 @@ export function createAskServer({ key, run, tasks = null, apps = null }) {
     const task = tasks && ['/task/order', '/task/start', '/task/status'].includes(req.url) ? req.url.slice(6) : '';
     const app = apps && req.url.startsWith('/notify/') ? req.url.slice(8) : '';
     const asking = apps?.useClaude && req.url.startsWith('/ask/') ? req.url.slice(5) : '';
-    const own = app || asking;
+    const report = apps?.record && req.url.startsWith('/record/') ? req.url.slice(8) : '';
+    const own = app || asking || report;
     if (req.method !== 'POST' || (req.url !== '/ask' && !task && !own)) return reply(res, 404, { error: 'Not found.' });
     if (!same(String(req.headers.authorization || ''), `Bearer ${own ? notifyKey(key, own) : key}`)) return reply(res, 401, { error: 'Wrong key.' });
     let raw = '';
+    req.setEncoding('utf8'); // a character can arrive in two pieces
     req.on('data', (c) => { raw += c; if (raw.length > 400_000) req.destroy(); });
     req.on('end', async () => {
       let b; try { b = JSON.parse(raw); } catch { return reply(res, 400, { error: 'Send JSON.' }); }
+      if (report) { // what ran in an app (app-runs.js)
+        try { apps.record(report, b); return reply(res, 200, { ok: true }); }
+        catch (e) { return reply(res, e.status || 500, { error: e.message }); }
+      }
       if (app) {
         try { return reply(res, 200, apps.notify(app, b || {})); }
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }

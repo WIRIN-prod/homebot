@@ -7,6 +7,7 @@ import { BlockList, isIPv4 } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRuns } from './app-runs.js';
 import { appNotifier, CALL_MAX, HOOK_RE, ID_RE, SECRET_RE, UI_NAME } from './apps.js';
 import { askUrl, notifyKey } from './ask.js';
 import { fail } from './check.js';
@@ -17,6 +18,7 @@ const CLAUDE_CALLS = 20; // questions to Claude an app may ask a day, unless set
 const FLOW_RE = /^[A-Za-z_]\w{0,60}$/; // a flow is known by its function's name
 const FILES = 100, FILE = 2_000_000, TOTAL = 10_000_000;
 const CALLS = 20, ANSWER = 100_000, DEVICES = 20;
+const REPORTS = 600, REPORTED = 20_000_000; // what one app may report about its runs in a minute: how often, and how much
 
 // the ports that plain links use, one per app; Caddy lists the same ones (scripts/app-sites.mjs)
 export function appPorts(env = process.env) {
@@ -151,11 +153,11 @@ export function createAppBox({
     '--memory', size, '--memory-swap', size, '--cpus', cpus, '--pids-limit', String(pids), '--log-driver', 'json-file', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=2'];
 
   // secrets reach the app as a mounted file only: never in its environment or on a command line
-  async function launch(id, container, { code, config, data, flows, testing }) {
+  async function launch(id, container, { code, config, data, flows, testing, version = 0 }) {
     await docker(['rm', '-f', container]);
     if (!testing) writeAsk(id);
     await must(['run', '-d', '--name', container, ...await held(id, flows ? flowMemory : memory),
-      ...(testing ? ['-e', 'HOMEBOT_TEST=1'] : ['--restart', 'unless-stopped']),
+      ...(testing ? ['-e', 'HOMEBOT_TEST=1'] : ['--restart', 'unless-stopped', '-e', `HOMEBOT_VERSION=${version}`]),
       '-v', `${code}:/app:ro`, '-v', `${path.join(config, 'app.json')}:/homebot/app.json:ro`, '-v', `${path.join(config, 'secrets.json')}:/homebot/secrets.json:ro`,
       '-v', `${data}:/data`, ...(testing ? [] : ['-v', `${path.join(config, 'ask.json')}:/homebot/ask.json:ro`]), image], 'Starting the app failed');
   }
@@ -281,7 +283,7 @@ export function createAppBox({
     const target = appDir(id), next = `${prefix}.next.${id}`;
     const { flows } = mustHave(id);
     try {
-      await launch(id, next, { code: path.join(target, 'versions', String(version)), config: target, data: path.join(target, 'data'), flows });
+      await launch(id, next, { code: path.join(target, 'versions', String(version)), config: target, data: path.join(target, 'data'), flows, version });
       if (!await healthy(next, flows)) throw fail(502, `The new version did not become healthy, so nothing was changed. Its log:\n${await logs(next)}`);
     } catch (e) {
       await docker(['rm', '-f', next]).catch(() => {});
@@ -393,6 +395,18 @@ export function createAppBox({
     writeJson(file, { day, count: count + 1 });
   }
 
+  const runs = createRuns({ now }), sent = new Map(); // app id: what it reported in the last minute
+  // one run of the app, as its runner tells it (app-runs.js checks it); kept while the app sleeps or is broken
+  function record(id, report) {
+    mustHave(id);
+    const at = now(), last = sent.get(id), minute = last && at - last.from < 60_000 ? last : { from: at, count: 0, size: 0 };
+    sent.set(id, minute);
+    minute.count += 1;
+    minute.size += JSON.stringify(report ?? null).length;
+    if (minute.count > REPORTS || minute.size > REPORTED) throw fail(429, 'This app reports too much. Its runner sends it again later.');
+    runs.save(appFile(id, 'runs'), report, Object.values(readJson(appFile(id, 'secrets.json')) || {}));
+  }
+
   const seen = new Set(), since = new Map(), from = now(); // failed runs already told, and up to when each app was asked
   // calls `onFailed({ app, flow, message })` once for each run that failed since the last look, except a muted app's
   async function checkFailed(onFailed) {
@@ -483,6 +497,14 @@ export function createAppBox({
     checkFailed,
     hooked,
     useClaude,
+    record,
+    runs: (id) => { mustHave(id); return runs.list(appFile(id, 'runs')); },
+    runOf(id, run) {
+      mustHave(id);
+      const found = runs.get(appFile(id, 'runs'), run);
+      if (!found) throw fail(404, 'There is no record of that run.');
+      return found;
+    },
     notify: (id, message) => notifier(mustHave(id), id, message),
     pause: (id, paused) => edit(id, (m) => { m.paused = paused === true; }),
     mute: (id, muted) => edit(id, (m) => { m.muted = muted === true; }),

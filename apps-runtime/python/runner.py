@@ -44,4 +44,8 @@ if __name__ == "__main__":
         sys.exit(f'app.json: "backend" must be "main.py" or "server.js", not {chosen!r}')
     import uvicorn
 
-    uvicorn.run(build(), host="0.0.0.0", port=int(os.environ.get("HOMEBOT_PORT", "8000")))
+    built = build()
+    import record
+
+    record.start_sending()  # what ran, here and in the flows, told to Homebot
+    uvicorn.run(built, host="0.0.0.0", port=int(os.environ.get("HOMEBOT_PORT", "8000")))

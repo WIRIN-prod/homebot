@@ -12,6 +12,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+import record
+
 data_dir = Path(os.environ.get("HOMEBOT_DATA", "/data"))  # the only folder that is kept
 _config = Path(os.environ.get("HOMEBOT_CONFIG", "/homebot"))  # app.json and secrets.json, written by Homebot
 
@@ -22,6 +24,10 @@ def _read(name):
         return json.loads((_config / name).read_text())
     except FileNotFoundError:
         return {}
+
+
+record.configure(_read, data_dir)
+record.keep_prints()
 
 
 def secret(name):
@@ -83,7 +89,8 @@ def _flows(method, path, **kwargs):
 
 def start(flow: str, /, **params) -> str:
     """Start one of the app's flows in the background, by its function's name. Returns the run's id."""
-    return _flows("POST", f"/run/{flow}", json=params)["run"]
+    by = record.run_now.get()  # a flow started by another keeps its trigger
+    return _flows("POST", f"/run/{flow}?trigger={by.trigger if by else 'page'}", json=params)["run"]
 
 
 def run_state(run: str) -> dict:
@@ -107,7 +114,14 @@ def result(value):
 
 def step(fn):
     """A step shown on the canvas. Keyword-only arguments with defaults are its settings."""
-    names = [p.name for p in inspect.signature(fn).parameters.values() if p.kind is p.KEYWORD_ONLY and p.default is not p.empty]
+    signature = inspect.signature(fn)
+    names = [p.name for p in signature.parameters.values() if p.kind is p.KEYWORD_ONLY and p.default is not p.empty]
+
+    def given(args, kwargs):  # the step's input, as the record shows it: without its settings
+        try:
+            return {k: v for k, v in signature.bind_partial(*args, **kwargs).arguments.items() if k not in names}
+        except TypeError:
+            return {"args": args}
 
     def filled(kwargs):
         saved = _read("app.json").get("settings", {}).get(fn.__name__, {})
@@ -115,21 +129,26 @@ def step(fn):
 
     if inspect.iscoroutinefunction(fn):
         async def run(*args, **kwargs):
-            return await fn(*args, **filled(kwargs))
+            with record.stepping(fn.__name__, lambda: given(args, kwargs)) as entry:
+                out = await fn(*args, **filled(kwargs))
+                if entry is not None:
+                    entry["output"] = record.shown(out)
+                return out
     else:
         def run(*args, **kwargs):
-            return fn(*args, **filled(kwargs))
+            with record.stepping(fn.__name__, lambda: given(args, kwargs)) as entry:
+                out = fn(*args, **filled(kwargs))
+                if entry is not None:
+                    entry["output"] = record.shown(out)
+                return out
     return functools.wraps(fn)(run)
 
 
 def _hide_secrets(text):
     try:
-        for value in _read("secrets.json").values():
-            if isinstance(value, str) and len(value) >= 4:
-                text = text.replace(value, "•••")
+        return record.hide(text)
     except Exception:
         return "The app failed, and its secrets file cannot be read."
-    return text
 
 
 def _error(status, message):
@@ -137,6 +156,7 @@ def _error(status, message):
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)  # /docs belongs to the app's own page
+app.add_middleware(record.Recorded)
 
 
 @app.exception_handler(Exception)

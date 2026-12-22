@@ -440,6 +440,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   createServer({ hub, workspace, opencode, apps, box, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   // an app is on the platform or an old one until ticket 15 has moved them all over
   const appNotify = (id, message) => (box.find({ id }) ? box : apps).notify(id, message);
-  const stopAsk = fake ? () => {} : listenAsk({ tasks, apps: { notify: appNotify, useClaude: (id) => box.useClaude(id) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
+  const stopAsk = fake ? () => {} : listenAsk({ tasks, apps: { notify: appNotify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }

@@ -146,9 +146,31 @@ An app has flows when `main.py` has a `@flow`, or it has a `flows.py` (Node). Ho
 - A route starts a job with `start("flow", **arguments)` and reads it with `run_state(id)` (`start`, `runState` in Node).
   A route calls steps, never a flow or task directly.
 - Failed runs: Homebot asks each running app every minute, and tells once, unless the app is muted.
-- The app's key (`ask.json`, mounted) opens `/notify/<app>` and `/ask/<app>` only. `ask()` needs the app's Claude switch
+- The app's key (`ask.json`, mounted) opens `/notify/<app>`, `/ask/<app>` and `/record/<app>` only. `ask()` needs the app's Claude switch
   and counts against its daily limit (`usage.json` beside the app, out of its reach).
 - Idle memory with flows: about 340 MB.
+
+## The record of runs (built: `apps-runtime/python/record.py`, `node/record.js`, `agents/app-runs.js`)
+
+What the canvas and the run history read. No screen shows it yet.
+
+- A run is one page request that runs a step or fails (other requests leave none), or one flow run. Its trigger is
+  `page`, `schedule`, `webhook` or `hand`, and its name the route (`GET /api/items/{id}`) or the flow's function name.
+- Its steps are the `@step` / `step()` calls, and in flows also `@task` and flows inside flows: name, status, start, end,
+  input (without settings), output, error and printed lines (`print` in Python, `console` in Node; in a flow also what
+  its logger gets). Flows are recorded by wrapping Prefect's engines (`record_flows.py`), so app code needs nothing.
+- The runner reports the run **whole**, again after every change, with a rising `seq`; Homebot keeps the newest. So a
+  report sent twice or late does no harm. It waits in `data/.homebot/outbox/` until Homebot has it (200 runs at most),
+  and is sent beside the page by the page server, never by the request itself.
+- It goes to `POST /record/<app>` on the ask endpoint with the app's key. Without the ask endpoint there is no history.
+- A run that is going reports every 20 s. One still "running" and silent for 90 s reads as `cut` (a crash or a stop);
+  a later report still replaces that.
+- Homebot: `box.runs(id)` (newest first) and `box.runOf(id, run)`, one file each in `webapps/<id>/runs/`, never mounted.
+  50 runs per trigger and name, 300 per app; values cut to about 4000 characters, 50 steps; 600 reports or 20 MB a
+  minute per app.
+- Secrets are replaced by `•••` in the runner and again in Homebot, before anything is cut. A secret the app renewed
+  itself is known only inside its flow runs.
+- All of it is what the app says: a screen shows it as text, never as HTML.
 
 ## Networks and the fence (built: `apps-runtime/fence.sh`, `agents/app-box.js`)
 
@@ -184,7 +206,7 @@ container.
 
 ## Runs, versions and sleep
 
-- Run and step history is kept by Homebot, so it shows while an app sleeps or is broken. Secrets are hidden in it.
+- Run and step history is kept by Homebot, so it shows while an app sleeps or is broken (built, below).
 - Each update is a new `versions/<n>/`; going back is running an earlier one.
 - A sleeping app wakes on the next visit. Schedules and webhooks still run on time.
 - Prefect adds about 290 MB and takes 17 seconds to start the first time, 4 after that.

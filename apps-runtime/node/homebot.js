@@ -1,19 +1,7 @@
 // What an app's server.js imports: import { app, step, secret, dataDir, HttpError, notify, ask, start, runState } from 'homebot'.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { hide, read, stepping } from './record.js';
 
-export const dataDir = process.env.HOMEBOT_DATA || '/data'; // the only folder that is kept
-const config = process.env.HOMEBOT_CONFIG || '/homebot'; // app.json and secrets.json, written by Homebot
-
-// read on every use, so a changed setting or secret needs no restart
-function read(name) {
-  try {
-    return JSON.parse(readFileSync(join(config, name), 'utf8'));
-  } catch (e) {
-    if (e.code === 'ENOENT') return {};
-    throw e;
-  }
-}
+export { dataDir } from './record.js'; // the only folder that is kept
 
 export function secret(name) {
   const value = read('secrets.json')[name];
@@ -54,7 +42,7 @@ export async function ask(prompt, { system, model = 'sonnet' } = {}) {
 
 // the app's own flows (flows.py), served beside the page
 const flows = (path, body) => send(`http://127.0.0.1:${process.env.HOMEBOT_CONTROL_PORT || 8001}${path}`, { body });
-export const start = async (flow, params = {}) => (await flows(`/run/${flow}`, params)).run;
+export const start = async (flow, params = {}) => (await flows(`/run/${flow}?trigger=page`, params)).run;
 export const runState = (run) => flows(`/runs/${run}`);
 
 // A step shown on the canvas: fn(input, settings). `settings` in the options are their defaults.
@@ -62,7 +50,7 @@ export function step(name, fn, { settings = {} } = {}) {
   return (input, overrides) => {
     const saved = read('app.json').settings?.[name] ?? {};
     const own = Object.fromEntries(Object.keys(settings).filter((k) => Object.hasOwn(saved, k)).map((k) => [k, saved[k]]));
-    return fn(input, { ...settings, ...own, ...overrides });
+    return stepping(name, input, () => fn(input, { ...settings, ...own, ...overrides }));
   };
 }
 
@@ -78,17 +66,14 @@ export const routes = [];
 const route = (method) => (path, handler) => {
   // "/api/items/{id}", as in Python
   const parts = path.split(/\{(\w+)\}/).map((p, i) => (i % 2 ? `(?<${p}>[^/]+)` : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  routes.push({ method, pattern: new RegExp(`^${parts.join('')}$`), handler });
+  routes.push({ method, path, pattern: new RegExp(`^${parts.join('')}$`), handler });
 };
 export const app = { get: route('GET'), post: route('POST'), put: route('PUT'), patch: route('PATCH'), delete: route('DELETE') };
 
 export function hideSecrets(text) {
   try {
-    for (const value of Object.values(read('secrets.json'))) {
-      if (typeof value === 'string' && value.length >= 4) text = text.replaceAll(value, '•••');
-    }
+    return hide(text);
   } catch {
     return 'The app failed, and its secrets file cannot be read.';
   }
-  return text;
 }

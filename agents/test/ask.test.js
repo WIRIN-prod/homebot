@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { createAskServer, notifyKey } from '../ask.js';
 
 test('the ask endpoint answers only with the right key and a valid question', async (t) => {
@@ -39,4 +40,22 @@ test('an app’s own key opens /notify and /ask for that app only, never /ask or
   assert.equal(off.status, 403);
   assert.match((await off.json()).error, /off/);
   assert.deepEqual(calls, ['counted', '2+2?'], 'nothing refused is counted or asked');
+});
+
+test('a run’s report is taken with the app’s own key only, and whole also when it arrives in pieces', async (t) => {
+  const key = 'k'.repeat(20), got = [];
+  const server = createAskServer({ key, apps: { record: (id, report) => { if (id !== 'todo') throw Object.assign(new Error('There is no app.'), { status: 404 }); got.push(report); } } });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); t.after(() => server.close());
+  const post = (path, use, parts) => new Promise((done, fail) => {
+    const req = http.request({ port: server.address().port, host: '127.0.0.1', method: 'POST', path, headers: { authorization: `Bearer ${use}` } }, (res) => { res.resume(); res.on('end', () => done(res.statusCode)); });
+    req.on('error', fail);
+    const write = () => { if (!parts.length) return req.end(); req.write(parts.shift()); setTimeout(write, 20); };
+    write();
+  });
+  const body = Buffer.from(JSON.stringify({ name: 'é' })), at = body.indexOf(0xc3) + 1; // cut inside the é
+  assert.equal(await post('/record/todo', notifyKey(key, 'todo'), [body.subarray(0, at), body.subarray(at)]), 200);
+  assert.deepEqual(got, [{ name: 'é' }]);
+  assert.equal(await post('/record/todo', key, [body]), 401);
+  assert.equal(await post('/record/todo', notifyKey(key, 'other'), [body]), 401);
+  assert.equal(await post('/record/other', notifyKey(key, 'other'), [body]), 404);
 });

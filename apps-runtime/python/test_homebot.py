@@ -60,7 +60,7 @@ class Base(unittest.TestCase):
         os.environ.update(HOMEBOT_APP=str(self.app), HOMEBOT_DATA=str(self.data), HOMEBOT_CONFIG=str(self.config))
         path = list(sys.path)
         self.addCleanup(lambda: sys.path.__setitem__(slice(None), path))
-        for name in ("homebot", "runner", "main"):
+        for name in ("homebot", "record", "runner", "main"):
             sys.modules.pop(name, None)
         import runner
 
@@ -155,6 +155,22 @@ class Page(Base):
 
         shutil.rmtree(self.app / "ui")
         self.assertEqual(self.client().get("/").status_code, 404)
+
+
+class Recording(Base):
+    def test_a_broken_ask_file_costs_the_record_not_the_click(self):
+        c = self.client()
+        (self.config / "ask.json").write_text("{")
+        self.assertEqual(c.get("/api/greet?name=Sam").status_code, 200)
+
+    def test_a_secret_learned_late_is_hidden_without_spoiling_numbers(self):
+        self.client()
+        import record
+
+        self.addCleanup(record.learned.clear)
+        record.learned.add("1234")
+        kept = record._finished({"name": "s", "output": {"n": 12345, "text": "pin 1234"}})
+        self.assertEqual(kept["output"], {"n": 12345, "text": "pin •••"})
 
 
 if __name__ == "__main__":

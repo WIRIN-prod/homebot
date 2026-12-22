@@ -386,3 +386,23 @@ test('a schedule can be set and taken away without a restart', async () => {
   await assert.rejects(box.setSchedule('todo', 'run', { cron: 'x' }), (e) => e.status === 400);
   assert.ok(!ran.slice(before).some((a) => a[0] === 'run'));
 });
+
+test('an app’s runs are kept beside it, out of its reach, with its secrets hidden and a limit on how much it sends', async () => {
+  const clock = { now: 1_800_000_000_000 };
+  const { box, dir, ran } = setup({ now: () => clock.now });
+  await make(box);
+  const kept = ran.findLast((a) => a[0] === 'run').join(' ');
+  assert.ok(kept.includes('HOMEBOT_VERSION=1'));
+  assert.ok(!kept.includes(path.join(dir, 'todo', 'runs')));
+  box.setSecret('todo', 'token', 'hunter22');
+  const report = (run, more) => ({ run, seq: clock.now * 1000, trigger: 'page', name: 'GET /x', version: 1, status: 'ok', started: clock.now, ...more });
+  box.record('todo', report('a', { error: 'it was hunter22' }));
+  assert.deepEqual(box.runs('todo').map((r) => [r.run, r.error]), [['a', 'it was •••']]);
+  assert.equal(box.runOf('todo', 'a').steps.length, 0);
+  assert.throws(() => box.runOf('todo', 'b'), (e) => e.status === 404);
+  assert.throws(() => box.record('other', report('a')), (e) => e.status === 404);
+  assert.throws(() => { for (let i = 0; i < 2000; i++) box.record('todo', report('a')); }, (e) => e.status === 429);
+  clock.now += 61_000;
+  box.record('todo', report('b'));
+  assert.throws(() => { for (let i = 0; i < 200; i++) box.record('todo', report('c', { junk: 'x'.repeat(300_000) })); }, (e) => e.status === 429);
+});

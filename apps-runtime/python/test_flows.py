@@ -38,6 +38,34 @@ def slow(seconds: int = 1):
 def broken():
     raise ValueError("it broke with " + Secret.load("token").get())
 
+@task
+def peek(token):
+    print("peeked at", token)
+    return token
+
+@flow(log_prints=True)
+def steps(n: int = 3, fail: bool = False):
+    print("counting", n)
+    with_task = peek(Secret.load("token").get())
+    doubled = [f.result() for f in [peek.submit(with_task), peek.submit("plain")]]
+    double(n)
+    if fail:
+        raise ValueError("no " + with_task)
+    return len(doubled)
+
+@task
+async def twice(n):
+    print("twice", n)
+    return n * 2
+
+@flow(log_prints=True)
+async def later(n: int = 5):
+    inner(await twice(n))
+
+@flow
+def inner(n):
+    return n + 1
+
 @flow
 def renew(value: str = "renewed"):
     Secret(value=value).save("token", overwrite=True)
@@ -64,12 +92,17 @@ def get_ask():
 '''
 
 SENT = []  # what reached the stand-in ask endpoint
+RUNS = {}  # the newest report of each run, as Homebot keeps it
 
 
 class Ask(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-        SENT.append((self.path, self.headers["authorization"], body))
+        if self.path.startswith("/record/"):
+            if body["seq"] > RUNS.get(body["run"], {}).get("seq", 0):
+                RUNS[body["run"]] = body
+        else:
+            SENT.append((self.path, self.headers["authorization"], body))
         answer = {"sent": True, "text": "four"}
         self.send_response(200)
         self.end_headers()
@@ -286,6 +319,66 @@ class Flows(unittest.TestCase):
         self.configure("app.json", self.manifest(paused=True, schedules={"run": {"cron": "* * * * *", "timezone": "UTC"}}))
         until(lambda: not [r for r in self.app.runs() if r["state_type"] == "SCHEDULED"], 20)
         self.configure("app.json", self.manifest())
+
+
+def reported(run, seconds=30):
+    return until(lambda: RUNS.get(run, {}).get("status", "running") != "running" and RUNS[run], seconds)
+
+
+class Record(unittest.TestCase):
+    """What Homebot is told of each run (record.py, record_flows.py)."""
+
+    @classmethod
+    def setUpClass(cls):
+        Flows.setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        Flows.tearDownClass()
+
+    def test_flow_tasks_steps_lines_and_trigger_without_secrets(self):
+        by_hand = Flows.app.run("steps", {"n": 4})
+        self.assertEqual(by_hand["state"], "COMPLETED", by_hand)
+        r = reported(by_hand["run"])
+        self.assertEqual((r["trigger"], r["name"], r["status"]), ("hand", "steps", "ok"))
+        self.assertEqual(r["log"], "counting 4\n")
+        self.assertEqual([(s["name"], s["status"]) for s in r["steps"]], [("peek", "ok")] * 3 + [("double", "ok")])
+        first, last = r["steps"][0], r["steps"][-1]
+        self.assertEqual((first["input"], first["output"], first["log"]), ({"token": "•••"}, "•••", "peeked at •••\n"))
+        self.assertEqual((last["input"], last["output"]), ({"n": 4}, 8))
+        self.assertNotIn("typed-1", json.dumps(r))
+
+        failed = Flows.app.run("steps", {"fail": True})
+        r = reported(failed["run"])
+        self.assertEqual(r["status"], "failed")
+        self.assertIn("no •••", r["error"])
+
+        hooked = httpx.post(Flows.app.control + "/hook", content=b"{}", timeout=10).json()["run"]
+        self.assertEqual((reported(hooked)["trigger"], reported(hooked)["name"]), ("webhook", "run"))
+        self.assertEqual(reported(hooked)["steps"][0]["name"], "shout")
+        clicked = httpx.post(Flows.app.page + "/api/start", timeout=10).json()["run"]
+        self.assertEqual(reported(clicked)["trigger"], "page")
+
+    def test_async_flows_and_tasks_and_a_flow_inside_a_flow(self):
+        run = Flows.app.run("later")
+        self.assertEqual(run["state"], "COMPLETED", run)
+        r = reported(run["run"])
+        self.assertEqual([(s["name"], s["status"], s["input"], s.get("output"), s.get("log")) for s in r["steps"]],
+                         [("twice", "ok", {"n": 5}, 10, "twice 5\n"), ("inner", "ok", {"n": 10}, 11, None)])
+
+    def test_a_schedule_and_a_run_cut_off(self):
+        RUNS.clear()
+        Flows.configure("app.json", Flows.manifest(schedules={"slow": {"cron": "* * * * *"}}, settings={"slow": {"seconds": 0}}))
+        scheduled = until(lambda: next((r for r in list(RUNS.values()) if r["trigger"] == "schedule" and r["status"] == "ok"), None), 100)
+        self.assertEqual(scheduled["name"], "slow")
+        Flows.configure("app.json", Flows.manifest())
+        running = Flows.app.run("slow", {"seconds": 600}, wait=0)["run"]
+        until(lambda: RUNS.get(running), 30)
+        seq = RUNS[running]["seq"]
+        until(lambda: RUNS[running]["seq"] > seq, 40)  # it says it is still going
+        Flows.app.stop()
+        Flows.app = Instance(Flows.root, 8100).ready()
+        self.assertEqual(RUNS[running]["status"], "running", "Homebot closes it, being told nothing more")
 
 
 class Testing(unittest.TestCase):

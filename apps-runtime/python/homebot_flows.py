@@ -128,6 +128,8 @@ def serve_flows():
     from prefect.client.schemas.objects import ConcurrencyLimitConfig
     from prefect.runner import Runner
 
+    os.environ["HOMEBOT_RECORD_FLOWS"] = "1"  # each run is a process of its own, which records itself (sitecustomize.py)
+
     async def serve():
         worker = Runner(limit=3)
         for name, flow in flows.items():
@@ -149,8 +151,10 @@ def brief(run):
     return {"run": run["id"], "state": run["state_type"], "message": message[:2000]}
 
 
-def start(name, params, wait=0):
-    run = api("POST", f"/deployments/{ids[name]}/create_flow_run", {"parameters": params, "state": {"type": "SCHEDULED"}})
+def start(name, params, wait=0, trigger=None):
+    # the tag tells the record who started it (record_flows.py); none means by hand
+    tags = [f"homebot:{trigger}"] if trigger in ("page", "webhook", "schedule") else []
+    run = api("POST", f"/deployments/{ids[name]}/create_flow_run", {"parameters": params, "tags": tags, "state": {"type": "SCHEDULED"}})
     end = time.time() + wait
     while run["state_type"] not in FINAL and time.time() < end:
         time.sleep(0.5)
@@ -172,7 +176,7 @@ def hook(raw):
         except ValueError:
             sent = None
         payload = sent if isinstance(sent, dict) else {"text": raw}
-        return 202, start(name, {"payload": payload} if "payload" in inspect.signature(flows[name].fn).parameters else {})
+        return 202, start(name, {"payload": payload} if "payload" in inspect.signature(flows[name].fn).parameters else {}, trigger="webhook")
 
 
 def failed(since):
@@ -210,7 +214,7 @@ class Control(BaseHTTPRequestHandler):
             if method == "POST" and parts[0] == "run" and len(parts) == 2:
                 if parts[1] not in flows:
                     return self.answer(404, {"error": f'There is no flow called "{parts[1]}".'})
-                return self.answer(200, start(parts[1], json.loads(raw or "{}"), min(float(query.get("wait", 0)), 300)))
+                return self.answer(200, start(parts[1], json.loads(raw or "{}"), min(float(query.get("wait", 0)), 300), query.get("trigger")))
             return self.answer(404, {"error": "Not found."})
         except Exception as e:
             print(f"flows: {method} {url.path}: {e}", file=sys.stderr)
