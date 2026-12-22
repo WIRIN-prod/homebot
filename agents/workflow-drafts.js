@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fail, MODES, modeFits } from './check.js';
 import { claudeMcpNames } from './config.js';
-import { STEP_SETUP } from '../lib/chat.js';
+import { startAgent, STEP_SETUP } from '../lib/chat.js';
+import { SET_UP } from './setup-text.js';
 import { checkWorkflow, CLAUDE_TOOLS, OPENCODE_TOOLS, order, SETUP, STEP_ID } from './tasks.js';
 
 const KEPT = 60; // drafts; the ones untouched longest go first
@@ -42,7 +43,8 @@ export function changed(a, b) {
     a?.name !== b.name && 'renamed it', (a?.worktree !== false) !== b.worktree && 'changed the worktree setting', !added.length && !gone.length && links(a) !== links(b) && 'changed the order'].filter(Boolean).join(', ') || 'no change';
 }
 
-export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file = path.join(os.homedir(), '.config', 'homebot', 'workflow-drafts.json') }) {
+export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file = path.join(os.homedir(), '.config', 'homebot', 'workflow-drafts.json'),
+  helpers = { agent: () => (hub.providers.includes('claude') ? 'claude' : ''), ready: () => hub.providers } }) {
   let state; // { drafts: { [workflow id]: { rev, at, workflow?, undo?, note?, session?, chats? } } }
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
@@ -95,10 +97,11 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
       const d = at(id), open = sessionOf(d), wf = d.workflow || saved(id);
       if (open && !again) return open;
       if (!wf) throw fail(404, 'No such workflow.');
-      if (!hub.providers.includes('claude')) throw fail(400, 'The workflow chat needs Claude.');
+      const provider = helpers.agent();
+      if (!provider) throw fail(400, `The workflow chat needs Claude or OpenCode. ${SET_UP}`);
       const chats = past(d);
       close(d);
-      const session = workspace.createSession({ provider: 'claude', cwd: home, name: `Workflow · ${wf.name || id}`, workflow: id });
+      const session = workspace.createSession({ provider, cwd: home, name: `Workflow · ${wf.name || id}`, workflow: id });
       state.drafts[id] = { ...d, session: session.id, at: Date.now(), chats };
       save();
       return session;
@@ -106,17 +109,19 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
     owns: (chat) => Object.values(state.drafts).some((d) => d.chats?.includes(chat)) || workspace.view().sessions.some((s) => s.workflow && s.chat === chat),
     // what a step can be set to here, for the pickers and for the chat
     async options() {
+      const ready = helpers.ready();
       const about = (provider) => ({ setup: STEP_SETUP[provider], tools: TOOLS[provider] || [] });
       const agents = await Promise.all(hub.providers.map(async (provider) => {
         const modes = MODES.filter((m) => modeFits(provider, m));
         try {
           const c = await hub.catalog(provider, home);
           const skills = c.commands.filter((x) => /^[/$][\w:.-]{1,80}$/.test(x.name)).map((x) => ({ name: x.name.slice(1), description: (x.description || '').slice(0, 160) }));
-          return { provider, modes, ...about(provider), models: c.models.map(({ value, label, efforts }) => ({ value, label, efforts: efforts || [] })), skills };
-        } catch (e) { return { provider, modes, ...about(provider), models: [], skills: [], error: e.message }; }
+          return { provider, setUp: ready.includes(provider), modes, ...about(provider), models: c.models.map(({ value, label, efforts }) => ({ value, label, efforts: efforts || [] })), skills };
+        } catch (e) { return { provider, setUp: ready.includes(provider), modes, ...about(provider), models: [], skills: [], error: e.message }; }
       }));
       const claude = agents.find((a) => a.provider === 'claude');
-      return { agents, columns: tasks.view().board.columns.filter((c) => c.role === 'work').map(({ id, name }) => ({ id, name })),
+      // helper: what the chats and helpers run on; start: what a new step starts with
+      return { agents, helper: helpers.agent(), start: startAgent('', ready), columns: tasks.view().board.columns.filter((c) => c.role === 'work').map(({ id, name }) => ({ id, name })),
         mcp: claudeMcpNames(home), subagentModels: [...new Set(['inherit', 'opus', 'sonnet', 'haiku', ...(claude?.models || []).map((m) => m.value).filter(Boolean)])] };
     },
     async tool(chat, name, a = {}) {
@@ -137,11 +142,12 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
       const was = new Map(old.nodes.map((n) => [n.id, n]));
       // what it leaves out of a step stays as it was; where steps sit on the graph is not its business
       // a step moved to another agent keeps only its extra instructions (tool names differ); one moved to OpenCode works in Auto unless it only reads
+      const blank = { ...BLANK, provider: helpers.agent() || BLANK.provider }; // a new step starts on an agent that is set up
       const nodes = given.nodes.map((n) => {
-        const prior = was.get(n?.id), moved = !!n?.provider && n.provider !== (prior || BLANK).provider;
+        const prior = was.get(n?.id), moved = !!n?.provider && n.provider !== (prior || blank).provider;
         const kept = moved && prior ? Object.fromEntries(Object.entries(prior).filter(([k]) => k === 'system' || !SETUP.includes(k))) : prior;
         const auto = moved && n.provider === 'opencode' && !n.mode && prior?.mode !== 'read';
-        return { ...BLANK, ...kept, ...n, ...(auto ? { mode: 'auto' } : {}), x: prior?.x ?? 0, y: prior?.y ?? 0 };
+        return { ...(prior ? BLANK : blank), ...kept, ...n, ...(auto ? { mode: 'auto' } : {}), x: prior?.x ?? 0, y: prior?.y ?? 0 };
       });
       let next = checkWorkflow({ id, name: given.name ?? old.name, worktree: given.worktree ?? old.worktree, nodes, edges: given.edges }, hub.providers);
       const { agents, columns, mcp, subagentModels } = await api.options();

@@ -13,6 +13,7 @@ import { opencodeProvider } from '../opencode.js';
 import { createOpencode } from '../opencode-server.js';
 import { createServer } from '../server.js';
 import { writeBridge } from '../homebot-tools.js';
+import { createHelpers } from '../helpers.js';
 
 const KEY = 'service-key-SECRET-0123456789';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,6 +28,8 @@ const CALLS = {
   readkey: ['read', null],
   printenv: ['shell', { command: 'env' }],
   getflow: ['homebot_workflow_get', {}],
+  touchfile: ['shell', { command: 'touch made-by-shell' }],
+  writefile: ['write', { path: 'made-by-write', content: 'x' }],
 };
 
 test('with the real OpenCode: Homebot’s tools reach the right chat, and each chat is offered only its own', { skip: !process.env.OPENCODE_DIR && 'set OPENCODE_DIR to a downloaded OpenCode', timeout: 1_200_000 }, async (t) => {
@@ -36,11 +39,13 @@ test('with the real OpenCode: Homebot’s tools reach the right chat, and each c
   process.env.TMUX_TMPDIR = home; delete process.env.TMUX; delete process.env.TMUXLAB_SOCKET; // a tmux server of its own
   const offered = new Map(); // your message -> the tools the model was offered
   let calls = 0, keyFile = '';
+  const oneShot = []; // what the helpers' question sent
   const api = http.createServer(async (req, res) => {
     if (req.method !== 'POST') return res.writeHead(404).end();
     let body = ''; for await (const c of req) body += c;
     const b = JSON.parse(body || '{}'), last = b.messages.at(-1);
     const said = JSON.stringify(b.messages.findLast((m) => m.role === 'user')?.content || '');
+    if (said.includes('Say it is done')) oneShot.push(b);
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const send = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', model: b.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
     const end = (finish) => { send({}, finish); res.end('data: [DONE]\n\n'); };
@@ -143,5 +148,20 @@ test('with the real OpenCode: Homebot’s tools reach the right chat, and each c
     const ui = ['show_image', 'show_diagram', 'show_table', 'show_chart', 'show_card', 'ask_choice', 'ask_confirm', 'ask_form'];
     const read = kind === 'ticket' ? ['glob', 'grep', 'read'] : [];
     assert.deepEqual([...got].sort(), [...[...own, ...ui].map((n) => `homebot_${n}`), ...read].sort(), `${kind} chat`);
+    // a model that calls them all the same gets nowhere
+    for (const call of ['touchfile', 'writefile']) {
+      await hub.send(id, call, 'auto');
+      const view = await turn(id);
+      assert.notEqual(tool(view)?.status, 'ok', `${kind} ${call}`);
+      assert.equal(view.seen.length, 0, 'refused, not asked');
+    }
+    assert.deepEqual(['made-by-shell', 'made-by-write'].filter((f) => fs.existsSync(path.join(cwd, f))), [], `${kind} chat changed the folder`);
   }
+
+  // the one-shot helpers, with no Claude here
+  const helpers = createHelpers({ opencode: oc, env: {}, home, platform: 'linux' });
+  assert.equal(helpers.agent(), 'opencode');
+  assert.equal(await helpers.ask('Say it is done.', { model: 'haiku', system: 'Be brief.', timeout: 60_000 }), 'All done.');
+  assert.match(JSON.stringify(oneShot.at(-1).messages), /Be brief\./);
+  assert.deepEqual((await (await oc.client()).session.list({ limit: 100, order: 'desc' })).data.filter((s) => s.location.directory === home), [], 'no session is left behind');
 });

@@ -642,3 +642,19 @@ test('in Auto a ticket’s step is never held for a permission: what would be as
   assert.match(await hub.terminal(sessionID, 'run', { command: 'sudo true' }), /nobody watches/);
   assert.equal(tasks.detail(s.id).needs, false);
 });
+
+test('the ticket and workflow chats get the same instructions as Claude’s, and run no command or skill', async (t) => {
+  for (const [kind, word] of [['ticket', /write one ticket/], ['workflow', /set up one workflow/]]) {
+    const c = await chat(t, { oc: server(), mode: 'auto', kind });
+    assert.match(c.oc.of('instructions')[0].value, word);
+    for (const text of ['/greet you', '/shout']) { c.hub.send(c.id, text, 'auto'); await sleep(); }
+    assert.equal(c.oc.of('command').length, 0, 'a command’s template can run a shell');
+    assert.deepEqual(c.oc.of('prompt').slice(1).map((p) => [p.text, p.skills]), [['/greet you', undefined], ['/shout', undefined]]);
+  }
+});
+
+test('the ticket and workflow chats say what to do when OpenCode has no model', async (t) => {
+  const oc = server();
+  oc.api.model.default = async () => ({ data: null });
+  await assert.rejects(opencodeProvider(oc).open({ cwd: os.tmpdir(), mode: 'read', kind: 'ticket', emit: () => {} }), /Customize → Providers/);
+});

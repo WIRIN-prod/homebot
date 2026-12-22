@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentStats, applyEvent, bashBlock, homebotCommand, libraryPath, linkTarget, METERED, modelGroups, modesFor, needsAutoOk, PROVIDERS, splitBash, startAgent } from '../lib/chat.js';
+import { agentStats, applyEvent, bashBlock, homebotCommand, libraryPath, linkTarget, METERED, modelGroups, modesFor, needsAutoOk, PROVIDERS, splitBash, startAgent, switchSteps } from '../lib/chat.js';
 
 test('live events build up the conversation', () => {
   let v = applyEvent(null, { type: 'snapshot', items: [{ id: 'a', kind: 'user', text: 'hi' }], asks: [], state: 'idle', mode: 'ask' });
@@ -97,4 +97,14 @@ test('models are grouped by their provider, in the order they come', () => {
 test('/mcp is not offered to OpenCode, which Homebot cannot give servers yet', () => {
   assert.equal(homebotCommand('/mcp list', 'opencode', '/tmp'), null);
   assert.deepEqual(homebotCommand('/mcp list', 'codex', '/tmp'), { open: 'mcp' });
+});
+
+test('a workflow’s Claude steps move to OpenCode in one go', () => {
+  const node = (more) => ({ id: 'a', provider: 'claude', model: 'opus', effort: 'high', skills: ['x'], mode: 'edits', system: 'Be brief.', allow: ['Bash'], turns: 5, prompt: 'p', ...more });
+  const wf = { id: 'w', nodes: [node(), node({ id: 'b', mode: 'read' }), node({ id: 'c', provider: 'codex' })] };
+  const [a, b, c] = switchSteps(wf, 'claude', 'opencode').nodes;
+  assert.deepEqual(a, { id: 'a', provider: 'opencode', model: '', effort: '', skills: [], mode: 'auto', system: 'Be brief.', prompt: 'p' });
+  assert.equal(b.mode, 'read');
+  assert.deepEqual(c, wf.nodes[2]);
+  assert.equal(wf.nodes[0].provider, 'claude', 'the workflow given is not changed');
 });

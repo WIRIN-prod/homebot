@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { clip, imageFiles, summarize } from './claude.js';
+import { CHAT_PROMPTS, clip, imageFiles, summarize } from './claude.js';
 import { fail, KEEPS } from './check.js';
 import { toolsFor } from './homebot-tools.js';
+import { SET_UP } from './setup-text.js';
 import { UI_NAMES } from './ui-tools.js';
 
 const NAMES = { shell: 'Bash', edit: 'Edit', write: 'Write', patch: 'Edit', read: 'Read', grep: 'Grep', glob: 'Glob', subagent: 'Agent', webfetch: 'WebFetch', websearch: 'WebSearch' };
@@ -146,7 +147,7 @@ export async function loaded(c, location) {
   }
 }
 
-const documents = async (c, location) => (await c.config.get({ location })).filter((e) => e.type === 'document').map((e) => e.info);
+export const documents = async (c, location) => (await c.config.get({ location })).filter((e) => e.type === 'document').map((e) => e.info);
 const HOME_PATHS = new Set(['external_directory', 'read', 'edit']);
 
 // the rules the user set for this agent: from the config files, and denies that only OpenCode knows of (an agent written as markdown)
@@ -162,7 +163,7 @@ async function configuredRules(c, location, agent) {
   return [...written, ...extra].map((r) => (HOME_PATHS.has(r.action) ? { ...r, resource: r.resource.replace(/^(~|\$HOME)(?=\/|$)/, os.homedir()) } : r));
 }
 
-async function secrets(c, location) {
+export async function secrets(c, location) {
   const found = [];
   try { for (const k of await c.credential.list()) found.push(k.value?.key, k.value?.access, k.value?.refresh); } catch {}
   try {
@@ -172,7 +173,7 @@ async function secrets(c, location) {
 }
 
 // ---- models ----
-const named = (value) => { const at = value.indexOf('/'); return at < 0 ? null : { providerID: value.slice(0, at), id: value.slice(at + 1) }; };
+export const named = (value) => { const at = value.indexOf('/'); return at < 0 ? null : { providerID: value.slice(0, at), id: value.slice(at + 1) }; };
 async function chosen(c, location, model, effort) {
   if (model && !named(model)) throw fail(400, 'Choose an OpenCode model, such as provider/model.');
   let ref = model ? named(model) : null;
@@ -302,8 +303,10 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
       let configured = [];
       const rules = async () => sessionRules(current, configured = await configuredRules(c, location, session?.agent), always, uploads, kind, setup);
       if (!id) {
-        const ref = model || effort ? await chosen(c, location, model, effort) : null;
-        session = await c.session.create({ location, permissions: await rules(), ...(ref ? { model: ref } : {}) });
+        const ref = model || effort || kind ? await chosen(c, location, model, effort) : null;
+        // without one these two chats would only say that a model is missing
+        if (kind && !ref) throw fail(409, `OpenCode has no model yet. ${SET_UP}`);
+        session = await c.session.create({ location, permissions: await rules(), ...(ref && (model || effort) ? { model: ref } : {}) });
         sessionID = session.id;
       }
 
@@ -499,7 +502,8 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
           await apply();
           await waiting();
         }
-        if (setup?.system) await c.experimental.session.instructions.entry.put({ sessionID, key: 'homebot', value: setup.system });
+        const extra = CHAT_PROMPTS[kind] || setup?.system;
+        if (extra) await c.experimental.session.instructions.entry.put({ sessionID, key: 'homebot', value: extra });
       } catch (e) { unsubscribe(); throw e; }
       emit({ type: 'id', id: sessionID });
 
@@ -515,8 +519,9 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
 
       // a message, or what a typed / stands for in OpenCode
       async function deliver(text, files, steer) {
-        const [, name, rest = ''] = text.match(/^\/([^\s/]+)(?:\s+([\s\S]*))?$/) || [];
+        let [, name, rest = ''] = text.match(/^\/([^\s/]+)(?:\s+([\s\S]*))?$/) || [];
         if (name === 'compact') return c.session.compact({ sessionID });
+        if (kind) name = ''; // a command's template can run a shell, which no rule of these chats would stop
         const images = await pictures(files);
         const more = { ...(images.length ? { files: images } : {}), ...(steer ? { delivery: 'steer' } : {}) };
         if (name && (await listed(c, 'command', location)).some((x) => x.name === name)) return c.session.command({ sessionID, name, text: rest.trim(), ...more });

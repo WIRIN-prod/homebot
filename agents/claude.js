@@ -60,6 +60,8 @@ First understand what the user wants and why. Ask about what is unclear, briefly
 
 Your proposal fills the form as a draft. You can never create the ticket: the user checks it and presses Add or Add and start. Never say it is created. Change the draft again whenever they ask. Write plainly, for someone who may not write code.`,
 };
+// the same words for OpenCode, where these two chats run when Claude is not set up
+export const CHAT_PROMPTS = { workflow: WORKFLOW_CHAT.systemPrompt, ticket: TICKET_CHAT.systemPrompt };
 const lines = (sign, text) => (text ? String(text).split('\n').map((l) => `${sign} ${l}`) : []);
 function diffOf(name, input = {}) {
   const edits = name === 'MultiEdit' ? input.edits || [] : name === 'Edit' ? [input] : name === 'Write' ? [{ new_string: input.content }] : [];

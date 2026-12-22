@@ -17,7 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Problem } from './forms';
 import StatusDot from './status-dot';
 import useAutoConfirm from './auto-confirm';
-import { agentApi, modesFor, PROVIDERS, STEP_SETUP } from '../../lib/chat';
+import { agentApi, modesFor, PROVIDERS, STEP_SETUP, switchSteps } from '../../lib/chat';
 
 export const DOT = { needs: 'asking', gated: 'asking', asking: 'asking', running: 'running', done: 'finished', failed: 'failed', stopped: 'failed', waiting: '', idle: '' };
 export const NONE = '-';
@@ -170,9 +170,8 @@ function StepForm({ wf, node, board, options, onChange, onRemove }) {
   // another agent: its own models, skills and tool names. OpenCode starts in Auto, unless the step only reads
   const move = (provider) => {
     if (provider === node.provider) return;
-    const mode = provider === 'opencode' && node.mode !== 'read' ? 'auto' : modesFor(provider).some(([m]) => m === node.mode) ? node.mode : 'edits';
-    const kept = Object.fromEntries(Object.entries(node).filter(([k]) => k === 'system' || !STEP_SETUP.claude.includes(k)));
-    guard(provider, mode, () => onChange({ ...kept, provider, model: '', effort: '', skills: [], mode }));
+    const [moved] = switchSteps({ nodes: [node] }, node.provider, provider).nodes;
+    guard(provider, moved.mode, () => onChange(moved));
   };
   const backs = [[NONE, 'Nowhere'], ...wf.nodes.filter((n) => earlier.has(n.id) && n.id !== node.id).map((n) => [n.id, n.name])];
   return <div className="step-form grid shrink-0 gap-3 rounded border p-3 sm:grid-cols-2">
@@ -265,6 +264,10 @@ function One({ id, saved, start, workflows, board, options, narrow, onPick, onCo
   const [selected, setSelected] = useState('');
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState('graph');
+  const [guard, confirmAuto] = useAutoConfirm();
+  // where Claude is not set up, its steps cannot run: they can be moved in one go, as a change you still save
+  const stuck = options?.helper === 'opencode' && wf.nodes.some((n) => n.provider === 'claude');
+  const switchAll = () => { const next = switchSteps(wf, 'claude', 'opencode'); guard('opencode', next.nodes.some((n) => n.provider === 'opencode' && n.mode === 'auto') ? 'auto' : 'read', () => change(next)); };
   const node = wf.nodes.find((n) => n.id === selected);
   const save = async () => {
     setSaving(true);
@@ -274,7 +277,7 @@ function One({ id, saved, start, workflows, board, options, narrow, onPick, onCo
   const add = () => {
     let i = wf.nodes.length + 1; while (wf.nodes.some((n) => n.id === `step-${i}`)) i++;
     const last = wf.nodes.at(-1);
-    const n = { id: `step-${i}`, name: `Step ${i}`, provider: 'claude', model: '', effort: '', mode: 'edits', skills: [], prompt: '', x: (last?.x ?? -260) + 260, y: last?.y ?? 0, column: last?.column || '', gate: false, each: false, questions: false, back: '' };
+    const n = { id: `step-${i}`, name: `Step ${i}`, provider: options?.start || 'claude', model: '', effort: '', mode: 'edits', skills: [], prompt: '', x: (last?.x ?? -260) + 260, y: last?.y ?? 0, column: last?.column || '', gate: false, each: false, questions: false, back: '' };
     change({ ...wf, nodes: [...wf.nodes, n], edges: last ? [...wf.edges, { from: last.id, to: n.id }] : wf.edges });
     setSelected(n.id);
   };
@@ -292,6 +295,11 @@ function One({ id, saved, start, workflows, board, options, narrow, onPick, onCo
       <Button size="sm" onClick={save} disabled={saving || !edited}>Save workflow</Button>
     </div>
     <Problem>{problem}</Problem>
+    {stuck && <div className="workflow-switch flex flex-wrap items-center gap-2 rounded border p-3">
+      <span className="min-w-0 flex-1 text-xs text-muted-foreground">Claude is not set up here, so this workflow’s Claude steps cannot run. Switching changes the draft; nothing counts until you save.</span>
+      <Button size="sm" variant="outline" onClick={switchAll}>Switch all to OpenCode</Button>
+    </div>}
+    {confirmAuto}
     <ReactFlowProvider><Graph wf={wf} board={board} selected={selected} onSelect={setSelected} onChange={change}/></ReactFlowProvider>
     <p className="text-xs text-muted-foreground">Select a step to change it. Drag from a step’s right edge to another step to make it wait for the first. Select a link or step and press Delete to remove it. Steps with nothing between them run at the same time.</p>
     {node && <StepForm key={node.id} wf={wf} node={node} board={board} options={options} onChange={(n) => change({ ...wf, nodes: wf.nodes.map((x) => (x.id === n.id ? n : x)) })}
