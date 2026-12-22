@@ -102,6 +102,6 @@ test('the line under a chat in the list is plain text, not markdown', async () =
   const provider = { list: async () => [], open: async ({ emit }) => ({ send() { emit({ type: 'item', item: { id: 'a', kind: 'assistant', text } }); }, close() {} }) };
   const hub = createHub({ claude: { ...provider, open: async (o) => { o.emit({ type: 'id', id: 'x' }); return provider.open(o); } } });
   const key = await hub.create({ provider: 'claude', cwd: '/tmp', text: 'go' });
-  assert.equal(hub.state(key).line, 'Done I edited the note. tracker Run npm test now');
+  assert.equal(hub.state(key).line, 'Done: I edited the note. tracker Run npm test now');
   hub.close();
 });
