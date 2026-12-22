@@ -9,6 +9,7 @@ import { createHub } from './hub.js';
 import { createConfig } from './config.js';
 import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
+import { createOpencode } from './opencode-server.js';
 import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { createStore } from './store.js';
@@ -74,7 +75,7 @@ function servePage(req, res, apps, rest) {
 
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
@@ -129,6 +130,12 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname.startsWith('/ui/apps/') && get && apps) return servePage(req, res, apps, url.pathname.slice('/ui/apps/'.length)); // Caddy's /apps/*
     const hook = post && apps && url.pathname.match(/^\/hook\/([^/]+)\/([^/]+)$/); // Caddy's /hooks/*, the one way in without signing in
     if (hook) return send(res, 202, await apps.hooked(hook[1], hook[2], (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8')));
+    if (url.pathname.startsWith('/api/opencode/') && opencode) {
+      const action = url.pathname.slice('/api/opencode/'.length);
+      if (get && action === 'status') return send(res, 200, opencode.status());
+      if (post && action === 'install') { opencode.install().catch((e) => console.error(e.message)); return send(res, 200, opencode.status()); } // a long download: the page watches the status
+      if (post && action === 'restart') { await opencode.restart(); return send(res, 200, opencode.status()); }
+    }
     if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length));
     if (url.pathname === '/api/chats' && get) { const l = await hub.list(); return send(res, 200, { ...l, chats: l.chats.filter((c) => !onBoard(c.id)) }); } // past conversations; a ticket's and a workflow's are on the board
     if (url.pathname === '/api/chats/search' && get) return send(res, 200, { chats: (await hub.search(url.searchParams.get('q') || '')).filter((c) => !onBoard(c.id)) });
@@ -365,7 +372,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text: run.message, url: `/?app=${encodeURIComponent(app)}` });
     if (!fake) notify({ kind: 'failed', title: app, text: run.message }).catch(() => {}); // ntfy out of reach must not stop the service
   }, fake ? 1000 : undefined);
-  createServer({ hub, workspace, apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const opencode = fake ? null : createOpencode(); // nothing is downloaded or started until it is asked for
+  createServer({ hub, workspace, opencode, apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, apps });
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); process.exit(0); });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }
