@@ -41,18 +41,25 @@ function setup(options = {}) {
     if (verb === 'rm') { for (const n of args.slice(2)) containers.delete(n); return ok(); }
     if (verb === 'rename') { containers.set(args[2], containers.get(args[1])); containers.delete(args[1]); return ok(); }
     if (verb === 'stop') { containers.get(last).running = false; return ok(); }
+    if (verb === 'exec' && args.includes('sh')) return ok(broken.tcp || '');
     if (verb === 'exec') return broken.graph ? ok(JSON.stringify({ errors: [broken.graph] })) : ok(JSON.stringify({ graph: GRAPH }));
     if (verb === 'logs') return ok('Traceback: boom hunter22');
     return ok();
   };
-  const fetcher = async (url) => new Response(url.endsWith('/bad') ? 'no' : '{"ok":true}', { status: url.endsWith('/bad') ? 500 : 200 });
+  const fetcher = async (url) => {
+    const at = new URL(url).pathname;
+    if (at === '/busy') return Response.json({ busy: !!broken.busy });
+    if (at === '/upcoming') return Response.json(broken.due ? [{ flow: 'run', at: new Date(broken.due).toISOString() }] : []);
+    if (at === '/hook' || at.startsWith('/run/')) return Response.json({ run: 'r1' }, { status: at === '/hook' ? 202 : 200 });
+    return new Response(url.endsWith('/bad') ? 'no' : '{"ok":true}', { status: url.endsWith('/bad') ? 500 : 200 });
+  };
   // a made-up machine: one address at home, one public, one Docker bridge
   const interfaces = () => ({ lo: [{ family: 'IPv4', address: '127.0.0.1', cidr: '127.0.0.1/8', internal: true }],
     eth0: [{ family: 'IPv4', address: '192.168.50.2', cidr: '192.168.50.2/24' }],
     wan0: [{ family: 'IPv4', address: '203.0.113.7', cidr: '203.0.113.7/24' }],
     'br-1': [{ family: 'IPv4', address: '172.30.0.1', cidr: '172.30.0.1/16' }] });
   const box = createAppBox({ dir, prefix: 't', exec, fetcher, wait: 0, poll: 1, interfaces, ask: 'http://172.30.0.1:7692', ...options });
-  return { box, dir, broken, containers, networks, ran };
+  return { box, dir, broken, containers, networks, ran, exec, fetcher, interfaces };
 }
 const make = async (box, id = 'todo', f = files) => { assert.equal((await box.test({ id, files: f })).passed, true); return box.create({ id, files: f }); };
 
@@ -458,4 +465,177 @@ test('a run the graph does not account for marks the canvas as maybe incomplete'
   assert.equal(box.graph('todo').incomplete, undefined);
   report('GET /api/x', 'b', 'a');
   assert.match(box.graph('todo').incomplete, /a after b/);
+});
+
+const MIN = 60_000;
+const clocked = (options = {}) => { const clock = { at: Date.parse('2026-01-05T10:00:00Z') }; return { clock, ...setup({ now: () => clock.at, ...options }) }; };
+const launches = (ran) => ran.filter((a) => a[0] === 'run' && !a.includes('--rm') && a[a.indexOf('--name') + 1] === 't-todo' || a[0] === 'run' && a[a.indexOf('--name') + 1] === 't.next.todo').length;
+const asleep = async (box) => (await box.get('todo')).asleep === true;
+
+test('an app sleeps after 30 minutes without a visit, run or open connection, and not before', async () => {
+  const { box, clock, broken, containers } = clocked();
+  await make(box);
+  clock.at += 29 * MIN; await box.tick();
+  assert.equal(await asleep(box), false);
+  await box.address('todo'); // a visit: the half hour starts again
+  clock.at += 29 * MIN; await box.tick();
+  assert.equal(await asleep(box), false);
+  broken.tcp = '   1: 0200000A:1F40 0100000A:C350 01 00000000:00000000\n'; // a connection is open
+  clock.at += 2 * MIN; await box.tick();
+  assert.equal(await asleep(box), false);
+  broken.tcp = '   0: 00000000:1F40 00000000:0000 0A 00000000:00000000\n'; // only listening
+  const report = { run: 'a1', seq: 1, trigger: 'hand', name: 'run', status: 'running', started: clock.at + 30 * MIN, steps: [] };
+  clock.at += 30 * MIN; box.record('todo', report); await box.tick();
+  assert.equal(await asleep(box), false, 'not during a run');
+  box.record('todo', { ...report, seq: clock.at * 1000, status: 'ok', ended: clock.at });
+  clock.at += 29 * MIN; await box.tick();
+  assert.equal(await asleep(box), false, 'the run counts as use');
+  clock.at += 2 * MIN; await box.tick();
+  assert.equal(await asleep(box), true);
+  assert.equal(containers.get('t-todo').running, false);
+  assert.equal(await box.address('todo'), '');
+});
+
+test('two visits at once wake it once; keep awake and a stop by the user are held to', async () => {
+  const { box, clock, ran, containers } = clocked();
+  await make(box);
+  clock.at += 30 * MIN; await box.tick();
+  assert.equal(await asleep(box), true);
+  const before = launches(ran);
+  await Promise.all([box.wake('todo'), box.wake('todo')]);
+  await box.wake('todo');
+  assert.equal(launches(ran), before + 1);
+  assert.equal(await asleep(box), false);
+  assert.ok(await box.address('todo'));
+
+  await box.setAwake('todo', true);
+  clock.at += 90 * MIN; await box.tick();
+  assert.equal(await asleep(box), false);
+  await box.setAwake('todo', false);
+  await box.tick();
+  assert.equal(await asleep(box), true);
+  await box.setAwake('todo', true);
+  assert.equal(containers.get('t-todo').running, true, 'switched on, it is woken');
+
+  await box.stop('todo');
+  assert.match((await box.get('todo')).stopped, /You stopped/);
+  const stopped = launches(ran);
+  await box.wake('todo');
+  clock.at += 90 * MIN; await box.tick();
+  assert.equal(launches(ran), stopped);
+});
+
+test('a scheduled app is woken in time, once, also after Homebot was off; a webhook wakes it too', async () => {
+  const { box, dir, clock, broken, ran, exec, fetcher, interfaces } = clocked();
+  await make(box, 'todo', flowFiles);
+  await box.setSchedule('todo', 'run', { cron: '0 12 * * *' });
+  clock.at += 30 * MIN; await box.tick();
+  assert.equal(await asleep(box), false, 'not before Prefect says when the next run is');
+  broken.due = clock.at + 31 * MIN; // the check above counted nothing as use
+  await box.tick();
+  assert.equal(await asleep(box), true);
+  assert.deepEqual((await box.upcoming('todo')).map((r) => r.at), [broken.due]);
+  const before = launches(ran);
+  clock.at = broken.due - 2 * MIN; await box.tick();
+  assert.equal(launches(ran), before);
+  clock.at = broken.due - MIN; await Promise.all([box.tick(), box.tick()]);
+  assert.equal(launches(ran), before + 1);
+  assert.equal(await asleep(box), false);
+
+  // asleep again, Homebot off past the next run: the new one wakes it, and only once
+  broken.due = clock.at + 100 * MIN;
+  clock.at += 30 * MIN; await box.tick();
+  assert.equal(await asleep(box), true);
+  clock.at += 500 * MIN;
+  const again = createAppBox({ dir, prefix: 't', exec, fetcher, wait: 0, poll: 1, interfaces, ask: '', now: () => clock.at });
+  await again.tick(); await again.tick();
+  assert.equal(launches(ran), before + 2);
+  await createAppBox({ dir, prefix: 't', exec, fetcher, wait: 0, poll: 1, interfaces, ask: '', now: () => clock.at }).tick();
+  assert.equal(launches(ran), before + 2, 'one that is awake is left alone');
+
+  broken.due = clock.at + 100 * MIN;
+  clock.at += 30 * MIN; await again.tick();
+  assert.equal(await asleep(again), true);
+  await again.setHook('todo', true);
+  assert.deepEqual(await again.hooked('todo', (await again.get('todo')).hook, '{}'), { run: 'r1' });
+  assert.equal(launches(ran), before + 3);
+});
+
+test('a wake that fails is said once and tried again later, not at every look', async () => {
+  const { box, clock, broken, ran } = clocked();
+  await make(box, 'todo', flowFiles);
+  await box.setSchedule('todo', 'run', { cron: '0 12 * * *' });
+  broken.due = clock.at + 100 * MIN;
+  clock.at += 30 * MIN; await box.tick();
+  broken.health = true;
+  clock.at = broken.due;
+  const told = [], before = launches(ran);
+  await box.tick((f) => told.push(f)); await box.tick((f) => told.push(f));
+  assert.equal(launches(ran), before + 1);
+  clock.at += MIN; await box.tick((f) => told.push(f));
+  assert.equal(launches(ran), before + 2);
+  assert.equal(told.length, 1);
+  assert.equal(await asleep(box), true);
+  assert.match((await box.get('todo')).wakeFailed, /did not start again/);
+  broken.health = false;
+  clock.at += MIN; await box.tick();
+  assert.equal((await box.get('todo')).wakeFailed, undefined);
+  assert.equal(await asleep(box), false);
+});
+
+const change = async (box, n, more = {}) => {
+  const next = { ...files, 'main.py': `# ${n}\n` };
+  assert.ok((await box.test({ id: 'todo', files: next })).passed);
+  return box.update({ id: 'todo', files: next, ...more });
+};
+
+test('the last 10 versions are kept with their reason and chat, and the data is copied before each update', async () => {
+  const { box, dir } = clocked();
+  await make(box);
+  for (let n = 2; n <= 12; n++) {
+    fs.writeFileSync(path.join(dir, 'todo', 'data', 'note'), `from ${n - 1}`);
+    await change(box, n, { reason: `change ${n}`, chat: { id: 'claude:abc', title: 'A chat' } });
+  }
+  const list = box.versions('todo');
+  assert.deepEqual(list.map((v) => v.version), [12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
+  assert.deepEqual([list[0].reason, list[0].chat.id, list[0].running], ['change 12', 'claude:abc', true]);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'todo', 'versions')).map(Number).sort((a, b) => a - b), [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert.deepEqual(list.filter((v) => v.copy).map((v) => v.version), [11, 10, 9], 'three copies');
+});
+
+test('going back keeps today’s data unless the copy is chosen, which keeps today’s as a copy', async () => {
+  const { box, dir, containers, broken } = clocked();
+  await make(box);
+  const data = path.join(dir, 'todo', 'data'), note = () => fs.readFileSync(path.join(data, 'note'), 'utf8');
+  fs.mkdirSync(path.join(data, '.homebot'));
+  fs.writeFileSync(path.join(data, '.homebot', 'db'), 'old');
+  fs.writeFileSync(path.join(data, 'note'), 'first');
+  fs.symlinkSync('/etc/hostname', path.join(data, 'link'));
+  await change(box, 2);
+  fs.writeFileSync(path.join(data, 'note'), 'today');
+  fs.writeFileSync(path.join(data, '.homebot', 'db'), 'new');
+
+  await box.goBack('todo', 1);
+  assert.equal(containers.get('t-todo').code, path.join(dir, 'todo', 'versions', '1'));
+  assert.equal(note(), 'today');
+  assert.equal(box.versions('todo')[0].version, 2, 'going back makes no new version');
+  await assert.rejects(box.goBack('todo', 1), /in use/);
+  await assert.rejects(box.goBack('todo', 9), /not kept/);
+  await assert.rejects(box.goBack('todo', 2, { copy: true }), /no copy/);
+
+  await box.goBack('todo', 2);
+  broken.health = true;
+  await assert.rejects(box.goBack('todo', 1, { copy: true }), /healthy/);
+  assert.equal(note(), 'today', 'a version that does not start leaves the data as it was');
+  assert.equal((await box.get('todo')).version, 2);
+  broken.health = false;
+
+  await box.goBack('todo', 1, { copy: true });
+  assert.equal(note(), 'first');
+  assert.equal(fs.readlinkSync(path.join(data, 'link')), '/etc/hostname', 'a link stays a link');
+  assert.equal(fs.readFileSync(path.join(data, '.homebot', 'db'), 'utf8'), 'new', 'what Homebot keeps there stays today’s');
+  const kept = box.versions('todo').find((v) => v.version === 2).copy;
+  assert.ok(kept, 'today’s data was kept');
+  await box.goBack('todo', 2, { copy: true });
+  assert.equal(note(), 'today');
 });

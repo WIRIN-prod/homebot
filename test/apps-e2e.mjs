@@ -194,6 +194,33 @@ await check('signed out, the app\'s page and its backend are refused', async () 
   assert.equal((await out.request.get(`${BASE}/agents/api/apps/weather`)).status(), 401);
   await out.close();
 });
+await check('an app can be kept awake, and taken back to an earlier version from the Versions tab', async () => {
+  await page.locator('.app-row', { hasText: 'Tally counter' }).click();
+  await page.waitForURL(/app=tally/);
+  await tab('Settings');
+  const awake = page.getByRole('switch', { name: 'Keep awake' });
+  await awake.click();
+  await page.locator('.app-pane [role=switch][aria-label="Keep awake"][aria-checked="true"]').waitFor();
+  await tab('Versions');
+  const row = (n) => page.locator('.app-version-row', { hasText: `Version ${n}` });
+  await row(2).getByText('A new title').waitFor();
+  await row(2).getByRole('button', { name: 'Rename the counter' }).waitFor();
+  await row(1).getByRole('button', { name: 'Go back' }).click();
+  const dialog = page.getByRole('dialog');
+  assert.ok(await dialog.getByLabel(/Keep today’s data/).isChecked(), 'today’s data is kept unless chosen otherwise');
+  await dialog.getByLabel(/Use the data from/).check();
+  await dialog.getByText('Everything the app saved since then is replaced').waitFor();
+  await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/app-go-back.png` });
+  await dialog.getByRole('button', { name: 'Run version 1' }).click();
+  await row(1).getByText('running').waitFor();
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.reload(); // the phone's frame, from a fresh start
+  await tab('Versions');
+  await row(2).getByRole('button', { name: 'Use this' }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll on a phone');
+  await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/app-versions-phone.png` });
+  await page.setViewportSize({ width: 1400, height: 860 });
+});
 await check('pausing shows as paused; the Versions tab shows the program; deleting returns to the list', async () => {
   await page.locator('.app-row', { hasText: 'Morning weather' }).click();
   await page.waitForURL(/app=weather/);
@@ -201,6 +228,9 @@ await check('pausing shows as paused; the Versions tab shows the program; deleti
   await page.getByRole('switch', { name: 'Enabled' }).click();
   await page.waitForFunction(() => document.querySelector('.app-status-title')?.innerText.trim() === 'Paused', null, { timeout: 12000 });
   await tab('Versions');
+  const version = page.locator('.app-version-row', { hasText: 'Version 1' });
+  await version.getByText('running').waitFor();
+  await version.getByText('Created').waitFor();
   await page.locator('.app-code').getByText('def run').first().waitFor();
   await page.getByRole('button', { name: 'More' }).click();
   page.once('dialog', (d) => d.accept());

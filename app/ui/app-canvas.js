@@ -167,7 +167,7 @@ export default function AppCanvas({ app, chosen, onChoose, nudge, onNews, onSave
     <Problem>{error}</Problem>
     {graph?.incomplete && <p className="canvas-incomplete border-b px-3.5 py-1 text-xs text-warning">The canvas may be incomplete: {graph.incomplete}</p>}
     {run?.error && <p className="canvas-error line-clamp-2 border-b px-3.5 py-1 text-xs break-words text-destructive">{run.error}</p>}
-    {!graph ? <Empty className="canvas-empty"><EmptyHeader><EmptyTitle>No canvas for this version</EmptyTitle><EmptyDescription>It was made before the canvas. Its next change draws it.</EmptyDescription></EmptyHeader></Empty>
+    {!graph ? <Empty className="canvas-empty"><EmptyHeader><EmptyTitle>No canvas for this version</EmptyTitle><EmptyDescription>It was made before the canvas, or is no longer kept.</EmptyDescription></EmptyHeader></Empty>
       : !graph.paths.length ? <Empty className="canvas-empty"><EmptyHeader><EmptyTitle>No steps to show</EmptyTitle><EmptyDescription>This app is only a page: it has no backend routes and no flows.</EmptyDescription></EmptyHeader></Empty>
       : <div className="flex min-h-0 flex-1">
         <Flow key={JSON.stringify([graph.version, graph.paths.map((p) => [p.name, p.triggers.length, p.nodes.length])])} graph={graph} run={run} picked={picked} onPick={setSel}/>

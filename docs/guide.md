@@ -165,7 +165,7 @@ Small web apps that the agents write for you: each has its own page, backend, sa
 Under **Apps** in the sidebar (a tab on a phone) an app opens on its **Canvas**: what starts it (page clicks, the schedule, the webhook) and the steps each one leads to, left to right, with what the latest run or an earlier one did to each. Above it are **Open**, **Run** and **Change with agent**, which opens a chat about it.
 
 Click a trigger or a step to open it (beside the canvas on a computer, as a sheet on a phone). A step shows what went in and came out in the run on the canvas, its error and time, its settings, its secrets and its code, and has its own **Change with agent**. A trigger shows the schedule, the webhook or the page's address; a flow's own settings are there too. **Save** checks each value's type and applies it from the next run or click. A secret shows only as set or missing. If an update drops a setting you had saved, the app's page says which.
- Beside the canvas, **Runs** has each run’s output, **Settings** its addresses, switches, schedule, webhook, settings and secrets, and **Versions** its code. Deleting moves the app and its data aside; nothing is erased.
+ Beside the canvas, **Runs** has each run’s output, **Settings** its addresses, switches, schedule, webhook, settings and secrets, and **Versions** its kept versions and code. Deleting moves the app and its data aside; nothing is erased.
 
 - **Secrets** belong to one app. You type the values on the app's page; the agents see only the names.
 - **Run history and notifications** need the ask endpoint: set `ASK_BIND` and `ASK_KEY` (see [Board](#board)). Each app gets a key of its own that works for that app only. Without it apps still run, but show no runs.
@@ -188,6 +188,18 @@ sed -i '/^HOMEBOT_APP_SITES=/d' .env && node --env-file=.env scripts/app-sites.m
 Do it again when `HOMEBOT_SITES` or the ports change; adding an app needs nothing. The agent service reads `HOMEBOT_SITES` and `HOMEBOT_APP_PORTS` too, so put the same values in `~/.config/homebot/agents.env`.
 
 An app opens only for someone signed in to Homebot. It gets a cookie of its own for that; it never sees Homebot's, and signing out of Homebot ends it too.
+
+### Versions and going back
+
+Every change you approve is a version, with its date, a one-line reason and the chat it came from. The last 10 are kept. Before an update Homebot also copies the app's data, and keeps the last 3 copies.
+
+**Go back** on the **Versions** tab runs an earlier version. It keeps today's data unless you choose the copy from before that update; the dialog says what would be replaced, and today's data is copied first. Secrets and Keep awake stay as they are, and so do schedules, the webhook and settings that the older code still has.
+
+### Sleep and wake
+
+An app unused for 30 minutes (no visit, run or open connection) is stopped to save memory. The next visit starts it: the page waits a moment, or shows "Starting…" and reloads by itself. A webhook starts it too and is not lost. A scheduled app is woken a minute before its run, so it runs on time. After Homebot or the machine was off, one missed run of each schedule is made up, not all of them.
+
+Waking takes about 3 seconds for an app that is only a page, and about 11 seconds for one with a schedule or webhook (measured on one home server; the first wake after Homebot restarts takes a few seconds longer). Turn on **Keep awake** on the app's page for a webhook that must answer at once, or for an app that does something on a timer of its own. An app you stopped, or one stopped for having too much data, is not woken.
 
 ### Schedules and webhooks
 

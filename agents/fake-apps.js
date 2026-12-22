@@ -66,6 +66,7 @@ function fakeDocker() {
     if (verb === 'rm') for (const name of args.slice(2)) containers.delete(name);
     if (verb === 'rename') { containers.set(args[2], containers.get(args[1])); containers.delete(args[1]); }
     // the canvas's graph is read for real, with this machine's Python: it only parses (Node apps need the image's acorn)
+    if (verb === 'exec' && args.includes('sh')) return ok(); // no open connections
     if (verb === 'exec') return ok(execFileSync('python3', ['-I', fileURLToPath(new URL('../apps-runtime/python/graph.py', import.meta.url)), containers.get(args[3]).code], { encoding: 'utf8' }));
     if (verb === 'logs') return ok('the app printed this');
     return ok();
@@ -80,6 +81,7 @@ function fakeFlows(docker, box) {
   let runs = 0;
   return async (u, { body } = {}) => {
     const url = new URL(u), c = docker.at(url.hostname);
+    if (url.pathname === '/busy') return json({ busy: false });
     if (url.pathname === '/health') return json({ state: 'ready', flows: flowsOf(c.code) });
     if (url.pathname === '/upcoming') return json(Object.keys(box().find({ id: c.id }).schedules || {}).map((flow) => ({ flow, at: new Date(Date.now() + 3600_000).toISOString() })));
     if (url.pathname === '/failed') return json(failed.get(c.id) || []);
@@ -198,6 +200,9 @@ export function fakeApps({ demo = false, notices = null, now = Date.now, ...opti
     box.address = async (id) => (box.find({ id }) ? `127.0.0.1:${server.address().port}` : '');
     (async () => {
       for (const app of [DEMO, ...MORE]) { await api.test(app); await api.create(app); }
+      // a second version of one, to go back from
+      const tally = { ...MORE[0], files: { ...MORE[0].files, 'ui/index.html': PAGE.replace('Tally', 'Tally 2') }, reason: 'A new title', chat: { id: 'claude:demo', title: 'Rename the counter' } };
+      await api.test(tally); await api.update(tally);
       await api.run(DEMO.id, {});
     })().catch((e) => console.error('demo apps:', e.message));
   }

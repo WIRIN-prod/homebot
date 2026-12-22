@@ -160,6 +160,53 @@ async function flows() {
   console.log(`flows: old format unchanged, webhook, schedule once, failure told once, ask() limits, update OK; memory ${memory}`);
 }
 
+// versions and sleep: a box of its own with a half minute of no use instead of half an hour
+async function restAndGoBack() {
+  const quick = createAppBox({ memory: '256m', ask: `http://${asked.address}:${asked.port}`, askKey, notices: { add: (n) => notices.push(n) }, idle: 5000 });
+  const nap = async (id, seconds = 30) => { await new Promise((ok) => setTimeout(ok, 6000)); await until(async () => { await quick.tick(); return quick.find({ id }).asleep; }, `${id} to sleep`, seconds); };
+  const woken = async (id) => { const at = Date.now(); await quick.wake(id); return ((Date.now() - at) / 1000).toFixed(1); };
+
+  const step = (what) => console.log(`  sleep: ${what}`);
+  const items = () => ask('todo', '/api/items');
+  step('a page app falls asleep');
+  await nap('todo');
+  assert.equal(await quick.address('todo'), '');
+  const pageOnly = await woken('todo');
+  step(`woken in ${pageOnly} s; going back`);
+  assert.match(await items(), /water the plants/, 'asleep and back, the data is there');
+
+  const next = read('todo'); next['ui/index.html'] = next['ui/index.html'].replace('<title>To-do', '<title>To-do 3');
+  await keep('update', 'todo', next, []);
+  await ask('todo', '/api/items', { text: 'added after the update' });
+  const before = box.find({ id: 'todo' }).version - 1;
+  await box.goBack('todo', before);
+  assert.match(await items(), /added after the update/, 'going back keeps today’s data');
+  await box.goBack('todo', before + 1);
+  await box.goBack('todo', before, { copy: true });
+  assert.doesNotMatch(await items(), /added after the update/);
+  assert.match(await items(), /water the plants/);
+  await box.goBack('todo', before + 1, { copy: true });
+  assert.match(await items(), /added after the update/, 'and today’s was kept');
+
+  await box.remove('hungry'); // frees one of the stage's eight ports
+  step('going back OK; a scheduled app');
+  const id = 'napper', files = { 'main.py': 'from prefect import flow\nfrom homebot import notify\n@flow\ndef run():\n    notify("napper ran")\n' };
+  await keep('create', id, files, []);
+  notices.length = 0;
+  // the next full five minutes that is more than two and a half away, so there is time to fall asleep first
+  const due = Math.ceil((Date.now() + 150_000) / 300_000) * 300_000;
+  await quick.setSchedule(id, 'run', { cron: '*/5 * * * *' });
+  await nap(id, 60);
+  assert.ok(Date.now() < due - 60_000, 'asleep well before the run');
+  step(`asleep, due in ${Math.round((due - Date.now()) / 1000)} s`);
+  await until(async () => { await quick.tick(); return titled('napper ran').length; }, 'the scheduled run', (due - Date.now()) / 1000 + 90);
+  const late = (Date.now() - due) / 1000;
+  assert.ok(late < 20, `it ran ${late} s late`);
+  await nap(id, 60);
+  const withFlows = await woken(id);
+  console.log(`sleep: slept, woken for a visit (page only ${pageOnly} s, with flows ${withFlows} s), scheduled run ${late.toFixed(1)} s after its time; going back with and without the data OK`);
+}
+
 const calls = [{ path: '/' }, { method: 'POST', path: '/api/items', body: { text: 'try it' }, contains: 'try it' }];
 try {
   for (const sample of ['todo', 'todo-node']) {
@@ -312,6 +359,7 @@ def note(body: dict):
   console.log(`fence: home, ${homebot.length} Homebot stand-ins and the other app shut; internet, ask and the allowed device open; rules kept`);
 
   await flows();
+  await restAndGoBack();
 
   await box.remove('todo');
   assert.ok(!fs.existsSync(path.join(dir, 'todo')));

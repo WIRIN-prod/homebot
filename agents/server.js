@@ -317,6 +317,8 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
           hook: () => apps.hook(id, b.on === true),
           schedule: () => apps.schedule(id, String(b.flow || 'run'), { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }),
           start: () => apps.start(id),
+          back: () => apps.back(id, Number(b.version), b.data === 'copy'),
+          awake: () => apps.awake(id, b.on === true),
           delete: () => apps.remove(id),
         };
         if (Object.hasOwn(change, action)) { await change[action](); return send(res, 200, {}); }
@@ -446,7 +448,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const box = fake ? apps.box : real;
   box.watch({ onFailed: ({ app, message }) => appFailed(app, message), onStopped: ({ app, why }) => appFailed(app, why) }, fake ? 1000 : undefined);
   // the gate: who may open which app. The stage's also knows the real containers that its gate test makes.
-  const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => (box.find({ id }) ? box.address(id) : real.address(id)) } : box;
+  const own = (id) => (box.find({ id }) ? box : real);
+  const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
   const gate = createGate({ box: doors, key: process.env.AGENTS_KEY, file: path.join(real.dir, '.signed-out.json') });
   createServer({ hub, workspace, opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });

@@ -106,6 +106,21 @@ try {
     assert.notEqual(after.find((c) => c.name === '__Host-homebot_session').value, 'from-the-app');
   });
 
+  await check('a sleeping app is woken by the visit, which is held until it answers', async () => {
+    const quick = createAppBox({ idle: 1 });
+    await page.goto(HOME);
+    for (const until = Date.now() + 60_000; !box.find({ id: 'todo' }).asleep; await new Promise((ok) => setTimeout(ok, 1000))) {
+      assert.ok(Date.now() < until, 'it did not fall asleep');
+      await quick.tick();
+    }
+    const at = Date.now();
+    await page.goto(byPort);
+    await page.waitForFunction(() => document.title === 'To-do', null, { timeout: 60_000 }); // by way of the "starting" page, when slow
+    console.log(`   woken and shown in ${((Date.now() - at) / 1000).toFixed(1)} s`);
+    assert.equal(box.find({ id: 'todo' }).asleep, undefined);
+    assert.match((await from('/api/items')).text, /water the plants/);
+  });
+
   // Homebot and the other app, as a hostile app's page attacks them: by port (the same site, cookies sent) and by name
   for (const [how, hostile, other] of [['by port', `https://localhost:${bad.port}`, byPort], ['by name', 'https://hostile.localhost:18444', byName]]) {
     await check(`a hostile page (${how}) reads and changes nothing in Homebot or another app`, async () => {

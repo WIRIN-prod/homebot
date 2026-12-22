@@ -17,6 +17,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Problem } from './forms';
 import StatusDot from './status-dot';
 import AppCanvas from './app-canvas';
+import Versions from './app-versions';
 import { addresses, Schedule, Secrets, SettingsForm, specOf, Webhook } from './app-forms';
 import { agentApi, ago } from '../../lib/chat';
 import { sayCron } from '../../lib/canvas';
@@ -145,7 +146,7 @@ function Run({ run, url, onOpen, onShow }) {
   </li>;
 }
 
-export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
+export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav }) {
   const [app, setApp] = useState(null);
   const [last, setLast] = useState(null); // the newest finished run, in full
   const [error, setError] = useState('');
@@ -180,8 +181,10 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
   const at = !old && app.ui ? addresses(app) : null;
   const href = old ? app.ui && `/apps/${id}/` : at?.port;
   const ask = (text) => onAsk(text);
-  const status = !old && !app.running ? ['failed', 'Not running', app.stopped || 'Its container is not running.']
+  const stopped = !old && !app.running && (!app.asleep || !!app.wakeFailed);
+  const status = stopped ? ['failed', 'Not running', app.stopped || (app.wakeFailed ? 'It did not start again.' : 'Its container is not running.')]
     : app.paused ? ['', 'Paused', 'It will not run until you turn it on.']
+    : app.asleep ? ['', 'Asleep', 'Unused for a while. It starts on the next visit, webhook or scheduled run.']
     : running ? ['running', 'Running now', `Started ${when(last.run.at)}.`]
     : failed ? ['failed', 'Last run failed', `${when(last.run.at)}${last.run.seconds ? `, after ${sec(last.run.seconds)}` : ''}.`]
     : last ? ['finished', 'Last run succeeded', `${when(last.run.at)}${last.run.seconds ? `, took ${sec(last.run.seconds)}` : ''}.`]
@@ -195,12 +198,12 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
     {at && <p className="app-addresses flex flex-col break-all">{[at.name, at.port].filter(Boolean).map((url) => <a key={url} className="text-link hover:underline" href={url} target="_blank" rel="noopener noreferrer">{url}</a>)}</p>}
     <div className="flex flex-wrap gap-4">
       {runnable && <label className="flex items-center gap-1.5">Enabled<Switch checked={!app.paused} disabled={busy === 'pause'} onCheckedChange={(on) => act('pause', () => agentApi(`apps/${id}/pause`, { paused: !on }))} aria-label="Enabled"/></label>}
+      {!old && <label className="flex items-center gap-1.5" title="Without this it sleeps after 30 minutes unused">Keep awake<Switch checked={!!app.awake} disabled={busy === 'awake'} onCheckedChange={(on) => act('awake', () => agentApi(`apps/${id}/awake`, { on }))} aria-label="Keep awake"/></label>}
       <label className="flex items-center gap-1.5">Notifications<Switch checked={!app.muted} disabled={busy === 'mute'} onCheckedChange={(on) => act('mute', () => agentApi(`apps/${id}/mute`, { muted: !on }))} aria-label="Notifications"/></label>
     </div>
   </section>;
   const tabs = old ? [['runs', 'Runs'], ['code', 'Code']] : [['canvas', 'Canvas'], ['runs', 'Runs'], ['settings', 'Settings'], ['versions', 'Versions']];
   const shown = tabs.some(([v]) => v === tab) ? tab : tabs[0][0];
-  const stopped = !old && !app.running;
 
   return <section className="app-pane flex h-full min-h-0 flex-col" aria-label={app.name}>
     <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2">
@@ -224,7 +227,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
         <Problem>{error}</Problem>
         {app.dropped && <Alert className="app-dropped"><AlertTitle>Some saved settings were dropped</AlertTitle><AlertDescription>The new version no longer has these, or takes another kind of value: {app.dropped.join(', ')}. Saving its settings clears this note.</AlertDescription></Alert>}
         {old && <Alert className="app-not-moved"><AlertTitle>Not moved yet</AlertTitle><AlertDescription>This app still runs the old way, as before. It can be changed once it has been moved to the new platform.</AlertDescription></Alert>}
-        {stopped && <Alert className="app-stopped"><AlertTitle>Not running</AlertTitle><AlertDescription>{app.stopped || 'Its container is not running.'}</AlertDescription>
+        {stopped && <Alert className="app-stopped"><AlertTitle>Not running</AlertTitle><AlertDescription className="whitespace-pre-wrap break-words">{app.stopped || app.wakeFailed || 'Its container is not running.'}</AlertDescription>
           <AlertAction><Button size="sm" variant="outline" disabled={busy === 'start'} onClick={() => act('start', () => agentApi(`apps/${id}/start`, {}))}>Start</Button></AlertAction></Alert>}
         {missing.length > 0 && <Alert className="app-need"><AlertTitle>Add {missing.length > 1 ? `${missing.length} secrets` : 'a secret'} before it can run</AlertTitle>
           <AlertDescription className="flex flex-col gap-2">
@@ -270,7 +273,8 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
       </div></TabsContent>}
 
       <TabsContent value={old ? 'code' : 'versions'} className="flex-none"><div className="mx-auto flex max-w-3xl flex-col gap-2 p-3.5">
-        {!old && <h3 className="app-version text-sm font-medium">Version {app.version}<span className="font-normal text-muted-foreground"> (running)</span></h3>}
+        {!old && <><h3 className="app-version text-sm font-medium">Version {app.version}<span className="font-normal text-muted-foreground"> (running)</span></h3>
+          <Versions app={app} busy={busy} act={act} onOpenChat={onOpenChat}/><h3 className="pt-3 text-sm font-medium">Code of version {app.version}</h3></>}
             {old ? <><pre className="app-code overflow-auto rounded-md bg-muted p-3 text-xs">{app.code}</pre>{app.requirements && <pre className="rounded-md bg-muted p-3 text-xs">{app.requirements}</pre>}</>
               : Object.entries(app.files).map(([name, text]) => <div key={name} className="flex flex-col gap-1"><h3 className="font-mono text-xs text-muted-foreground">{name}</h3><pre className="app-code max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs">{text}</pre></div>)}
             <p className="text-xs text-muted-foreground">The agent tests every change before it is applied.</p>

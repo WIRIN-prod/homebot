@@ -22,9 +22,14 @@ export function foreign(headers, method) {
 const page = (status, title, text) => ({ status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'" },
   body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><h1>${title}</h1><p>${text}</p>` });
 const to = (location, more = {}) => ({ status: 302, headers: { location, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', ...more } });
+// shown while a sleeping app starts; it reloads itself until the app answers
+const starting = () => {
+  const it = page(503, 'Starting…', 'This app was asleep. It will show in a moment.');
+  return { ...it, headers: { ...it.headers, 'retry-after': '2' }, body: it.body.replace('<title>', '<meta http-equiv="refresh" content="2"><title>') };
+};
 const noApp = () => page(404, 'No such app', 'There is no app at this address.');
 
-export function createGate({ box, key, file, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', now = Date.now }) {
+export function createGate({ box, key, file, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', now = Date.now, hold = 2000 }) {
   const secret = crypto.createHmac('sha256', key || '').update('app cookies').digest();
   const sign = (...parts) => crypto.createHmac('sha256', secret).update(parts.join('\n')).digest('base64url');
   const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -81,12 +86,21 @@ export function createGate({ box, key, file, sites = process.env.HOMEBOT_SITES |
       const { id } = found.app;
       let url; try { url = new URL(`https://app${headers['x-forwarded-uri'] || '/'}`); } catch { return noApp(); }
       if (url.pathname === '/_homebot/enter') return enter(id, url.searchParams);
+      const visit = method === 'GET' && [undefined, 'document'].includes(headers['sec-fetch-dest']);
       if (!signedIn(headers, id)) {
-        const visit = method === 'GET' && [undefined, 'document'].includes(headers['sec-fetch-dest']);
         if (!visit) return page(401, 'Sign in required', 'Open the app again.');
         return to(`${found.home}/open-app?${new URLSearchParams({ app: id, by: found.by, to: url.pathname + url.search })}`);
       }
-      const address = await box.address(id);
+      let address = await box.address(id);
+      if (!address && box.find({ id })?.asleep) {
+        // the request is held until the app is up; a page visit that takes longer gets the "starting" page instead
+        const woken = box.wake(id).then(() => true, () => false);
+        let timer;
+        const up = await (visit ? Promise.race([woken, new Promise((done) => { timer = setTimeout(done, hold, 'still'); })]) : woken);
+        clearTimeout(timer);
+        if (up === 'still') return starting();
+        if (up) address = await box.address(id);
+      }
       if (!address) return page(503, 'This app is not running', 'Open Apps in Homebot to see why.');
       return { status: 200, headers: { 'x-homebot-upstream': address } };
     },

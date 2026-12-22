@@ -359,6 +359,23 @@ class Record(unittest.TestCase):
         clicked = httpx.post(Flows.app.page + "/api/start", timeout=10).json()["run"]
         self.assertEqual(reported(clicked)["trigger"], "page")
 
+    def test_after_being_off_one_missed_run_is_made_up_and_being_busy_is_told(self):
+        busy = lambda: httpx.get(Flows.app.control + "/busy", timeout=10).json()["busy"]
+        until(lambda: busy() is False, 60)
+        going = Flows.app.run("slow", {"seconds": 5}, wait=0)["run"]
+        until(busy, 10)
+        until(lambda: RUNS.get(going, {}).get("status") == "ok", 40)
+        Flows.configure("app.json", Flows.manifest(schedules={"slow": {"cron": "* * * * *"}}, settings={"slow": {"seconds": 0}}))
+        until(lambda: httpx.get(Flows.app.control + "/upcoming", timeout=10).json(), 30)
+        Flows.app.stop()
+        time.sleep(150)  # at least two runs are missed
+        time.sleep((65 - time.time() % 60) % 60)  # started just after a minute, so no new one is due for a while
+        RUNS.clear()
+        Flows.app = Instance(Flows.root, 8100).ready()
+        time.sleep(30)
+        self.assertEqual([r["trigger"] for r in RUNS.values()], ["schedule"])
+        Flows.configure("app.json", Flows.manifest())
+
     def test_async_flows_and_tasks_and_a_flow_inside_a_flow(self):
         run = Flows.app.run("later")
         self.assertEqual(run["state"], "COMPLETED", run)

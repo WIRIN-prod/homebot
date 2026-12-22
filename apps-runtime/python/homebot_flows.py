@@ -31,6 +31,8 @@ os.environ.update(
     PREFECT_SERVER_SERVICES_DB_VACUUM_ENABLED="events,flow_runs",
     PREFECT_SERVER_SERVICES_DB_VACUUM_RETENTION_PERIOD="2592000",  # Homebot keeps the history; this is 30 days
     PREFECT_RUNNER_POLL_FREQUENCY="2",
+    # registering a flow drops its coming runs; they are back within seconds, not a minute, so a woken app misses none
+    PREFECT_SERVER_SERVICES_SCHEDULER_LOOP_SECONDS="5",
 )
 
 import httpx  # noqa: E402
@@ -146,6 +148,25 @@ def serve_flows():
     return thread
 
 
+def one_missed():
+    """After the app was off, one missed run of each schedule is made up, not all of them (none while paused)."""
+    late = {"state": {"type": {"any_": ["SCHEDULED"]}}, "expected_start_time": {"before_": datetime.now(timezone.utc).isoformat()}}
+    paused = homebot._read("app.json").get("paused")
+    seen, drop = set(), []
+    for offset in range(0, 10_000, 200):  # newest first
+        runs = api("POST", "/flow_runs/filter", {"flow_runs": late, "sort": "EXPECTED_START_TIME_DESC", "limit": 200, "offset": offset})
+        for run in runs:
+            if not run.get("auto_scheduled"):
+                continue  # a webhook's or a hand's
+            if paused or run["deployment_id"] in seen:
+                drop.append(run["id"])
+            seen.add(run["deployment_id"])
+        if len(runs) < 200:
+            break
+    while drop:  # only now, so the pages above did not shift
+        api("POST", f"/flow_runs/{drop.pop()}/set_state", {"state": {"type": "CANCELLED", "message": "Missed while the app was off."}})
+
+
 def brief(run):
     message = homebot._hide_secrets((run.get("state") or {}).get("message") or "")  # it may end up in a notification
     return {"run": run["id"], "state": run["state_type"], "message": message[:2000]}
@@ -193,6 +214,14 @@ def upcoming():
     return [{"flow": names.get(r["deployment_id"], r["name"]), "at": r["expected_start_time"]} for r in runs]
 
 
+def busy():
+    """Whether a run is going, or waiting to: the app is not put to sleep then."""
+    now = datetime.now(timezone.utc).isoformat()
+    going = api("POST", "/flow_runs/filter", {"flow_runs": {"state": {"type": {"any_": ["RUNNING", "PENDING", "CANCELLING"]}}}, "limit": 1})
+    due = {"state": {"type": {"any_": ["SCHEDULED"]}}, "expected_start_time": {"before_": now}}
+    return {"busy": bool(going or api("POST", "/flow_runs/filter", {"flow_runs": due, "limit": 1}))}
+
+
 class Control(BaseHTTPRequestHandler):
     def answer(self, status, body):
         data = json.dumps(body).encode()
@@ -212,6 +241,8 @@ class Control(BaseHTTPRequestHandler):
                 return self.answer(503 if state == "starting" else 200, {"state": state, "flows": sorted(flows)})
             if state != "ready":
                 return self.answer(503, {"error": "The app's flows are still starting. Try again in a moment."})
+            if method == "GET" and parts == ["busy"]:
+                return self.answer(200, busy())
             if method == "GET" and parts == ["upcoming"]:
                 return self.answer(200, upcoming())
             if method == "GET" and parts == ["failed"]:
@@ -268,6 +299,7 @@ def main():
                 time.sleep(0.3)
         sync_secrets()
         clear_orphans()  # before the runner takes anything
+        one_missed()
         worker = serve_flows()
         seen = None
         while server.poll() is None and worker.is_alive():

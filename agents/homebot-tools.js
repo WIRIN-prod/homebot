@@ -15,7 +15,8 @@ const appFields = { id: { type: 'string', description: 'lowercase letters, digit
   files: { type: 'object', additionalProperties: { type: 'string' }, description: 'the whole app: file name → text, with main.py or server.js; see app_guide' },
   calls: { type: 'array', items: { type: 'object' }, description: 'app_test: what to try, like {"method", "path", "body", "status", "contains"} or {"flow", "parameters"}' },
   schedules: { type: 'object', description: 'flow name → {"cron", "timezone"}' }, webhook: { type: 'string', description: 'the flow a webhook call starts' },
-  settings: { type: 'object', description: 'step or flow name → its arguments’ defaults' }, secrets: { type: 'array', items: { type: 'string' } } };
+  settings: { type: 'object', description: 'step or flow name → its arguments’ defaults' }, secrets: { type: 'array', items: { type: 'string' } },
+  reason: { type: 'string', description: 'app_create and app_update: one line saying what this version does or changes' } };
 const APP_TOOLS = {
   app_guide: ['How to write an app for Homebot (read this before writing one).', obj({})],
   app_list: ['List the apps with their schedule and last run.', obj({})],

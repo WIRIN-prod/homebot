@@ -19,6 +19,10 @@ const FLOW_RE = /^[A-Za-z_]\w{0,60}$/; // a flow is known by its function's name
 const FILES = 100, FILE = 2_000_000, TOTAL = 10_000_000;
 const CALLS = 20, ANSWER = 100_000, DEVICES = 20;
 const PARAMS = 20_000; // settings, and what a run is started with
+const KEEP_VERSIONS = 10, KEEP_COPIES = 3;
+const IDLE = 30 * 60_000; // unused this long, an app is stopped until it is wanted again
+const EARLY = 60_000; // and woken this long before its next schedule: Prefect needs up to 17 seconds to start
+const RETRY = 30_000; // a wake that failed is not tried again sooner
 const REPORTS = 600, REPORTED = 20_000_000; // what one app may report about its runs in a minute: how often, and how much
 
 // the ports that plain links use, one per app; Caddy lists the same ones (scripts/app-sites.mjs)
@@ -105,7 +109,7 @@ export function createAppBox({
   net = process.env.HOMEBOT_APP_NET || '10.213', // the first half of a /16; every app takes a /28 of it
   image = process.env.HOMEBOT_APP_IMAGE || 'homebot-app:latest',
   memory = '512m', flowMemory = '1g', cpus = '1', pids = 256, dataLimit = 1e9, wait = 40_000, poll = 500,
-  askKey = process.env.ASK_KEY || '', notices = null, now = Date.now,
+  askKey = process.env.ASK_KEY || '', notices = null, now = Date.now, idle = IDLE,
   ask = askUrl(), interfaces = os.networkInterfaces, ports = appPorts(),
   exec = run, fetcher = globalThis.fetch,
 } = {}) {
@@ -344,8 +348,151 @@ export function createAppBox({
     known.delete(id); // asked for again while the two were changing places
   }
 
+  // saved values the code of a version no longer has, or takes another kind of value for, are dropped; `saved` names those to report
+  function fitted(code, settings, saved) {
+    const gone = [];
+    const kept = Object.fromEntries(Object.entries(settings).map(([step, args]) => [step, Object.fromEntries(Object.entries(args).filter(([name, value]) => {
+      const spec = declared(code, step, name), keeps = !!spec && fits(spec, value);
+      if (!keeps && Object.hasOwn(saved?.[step] || {}, name)) gone.push(`${step}.${name}`);
+      return keeps;
+    }))]).filter(([, args]) => Object.keys(args).length));
+    return { settings: kept, ...(gone.length ? { dropped: gone } : {}) };
+  }
+
+  // what each kept version was, beside the app where it cannot write: [{ version, at, reason, chat, backend, flows, flowNames, secrets }]
+  const history = (id) => { const h = readJson(appFile(id, 'versions.json')); return Array.isArray(h) ? h : []; };
+  // the last ten, and the one that runs, however old
+  function remember(id, entry) {
+    const all = [...history(id).filter((v) => v.version !== entry.version), entry].sort((a, b) => b.version - a.version);
+    const keeps = all.filter((v, i) => i < KEEP_VERSIONS || v.version === mustHave(id).version);
+    writeJson(appFile(id, 'versions.json'), keeps);
+    for (const old of fs.readdirSync(appFile(id, 'versions')).map(Number)) {
+      if (keeps.some((v) => v.version === old)) continue;
+      fs.rmSync(appFile(id, path.join('versions', String(old))), { recursive: true, force: true });
+      fs.rmSync(graphFile(id, old), { force: true });
+    }
+  }
+
+  // copies of data/ in copies/<the version that was running>-<when>, newest first. What Homebot keeps there
+  // (.homebot: Prefect's database, the outbox) is left out, so going back to a copy never runs anything again.
+  const copies = (id) => {
+    let names = []; try { names = fs.readdirSync(appFile(id, 'copies')); } catch {}
+    return names.map((n) => n.match(/^(\d+)-(\d+)$/)).filter(Boolean).map(([name, from, at]) => ({ name, from: +from, at: +at })).sort((a, b) => b.at - a.at);
+  };
+  const copyName = (id, from) => `${from}-${Math.max(now(), (copies(id)[0]?.at || 0) + 1)}`; // never the same twice
+  const dropCopies = (id) => { for (const old of copies(id).slice(KEEP_COPIES)) fs.rmSync(appFile(id, path.join('copies', old.name)), { recursive: true, force: true }); };
+  // links are copied as links, never followed; a pipe or a socket is nothing to keep
+  async function copyTree(from, to) {
+    const own = path.join(from, '.homebot');
+    await fs.promises.cp(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true,
+      filter: async (src) => { if (src === own) return false; const s = await fs.promises.lstat(src); return s.isFile() || s.isDirectory() || s.isSymbolicLink(); } });
+  }
+  // the app is held still while its data is copied, so a database is not caught halfway
+  async function copyData(id, from) {
+    const data = appFile(id, 'data'), to = appFile(id, path.join('copies', copyName(id, from))), part = `${to}.part`;
+    const up = (await state(nameOf(id))).running;
+    const paused = up && !(await docker(['pause', nameOf(id)])).code;
+    if (up && !paused) await must(['stop', nameOf(id)], 'Stopping the app to copy its data failed'); // one that keeps restarting cannot be paused
+    try {
+      fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+      fs.rmSync(part, { recursive: true, force: true });
+      await copyTree(data, part);
+      fs.renameSync(part, to);
+    } catch (e) {
+      fs.rmSync(part, { recursive: true, force: true });
+      throw fail(507, `The app’s data could not be copied, so nothing was changed: ${e.message.slice(0, 300)}`);
+    } finally {
+      if (up) await docker([paused ? 'unpause' : 'start', nameOf(id)]);
+    }
+    dropCopies(id);
+  }
+
+  // what an app.json of a sleeping or stopped one has over a running one's
+  const roused = ({ asleep, due: _, stopped, wakeFailed, ...m }) => m;
+  const used = new Map(); // app id: when it was last visited, started or busy
+  const touch = (id, at = now()) => used.set(id, Math.max(at, used.get(id) || 0));
+  const waking = new Map(), failed = new Map(); // app id: the wake under way; the last one that did not work
+
+  // starts a sleeping app; however many ask at once, it starts once
+  function wake(id) {
+    const last = failed.get(id);
+    if (last && now() - last.at < RETRY) return Promise.reject(last.error);
+    if (!waking.has(id)) {
+      waking.set(id, locked(id, async () => {
+        const m = mustHave(id);
+        touch(id);
+        if (!m.asleep) return;
+        known.delete(id);
+        if (!await running(id)) {
+          const why = await tooBig(id);
+          if (why) { writeJson(appFile(id, 'app.json'), { ...roused(m), stopped: why }); throw fail(409, why); }
+          await ready();
+          try {
+            await launch(id, nameOf(id), { code: appFile(id, path.join('versions', String(m.version))), config: appDir(id), data: appFile(id, 'data'), flows: m.flows, version: m.version });
+            if (!await healthy(nameOf(id), m.flows)) throw fail(502, `The app did not start again. Its log:\n${await logs(nameOf(id), id)}`);
+          } catch (e) {
+            await docker(['stop', nameOf(id)]).catch(() => {});
+            writeJson(appFile(id, 'app.json'), { ...m, wakeFailed: e.message.slice(0, 2000) }); // still asleep; the app's screen says why
+            throw e;
+          }
+        }
+        writeJson(appFile(id, 'app.json'), roused(manifest(id)));
+        touch(id);
+        failed.delete(id);
+      }).catch((error) => { failed.set(id, { at: now(), error }); throw error; }).finally(() => waking.delete(id)));
+    }
+    return waking.get(id);
+  }
+
+  // whether something is going on that a stop would break off: a flow, or an open connection to the page
+  async function busy(id, m) {
+    if (m.flows) {
+      try { if ((await (await fetcher(`http://${await running(id)}:${FLOWS}/busy`, { redirect: 'manual', signal: AbortSignal.timeout(5000) })).json()).busy !== false) return true; }
+      catch { return true; }
+    }
+    const r = await docker(['exec', '--user', `${process.getuid()}:${process.getgid()}`, nameOf(id), 'sh', '-c', 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; true']);
+    // established (01) on the page's port
+    return !!r.code || new RegExp(`^\\s*\\d+: [0-9A-F]+:${PORT.toString(16).toUpperCase().padStart(4, '0')} [0-9A-F]+:[0-9A-F]+ 01 `, 'm').test(r.out);
+  }
+
+  // stops an app nothing has wanted for a while, remembering when its next run is due
+  const sleep = (id) => locked(id, async () => {
+    const m = manifest(id);
+    const unused = () => now() - used.get(id) >= idle;
+    if (!m || m.asleep || m.awake || m.stopped || !unused() || !await running(id)) return;
+    const recent = runs.list(appFile(id, 'runs'));
+    if (recent.some((r) => r.status === 'running')) return touch(id);
+    touch(id, Math.max(0, ...recent.map((r) => r.ended || r.started)));
+    if (!unused()) return;
+    if (await busy(id, m)) return touch(id);
+    const scheduled = m.flows && !m.paused && Object.keys(m.schedules || {}).length;
+    const due = scheduled ? (await upcoming(id)).filter((r) => Object.hasOwn(m.schedules, r.flow)) : [];
+    if (scheduled && !(due[0]?.at - now() > 2 * EARLY)) return; // soon, or not known yet
+    if (!unused()) return; // visited while we looked
+    writeJson(appFile(id, 'app.json'), { ...manifest(id), asleep: true, due }); // from here a visit waits for a wake
+    known.delete(id);
+    await docker(['stop', nameOf(id)]);
+  });
+
+  // every few seconds: what is due is woken, what is unused is put to sleep
+  async function tick(onFailed = () => {}) {
+    await Promise.all(ids().map(async (id) => {
+      try {
+        const m = manifest(id);
+        if (!m || m.stopped) return;
+        if (!m.asleep) {
+          if (!used.has(id)) touch(id); // Homebot has just started: the half hour counts from now
+          if (!m.awake && now() - used.get(id) >= idle) await sleep(id);
+        } else if (!m.paused && m.due?.[0]?.at - now() <= EARLY) {
+          const again = failed.has(id);
+          await wake(id).catch((e) => { if (!again) onFailed({ app: id, flow: m.due[0].flow, message: `It could not be woken for its schedule. ${e.message}`.slice(0, 300) }); });
+        }
+      } catch (e) { console.error(`apps: ${id}: ${e.message}`); }
+    }));
+  }
+
   // keeps a version that passed test() (the very folder that was tested) and runs it
-  async function keep({ id, name, description, files, secrets = manifest(id)?.secrets || [], schedules, webhook, settings = {} }, { update = false } = {}) {
+  async function keep({ id, name, description, files, secrets = manifest(id)?.secrets || [], schedules, webhook, settings = {}, reason, chat }, { update = false } = {}) {
     const target = appDir(id);
     check({ files, schedules, webhook });
     checkSettings(settings);
@@ -361,21 +508,13 @@ export function createAppBox({
       fs.mkdirSync(path.join(target, 'data'), { recursive: true, mode: 0o700 });
       fs.mkdirSync(versions, { recursive: true });
       const version = Math.max(0, ...fs.readdirSync(versions).map(Number).filter(Number.isInteger)) + 1;
-      const { stopped, dropped, ...before } = old || {};
+      const { dropped, ...before } = roused(old || {});
       const m = { created: Date.now(), ...before, settings: withSaved(settings, old?.settings), flowNames: readJson(path.join(box, 'passed')) || [], id, name: String(name || old?.name || id).slice(0, 60), description: String(description ?? old?.description ?? '').slice(0, 500), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now(), flows: hasFlows(files) };
       if (schedules) m.schedules = Object.fromEntries(Object.entries(schedules).map(([flow, s]) => [flow, checkSchedule(flow, s)]));
       if (webhook) m.webhook = webhook;
-      // what the new code no longer has, or takes another kind of value for, is dropped; the app's screen names what was saved
+      // what the new code no longer has is dropped; the app's screen names what was saved
       const code = readJson(path.join(box, 'graph.json'));
-      if (code) {
-        const gone = [];
-        m.settings = Object.fromEntries(Object.entries(m.settings).map(([step, args]) => [step, Object.fromEntries(Object.entries(args).filter(([name, value]) => {
-          const spec = declared(code, step, name), keeps = !!spec && fits(spec, value);
-          if (!keeps && Object.hasOwn(old?.settings?.[step] || {}, name)) gone.push(`${step}.${name}`);
-          return keeps;
-        }))]).filter(([, args]) => Object.keys(args).length));
-        if (gone.length) m.dropped = gone;
-      }
+      if (code) Object.assign(m, fitted(code, m.settings, old?.settings));
       fs.renameSync(path.join(box, 'app'), path.join(versions, String(version)));
       // beside the versions, not in them: the graph belongs to the code and the app cannot write it
       fs.mkdirSync(path.join(target, 'graphs'), { recursive: true });
@@ -389,6 +528,7 @@ export function createAppBox({
         if (!old) fs.rmSync(target, { recursive: true, force: true });
         throw fail(409, `All ${ports.length} ports for apps are taken. Delete an app, or widen HOMEBOT_APP_PORTS.`);
       }
+      if (old) await copyData(id, old.version).catch((e) => { fs.renameSync(path.join(versions, String(version)), path.join(box, 'app')); fs.rmSync(graphFile(id, version), { force: true }); throw e; });
       writeJson(path.join(target, 'app.json'), m);
       try { await swap(id, version); }
       catch (e) {
@@ -397,28 +537,88 @@ export function createAppBox({
         throw e;
       }
       fs.rmSync(box, { recursive: true, force: true });
+      remember(id, { version, at: m.updated, reason: String(reason || (old ? 'Changed' : 'Created')).replace(/\s+/g, ' ').trim().slice(0, 200),
+        ...(chat?.id ? { chat: { id: String(chat.id).slice(0, 200), title: String(chat.title || 'Chat').slice(0, 80) } } : {}),
+        backend: m.backend, flows: m.flows, flowNames: m.flowNames, secrets: m.secrets });
+      failed.delete(id);
+      touch(id);
       return m;
     });
   }
+
+  // runs an earlier (or later) kept version, on today's data or, with `copy`, on the data as it was when that version last ran
+  const goBack = (id, version, { copy = false } = {}) => locked(id, async () => {
+    const old = mustHave(id);
+    const entry = history(id).find((v) => v.version === version);
+    if (!entry) throw fail(404, `Version ${version} is not kept.`);
+    if (version === old.version) throw fail(409, `Version ${version} is the one in use.`);
+    const chosen = copy ? copies(id).find((c) => c.from === version) : null;
+    if (copy && !chosen) throw fail(409, `There is no copy of the data from version ${version} any more.`);
+    const why = !copy && await tooBig(id);
+    if (why) throw fail(409, why);
+    await ready();
+
+    const { dropped, ...before } = roused(old);
+    const { backend, flows, flowNames = [], secrets = [] } = entry;
+    const m = { ...before, version, backend, flows, flowNames, secrets, updated: now() };
+    // a schedule or webhook of a flow that version does not have would stop its flows from starting
+    if (m.schedules) m.schedules = Object.fromEntries(Object.entries(m.schedules).filter(([flow]) => flowNames.includes(flow)));
+    if (m.webhook && !flowNames.includes(m.webhook)) delete m.webhook;
+    const code = readJson(graphFile(id, version));
+    if (code) Object.assign(m, fitted(code, m.settings || {}, old.settings));
+
+    const data = appFile(id, 'data'), fresh = `${data}.new`, today = appFile(id, path.join('copies', copyName(id, old.version)));
+    const own = (from, to) => { if (fs.existsSync(path.join(from, '.homebot'))) fs.renameSync(path.join(from, '.homebot'), path.join(to, '.homebot')); };
+    const wasUp = (await state(nameOf(id))).running;
+    known.delete(id);
+    if (chosen) {
+      fs.rmSync(fresh, { recursive: true, force: true });
+      await copyTree(appFile(id, path.join('copies', chosen.name)), fresh);
+      await docker(['rm', '-f', nameOf(id)]); // it holds the folder it was started with
+      own(data, fresh);
+      fs.renameSync(data, today); // today's data is kept, as one of the copies
+      fs.renameSync(fresh, data);
+    }
+    writeJson(appFile(id, 'app.json'), m);
+    try { await swap(id, version); }
+    catch (e) {
+      writeJson(appFile(id, 'app.json'), old);
+      if (chosen) {
+        await docker(['rm', '-f', nameOf(id), `${prefix}.next.${id}`]);
+        own(data, today);
+        fs.rmSync(data, { recursive: true, force: true });
+        fs.renameSync(today, data);
+        if (wasUp) await swap(id, old.version);
+      }
+      throw e;
+    }
+    dropCopies(id);
+    failed.delete(id);
+    touch(id);
+    return m;
+  });
 
   const tooBig = async (id) => ((await sizeOf(path.join(appDir(id), 'data'))) > dataLimit
     ? `Stopped: its saved data is over ${dataLimit / 1e9} GB (or cannot be read). Remove some of it, then start the app again.` : '');
 
   // (re)starts the current version in a new container
   const start = (id) => locked(id, async () => {
-    const { stopped, ...m } = mustHave(id);
+    const m = roused(mustHave(id));
     const why = await tooBig(id);
     if (why) throw fail(409, why);
     await ready();
     await swap(id, m.version);
     writeJson(path.join(appDir(id), 'app.json'), m);
+    failed.delete(id);
+    touch(id);
   });
 
-  const stop = (id, why) => locked(id, async () => {
-    const m = mustHave(id);
+  // by the user, or put out of use: not woken again until it is started
+  const stop = (id, why = 'You stopped it.') => locked(id, async () => {
+    const m = roused(mustHave(id));
     known.delete(id);
+    writeJson(path.join(appDir(id), 'app.json'), { ...m, stopped: why });
     await docker(['stop', nameOf(id)]);
-    if (why) writeJson(path.join(appDir(id), 'app.json'), { ...m, stopped: why });
   });
 
   const ids = () => fs.readdirSync(dir).filter((id) => ID_RE.test(id) && manifest(id));
@@ -439,6 +639,8 @@ export function createAppBox({
     if (recent.length >= CALL_MAX) throw fail(429, `A webhook may be called ${CALL_MAX} times a minute.`);
     hooks.set(id, [...recent, at]);
     if (m.paused) throw fail(409, 'This app is turned off.');
+    if (m.asleep) await wake(id).catch(() => { throw fail(409, 'This app did not start. Try again in a moment.'); });
+    touch(id);
     const ip = m.flows ? await running(id) : '';
     if (!ip) throw fail(409, 'This app is not running.');
     let r;
@@ -455,6 +657,8 @@ export function createAppBox({
     const m = mustHave(id), name = flow || (m.flowNames?.includes('run') ? 'run' : m.flowNames?.[0] || 'run');
     if (!m.flows) throw fail(409, 'This app has nothing to run by hand: it works from its page.');
     if (!FLOW_RE.test(name) || !parameters || typeof parameters !== 'object' || Array.isArray(parameters) || JSON.stringify(parameters).length > PARAMS) throw fail(400, 'Give a flow’s name, and parameters as an object.');
+    if (m.asleep) await wake(id);
+    touch(id);
     const ip = await running(id);
     if (!ip) throw fail(409, 'This app is not running.');
     let r;
@@ -469,6 +673,7 @@ export function createAppBox({
   async function upcoming(id) {
     const m = mustHave(id);
     if (!m.flows || m.paused || !Object.keys(m.schedules || {}).length) return [];
+    if (m.asleep) return (m.due || []).filter((r) => r.at > now());
     try {
       const ip = await running(id);
       const list = ip ? await (await fetcher(`http://${ip}:${FLOWS}/upcoming`, { redirect: 'manual', signal: AbortSignal.timeout(5000) })).json() : [];
@@ -553,9 +758,20 @@ export function createAppBox({
     }
   }
 
+  const rewake = (id) => { if (manifest(id)?.asleep) wake(id).catch((e) => console.error(`apps: ${id}: ${e.message}`)); };
+
   return {
     dir,
     test,
+    wake,
+    tick,
+    goBack,
+    // newest first; `copy` is when the data was copied as that version was last left
+    versions(id) {
+      const m = mustHave(id), kept = copies(id);
+      return history(id).map(({ version, at, reason, chat }) => ({ version, at, reason, ...(chat ? { chat } : {}), running: version === m.version, copy: kept.find((c) => c.from === version)?.at || 0 }));
+    },
+    setAwake: async (id, on) => { await edit(id, (m) => { m.awake = on === true; }); if (on === true && manifest(id).asleep) await wake(id); },
     create: (args) => keep(args),
     update: (args) => keep(args, { update: true }),
     start,
@@ -565,6 +781,7 @@ export function createAppBox({
       known.delete(id);
       await docker(['rm', '-f', nameOf(id), `${prefix}.next.${id}`]);
       await docker(['network', 'rm', nameOf(id)]);
+      used.delete(id); failed.delete(id);
       const trash = path.join(dir, '.trash');
       fs.mkdirSync(trash, { recursive: true });
       fs.renameSync(appDir(id), path.join(trash, `${id}-${Date.now()}`));
@@ -595,7 +812,10 @@ export function createAppBox({
     list: () => ids().sort().map(manifest),
     // for the gate: which app a port or a name belongs to, and where its container answers ('' while it does not run)
     find: ({ id, port }) => (id !== undefined ? ID_RE.test(id) && manifest(id) : ids().map(manifest).find((m) => m.port === port)) || null,
+    // the gate asks for every request of a signed-in visitor, so this is also what counts as a visit
     async address(id) {
+      if (manifest(id)?.asleep) return '';
+      touch(id);
       const kept = known.get(id);
       if (kept && Date.now() < kept.until) return kept.address;
       const s = await state(nameOf(id));
@@ -643,15 +863,19 @@ export function createAppBox({
       return found;
     },
     notify: (id, message) => notifier(mustHave(id), id, message),
-    pause: (id, paused) => edit(id, (m) => { m.paused = paused === true; }),
+    // a sleeping app is woken for a change to when it runs, so Prefect applies it and tells the new times
+    pause: async (id, paused) => { await edit(id, (m) => { m.paused = paused === true; }); if (paused !== true) rewake(id); },
     mute: (id, muted) => edit(id, (m) => { m.muted = muted === true; }),
     // on makes a new address, so the old one stops working
     setHook: (id, on) => edit(id, (m) => { if (on) m.hook = crypto.randomBytes(32).toString('base64url'); else delete m.hook; }),
     // no cron takes the flow's schedule away
-    setSchedule: (id, flow, s = {}) => edit(id, (m) => {
-      const { [flow]: old, ...rest } = m.schedules || {};
-      m.schedules = s.cron ? { ...rest, [flow]: checkSchedule(flow, s) } : rest;
-    }),
+    setSchedule: async (id, flow, s = {}) => {
+      await edit(id, (m) => {
+        const { [flow]: old, ...rest } = m.schedules || {};
+        m.schedules = s.cron ? { ...rest, [flow]: checkSchedule(flow, s) } : rest;
+      });
+      rewake(id);
+    },
     setClaude: (id, on, limit) => edit(id, (m) => {
       if (limit !== undefined && !(Number.isInteger(limit) && limit >= 0 && limit <= 10_000)) throw fail(400, 'The daily limit is a whole number up to 10000.');
       m.claude = on === true;
@@ -660,8 +884,10 @@ export function createAppBox({
     watch({ onStopped, onFailed } = {}, every = 60_000) {
       let busy = false;
       const timer = setInterval(async () => { if (!busy) { busy = true; await checkData(onStopped); if (onFailed) await checkFailed(onFailed); busy = false; } }, every);
+      const sleeper = setInterval(() => tick(onFailed), Math.min(every, 10_000));
       timer.unref?.();
-      return () => clearInterval(timer);
+      sleeper.unref?.();
+      return () => { clearInterval(timer); clearInterval(sleeper); };
     },
   };
 }

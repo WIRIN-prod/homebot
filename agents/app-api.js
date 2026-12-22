@@ -87,6 +87,11 @@ works, for example [{"method": "POST", "path": "/api/items", "body": {"text": "m
 in the test too, so do not list a call that needs it. Fix what the output says, then app_create.
 
 To change an app: app_get gives its files; send all of them back, changed, to app_test and then app_update.
+With app_create and app_update give "reason", one line saying what this version does or changes; the user sees it in the
+app's list of versions and can go back to any of the last 10.
+
+An app unused for 30 minutes sleeps (it is stopped) and starts again on the next visit, schedule or webhook. So do not
+count on anything in memory or on a timer of your own: keep it in data_dir, and use a schedule for work at a time.
 After creating or changing one, give the user its link from the answer.`;
 
 export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', now = Date.now }) {
@@ -110,7 +115,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const m = box.find({ id }), [flow, schedule] = Object.entries(m.schedules || {})[0] || [];
     const [last] = box.runs(id, { limit: 1 });
     const [up, next] = await Promise.all([running(id), box.upcoming(id)]);
-    return { id, name: m.name, description: m.description || '', cron: schedule?.cron || '', timezone: schedule?.timezone || '', flow: flow || '', active: !m.paused, paused: !!m.paused,
+    return { id, name: m.name, description: m.description || '', cron: schedule?.cron || '', timezone: schedule?.timezone || '', flow: flow || '', active: !m.paused, paused: !!m.paused, asleep: !!m.asleep,
       secrets: m.secrets || [], ui: box.hasPage(id), port: m.port, running: up, last: last && brief(last), next: next[0]?.at || 0 };
   }
 
@@ -125,10 +130,10 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
   async function get(id, { agent = false } = {}) {
     if (isOld(id)) return { ...await old.get(id, { withUi: agent }), notMoved: true };
     const m = need(id);
-    const { hook, ...rest } = m;
+    const { hook, due: _, ...rest } = m;
     const [up, next] = await Promise.all([running(id), box.upcoming(id)]);
     const incomplete = box.graph(id)?.incomplete;
-    return { ...rest, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id),
+    return { ...rest, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id), versions: box.versions(id),
       runs: box.runs(id, { limit: 20 }).map(brief), upcoming: next.map((r) => due(id, r)) };
   }
 
@@ -189,6 +194,8 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     schedule: async (id, flow, s) => { need(id); await box.setSchedule(id, flow, s); },
     settings: async (id, settings) => { need(id); await box.setSettings(id, settings); },
     start: async (id) => { need(id); await box.start(id); },
+    back: async (id, version, copy) => { need(id); await box.goBack(id, version, { copy }); },
+    awake: async (id, on) => { need(id); await box.setAwake(id, on); },
     remove: async (id) => (isOld(id) ? old.remove(id) : (need(id), box.remove(id))),
     hooked: (id, token, raw) => (onBox(id) ? box : old).hooked(id, token, raw),
     notify: (id, message) => (onBox(id) ? box : old).notify(id, message),
@@ -206,7 +213,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
         runs: [...records.map((r) => ({ app: r.app, ...brief(r) })), ...theirs(was?.runs)].sort((a, b) => a.at - b.at).slice(-200),
         upcoming: [...next.flat(), ...theirs(was?.upcoming)].sort((a, b) => a.at - b.at).slice(0, 20),
         steps: { total: records.reduce((n, r) => n + r.steps, was?.steps.total || 0), failed: records.reduce((n, r) => n + r.failedSteps, was?.steps.failed || 0) },
-        apps: { total: ids.length, running: up.filter(Boolean).length } };
+        apps: { total: ids.length, running: up.filter((on, i) => on || box.find({ id: ids[i] }).asleep).length } };
     },
   };
 }

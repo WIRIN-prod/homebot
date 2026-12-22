@@ -27,6 +27,8 @@ exists; the rest is the plan.
       app.json          name, settings, declared secrets, switches
       secrets.json      {"name": "value"}, readable by the owner only
       versions/<n>/     main.py or server.js, requirements.txt or package.json, packages, ui/
+      versions.json     what each kept version was: date, reason, chat, backend, flows, secrets
+      copies/<v>-<ms>/  data/ as it was when version v was left (before an update or going back)
       graphs/<n>.json   the canvas's graph of that version
       data/             the only thing the app can write; kept over restarts and updates
 
@@ -75,7 +77,7 @@ and delete as before, and cannot be changed. The stand-in (`agents/fake-apps.js`
   `<net>.0.0/16`. The environment sets `HOMEBOT_WEBAPPS`, `HOMEBOT_APP_PREFIX`, `HOMEBOT_APP_NET` (10.213),
   `HOMEBOT_APP_IMAGE`. No host port is published: the host reaches the container's own address on port 8000.
 - Limits: 512 MB (1 GB with flows), 1 CPU, 256 processes, 10 MB of log, 1 GB of data (checked every minute by `watch`).
-- Old versions are kept. Real containers: `test/stage.sh apps`.
+- Real containers: `test/stage.sh apps`.
 
 ## What a runner does (both languages)
 
@@ -240,12 +242,32 @@ container.
   The protection is removing cookies both ways at Caddy, checking `Origin` and `Sec-Fetch-Site`, and `__Host-` cookies.
   The sign-in cookie changes, so everyone signs in once more.
 
-## Runs, versions and sleep
+## Versions and going back (built: `agents/app-box.js`, `app/ui/app-versions.js`)
 
-- Run and step history is kept by Homebot, so it shows while an app sleeps or is broken (built, below).
-- Each update is a new `versions/<n>/`; going back is running an earlier one.
-- A sleeping app wakes on the next visit. Schedules and webhooks still run on time.
-- Prefect adds about 290 MB and takes 17 seconds to start the first time, 4 after that.
+- Each update is a new `versions/<n>/` with an entry in `versions.json`. The newest 10 and the running one are kept.
+- Before an update the container is paused and `data/` copied to `copies/`, the last 3 kept. `data/.homebot` (Prefect's
+  database, the outbox) is left out of copies, so restoring one never runs anything again.
+- `goBack` runs a kept version on today's data, or on the newest copy made when that version was left. Today's data then
+  becomes a copy itself. Schedules and a webhook of flows that version does not have are dropped, as are settings its
+  code does not take. A version that does not start changes nothing.
+
+## Sleep and wake (built: `agents/app-box.js`, `agents/gate.js`)
+
+- Every 10 s `box.tick()` stops apps unused for 30 minutes: no visit (the gate asking for the address), webhook, hand
+  run or run record, no flow going or due (`GET :8001/busy`), and no open connection to port 8000 (`/proc/net/tcp`).
+  `app.json` then says `"asleep": true`, and `"due"` holds the coming scheduled runs Prefect told.
+- A scheduled app is woken 60 s before `due`. It does not sleep while the next run is under 2 minutes away or unknown.
+  A change of schedule or switching it on again wakes it, so `due` is never stale.
+- A wake starts a new container of the running version, once however many ask. The gate holds the request; a page visit
+  longer than 2 s gets a "starting" page that reloads itself. A failed wake is not tried again for 30 s.
+- `"awake": true` (Keep awake) never sleeps. An app with `"stopped"` (by the user, or over its data limit) is not woken.
+- At the start of the flows, all but the latest missed scheduled run of each flow are cancelled.
+- Homebot restarting counts every running app as just used.
+- Time to wake, measured on the stage: page only 2.8 s (about 8 s the first time after a restart), with flows 11.4 s. Prefect adds about 290 MB.
+
+## Run history
+
+Kept by Homebot, so it shows while an app sleeps or is broken (built, above).
 
 ## Rules while building
 

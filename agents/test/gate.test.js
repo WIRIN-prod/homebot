@@ -136,3 +136,28 @@ test('the agent service answers for the gate only with its key', async (t) => {
   assert.equal((await ask('/api/signout', { ...auth, ...signedIn(homebot) }, 'POST')).status, 200);
   assert.equal((await ask('/open-app?app=todo', { ...auth, ...signedIn(homebot) })).status, 401);
 });
+
+test('a sleeping app is woken for a signed-in visitor: the request is held, a slow page visit gets “starting”', async () => {
+  let up, woke = 0, awake = false;
+  const sleeper = { id: 'nap', port: 18502, asleep: true };
+  const slow = {
+    find: ({ id, port }) => (id === 'nap' || port === 18502 ? sleeper : null),
+    address: async () => (awake ? '10.0.0.3:8000' : ''),
+    wake: () => { woke += 1; return new Promise((ok) => { up = () => { awake = true; sleeper.asleep = false; ok(); }; }); },
+  };
+  const gate = createGate({ box: slow, key: 'k'.repeat(16), file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-')), 'out.json'), sites: 'https://home.test:18443', hold: 10 });
+  const homebot = createSession().value;
+  const outside = await gate.check(visit('nap.home.test:18443'));
+  assert.equal(outside.status, 302);
+  assert.equal(woke, 0, 'a visitor who is not signed in wakes nothing');
+  const first = await gate.check(visit('nap.home.test:18443'));
+  const back = new URL(gate.open(query(first.headers.location), signedIn(homebot)).headers.location);
+  const cookie = (await gate.check(visit(back.host, back.pathname + back.search))).headers['set-cookie'].split(';')[0];
+  const page = await gate.check(visit('nap.home.test:18443', '/', { cookie, 'sec-fetch-dest': 'document' }));
+  assert.equal(page.status, 503);
+  assert.match(page.body, /http-equiv="refresh"[\s\S]*Starting/);
+  const call = gate.check(visit('nap.home.test:18443', '/api/x', { cookie, 'sec-fetch-dest': 'empty' }));
+  await new Promise((ok) => setTimeout(ok, 30));
+  up();
+  assert.deepEqual(await call, { status: 200, headers: { 'x-homebot-upstream': '10.0.0.3:8000' } });
+});

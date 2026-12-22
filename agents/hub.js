@@ -514,12 +514,14 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (change) {
         if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
         if (chat.mode !== 'auto' || tool === 'delete') {
-          const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.description || a.name || a.id || ''), ...(tool === 'delete' ? { stay: true } : {}) });
+          const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.reason || a.description || a.name || a.id || ''), ...(tool === 'delete' ? { stay: true } : {}) });
           if (reply.decision === 'deny') return reply.message || 'The user said no.';
         }
       }
+      // kept with the version, to get back to the chat that made it; never what the model says it is
+      const from = chat.key ? { id: chat.key, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat' } : undefined;
       const out = { guide: () => apps.guide(), test: () => apps.test(a), list: () => apps.list(), get: () => apps.get(a.id, { agent: true }), logs: () => apps.logs(a.id, a.run),
-        secrets: () => apps.secrets(), create: () => apps.create(a), update: () => apps.update(a), delete: () => apps.remove(a.id), run: () => apps.run(a.id, a.parameters || {}, a.flow) }[tool];
+        secrets: () => apps.secrets(), create: () => apps.create({ ...a, chat: from }), update: () => apps.update({ ...a, chat: from }), delete: () => apps.remove(a.id), run: () => apps.run(a.id, a.parameters || {}, a.flow) }[tool];
       if (!out) throw fail(400, 'Unknown app tool.');
       try { const r = await out(); return typeof r === 'string' ? r : JSON.stringify(r ?? { ok: true }, null, 1).slice(0, tool === 'get' ? 100_000 : 12000); }
       catch (e) { return `Failed: ${e.message}`; }
