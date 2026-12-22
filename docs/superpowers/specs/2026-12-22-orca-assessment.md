@@ -20,7 +20,7 @@ Orca is a desktop app for running many coding agents in git worktrees, with phon
 
 - **Orca:** its documentation at commit [`7043fcbe`](https://github.com/stablyai/orca/tree/7043fcbeec6a43df7b297fafc7e538639f02758a/docs/site/content/docs), read 2026-12-22. Orca was not run, so judgements about its interface come from its docs and style guide, not from use.
 - **Homebot:** [the guide](../../guide.md) and the code on `main` at `72df5fe`.
-- **Not on `main`:** #25 (OpenCode as a third agent) and #26 (Apps platform) are **on a branch**; #59 (faster, more visual board) is **planned**. Everything else described as Homebot's is **in main**.
+- **Not on `main`:** #25 (OpenCode as a third agent) and #26 (Apps platform) are **on a branch**; #59 (faster, more visual board) is **in progress**: uncommitted work in its worktree, branch `homebot/59-faster-more-visual-board-pa-09zb`. Everything else described as Homebot's is **in main**.
 - **Orca's own labels:** orchestration, the Activity inbox, agent hibernation and Cloud VMs are experimental; the phone app and Remote Orca Servers are beta.
 
 ## Comparison
@@ -43,7 +43,7 @@ Verdicts: **adopt** (take the idea as it is), **adapt** (take it, changed to fit
 
 | Orca | Homebot today | Gap | Verdict |
 |---|---|---|---|
-| [Runs, tasks, workers, decision gates][docs:cli/orchestration], driven by a coordinating agent (experimental) | Board: plan, implement, review, publish; send-back rounds; wait-for-OK gates; secret and test checks Homebot runs itself (guide, Board; `agents/tasks.js`) | Tickets inside a run are built one after another | **have**; parallel building is #59 (planned) |
+| [Runs, tasks, workers, decision gates][docs:cli/orchestration], driven by a coordinating agent (experimental) | Board: plan, implement, review, publish; send-back rounds; wait-for-OK gates; secret and test checks Homebot runs itself (guide, Board; `agents/tasks.js`) | Tickets inside a run are built one after another | **have**; parallel building is #59 (in progress: uncommitted work in its worktree, branch `homebot/59-faster-more-visual-board-pa-09zb`) |
 | Agents message each other by CLI | Steps hand over through reports on the ticket | No free messaging | **skip**: Prefect was chosen on 2026-12-21 ([why](2026-12-21-orchestration.md)) |
 | [Short status "checkpoints"][docs:cli/worktree-checkpoints] an agent writes on its worktree card | A card says which step or sub-ticket is running (`lineOf`); the open ticket shows each step's latest words | The card does not say what the agent is doing now | **adapt**: input for #59, not a new ticket |
 
@@ -126,7 +126,7 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 
 **Value.** Home on the desktop shows what is waiting or running but not what finished and is unread. The phone's Overview shows finished chats. Neither lists tickets. You have to look in two or three places.
 
-**Smallest scope.** One component used by both Home and Overview: **Needs you** (chats, tickets, terminals) and **Finished** (chats and tickets from the last day, unread ones bold until opened). Status dots for running, finished and failed gain different shapes. Apps stay out: their notices are not kept anywhere to list from.
+**Smallest scope.** One component used by both Home and Overview: **Needs you** (chats, tickets, terminals) and **Finished** (chats and tickets from the last day, unread ones bold until opened). Status dots for running, finished and failed gain different shapes. App notices are kept only in memory, in `agents/notices.js` (the last 50, lost on a restart), so a list could be built from them but would not survive a restart. They stay out: they are messages from apps, not agent work waiting on you or finished, and apps already have run history (guide, Apps).
 
 **Files.** `app/ui/home.js`, `app/ui/phone/overview-tab.js`, a new shared component, `app/ui/status-dot.js`, `lib/seen.js`, `agents/tasks.js` (`news()` if it lacks a finished time).
 
