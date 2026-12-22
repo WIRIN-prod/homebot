@@ -1,7 +1,7 @@
 #!/bin/sh
 # A throwaway copy of the whole stack on https://localhost:18444: its own docs folder and its own tmux socket.
 # The live Homebot, the live tmuxlab and your tmux sessions are never touched.
-#   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start
+#   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits)
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
@@ -11,7 +11,8 @@ export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PO
   DOCS_PASSWORD=stage-passphrase-0123 AUTH_SECRET=stage-secret-0123456789 DOCS_DIR="${STAGE_DOCS:-$STAGE/docs}" \
   AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123 \
   DB_NAME=homebot-stage-db DB_PORT=15434 DB_PASSWORD=stage-db-password \
-  APK_DIR="${APK_DIR:-$STAGE/apk}"
+  APK_DIR="${APK_DIR:-$STAGE/apk}" \
+  HOMEBOT_WEBAPPS="$STAGE/webapps" HOMEBOT_APP_PREFIX=homebot-stage-app HOMEBOT_APP_NET=10.214 HOMEBOT_APP_IMAGE=homebot-stage-app:latest
 compose() { docker compose -p homebot-webos --env-file /dev/null "$@"; }
 engine_start() {
   (cd "$TMUXLAB_DIR" && TMUXLAB_SOCKET=tlstage TMUXLAB_HOME="$STAGE/conf" TMUXLAB_TOKEN="${STAGE_ENGINE_TOKEN:-stage-token-1234}" PORT=7682 HOST=127.0.0.1 \
@@ -42,6 +43,10 @@ esac
 GH
   chmod +x "$STAGE/bin/gh"
 }
+apps_down() { # only containers and networks carrying the stage's label
+  docker ps -aq --filter "label=homebot.app=$HOMEBOT_APP_PREFIX" | xargs -r docker rm -f
+  docker network ls -q --filter "label=homebot.app=$HOMEBOT_APP_PREFIX" | xargs -r docker network rm
+}
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
 case "${1:-}" in
   up)
@@ -66,6 +71,7 @@ AGENT
     compose up -d --build --wait ;;
   down)
     compose down -v
+    apps_down
     engine_stop
     agents_stop
     tmux -L tlstage kill-server 2>/dev/null || true ;;
@@ -73,5 +79,6 @@ AGENT
   agents-stop) agents_stop ;;
   engine-stop) engine_stop ;;
   engine-start) engine_start ;;
-  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start" >&2; exit 2 ;;
+  apps) node test/app-box-real.mjs ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps" >&2; exit 2 ;;
 esac

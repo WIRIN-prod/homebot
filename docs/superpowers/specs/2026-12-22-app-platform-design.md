@@ -59,6 +59,22 @@ The environment can override the folders (`HOMEBOT_APP`, `HOMEBOT_DATA`, `HOMEBO
 
 The fence (below) changes the start: it begins as root, sets the network rules, then drops to the normal user.
 
+## Folders and containers (built: `agents/app-box.js`)
+
+Not yet used by the agent service.
+
+- `createAppBox()`: `test({id, files, calls})`, `create` / `update({id, name, files, secrets})`, `start` (also restart),
+  `stop`, `remove`, `get`, `list`, `logs`, `setSecret`, `checkData` / `watch`. `files` is a map of file name to text.
+- A test builds `.tests/<hash>/app` (files and packages) and starts it on empty data with the app's settings and
+  secrets. `create` and `update` move that very folder to `versions/<n>/`, so what was tested is what runs.
+- An update starts beside the running container, on the same data, and takes its name only once healthy. A new version
+  that fails may still have changed the data (a migration, say).
+- Containers and networks are `<prefix>-<id>`, labelled `homebot.app=<prefix>`. Each network is a /28 of
+  `<net>.0.0/16`. The environment sets `HOMEBOT_WEBAPPS`, `HOMEBOT_APP_PREFIX`, `HOMEBOT_APP_NET` (10.213),
+  `HOMEBOT_APP_IMAGE`. No host port is published: the host reaches the container's own address on port 8000.
+- Limits: 512 MB, 1 CPU, 256 processes, 10 MB of log, 1 GB of data (checked every minute by `watch`).
+- Old versions are kept. Real containers: `test/stage.sh apps`.
+
 ## What a runner does (both languages)
 
 One port, 8000:

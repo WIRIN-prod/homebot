@@ -17,7 +17,7 @@ export const HOOK_BODY = 200_000; // what a webhook call may carry
 const HOOK_RE = /^[A-Za-z0-9_-]{43}$/;
 const UI_TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
   json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain; charset=utf-8' };
-const UI_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}){0,3}$/; // no hidden names, no "..", at most 4 deep
+export const UI_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}){0,3}$/; // no hidden names, no "..", at most 4 deep
 const UI_FILES = 40, UI_FILE = 500_000, UI_TOTAL = 2_000_000;
 const RESULT = 'HOMEBOT_RESULT ';
 const FINAL = ['COMPLETED', 'FAILED', 'CRASHED', 'CANCELLED'];
