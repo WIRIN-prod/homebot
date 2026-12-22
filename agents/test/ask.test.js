@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskServer } from '../ask.js';
+import { createAskServer, notifyKey } from '../ask.js';
 
 test('the ask endpoint answers only with the right key and a valid question', async (t) => {
   const calls = [];
@@ -16,4 +16,27 @@ test('the ask endpoint answers only with the right key and a valid question', as
   const ok = await post({ prompt: 'hi', system: 'be brief', model: 'haiku' });
   assert.deepEqual(await ok.json(), { text: 'answer' });
   assert.deepEqual(calls, [['hi', 'haiku', 'be brief']]);
+});
+
+test('an app’s own key opens /notify and /ask for that app only, never /ask or the tasks', async (t) => {
+  const key = 'k'.repeat(20), calls = [];
+  const apps = {
+    notify: (id) => ({ sent: true, id }),
+    useClaude: (id) => { if (id !== 'todo') throw Object.assign(new Error('Claude is off for this app.'), { status: 403 }); calls.push('counted'); },
+  };
+  const server = createAskServer({ key, apps, tasks: { order: () => 'order' }, run: async (p) => { calls.push(p); return 'four'; } });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); t.after(() => server.close());
+  const post = (path, use, body = { prompt: '2+2?' }) => fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: 'POST', headers: { authorization: `Bearer ${use}` }, body: JSON.stringify(body) });
+  const mine = notifyKey(key, 'todo');
+  assert.deepEqual(await (await post('/ask/todo', mine)).json(), { text: 'four' });
+  assert.deepEqual(calls, ['counted', '2+2?']);
+  assert.equal((await post('/ask/todo', mine, { prompt: '' })).status, 400);
+  assert.equal((await post('/notify/todo', mine, { title: 'x' })).status, 200);
+  for (const [path, use] of [['/ask/other', mine], ['/notify/other', mine], ['/ask', mine], ['/task/order', mine], ['/task/start', mine], ['/task/status', mine], ['/ask/todo', key], ['/ask/todo', notifyKey(key, 'other')]]) {
+    assert.equal((await post(path, use)).status, 401, path);
+  }
+  const off = await post('/ask/other', notifyKey(key, 'other'));
+  assert.equal(off.status, 403);
+  assert.match((await off.json()).error, /off/);
+  assert.deepEqual(calls, ['counted', '2+2?'], 'nothing refused is counted or asked');
 });

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { appPorts, createAppBox } from '../app-box.js';
 import { appSites } from '../../scripts/app-sites.mjs';
+import { notifyKey } from '../ask.js';
 
 const files = { 'main.py': 'from homebot import app\n', 'requirements.txt': 'httpx\n', 'ui/index.html': '<p>hi</p>' };
 
@@ -222,4 +223,166 @@ test('the port range is checked, and Caddy is given every address', async () => 
   for (const bad of ['18502-18500', 'x', '1-90000']) assert.throws(() => appPorts({ HOMEBOT_APP_PORTS: bad }), /range/);
   assert.equal(appSites('https://home.test:18443, https://192.0.2.10:18443', [18500, 18501]),
     'https://*.home.test:18443, https://home.test:18500, https://home.test:18501, https://192.0.2.10:18500, https://192.0.2.10:18501');
+});
+
+// ---- schedules, webhooks, background flows, and the app's way to Homebot
+
+const flowFiles = { 'main.py': 'from prefect import flow\n\n@flow\ndef run(): pass\n' };
+
+// a box with flows: `asked` is what reached the containers, `say` what their port for flows answers
+function flowing(options = {}) {
+  const asked = [], say = {}, notices = [], clock = { now: Date.UTC(2026, 0, 1, 12) };
+  const fetcher = async (url, init = {}) => {
+    asked.push({ url, ...init });
+    const { pathname } = new URL(url);
+    const [status, body] = say[pathname.split('/')[1]] || [200, { ok: true }];
+    return new Response(JSON.stringify(body), { status });
+  };
+  const s = setup({ fetcher, askKey: 'k'.repeat(20), notices: { add: (n) => notices.push(n) }, now: () => clock.now, ...options });
+  const manifest = (id = 'todo') => JSON.parse(fs.readFileSync(path.join(s.dir, id, 'app.json')));
+  return { ...s, asked, say, notices, clock, manifest };
+}
+const started = (ran) => ran.findLast((a) => a[0] === 'run' && a.includes('--restart')).join(' ');
+
+test('an app with a flow gets more memory, its schedules, and is waited for until its flows are ready', async () => {
+  const { box, ran, asked, say, manifest, dir } = flowing();
+  const schedules = { run: { cron: '0 9 * * *', timezone: 'Asia/Kolkata' } };
+  await box.test({ id: 'todo', files: flowFiles, schedules });
+  const testRun = ran.findLast((a) => a[0] === 'run').join(' ');
+  assert.match(testRun, /HOMEBOT_TEST=1/);
+  assert.doesNotMatch(testRun, /ask\.json/, 'a test reaches no one');
+  await box.create({ id: 'todo', files: flowFiles, schedules });
+  assert.deepEqual([manifest().flows, manifest().schedules], [true, schedules]);
+  assert.match(started(ran), /--memory 1g/);
+  assert.doesNotMatch(started(ran), /HOMEBOT_TEST/);
+  assert.ok(asked.some((a) => a.url === 'http://10.0.0.2:8001/health'));
+  await box.update({ id: 'todo', files: (await box.test({ id: 'todo', files: flowFiles }), flowFiles) });
+  assert.deepEqual(manifest().schedules, schedules, 'kept when an update says nothing about them');
+
+  say.health = [503, { state: 'starting' }];
+  const next = { 'main.py': `${flowFiles['main.py']}# 2\n` };
+  const failed = await box.test({ id: 'todo', files: next });
+  assert.equal(failed.passed, false);
+
+  // no flow, no port to wait for
+  delete say.health;
+  const plain = flowing();
+  await make(plain.box);
+  assert.equal(plain.manifest().flows, false);
+  assert.match(started(plain.ran), /--memory 512m/);
+  assert.ok(!plain.asked.some((a) => a.url.includes(':8001')));
+  // a Node app's flows are in flows.py
+  await make(plain.box, 'node-app', { 'server.js': 'x', 'flows.py': 'from prefect import flow' });
+  assert.equal(plain.manifest('node-app').flows, true);
+});
+
+test('a test can run a flow, and a bad schedule or flow name is refused', async () => {
+  const { box, say, asked } = flowing();
+  say.run = [200, { run: 'r', state: 'COMPLETED', message: '' }];
+  const good = await box.test({ id: 'todo', files: flowFiles, calls: [{ flow: 'run', parameters: { a: 1 } }] });
+  assert.equal(good.passed, true, good.output);
+  const call = asked.find((a) => a.url.includes('/run/'));
+  assert.deepEqual([call.url, call.method, call.body], ['http://10.0.0.2:8001/run/run?wait=60', 'POST', '{"a":1}']);
+  say.run = [200, { run: 'r', state: 'FAILED', message: 'it broke' }];
+  const bad = await box.test({ id: 'todo', files: flowFiles, calls: [{ flow: 'run' }] });
+  assert.equal(bad.passed, false);
+  assert.match(bad.output, /FAILED flow run →[^\n]*it broke/);
+  for (const extra of [{ calls: [{ flow: '../x' }] }, { schedules: { run: { cron: 'daily' } } }, { schedules: { run: { cron: '0 9 * * *', timezone: 'Mars/Base' } } },
+    { schedules: { 'a b': { cron: '0 9 * * *' } } }, { schedules: [] }, { webhook: 'a/b' }]) {
+    await assert.rejects(box.test({ id: 'todo', files: flowFiles, ...extra }), (e) => e.status === 400, JSON.stringify(extra));
+  }
+});
+
+test('each app is given a key of its own, mounted as a file', async () => {
+  const { box, ran, dir } = flowing();
+  await make(box, 'todo', flowFiles);
+  await make(box, 'other', flowFiles);
+  const read = (id) => JSON.parse(fs.readFileSync(path.join(dir, id, 'ask.json')));
+  assert.deepEqual(read('todo'), { url: 'http://172.30.0.1:7692', app: 'todo', key: notifyKey('k'.repeat(20), 'todo') });
+  assert.notEqual(read('other').key, read('todo').key);
+  assert.equal(fs.statSync(path.join(dir, 'todo', 'ask.json')).mode & 0o777, 0o600);
+  const line = started(ran);
+  assert.ok(line.includes(`${dir}/other/ask.json:/homebot/ask.json:ro`));
+  assert.ok(!line.includes(read('other').key) && !line.includes('k'.repeat(20)), 'never on a command line');
+  // a changed ASK_KEY reaches the apps when the service starts
+  createAppBox({ dir, askKey: 'z'.repeat(20), ask: 'http://172.30.0.1:7692' });
+  assert.equal(read('todo').key, notifyKey('z'.repeat(20), 'todo'));
+});
+
+test('a webhook reaches its app with the right token only, and answers as before', async () => {
+  const { box, asked, say, manifest, clock } = flowing();
+  await make(box, 'todo', flowFiles);
+  await assert.rejects(box.hooked('todo', 'x'.repeat(43), ''), (e) => e.status === 404);
+  await box.setHook('todo', true);
+  const token = manifest().hook;
+  assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+  for (const [id, t] of [['todo', 'x'.repeat(43)], ['nothing', token], ['../x', token]]) await assert.rejects(box.hooked(id, t, ''), (e) => e.status === 404);
+  say.hook = [202, { run: 'r1', state: 'SCHEDULED' }];
+  assert.deepEqual(await box.hooked('todo', token, '{"a":1}'), { run: 'r1' });
+  assert.deepEqual([asked.at(-1).url, asked.at(-1).method, asked.at(-1).body], ['http://10.0.0.2:8001/hook', 'POST', '{"a":1}']);
+  say.hook = [409, { error: 'This app is still running.' }];
+  await assert.rejects(box.hooked('todo', token, ''), (e) => e.status === 409 && /still running/.test(e.message));
+  say.hook = [503, { error: 'still starting' }];
+  await assert.rejects(box.hooked('todo', token, ''), (e) => e.status === 409);
+  await box.pause('todo', true);
+  await assert.rejects(box.hooked('todo', token, ''), (e) => e.status === 409 && /turned off/.test(e.message));
+  await box.pause('todo', false);
+  say.hook = [202, { run: 'r2' }];
+  clock.now += 60_000;
+  for (let i = 0; i < 30; i++) await box.hooked('todo', token, '');
+  await assert.rejects(box.hooked('todo', token, ''), (e) => e.status === 429);
+  await box.setHook('todo', false);
+  await assert.rejects(box.hooked('todo', token, ''), (e) => e.status === 404);
+});
+
+test('ask() needs the app’s switch, counts to a daily limit, and the count survives a restart', async () => {
+  const { box, dir, clock } = flowing();
+  await make(box, 'todo', flowFiles);
+  assert.throws(() => box.useClaude('todo'), (e) => e.status === 403);
+  assert.throws(() => box.useClaude('nothing'), (e) => e.status === 404);
+  await box.setClaude('todo', true);
+  for (let i = 0; i < 20; i++) box.useClaude('todo');
+  assert.throws(() => box.useClaude('todo'), (e) => e.status === 429 && /20/.test(e.message));
+  const again = createAppBox({ dir, now: () => clock.now });
+  assert.throws(() => again.useClaude('todo'), (e) => e.status === 429);
+  clock.now += 86_400_000;
+  again.useClaude('todo');
+  await box.setClaude('todo', true, 1);
+  assert.throws(() => box.useClaude('todo'), (e) => e.status === 429);
+  await assert.rejects(box.setClaude('todo', true, -1), (e) => e.status === 400);
+});
+
+test('notifications and failed runs: once each, and none from a muted app', async () => {
+  const { box, say, notices, asked, clock } = flowing();
+  await make(box, 'todo', flowFiles);
+  assert.deepEqual(box.notify('todo', { title: 'hi' }), { sent: true });
+  assert.equal(notices.pop().url, '/?app=todo');
+  for (let i = 0; i < 9; i++) box.notify('todo', { title: 'hi' });
+  assert.equal(box.notify('todo', { title: 'hi' }).sent, false, '10 an hour');
+  assert.throws(() => box.notify('todo', { title: 'x', link: 'https://elsewhere' }), (e) => e.status === 400);
+
+  const failed = [];
+  say.failed = [200, [{ id: 'r1', flow: 'run', message: 'it broke' }]];
+  await box.checkFailed((f) => failed.push(f));
+  clock.now += 60_000;
+  await box.checkFailed((f) => failed.push(f));
+  assert.deepEqual(failed, [{ app: 'todo', flow: 'run', message: 'it broke' }]);
+  assert.match(asked.at(-1).url, /^http:\/\/10\.0\.0\.2:8001\/failed\?since=\d+$/);
+  await box.mute('todo', true);
+  say.failed = [200, [{ id: 'r2', flow: 'run', message: 'again' }]];
+  await box.checkFailed((f) => failed.push(f));
+  assert.equal(failed.length, 1);
+  assert.equal(box.notify('todo', { title: 'hi' }).sent, false);
+});
+
+test('a schedule can be set and taken away without a restart', async () => {
+  const { box, manifest, ran } = flowing();
+  await make(box, 'todo', flowFiles);
+  const before = ran.length;
+  await box.setSchedule('todo', 'run', { cron: '*/5 * * * *' });
+  assert.deepEqual(manifest().schedules, { run: { cron: '*/5 * * * *', timezone: 'UTC' } });
+  await box.setSchedule('todo', 'run', {});
+  assert.deepEqual(manifest().schedules, {});
+  await assert.rejects(box.setSchedule('todo', 'run', { cron: 'x' }), (e) => e.status === 400);
+  assert.ok(!ran.slice(before).some((a) => a[0] === 'run'));
 });

@@ -7,11 +7,14 @@ import { BlockList, isIPv4 } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ID_RE, SECRET_RE, UI_NAME } from './apps.js';
-import { askUrl } from './ask.js';
+import { appNotifier, CALL_MAX, HOOK_RE, ID_RE, SECRET_RE, UI_NAME } from './apps.js';
+import { askUrl, notifyKey } from './ask.js';
 import { fail } from './check.js';
 
 const PORT = 8000; // inside the container; each app has an address of its own, so nothing is published on the host
+const FLOWS = 8001; // beside it, for Homebot only: the app's flows (homebot_flows.py)
+const CLAUDE_CALLS = 20; // questions to Claude an app may ask a day, unless set
+const FLOW_RE = /^[A-Za-z_]\w{0,60}$/; // a flow is known by its function's name
 const FILES = 100, FILE = 2_000_000, TOTAL = 10_000_000;
 const CALLS = 20, ANSWER = 100_000, DEVICES = 20;
 
@@ -37,6 +40,19 @@ const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, 
 const run = (cmd, args, opts) => new Promise((resolve) => execFile(cmd, args, { maxBuffer: 4_000_000, ...opts }, (error, stdout, stderr) =>
   resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, out: `${stdout}${stderr}`, missing: error?.code === 'ENOENT' })));
 
+// shortcut: read from the text, so an unusual spelling of @flow is missed; read the code's tree when ticket 9 parses it
+const hasFlows = (files) => 'flows.py' in files || /^[ \t]*@(prefect\.)?flow\b/m.test(files['main.py'] || '');
+
+function checkSchedule(flow, s) {
+  const { cron, timezone = 'UTC' } = s || {};
+  let zone = true;
+  try { new Intl.DateTimeFormat('en', { timeZone: timezone }); } catch { zone = false; }
+  if (!FLOW_RE.test(flow) || typeof cron !== 'string' || !/^[\d*/,\-A-Za-z?]+( +[\d*/,\-A-Za-z?]+){4}$/.test(cron.trim()) || !zone) {
+    throw fail(400, 'A schedule is a flow’s name with {"cron": "0 9 * * *", "timezone": "Asia/Kolkata"}: cron has five fields.');
+  }
+  return { cron: cron.trim(), timezone };
+}
+
 // what the app's files take on disk; links are not followed, and a folder the app has shut counts as too much
 async function sizeOf(folder) {
   let entries;
@@ -56,7 +72,8 @@ export function createAppBox({
   prefix = process.env.HOMEBOT_APP_PREFIX || 'homebot-app',
   net = process.env.HOMEBOT_APP_NET || '10.213', // the first half of a /16; every app takes a /28 of it
   image = process.env.HOMEBOT_APP_IMAGE || 'homebot-app:latest',
-  memory = '512m', cpus = '1', pids = 256, dataLimit = 1e9, wait = 40_000, poll = 500,
+  memory = '512m', flowMemory = '1g', cpus = '1', pids = 256, dataLimit = 1e9, wait = 40_000, poll = 500,
+  askKey = process.env.ASK_KEY || '', notices = null, now = Date.now,
   ask = askUrl(), interfaces = os.networkInterfaces, ports = appPorts(),
   exec = run, fetcher = globalThis.fetch,
 } = {}) {
@@ -67,6 +84,9 @@ export function createAppBox({
   const manifest = (id) => readJson(path.join(appDir(id), 'app.json'));
   const mustHave = (id) => { const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`); return m; };
   const nameOf = (id) => `${prefix}-${id}`;
+  const appFile = (id, name) => path.join(appDir(id), name);
+  // where the app reaches Homebot, and the key that opens only its own notifications and questions
+  const writeAsk = (id) => writeJson(appFile(id, 'ask.json'), ask && askKey ? { url: ask, app: id, key: notifyKey(askKey, id) } : {});
   const known = new Map(); // app id: its container's address, kept briefly since every request for a page asks
 
   const queue = new Map(); // app id: its last change, so two changes to one app never run into each other
@@ -126,16 +146,18 @@ export function createAppBox({
   }
 
   // what every container of an app is held to, the throwaway ones too
-  const held = async (id) => ['--label', `homebot.app=${prefix}`, ...fence(id), '--network', await network(id),
+  const held = async (id, size = memory) => ['--label', `homebot.app=${prefix}`, ...fence(id), '--network', await network(id),
     '--read-only', '--tmpfs', '/tmp', '--security-opt', 'no-new-privileges',
-    '--memory', memory, '--memory-swap', memory, '--cpus', cpus, '--pids-limit', String(pids), '--log-driver', 'json-file', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=2'];
+    '--memory', size, '--memory-swap', size, '--cpus', cpus, '--pids-limit', String(pids), '--log-driver', 'json-file', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=2'];
 
   // secrets reach the app as a mounted file only: never in its environment or on a command line
-  async function launch(id, container, { code, config, data, restart }) {
+  async function launch(id, container, { code, config, data, flows, testing }) {
     await docker(['rm', '-f', container]);
-    await must(['run', '-d', '--name', container, ...await held(id), ...(restart ? ['--restart', 'unless-stopped'] : []),
+    if (!testing) writeAsk(id);
+    await must(['run', '-d', '--name', container, ...await held(id, flows ? flowMemory : memory),
+      ...(testing ? ['-e', 'HOMEBOT_TEST=1'] : ['--restart', 'unless-stopped']),
       '-v', `${code}:/app:ro`, '-v', `${path.join(config, 'app.json')}:/homebot/app.json:ro`, '-v', `${path.join(config, 'secrets.json')}:/homebot/secrets.json:ro`,
-      '-v', `${data}:/data`, image], 'Starting the app failed');
+      '-v', `${data}:/data`, ...(testing ? [] : ['-v', `${path.join(config, 'ask.json')}:/homebot/ask.json:ro`]), image], 'Starting the app failed');
   }
 
   async function state(container) {
@@ -145,20 +167,22 @@ export function createAppBox({
     return { running: running === 'true', restarts: Number(restarts), ip };
   }
 
-  // waits for /_homebot/health; gives the app's address, or null when it stopped or never answered
-  async function healthy(container) {
-    for (const until = Date.now() + wait; ;) {
+  // waits for /_homebot/health, and for the flows when it has some (the first start of Prefect takes a while);
+  // gives the app's address, or null when it stopped or never answered
+  async function healthy(container, flows) {
+    const up = async (url) => (await fetcher(url, { redirect: 'manual', signal: AbortSignal.timeout(2000) })).ok;
+    for (const until = Date.now() + (flows ? wait * 3 : wait); ;) {
       const s = await state(container);
       if (!s.running || s.restarts) return null;
       const url = `http://${s.ip}:${PORT}`;
-      try { if (s.ip && (await fetcher(`${url}/_homebot/health`, { redirect: 'manual', signal: AbortSignal.timeout(2000) })).ok) return url; } catch {}
+      try { if (s.ip && await up(`${url}/_homebot/health`) && (!flows || await up(`http://${s.ip}:${FLOWS}/health`))) return url; } catch {}
       if (Date.now() >= until) return null;
       await new Promise((ok) => setTimeout(ok, poll));
     }
   }
   const logs = async (container) => clip((await docker(['logs', '--tail', '100', container])).out);
 
-  function check({ files, calls = [] }) {
+  function check({ files, calls = [], schedules = {}, webhook }) {
     const list = files && typeof files === 'object' && !Array.isArray(files) ? Object.entries(files) : [];
     if (!list.length || list.length > FILES) throw fail(400, `"files" is a map of file name to text, at most ${FILES} files.`);
     let total = 0;
@@ -170,9 +194,13 @@ export function createAppBox({
     if (total > TOTAL) throw fail(400, `An app's files are at most ${TOTAL / 1e6} MB in all.`);
     if (('main.py' in files) === ('server.js' in files)) throw fail(400, 'An app has either main.py (Python) or server.js (Node.js).');
     if (/^\s*(-|\/|\.|https?:|git\+)/m.test(files['requirements.txt'] || '')) throw fail(400, 'requirements.txt lists package names, one per line (no options, paths or URLs).');
-    if (!Array.isArray(calls) || calls.length > CALLS || !calls.every((c) => c && typeof c.path === 'string' && c.path.startsWith('/') && /^(GET|POST|PUT|PATCH|DELETE)$/.test(c.method || 'GET'))) {
-      throw fail(400, `"calls" lists at most ${CALLS} requests like {"method": "GET", "path": "/api/items"}.`);
+    const request = (c) => typeof c.path === 'string' && c.path.startsWith('/') && /^(GET|POST|PUT|PATCH|DELETE)$/.test(c.method || 'GET');
+    if (!Array.isArray(calls) || calls.length > CALLS || !calls.every((c) => c && (c.flow === undefined ? request(c) : FLOW_RE.test(c.flow)))) {
+      throw fail(400, `"calls" lists at most ${CALLS} requests like {"method": "GET", "path": "/api/items"} or runs like {"flow": "run"}.`);
     }
+    if (!schedules || typeof schedules !== 'object' || Array.isArray(schedules) || Object.keys(schedules).length > 20) throw fail(400, '"schedules" is a map of a flow’s name to {"cron", "timezone"}.');
+    for (const [flow, s] of Object.entries(schedules)) checkSchedule(flow, s);
+    if (webhook !== undefined && !FLOW_RE.test(webhook)) throw fail(400, '"webhook" names the flow a webhook call starts.');
     return 'server.js' in files ? 'server.js' : 'main.py';
   }
   // what was tested: this app's id and these exact files
@@ -194,22 +222,24 @@ export function createAppBox({
     return null;
   }
 
-  // one request the agent listed; no redirects, so an app cannot send Homebot's request somewhere else
-  async function call(url, { method = 'GET', path: p, body, status, contains }) {
+  // one request the agent listed, or one run of a flow; no redirects, so an app cannot send Homebot's request somewhere else
+  async function call(url, { method = 'GET', path: p, body, status, contains, flow, parameters }) {
+    if (flow !== undefined) [method, p, body] = ['POST', `/run/${flow}?wait=60`, parameters || {}];
     let answer = '', got = 0;
     try {
-      const r = await fetcher(url + p, { method, redirect: 'manual', signal: AbortSignal.timeout(15_000), ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+      const r = await fetcher((flow === undefined ? url : url.replace(`:${PORT}`, `:${FLOWS}`)) + p, { method, redirect: 'manual', signal: AbortSignal.timeout(flow === undefined ? 15_000 : 70_000), ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
       got = r.status;
       for await (const part of r.body || []) { answer += Buffer.from(part).toString(); if (answer.length > ANSWER) break; }
     } catch (e) { answer = e.message; }
-    const ok = (status ? got === status : got >= 200 && got < 300) && (!contains || answer.includes(contains));
-    return { ok, line: `${ok ? 'ok    ' : 'FAILED'} ${method} ${p} → ${got || 'no answer'} ${answer.slice(0, 300)}` };
+    const ok = (status ? got === status : got >= 200 && got < 300) && (!contains || answer.includes(contains)) && (flow === undefined || answer.includes('"COMPLETED"'));
+    return { ok, line: `${ok ? 'ok    ' : 'FAILED'} ${flow === undefined ? `${method} ${p}` : `flow ${flow}`} → ${got || 'no answer'} ${answer.slice(0, 300)}` };
   }
 
   // installs the packages and starts this version on empty data, in containers that are thrown away
-  async function test({ id, files, calls = [] }) {
+  async function test({ id, files, calls = [], schedules, webhook }) {
     appDir(id);
-    const backend = check({ files, calls });
+    const backend = check({ files, calls, schedules, webhook });
+    const flows = hasFlows(files);
     return locked(id, async () => {
       await ready();
       const tests = path.join(dir, '.tests'), box = path.join(tests, hashOf(id, files));
@@ -223,12 +253,12 @@ export function createAppBox({
       try {
         for (const [name, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(code, name)), { recursive: true }); fs.writeFileSync(path.join(code, name), text); }
         fs.mkdirSync(data);
-        writeJson(path.join(box, 'app.json'), { id, name: old?.name || id, backend, settings: old?.settings || {} });
+        writeJson(path.join(box, 'app.json'), { id, name: old?.name || id, backend, flows, settings: old?.settings || {}, schedules: schedules || old?.schedules || {}, webhook: webhook || old?.webhook });
         writeJson(path.join(box, 'secrets.json'), secrets);
         const broken = await install(id, code, files);
         if (broken) return { passed, output: hide(broken) };
-        await launch(id, container, { code, config: box, data });
-        const url = await healthy(container);
+        await launch(id, container, { code, config: box, data, flows, testing: true });
+        const url = await healthy(container, flows);
         if (!url) return { passed, output: hide(`The app did not become healthy. Its log:\n${await logs(container)}`) };
         const results = [];
         for (const c of calls) results.push(await call(url, c));
@@ -249,9 +279,10 @@ export function createAppBox({
   async function swap(id, version) {
     known.delete(id);
     const target = appDir(id), next = `${prefix}.next.${id}`;
+    const { flows } = mustHave(id);
     try {
-      await launch(id, next, { code: path.join(target, 'versions', String(version)), config: target, data: path.join(target, 'data'), restart: true });
-      if (!await healthy(next)) throw fail(502, `The new version did not become healthy, so nothing was changed. Its log:\n${await logs(next)}`);
+      await launch(id, next, { code: path.join(target, 'versions', String(version)), config: target, data: path.join(target, 'data'), flows });
+      if (!await healthy(next, flows)) throw fail(502, `The new version did not become healthy, so nothing was changed. Its log:\n${await logs(next)}`);
     } catch (e) {
       await docker(['rm', '-f', next]).catch(() => {});
       throw e;
@@ -262,9 +293,9 @@ export function createAppBox({
   }
 
   // keeps a version that passed test() (the very folder that was tested) and runs it
-  async function keep({ id, name, files, secrets = [] }, { update = false } = {}) {
+  async function keep({ id, name, files, secrets = [], schedules, webhook }, { update = false } = {}) {
     const target = appDir(id);
-    check({ files });
+    check({ files, schedules, webhook });
     if (!Array.isArray(secrets) || secrets.length > 20 || !secrets.every((s) => typeof s === 'string' && SECRET_RE.test(s))) throw fail(400, 'secrets lists names of lowercase letters, digits and dashes.');
     return locked(id, async () => {
       const old = manifest(id);
@@ -278,7 +309,9 @@ export function createAppBox({
       fs.mkdirSync(versions, { recursive: true });
       const version = Math.max(0, ...fs.readdirSync(versions).map(Number).filter(Number.isInteger)) + 1;
       const { stopped, ...before } = old || {};
-      const m = { settings: {}, created: Date.now(), ...before, id, name: String(name || old?.name || id).slice(0, 60), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now() };
+      const m = { settings: {}, created: Date.now(), ...before, id, name: String(name || old?.name || id).slice(0, 60), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now(), flows: hasFlows(files) };
+      if (schedules) m.schedules = Object.fromEntries(Object.entries(schedules).map(([flow, s]) => [flow, checkSchedule(flow, s)]));
+      if (webhook) m.webhook = webhook;
       fs.renameSync(path.join(box, 'app'), path.join(versions, String(version)));
       if (!fs.existsSync(path.join(target, 'secrets.json'))) writeJson(path.join(target, 'secrets.json'), {});
       // no await between reading the other apps' ports and writing this one's, so no two apps get the same
@@ -322,6 +355,66 @@ export function createAppBox({
   });
 
   const ids = () => fs.readdirSync(dir).filter((id) => ID_RE.test(id) && manifest(id));
+  for (const id of ids()) try { writeAsk(id); } catch (e) { console.error(`apps: ${id}: ${e.message}`); } // so a changed ASK_KEY reaches the apps
+
+  // a change to app.json that needs no restart: the app reads the file again
+  const edit = (id, change) => locked(id, async () => { const m = mustHave(id); change(m); writeJson(appFile(id, 'app.json'), m); });
+
+  const notifier = appNotifier(notices, now);
+  const hooks = new Map(); // app id: when its webhook was called in the last minute
+  const running = async (id) => { const s = await state(nameOf(id)); return s.running && !s.restarts ? s.ip : ''; };
+
+  // a call to the app's webhook, from a caller that is not signed in: the token is all it has
+  async function hooked(id, token, raw = '') {
+    const m = ID_RE.test(id || '') ? manifest(id) : null;
+    if (!m?.hook || !HOOK_RE.test(token || '') || !crypto.timingSafeEqual(Buffer.from(m.hook), Buffer.from(token))) throw fail(404, 'Not found.');
+    const at = now(), recent = (hooks.get(id) || []).filter((t) => t > at - 60_000);
+    if (recent.length >= CALL_MAX) throw fail(429, `A webhook may be called ${CALL_MAX} times a minute.`);
+    hooks.set(id, [...recent, at]);
+    if (m.paused) throw fail(409, 'This app is turned off.');
+    const ip = m.flows ? await running(id) : '';
+    if (!ip) throw fail(409, 'This app is not running.');
+    let r;
+    try { r = await fetcher(`http://${ip}:${FLOWS}/hook`, { method: 'POST', body: raw, redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
+    catch { throw fail(409, 'This app is still starting. Try again in a moment.'); }
+    const answer = await r.json().catch(() => ({}));
+    if (r.status === 202) return { run: answer.run };
+    if (r.status === 409 || r.status === 503) throw fail(409, String(answer.error || 'This app is busy. Try again in a moment.'));
+    throw fail(502, `The app did not take the call: ${String(answer.error || r.status).slice(0, 300)}`);
+  }
+
+  // counts one question to Claude against the app's daily limit; kept beside the app, where it cannot reach
+  function useClaude(id) {
+    const m = mustHave(id);
+    if (m.claude !== true) throw fail(403, 'Claude is off for this app. Turn it on on the app’s page in Homebot.');
+    const limit = m.claudeLimit ?? CLAUDE_CALLS, day = new Date(now()).toLocaleDateString('en-CA'), file = appFile(id, 'usage.json');
+    const used = readJson(file), count = used?.day === day ? used.count : 0;
+    if (count >= limit) throw fail(429, `This app may ask Claude ${limit} times a day, and has.`);
+    writeJson(file, { day, count: count + 1 });
+  }
+
+  const seen = new Set(), since = new Map(), from = now(); // failed runs already told, and up to when each app was asked
+  // calls `onFailed({ app, flow, message })` once for each run that failed since the last look, except a muted app's
+  async function checkFailed(onFailed) {
+    for (const id of ids()) {
+      try {
+        const m = manifest(id);
+        const ip = m?.flows ? await running(id) : '';
+        if (!ip) continue;
+        const at = now();
+        const r = await fetcher(`http://${ip}:${FLOWS}/failed?since=${Math.floor((since.get(id) ?? from) / 1000)}`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+        const list = r.ok ? await r.json() : null;
+        if (!Array.isArray(list)) continue;
+        since.set(id, at);
+        for (const run of list.slice(0, 50)) {
+          const key = `${id} ${run.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          if (!m.muted) onFailed({ app: id, flow: String(run.flow).slice(0, 60), message: String(run.message).slice(0, 300) });
+        }
+      } catch {} // starting or busy; the same time is asked about again
+    }
+  }
 
   // stops apps whose data has grown past the limit; a mounted folder has no quota of its own
   async function checkData(onStopped = () => {}) {
@@ -387,9 +480,27 @@ export function createAppBox({
     },
     logs: async (id) => { mustHave(id); return logs(nameOf(id)); },
     checkData,
-    watch(onStopped, every = 60_000) {
+    checkFailed,
+    hooked,
+    useClaude,
+    notify: (id, message) => notifier(mustHave(id), id, message),
+    pause: (id, paused) => edit(id, (m) => { m.paused = paused === true; }),
+    mute: (id, muted) => edit(id, (m) => { m.muted = muted === true; }),
+    // on makes a new address, so the old one stops working
+    setHook: (id, on) => edit(id, (m) => { if (on) m.hook = crypto.randomBytes(32).toString('base64url'); else delete m.hook; }),
+    // no cron takes the flow's schedule away
+    setSchedule: (id, flow, s = {}) => edit(id, (m) => {
+      const { [flow]: old, ...rest } = m.schedules || {};
+      m.schedules = s.cron ? { ...rest, [flow]: checkSchedule(flow, s) } : rest;
+    }),
+    setClaude: (id, on, limit) => edit(id, (m) => {
+      if (limit !== undefined && !(Number.isInteger(limit) && limit >= 0 && limit <= 10_000)) throw fail(400, 'The daily limit is a whole number up to 10000.');
+      m.claude = on === true;
+      if (limit !== undefined) m.claudeLimit = limit;
+    }),
+    watch({ onStopped, onFailed } = {}, every = 60_000) {
       let busy = false;
-      const timer = setInterval(async () => { if (!busy) { busy = true; await checkData(onStopped); busy = false; } }, every);
+      const timer = setInterval(async () => { if (!busy) { busy = true; await checkData(onStopped); if (onFailed) await checkFailed(onFailed); busy = false; } }, every);
       timer.unref?.();
       return () => clearInterval(timer);
     },

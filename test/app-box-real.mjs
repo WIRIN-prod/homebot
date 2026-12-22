@@ -1,4 +1,4 @@
-// The app platform against real Docker: create, update, restart, delete, the limits and the fence. Run it with: test/stage.sh apps
+// The app platform against real Docker: create, update, restart, delete, the limits, the fence, and flows. Run it with: test/stage.sh apps
 // It touches only containers, networks and folders under its own prefix. Its stand-ins for home devices and Homebot
 // are small servers that listen on this machine's own addresses for as long as it runs.
 import assert from 'node:assert/strict';
@@ -8,6 +8,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createAppBox } from '../agents/app-box.js';
+import { createAskServer } from '../agents/ask.js';
 
 assert.match(process.env.HOMEBOT_APP_PREFIX || '', /stage/, 'run me with test/stage.sh apps, never against live apps');
 const prefix = process.env.HOMEBOT_APP_PREFIX;
@@ -20,8 +21,14 @@ const standIn = (address) => new Promise((resolve, reject) => {
 const addressOf = (name) => Object.entries(os.networkInterfaces()).find(([n]) => name.test(n))?.[1].find((a) => a.family === 'IPv4')?.address;
 const home = addressOf(/^(en|eth|wl)/), tailnet = addressOf(/^tailscale/), bridge = addressOf(/^(docker|br-)/);
 assert.ok(home && bridge, 'the fence test needs a home network address and a Docker bridge');
-const asked = await standIn(bridge); // plays the ask endpoint, on a Docker gateway as the real one is
-const box = createAppBox({ memory: '256m', pids: 128, cpus: '0.5', ask: `http://${asked.address}:${asked.port}` });
+// the real ask endpoint, on a Docker gateway as the live one is; only Claude is a stand-in
+const askKey = 'stage-ask-key-0123456789', notices = [];
+let box;
+const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id) } });
+await new Promise((ok) => askServer.listen(0, bridge, ok));
+servers.push(askServer);
+const asked = { address: bridge, port: askServer.address().port };
+box = createAppBox({ memory: '256m', pids: 128, cpus: '0.5', ask: `http://${asked.address}:${asked.port}`, askKey, notices: { add: (n) => notices.push(n) } });
 const dir = process.env.HOMEBOT_WEBAPPS;
 
 const read = (sample) => {
@@ -30,7 +37,8 @@ const read = (sample) => {
     .map((f) => [path.relative(root, path.join(f.parentPath, f.name)), fs.readFileSync(path.join(f.parentPath, f.name), 'utf8')]));
 };
 const ask = async (id, p, body) => {
-  const r = await fetch((await box.get(id)).address + p, { signal: AbortSignal.timeout(20_000), ...(body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+  // a new connection each time: uvicorn closes one after a 500, and fetch would try it again
+  const r = await fetch((await box.get(id)).address + p, { signal: AbortSignal.timeout(20_000), headers: { connection: 'close', ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
   return r.text();
 };
 const keep = async (action, id, files, calls) => {
@@ -38,6 +46,105 @@ const keep = async (action, id, files, calls) => {
   assert.ok(tested.passed, tested.output);
   return box[action]({ id, files });
 };
+
+// an app of the format Homebot's apps have had so far, with made-up contents, plus a page route and a flow that fails
+const oldFormat = `import time
+from prefect import flow, task
+from prefect.blocks.system import Secret
+from homebot import app, step, notify, result, ask
+
+@task
+def shout(text):
+    return text.upper()
+
+@flow(name="made-up", log_prints=True, timeout_seconds=900)
+def run(city: str = "Delhi", payload: dict = {}):
+    token = Secret.load("made-up-token").get()
+    notify(f"{shout(city)} {len(token)}", payload.get("text", ""))
+    return result({"city": city})
+
+@flow
+def slow():
+    time.sleep(10)
+
+@flow
+def broken():
+    raise ValueError("it broke")
+
+@step
+def double(n):
+    return n * 2
+
+@app.get("/api/double")
+def get_double(n: int):
+    return double(n)
+
+@app.get("/api/ask")
+def get_ask():
+    return ask("2+2?")
+`;
+
+const until = async (check, what, seconds = 90) => {
+  for (const end = Date.now() + seconds * 1000; ; await new Promise((ok) => setTimeout(ok, 1000))) {
+    const value = await check();
+    if (value) return value;
+    assert.ok(Date.now() < end, `timed out: ${what}`);
+  }
+};
+const titled = (title) => notices.filter((n) => n.title.includes(title));
+
+async function flows() {
+  const files = { 'main.py': oldFormat }, id = 'made-up';
+  await keep('create', id, files, []);
+  box.setSecret(id, 'made-up-token', 'not-a-real-token');
+  await new Promise((ok) => setTimeout(ok, 3000)); // the app reads a new secret within a second or two
+  const inside = (p, body) => box.get(id).then((m) => fetch(m.address.replace(':8000', ':8001') + p, { method: 'POST', body: JSON.stringify(body || {}), signal: AbortSignal.timeout(70_000) })).then((r) => r.json());
+
+  await box.setHook(id, true);
+  const hook = box.list().find((m) => m.id === id).hook;
+  await box.hooked(id, hook, '{"text":"from the webhook"}');
+  const got = await until(() => titled('DELHI 16')[0], 'the webhook run');
+  assert.equal(got.text, 'from the webhook');
+
+  // a click is answered while a flow runs, with the flows' server and runner beside the page
+  const running = inside('/run/slow?wait=60');
+  await new Promise((ok) => setTimeout(ok, 4000));
+  const at = Date.now();
+  assert.equal(await ask(id, '/api/double?n=4'), '8');
+  assert.ok(Date.now() - at < 1000, `a click took ${Date.now() - at} ms`);
+  assert.equal((await running).state, 'COMPLETED');
+
+  notices.length = 0;
+  await box.setSchedule(id, 'run', { cron: '* * * * *', timezone: 'Asia/Kolkata' });
+  await until(() => titled('DELHI 16').length, 'the scheduled run', 100);
+  await box.setSchedule(id, 'run', {});
+  await new Promise((ok) => setTimeout(ok, 5000));
+  assert.equal(titled('DELHI 16').length, 1, 'once');
+
+  assert.match(await ask(id, '/api/ask'), /Claude is off/);
+  await box.setClaude(id, true, 1);
+  assert.equal(await ask(id, '/api/ask'), '"four"');
+  assert.match(await ask(id, '/api/ask'), /1 times a day/);
+
+  const failures = [];
+  assert.equal((await inside('/run/broken?wait=60')).state, 'FAILED');
+  await box.checkFailed((f) => failures.push(f));
+  await box.checkFailed((f) => failures.push(f));
+  assert.deepEqual(failures.map((f) => [f.app, f.flow]), [[id, 'broken']]);
+  await box.mute(id, true);
+  assert.equal((await inside('/run/broken?wait=60')).state, 'FAILED');
+  await box.checkFailed((f) => failures.push(f));
+  assert.equal(failures.length, 1, 'none from a muted app');
+  await box.mute(id, false);
+
+  // an update: the new version's flows take over once the old container is gone
+  await keep('update', id, { 'main.py': `${oldFormat}# 2\n` }, [{ flow: 'slow' }]);
+  notices.length = 0;
+  await until(() => box.hooked(id, hook, '').then(() => true, () => false), 'the flows of the new version');
+  await until(() => titled('DELHI 16')[0], 'a run of the new version');
+  const memory = execFileSync('docker', ['stats', '--no-stream', '--format', '{{.MemUsage}}', `${prefix}-${id}`]).toString().trim();
+  console.log(`flows: old format unchanged, webhook, schedule once, failure told once, ask() limits, update OK; memory ${memory}`);
+}
 
 const calls = [{ path: '/' }, { method: 'POST', path: '/api/items', body: { text: 'try it' }, contains: 'try it' }];
 try {
@@ -184,6 +291,8 @@ def note(body: dict):
   assert.throws(() => execFileSync('docker', ['run', '--rm', '--label', `homebot.app=${prefix}`, '--network', 'none', '-e', 'HOMEBOT_UID=1000', '-e', 'HOMEBOT_GID=1000', process.env.HOMEBOT_APP_IMAGE, 'echo', 'started'], { stdio: 'pipe' }),
     (e) => e.status !== 0 && !String(e.stdout).includes('started'));
   console.log(`fence: home, ${homebot.length} Homebot stand-ins and the other app shut; internet, ask and the allowed device open; rules kept`);
+
+  await flows();
 
   await box.remove('todo');
   assert.ok(!fs.existsSync(path.join(dir, 'todo')));

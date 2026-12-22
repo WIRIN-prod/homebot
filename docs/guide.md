@@ -202,6 +202,8 @@ sed -i '/^HOMEBOT_APP_SITES=/d' .env && node --env-file=.env scripts/app-sites.m
 
 Do it again when `HOMEBOT_SITES` or the ports change; adding an app needs nothing. The agent service reads `HOMEBOT_SITES` and `HOMEBOT_APP_PORTS` too, so put the same values in `~/.config/homebot/agents.env`.
 
+An app of the new platform can have schedules, a webhook (`/hooks/<app>/<token>`, as before) and background jobs, run by a Prefect of its own inside its container. To send notifications, and to ask Claude when its switch is on (20 questions a day unless set), it uses the ask endpoint (`ASK_BIND` and `ASK_KEY`, see [Board](#board)) with a key that works for that app only.
+
 An app opens only for someone signed in to Homebot. It gets a cookie of its own for that; it never sees Homebot's, and signing out of Homebot ends it too.
 
 ## Board

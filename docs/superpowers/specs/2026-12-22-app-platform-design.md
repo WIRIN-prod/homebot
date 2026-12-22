@@ -59,10 +59,11 @@ The environment can override the folders (`HOMEBOT_APP`, `HOMEBOT_DATA`, `HOMEBO
 
 ## Folders and containers (built: `agents/app-box.js`)
 
-Not yet used by the agent service.
+The agent service uses it for the gate, webhooks, the ask endpoint and notices; no screen or agent tool creates apps yet.
 
-- `createAppBox()`: `test({id, files, calls})`, `create` / `update({id, name, files, secrets})`, `start` (also restart),
-  `setDevices`, `stop`, `remove`, `get`, `list`, `logs`, `setSecret`, `checkData` / `watch`. `files` is a map of file name to text.
+- `createAppBox()`: `test({id, files, calls, schedules, webhook})`, `create` / `update({id, name, files, secrets, schedules,
+  webhook})`, `start` (also restart), `setDevices`, `stop`, `remove`, `get`, `list`, `logs`, `setSecret`, `pause`, `mute`,
+  `setHook`, `setSchedule`, `setClaude`, `checkData` / `checkFailed` / `watch`. `files` is a map of file name to text.
 - A test builds `.tests/<hash>/app` (files and packages) and starts it on empty data with the app's settings and
   secrets. `create` and `update` move that very folder to `versions/<n>/`, so what was tested is what runs.
 - An update starts beside the running container, on the same data, and takes its name only once healthy. A new version
@@ -70,7 +71,7 @@ Not yet used by the agent service.
 - Containers and networks are `<prefix>-<id>`, labelled `homebot.app=<prefix>`. Each network is a /28 of
   `<net>.0.0/16`. The environment sets `HOMEBOT_WEBAPPS`, `HOMEBOT_APP_PREFIX`, `HOMEBOT_APP_NET` (10.213),
   `HOMEBOT_APP_IMAGE`. No host port is published: the host reaches the container's own address on port 8000.
-- Limits: 512 MB, 1 CPU, 256 processes, 10 MB of log, 1 GB of data (checked every minute by `watch`).
+- Limits: 512 MB (1 GB with flows), 1 CPU, 256 processes, 10 MB of log, 1 GB of data (checked every minute by `watch`).
 - Old versions are kept. Real containers: `test/stage.sh apps`.
 
 ## What a runner does (both languages)
@@ -105,8 +106,8 @@ One port, 8000:
 - Memory with FastAPI and uvicorn serving the sample: about 36 MiB. No Prefect process runs.
 
 The old format (`run()` with `@flow`, `@task`, `Secret.load`, and `from homebot import notify, result`) keeps working,
-so `dhan-digest` moves without a code change. The image's `homebot.py` therefore has to provide `notify` and `result`
-too (not yet built).
+so `dhan-digest` moves without a code change. Not carried over: the old page helper (`homebot.js`, `homebot.call`), which
+moving an app with a page has to deal with.
 
 ## An app in Node.js (built)
 
@@ -125,6 +126,29 @@ Plain ES modules in `server.js`; no TypeScript, no build step, no web framework.
 - `body` is parsed JSON, or a `Buffer` for another content type. `node:sqlite` works in `dataDir`.
 - Sample: `apps-runtime/examples/todo-node/`. `apps-runtime/test/shared.test.mjs` holds both languages to the same
   behaviour.
+
+## Flows: schedules, webhooks, background jobs (built: `apps-runtime/python/homebot_flows.py`)
+
+An app has flows when `main.py` has a `@flow`, or it has a `flows.py` (Node). Homebot then writes `"flows": true` in
+`app.json`, gives the container 1 GB, and the runner starts `homebot_flows.py` beside the page (again if it ends).
+
+- It runs Prefect's server and a runner on 127.0.0.1, with their database in `data/.homebot/`, and port 8001, which only
+  Homebot and the app itself reach (Caddy passes visitors to 8000 only): `GET /health`, `POST /run/<flow>[?wait=s]`,
+  `GET /runs/<id>`, `GET /failed?since=`, `POST /hook`.
+- A flow is known by its function's name. `app.json`: `"schedules": {"run": {"cron", "timezone"}}`, `"webhook": "<flow>"`
+  (else `run`), `"hook": "<token>"` when on, `"paused"`, `"muted"`, `"claude"`, `"claudeLimit"`, and
+  `settings.<flow>` for its arguments. Changes are applied within a second or two, without a restart.
+- One run of a flow at a time; the one left out is kept as cancelled. A webhook gets 409 instead.
+- One container at a time runs the flows (a lock in `data/`): during an update the new version serves pages at once and
+  takes over the flows when the old one is gone. A test container runs no schedule.
+- A run cut off by a restart is marked crashed at the next start, or it would hold its flow's place for good.
+- A typed secret is copied into the app's own Prefect once; what the app saves later stays until another is typed.
+- A route starts a job with `start("flow", **arguments)` and reads it with `run_state(id)` (`start`, `runState` in Node).
+  A route calls steps, never a flow or task directly.
+- Failed runs: Homebot asks each running app every minute, and tells once, unless the app is muted.
+- The app's key (`ask.json`, mounted) opens `/notify/<app>` and `/ask/<app>` only. `ask()` needs the app's Claude switch
+  and counts against its daily limit (`usage.json` beside the app, out of its reach).
+- Idle memory with flows: about 340 MB.
 
 ## Networks and the fence (built: `apps-runtime/fence.sh`, `agents/app-box.js`)
 

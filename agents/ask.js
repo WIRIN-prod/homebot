@@ -1,12 +1,13 @@
 // A one-question endpoint for apps: text in, a model's answer out. No tools, no files, no sessions.
-// With `tasks`, also the three calls the task flow makes to walk a task's steps. With `apps`, also the notifications the apps send.
+// With `tasks`, also the three calls the task flow makes to walk a task's steps. With `apps`, also the notifications the apps send, and
+// with `apps.useClaude`, an app's own questions, each with that app's key.
 // It listens on the Docker network's gateway only, so the apps' worker can reach it and nothing else can.
 import crypto from 'node:crypto';
 import http from 'node:http';
 
 const MODELS = new Set(['haiku', 'sonnet', 'opus']);
 const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-// what an app sends with its notifications: made from ASK_KEY, but it opens only /notify/<that app>
+// an app's own key: made from ASK_KEY, but it opens only /notify/<that app> and /ask/<that app>
 export const notifyKey = (key, app) => crypto.createHmac('sha256', key).update(`notify:${app}`).digest('hex');
 // where the programs in the Docker network reach this endpoint; empty when it is not set up
 export const askUrl = () => (process.env.ASK_BIND && process.env.ASK_KEY ? `http://${process.env.ASK_BIND}:${Number(process.env.ASK_PORT) || 7692}` : '');
@@ -17,8 +18,10 @@ export function createAskServer({ key, run, tasks = null, apps = null }) {
   return http.createServer((req, res) => {
     const task = tasks && ['/task/order', '/task/start', '/task/status'].includes(req.url) ? req.url.slice(6) : '';
     const app = apps && req.url.startsWith('/notify/') ? req.url.slice(8) : '';
-    if (req.method !== 'POST' || (req.url !== '/ask' && !task && !app)) return reply(res, 404, { error: 'Not found.' });
-    if (!same(String(req.headers.authorization || ''), `Bearer ${app ? notifyKey(key, app) : key}`)) return reply(res, 401, { error: 'Wrong key.' });
+    const asking = apps?.useClaude && req.url.startsWith('/ask/') ? req.url.slice(5) : '';
+    const own = app || asking;
+    if (req.method !== 'POST' || (req.url !== '/ask' && !task && !own)) return reply(res, 404, { error: 'Not found.' });
+    if (!same(String(req.headers.authorization || ''), `Bearer ${own ? notifyKey(key, own) : key}`)) return reply(res, 401, { error: 'Wrong key.' });
     let raw = '';
     req.on('data', (c) => { raw += c; if (raw.length > 400_000) req.destroy(); });
     req.on('end', async () => {
@@ -33,6 +36,10 @@ export function createAskServer({ key, run, tasks = null, apps = null }) {
       }
       const model = b.model || 'sonnet';
       if (typeof b.prompt !== 'string' || !b.prompt.trim() || b.prompt.length > 300_000 || !MODELS.has(model) || (b.system && (typeof b.system !== 'string' || b.system.length > 20_000))) return reply(res, 400, { error: 'Send prompt (text), and optionally system and model (haiku, sonnet or opus).' });
+      if (asking) { // the app's switch and daily limit, counted before Claude is asked
+        try { apps.useClaude(asking); }
+        catch (e) { return reply(res, e.status || 500, { error: e.message }); }
+      }
       try { reply(res, 200, { text: await run(b.prompt, model, b.system) }); }
       catch (e) { reply(res, e.setup ? 409 : 502, { error: e.setup ? e.message : `No answer from the model: ${String(e.message).slice(0, 200)}` }); }
     });

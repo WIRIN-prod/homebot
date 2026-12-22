@@ -12,9 +12,9 @@ export const ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
 export const SECRET_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const MAX_CODE = 200_000;
 const NOTIFY_MAX = 10; // notifications an app may send in an hour
-const CALL_MAX = 30; // calls a page may make to its app in a minute; its webhook has as many of its own
+export const CALL_MAX = 30; // calls a page may make to its app in a minute; its webhook has as many of its own
 export const HOOK_BODY = 200_000; // what a webhook call may carry
-const HOOK_RE = /^[A-Za-z0-9_-]{43}$/;
+export const HOOK_RE = /^[A-Za-z0-9_-]{43}$/;
 const UI_TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
   json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain; charset=utf-8' };
 export const UI_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}){0,3}$/; // no hidden names, no "..", at most 4 deep
@@ -22,6 +22,21 @@ const UI_FILES = 40, UI_FILE = 500_000, UI_TOTAL = 2_000_000;
 const RESULT = 'HOMEBOT_RESULT ';
 const FINAL = ['COMPLETED', 'FAILED', 'CRASHED', 'CANCELLED'];
 const clip = (s, n = 6000) => (s.length > n ? `… (cut)\n${s.slice(-n)}` : s);
+
+// what an app may send to the user's phone and Homebot; the app platform holds its apps to the same
+export function appNotifier(notices, now = Date.now) {
+  const sent = new Map(); // app id: when it sent its notifications of the last hour
+  return (m, id, { title, text = '', link = '' }) => {
+    if (typeof title !== 'string' || !title.trim() || typeof text !== 'string' || typeof link !== 'string') throw fail(400, 'Send a title, and optionally text and link.');
+    if (link && !/^\/(\?.*)?$/.test(link)) throw fail(400, 'A link opens a Homebot page, like "/?app=my-app".');
+    if (m.muted) return { sent: false, why: 'this app’s notifications are off' };
+    const at = now(), recent = (sent.get(id) || []).filter((t) => t > at - 3600_000);
+    if (recent.length >= NOTIFY_MAX) return { sent: false, why: `an app can send ${NOTIFY_MAX} an hour` };
+    sent.set(id, [...recent, at]);
+    notices?.add({ kind: 'apps', title: `${m.name}: ${title.trim().slice(0, 100)}`, text, url: link || `/?app=${id}` });
+    return { sent: true };
+  };
+}
 
 export const GUIDE = `An app is one Python file that Prefect runs on a schedule or on demand.
 
@@ -134,7 +149,7 @@ export function createApps({
   const writeHelper = (folder, id) => fs.writeFileSync(path.join(folder, 'homebot.py'), id && homebot && key
     ? helper.replace('URL = ""', `URL = "${homebot}/notify/${id}"`).replace('KEY = ""', `KEY = "${notifyKey(key, id)}"`) : helper);
   for (const id of fs.readdirSync(dir)) if (manifest(id)) try { writeHelper(appDir(id), id); } catch {} // so a changed ASK_KEY reaches the apps; a folder it cannot write must not stop the service
-  const sent = new Map(); // app id: when it sent its notifications of the last hour
+  const send = appNotifier(notices, now);
 
   function check({ code, requirements = '', cron = '', timezone = 'UTC', parameters = {}, secrets = [], ui }) {
     if (ui !== undefined) checkUi(ui);
@@ -431,16 +446,9 @@ export function createApps({
       fs.writeFileSync(path.join(appDir(id), 'app.json'), JSON.stringify({ ...m, muted }, null, 2));
     },
     // what an app's own program sends (notify.py)
-    notify(id, { title, text = '', link = '' }) {
+    notify(id, message) {
       const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`);
-      if (typeof title !== 'string' || !title.trim() || typeof text !== 'string' || typeof link !== 'string') throw fail(400, 'Send a title, and optionally text and link.');
-      if (link && !/^\/(\?.*)?$/.test(link)) throw fail(400, 'A link opens a Homebot page, like "/?app=my-app".');
-      if (m.muted) return { sent: false, why: 'this app’s notifications are off' };
-      const at = now(), recent = (sent.get(id) || []).filter((t) => t > at - 3600_000);
-      if (recent.length >= NOTIFY_MAX) return { sent: false, why: `an app can send ${NOTIFY_MAX} an hour` };
-      sent.set(id, [...recent, at]);
-      notices?.add({ kind: 'apps', title: `${m.name}: ${title.trim().slice(0, 100)}`, text, url: link || `/?app=${id}` });
-      return { sent: true };
+      return send(m, id, message);
     },
     async pause(id, paused) { const d = await deploymentOf(id); await pf(`/deployments/${d.id}/${paused ? 'pause' : 'resume'}_deployment`, {}); },
     async schedule(id, { cron = '', timezone = 'UTC' }) {

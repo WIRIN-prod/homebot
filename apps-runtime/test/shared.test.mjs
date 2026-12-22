@@ -257,3 +257,46 @@ for (const backend of Object.keys(BACKENDS)) {
     });
   });
 }
+
+// Python's side of these is in python/test_flows.py
+test('a Node app reaches Homebot with its own key, and its flows beside the page', async () => {
+  const seen = [];
+  const listen = (answer) => new Promise((done) => {
+    const server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (d) => { raw += d; });
+      req.on('end', () => {
+        seen.push([req.method, req.url, req.headers.authorization, raw && JSON.parse(raw)]);
+        const [status, body] = answer(req.url);
+        res.writeHead(status).end(JSON.stringify(body));
+      });
+    }).listen(0, '127.0.0.1', () => done(server));
+    after(() => server.close());
+  });
+  const ask = await listen((url) => (url === '/ask/made-up' ? [429, { error: 'Enough for today.' }] : [200, { sent: true }]));
+  const flows = await listen((url) => (url === '/run/sync' ? [200, { run: 'r1' }] : [200, { run: 'r1', state: 'RUNNING' }]));
+
+  const app = tmp(), config = tmp();
+  writeFileSync(join(app, 'app.json'), JSON.stringify({ backend: 'server.js' }));
+  writeFileSync(join(app, 'server.js'), `import { app, notify, ask, start, runState } from 'homebot';
+app.get('/api/notify', async () => notify('hello', 'there', '/?app=made-up'));
+app.get('/api/ask', async () => ask('2+2?', { model: 'haiku' }));
+app.get('/api/start', async () => start('sync', { city: 'Pune' }));
+app.get('/api/state', async () => runState('r1'));`);
+  writeFileSync(join(config, 'ask.json'), JSON.stringify({ url: `http://127.0.0.1:${ask.address().port}`, app: 'made-up', key: 'app-key' }));
+  process.env.HOMEBOT_CONTROL_PORT = String(flows.address().port);
+  const s = await start(app, tmp(), config);
+  delete process.env.HOMEBOT_CONTROL_PORT;
+
+  assert.equal((await s.call('/api/notify')).status, 200);
+  assert.match((await s.call('/api/ask')).json.error, /Homebot refused: Enough for today/);
+  assert.equal((await s.call('/api/start')).json, 'r1');
+  assert.equal((await s.call('/api/state')).json.state, 'RUNNING');
+  assert.deepEqual(seen, [
+    ['POST', '/notify/made-up', 'Bearer app-key', { title: 'hello', text: 'there', link: '/?app=made-up' }],
+    ['POST', '/ask/made-up', 'Bearer app-key', { prompt: '2+2?', model: 'haiku' }],
+    ['POST', '/run/sync', undefined, { city: 'Pune' }],
+    ['GET', '/runs/r1', undefined, ''],
+  ]);
+  await s.stop();
+});

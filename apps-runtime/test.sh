@@ -9,7 +9,10 @@ data=$(mktemp -d /tmp/homebot-app-test.XXXXXX)
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$data"' EXIT
 
 docker build -q -t "$image" "$here" >/dev/null
-docker run --rm --read-only --tmpfs /tmp --user "$(id -u):$(id -g)" -v "$here/python:/opt/homebot:ro" -w /opt/homebot --entrypoint python "$image" -m unittest
+docker run --rm --read-only --tmpfs /tmp --user "$(id -u):$(id -g)" -v "$here/python:/opt/homebot:ro" -w /opt/homebot --entrypoint python "$image" -m unittest test_homebot
+# schedules, webhooks and flows against a real Prefect; a few minutes
+docker run --rm --read-only --tmpfs /tmp --user "$(id -u):$(id -g)" -v "$here/python:/opt/homebot:ro" -w /opt/homebot --entrypoint python "$image" -m unittest test_flows 2>&1 |
+  grep -E -A30 '^(Ran|OK|FAIL|ERROR|Traceback)'
 
 docker run --rm --read-only --tmpfs /tmp --user "$(id -u):$(id -g)" -v "$here:/src:ro" \
   --entrypoint node "$image" --test /src/test/shared.test.mjs

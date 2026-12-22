@@ -71,3 +71,15 @@ test('the service answers a webhook with 202, only to a POST of up to 200 kB', a
   assert.equal((await call(at, { body: 'x'.repeat(200_001) })).status, 413);
   assert.equal((await call(at, { headers: { authorization: 'Bearer no' } })).status, 401);
 });
+
+test('a webhook of an app on the platform goes to the platform, any other to the old apps', async (t) => {
+  const hub = createHub({ claude: fakeProvider('claude') }, { idleMs: 30, cacheMs: 0 });
+  const workspace = createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hook-')), 'w.json'), every: 0 });
+  const got = (who) => ({ hooked: async (id, token, raw) => ({ run: `${who} ${id} ${raw}` }) });
+  const box = { ...got('platform'), find: ({ id }) => (id === 'moved' ? { id } : null) };
+  const key = 'k'.repeat(20), server = createServer({ hub, workspace, key, apps: got('old'), box });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); t.after(() => { server.close(); hub.close(); });
+  const hook = async (id) => (await (await fetch(`http://127.0.0.1:${server.address().port}/hook/${id}/${'t'.repeat(43)}`, { method: 'POST', body: 'x', headers: { authorization: `Bearer ${key}` } })).json()).run;
+  assert.equal(await hook('moved'), 'platform moved x');
+  assert.equal(await hook('door'), 'old door x');
+});

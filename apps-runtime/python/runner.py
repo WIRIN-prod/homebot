@@ -21,16 +21,23 @@ def build():
     return homebot.app
 
 
-def backend():
+def manifest():
     try:
-        config = Path(os.environ.get("HOMEBOT_CONFIG", "/homebot"))
-        return json.loads((config / "app.json").read_text()).get("backend", "main.py")
+        return json.loads((Path(os.environ.get("HOMEBOT_CONFIG", "/homebot")) / "app.json").read_text())
     except FileNotFoundError:
-        return "main.py"
+        return {}
+
+
+def backend():
+    return manifest().get("backend", "main.py")
 
 
 if __name__ == "__main__":
     chosen = backend()
+    if manifest().get("flows"):
+        import subprocess  # beside the page, so a run never holds up a click; started again if it ends
+
+        subprocess.Popen(["sh", "-c", 'while true; do "$0" "$1"; sleep 10; done', sys.executable, str(Path(__file__).with_name("homebot_flows.py"))])
     if chosen == "server.js":  # same process id, so signals reach Node
         os.execvp("node", ["node", "--disable-warning=ExperimentalWarning", str(Path(__file__).with_name("runner.js"))])
     if chosen != "main.py":
