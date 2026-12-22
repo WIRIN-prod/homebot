@@ -10,11 +10,12 @@ import { createConfig } from './config.js';
 import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
 import { createOpencode } from './opencode-server.js';
+import { opencodeProvider } from './opencode.js';
 import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { createStore } from './store.js';
 import { readHistory } from './history-worker.js';
-import { fail, isFolder, MODES } from './check.js';
+import { CHAT, CHAT_RE, fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
 import { readMemory, writeMemory } from './memory.js';
 import { latestBuild } from './build.js';
@@ -285,7 +286,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/projects' && post) { workspace.saveProjects((await body(req)).projects); return send(res, 200, {}); }
     if (url.pathname === '/api/sessions' && post) {
       let b = await body(req);
-      if (b.chat && !/^(claude|codex):[\w-]{1,100}$/.test(b.chat)) throw fail(400, 'Bad request.');
+      if (b.chat && !CHAT_RE.test(b.chat)) throw fail(400, 'Bad request.');
       if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd), String(b.worktreeName || '')) }; // its own branch and folder
       return send(res, 200, { session: b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null }) });
     }
@@ -303,7 +304,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (action === 'close') { workspace.closeSession(id); return send(res, 200, {}); }
       return send(res, 200, { session: workspace.updateSession(id, b) });
     }
-    const m = url.pathname.match(/^\/api\/chats\/((?:claude|codex):[\w-]{1,100})\/(events|inside|older|last|stop|answer|unqueue|restart|control)$/);
+    const m = url.pathname.match(new RegExp(`^/api/chats/(${CHAT})/(events|inside|older|last|stop|answer|unqueue|restart|control)$`));
     if (!m) throw fail(404, 'Not found.');
     const [, id, action] = m;
     if (action === 'events' && get) {
@@ -353,7 +354,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const notices = createNotices();
   const apps = fake ? fakeApps({ demo: true, notices }) : createApps({ notices });
   const bridge = fake ? null : { script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url: `http://127.0.0.1:${port}`, key: process.env.AGENTS_KEY };
-  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider() }, { uploads, store, bridge, apps, notify: fake ? null : notify });
+  const opencode = fake ? null : createOpencode(); // nothing is downloaded or started until it is asked for
+  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : notify });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
@@ -372,7 +374,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text: run.message, url: `/?app=${encodeURIComponent(app)}` });
     if (!fake) notify({ kind: 'failed', title: app, text: run.message }).catch(() => {}); // ntfy out of reach must not stop the service
   }, fake ? 1000 : undefined);
-  const opencode = fake ? null : createOpencode(); // nothing is downloaded or started until it is asked for
   createServer({ hub, workspace, opencode, apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, apps });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });

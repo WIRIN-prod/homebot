@@ -12,7 +12,7 @@ import { fakeProvider } from '../fake.js';
 
 const KEY = 'test-key-0123456789';
 async function start() {
-  const hub = createHub({ claude: fakeProvider('claude'), codex: fakeProvider('codex') });
+  const hub = createHub({ claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') });
   const notices = createNotices();
   const workspace = createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'srv-')), 'workspace.json'), notices });
   const server = createServer({ hub, workspace, notices, key: KEY });
@@ -120,6 +120,19 @@ test('deny, stop, and follow-ups', async (t) => {
   assert.equal((await s.call(`/api/chats/${id}/stop`, {})).status, 200);
   view = await s.watch(id, (v) => v.state !== 'working');
   assert.equal(view.asks.length, 0);
+});
+
+test('an OpenCode chat has its address, its label, Auto, and can be scheduled', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  const { session } = (await s.call('/api/sessions', { provider: 'opencode', cwd: os.tmpdir(), mode: 'auto' })).body;
+  assert.equal(session.name, 'OpenCode');
+  const id = (await s.call(`/api/sessions/${session.id}/send`, { text: 'hello' })).body.chat;
+  assert.ok(id.startsWith('opencode:'));
+  await s.watch(id, (v) => v.state !== 'working' && texts(v).includes('You said: hello'));
+  assert.equal((await s.call(`/api/chats/${id}/last`)).body.text, 'You said: hello');
+  assert.equal((await s.call('/api/sessions', { chat: id })).body.session.id, session.id);
+  assert.equal((await s.call('/api/schedules', { chat: id, text: 'later', at: Date.now() + 60_000, repeat: 'once' })).status, 200);
 });
 
 test('bad requests are refused', async (t) => {

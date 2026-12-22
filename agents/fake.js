@@ -69,6 +69,7 @@ export function fakeProvider(name) {
   return {
     async list() { return [...chats.values()].map(({ items, ...c }) => c); },
     async usage() {
+      if (name === 'opencode') return []; // no subscription, no limit
       if (name === 'codex') throw new Error('Sign in to Codex again: codex login --device-auth');
       return [{ label: '5 hours', used: 68, resets: Date.now() + 70 * 60_000 }, { label: 'Week', used: 85, resets: Date.now() + 3 * 86_400_000 }];
     },

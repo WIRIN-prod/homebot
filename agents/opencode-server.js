@@ -224,6 +224,7 @@ export function createOpencode({ env = process.env, home = env.HOME || os.homedi
   return {
     status,
     install,
+    installed: has,
     client: connect,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     async restart() {

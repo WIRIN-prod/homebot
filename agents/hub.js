@@ -62,7 +62,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const remember = (key, version, items) => { read.delete(key); read.set(key, { version, items }); if (read.size > 20) read.delete(read.keys().next().value); };
   let syncing = false;
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
-  const enders = []; // told how each reply ended: refused for the usage limit, or not
+  const enders = []; // told how each reply ended: refused for the usage limit, failed with what error, or neither
   const tellers = []; // see onNews
   const askless = []; // see noAsks
   const unattended = (chat) => askless.some((f) => f(chat.key));
@@ -209,6 +209,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           return;
         }
         if (event.type === 'limit') { chat.limit = { resets: event.resets }; return; }
+        if (event.type === 'failed') { chat.failed = event.error; return; } // the turn ended in an error, said in its notes
         if (event.type === 'item') chat.items.set(event.item.id, { ...event.item });
         if (event.type === 'delta') { const it = chat.items.get(event.id); if (!it) return; it.text += event.text; }
         if (event.type === 'state') {
@@ -217,13 +218,13 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           chat.working = event.state === 'working';
           if (finished) {
             settle(chat); askList(chat);
-            const limit = chat.limit;
-            chat.limit = null;
+            const limit = chat.limit, failed = chat.failed || '';
+            chat.limit = chat.failed = null;
             // a turn the usage limit refused never answered what was sent into it: it goes again when the chat continues
             const steered = chat.steered || []; chat.steered = [];
             if (limit && steered.length) { chat.queue.unshift(...steered); queueList(chat); }
             const step = unattended(chat); // asked first: an ender may finish the step
-            for (const fn of enders) fn(chat.key, limit);
+            for (const fn of enders) fn(chat.key, limit, failed);
             // what is queued would only be refused too: it waits and follows the next reply
             if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
             if (!limit) tellPage(chat, 'done'); // also when it is open somewhere: the page knows whether you are looking
