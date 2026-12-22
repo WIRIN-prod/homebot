@@ -2,7 +2,7 @@
 
 // The Chats and History lists, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
+import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
 import { cn } from 'cn';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -25,7 +25,7 @@ import { wantsHiddenUpdates } from './agents';
 export function useWorkspace() {
   const [state, setState] = useState({ projects: [], sessions: [], steps: [], tickets: [], notices: [], loaded: false, error: '' });
   const refresh = useCallback(async () => {
-    try { const next = { steps: [], tickets: [], notices: [], ...(await agentApi('workspace')), loaded: true, error: '' }; setState((old) => same(old, next)); }
+    try { const next = { steps: [], tickets: [], notices: [], ready: [], ...(await agentApi('workspace')), loaded: true, error: '' }; setState((old) => same(old, next)); }
     catch (e) { setState((old) => same(old, { ...old, error: e.message })); }
   }, []);
   useEffect(() => {
@@ -39,8 +39,8 @@ export function useWorkspace() {
 
 const folderName = (p) => p.split('/').filter(Boolean).pop() || '/';
 
-export const AGENT_ICON = { claude: Asterisk, codex: Code2 };
-const TONES = { claude: 'text-claude!', codex: 'text-codex!' };
+export const AGENT_ICON = { claude: Asterisk, codex: Code2, opencode: Braces };
+const TONES = { claude: 'text-claude!', codex: 'text-codex!', opencode: 'text-opencode!' };
 
 // what a waiting agent is asking, in words
 function wants(ask, who) {

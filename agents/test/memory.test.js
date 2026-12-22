@@ -48,7 +48,7 @@ test('readMemory with no folder returns empty lists, not an error', async () => 
 test('readMemory includes ~/.claude/CLAUDE.md and <cwd>/CLAUDE.md when present', async () => {
   const { home, project } = setup();
   const r = await readMemory(home, project);
-  assert.deepEqual(r.instructions.map((i) => i.label), ['Your CLAUDE.md', 'Project CLAUDE.md']);
+  assert.deepEqual(r.instructions.map((i) => i.label), ['Your CLAUDE.md', 'Project CLAUDE.md', 'Your AGENTS.md (OpenCode)']);
 });
 
 test('writeMemory edits memories and rule files by name only, never through a link or out of their folders', async () => {
@@ -74,5 +74,5 @@ test('writeMemory edits memories and rule files by name only, never through a li
 
 test('readMemory lists both CLAUDE.md files even when missing, so they can be started', async () => {
   const r = await readMemory(tmp(), tmp());
-  assert.deepEqual(r.instructions.map((i) => [i.id, i.exists]), [['global', false], ['project', false]]);
+  assert.deepEqual(r.instructions.map((i) => [i.id, i.exists]), [['global', false], ['project', false], ['opencode', false]]);
 });

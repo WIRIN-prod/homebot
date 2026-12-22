@@ -12,14 +12,16 @@ import GitBar, { useGit } from './git-bar';
 import { Problem } from './forms';
 import { AGENT_ICON } from './projects';
 import { useCommands } from './use-commands';
-import { agentApi, modesFor, PROVIDERS } from '../../lib/chat';
+import OpencodeSetup from './opencode-setup';
+import { agentApi, modesFor, PROVIDERS, startAgent } from '../../lib/chat';
 
 const stored = (key) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
 const keep = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 
 // where: a project's id, 'files' for the library itself, or '1' when nothing has been chosen
-export default function NewChat({ shared, where, projects, loaded, hostRoot, nav, onWhere, onCreated, onCustomize }) {
-  const [provider, setProvider] = useState('claude');
+export default function NewChat({ shared, where, projects, loaded, hostRoot, ready, nav, onWhere, onCreated, onCustomize }) {
+  const [picked, setProvider] = useState('');
+  const provider = picked || startAgent(stored('homebot-new-agent'), ready);
   const [settings, setSettings] = useState({ mode: 'ask', model: '', effort: '' });
   const [catalog, setCatalog] = useState(null);
   const [round, setRound] = useState(0);
@@ -27,7 +29,6 @@ export default function NewChat({ shared, where, projects, loaded, hostRoot, nav
   const [error, setError] = useState('');
   const going = useRef(false);
 
-  useEffect(() => { if (PROVIDERS[stored('homebot-new-agent')]) setProvider(stored('homebot-new-agent')); }, []);
   const folders = projects.filter((p) => p.cwd);
   const find = (id) => (id === 'files' ? { id, cwd: hostRoot } : folders.find((p) => p.id === id));
   const chosen = find(where) || find(stored('homebot-new-where')) || folders[0] || find('files');
@@ -87,8 +88,9 @@ export default function NewChat({ shared, where, projects, loaded, hostRoot, nav
         {commands.notice && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice}</MarkerContent></Marker>}
         <Problem>{error || commands.error}</Problem>
         {cwd && <GitBar cwd={cwd}/>}
+        {cwd && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setRound((n) => n + 1)} onCustomize={onCustomize}/>}
         {cwd && <Composer session={{ id: 'new', ...settings, mode: modesFor(provider).some(([m]) => m === settings.mode) ? settings.mode : 'ask' }} provider={provider} cwd={cwd} catalog={catalog}
-          busy={false} restore={shared} onSend={(message) => commands.run(message.text, message.files) || start(message)} onChange={(fields) => setSettings((old) => ({ ...old, ...fields }))}/>}
+          busy={false} restore={shared} onSend={(message) => commands.run(message.text, message.files) || start(message)} onChange={(fields) => { setProvider(provider); setSettings((old) => ({ ...old, ...fields })); }}/>}
       </div>
     </div>
   </section>;

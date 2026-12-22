@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { cn } from 'cn';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Progress, ProgressLabel } from '@/components/ui/progress';
-import { agentApi, PROVIDERS, resetsIn } from '../../lib/chat';
+import { agentApi, METERED, PROVIDERS, resetsIn } from '../../lib/chat';
 
 const clock = (at) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const tone = (left) => (left <= 20 ? '**:data-[slot=progress-indicator]:bg-destructive' : '**:data-[slot=progress-indicator]:bg-sidebar-primary');
@@ -55,7 +55,7 @@ export function Meters({ provider, got, now, compact }) {
 // turn: changes when a reply finishes, which is when the numbers move. compact: one line ("5h 32% · wk 15%") that opens the meters.
 export default function UsageBar({ provider, turn, compact }) {
   const { got, now } = useUsage(provider, turn);
-  if (!got) return null;
+  if (!got || !METERED.includes(provider)) return null;
   const windows = windowsOf(got, now);
   const meters = <Meters provider={provider} got={got} now={now} compact={compact}/>;
   if (!compact) return meters;

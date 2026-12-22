@@ -69,11 +69,14 @@ export function fakeProvider(name) {
   return {
     async list() { return [...chats.values()].map(({ items, ...c }) => c); },
     async usage() {
+      if (name === 'opencode') return []; // no subscription, no limit
       if (name === 'codex') throw new Error('Sign in to Codex again: codex login --device-auth');
       return [{ label: '5 hours', used: 68, resets: Date.now() + 70 * 60_000 }, { label: 'Week', used: 85, resets: Date.now() + 3 * 86_400_000 }];
     },
     async catalog() {
-      return { models: [{ value: '', label: 'Fake Large', efforts: ['low', 'high'] }, { value: 'fake-small', label: 'Fake Small', efforts: [] }],
+      // OpenCode's can be hundreds, from several providers
+      const many = name === 'opencode' ? ['Acme', 'Bolt'].flatMap((group) => Array.from({ length: 150 }, (_, i) => ({ value: `${group.toLowerCase()}/model-${i}`, label: `${group} Model ${i}`, group, efforts: [] }))) : [];
+      return { models: [{ value: '', label: 'Fake Large', efforts: ['low', 'high'] }, { value: 'fake-small', label: 'Fake Small', efforts: [] }, ...many],
         commands: [{ insert: '/shout ', name: '/shout', description: 'Say it loudly' }, { insert: '/review ', name: '/review', description: 'Look it over' }] };
     },
     async fork(id, before) {

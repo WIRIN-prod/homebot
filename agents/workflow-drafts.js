@@ -5,21 +5,25 @@ import os from 'node:os';
 import path from 'node:path';
 import { fail, MODES, modeFits } from './check.js';
 import { claudeMcpNames } from './config.js';
-import { checkWorkflow, CLAUDE_TOOLS, order, STEP_ID } from './tasks.js';
+import { startAgent, STEP_SETUP } from '../lib/chat.js';
+import { SET_UP } from './setup-text.js';
+import { checkWorkflow, CLAUDE_TOOLS, OPENCODE_TOOLS, order, SETUP, STEP_ID } from './tasks.js';
 
 const KEPT = 60; // drafts; the ones untouched longest go first
 const BLANK = { provider: 'claude', model: '', effort: '', mode: 'auto', skills: [], prompt: '', column: '', gate: false, each: false, questions: false, back: '' };
 // the advanced settings of a step, for the chat; all optional, and a step without them runs as it always did
 export const SETUP_HELP = {
-  system: 'extra instructions added to the agent\'s system prompt (up to 4,000 characters); Claude and Codex',
-  allow: 'tools it may use without asking: names from tools, mcp__<server> or mcp__<server>__<tool>, or narrowed as Bash(npm test:*); Claude only',
-  block: 'tools it may not use, same names; Homebot\'s own tools and ToolSearch cannot be blocked; Claude only',
+  system: 'extra instructions added to the agent\'s system prompt (up to 4,000 characters)',
+  allow: 'tools it may use without asking: names from tools, mcp__<server> or mcp__<server>__<tool>, or narrowed as Bash(npm test:*); OpenCode uses its own names, narrowed as shell(npm test *)',
+  block: 'tools it may not use, same names; Homebot\'s own tools and ToolSearch cannot be blocked',
   mcp: 'only these MCP servers, by name from mcp; leave out (or null) for all of the user\'s, [] for none besides Homebot\'s; Claude only',
   agents: 'subagents it may hand work to: up to 8 of { name (lowercase-dashes), description, prompt, tools: [], model: one of subagentModels or "" }; Claude only',
   turns: 'a limit on its turns, 1 to 500; leave out for none; Claude only',
   ownSettings: 'false to leave out the user\'s own settings and hooks (the project\'s still load); leave out to load them; Claude only',
 };
-export const MODE_HELP = { ask: 'asks before acting', edits: 'may edit files, asks for the rest', read: 'reads and plans only', auto: 'works by itself (Claude only); what steps nobody watches need' };
+// the tools a step of each agent may name
+const TOOLS = { claude: CLAUDE_TOOLS, opencode: OPENCODE_TOOLS };
+export const MODE_HELP = { ask: 'asks before acting', edits: 'may edit files, asks for the rest', read: 'reads and plans only', auto: 'works by itself (Claude and OpenCode; nothing checks what OpenCode runs); what Claude steps nobody watches need' };
 
 // new steps have no place yet: lay the graph out again, each step one column after what it waits for
 function place(wf) {
@@ -39,7 +43,8 @@ export function changed(a, b) {
     a?.name !== b.name && 'renamed it', (a?.worktree !== false) !== b.worktree && 'changed the worktree setting', !added.length && !gone.length && links(a) !== links(b) && 'changed the order'].filter(Boolean).join(', ') || 'no change';
 }
 
-export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file = path.join(os.homedir(), '.config', 'homebot', 'workflow-drafts.json') }) {
+export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file = path.join(os.homedir(), '.config', 'homebot', 'workflow-drafts.json'),
+  helpers = { agent: () => (hub.providers.includes('claude') ? 'claude' : ''), ready: () => hub.providers } }) {
   let state; // { drafts: { [workflow id]: { rev, at, workflow?, undo?, note?, session?, chats? } } }
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
@@ -92,10 +97,11 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
       const d = at(id), open = sessionOf(d), wf = d.workflow || saved(id);
       if (open && !again) return open;
       if (!wf) throw fail(404, 'No such workflow.');
-      if (!hub.providers.includes('claude')) throw fail(400, 'The workflow chat needs Claude.');
+      const provider = helpers.agent();
+      if (!provider) throw fail(400, `The workflow chat needs Claude or OpenCode. ${SET_UP}`);
       const chats = past(d);
       close(d);
-      const session = workspace.createSession({ provider: 'claude', cwd: home, name: `Workflow · ${wf.name || id}`, workflow: id });
+      const session = workspace.createSession({ provider, cwd: home, name: `Workflow · ${wf.name || id}`, workflow: id });
       state.drafts[id] = { ...d, session: session.id, at: Date.now(), chats };
       save();
       return session;
@@ -103,17 +109,20 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
     owns: (chat) => Object.values(state.drafts).some((d) => d.chats?.includes(chat)) || workspace.view().sessions.some((s) => s.workflow && s.chat === chat),
     // what a step can be set to here, for the pickers and for the chat
     async options() {
+      const ready = helpers.ready();
+      const about = (provider) => ({ setup: STEP_SETUP[provider], tools: TOOLS[provider] || [] });
       const agents = await Promise.all(hub.providers.map(async (provider) => {
         const modes = MODES.filter((m) => modeFits(provider, m));
         try {
           const c = await hub.catalog(provider, home);
           const skills = c.commands.filter((x) => /^[/$][\w:.-]{1,80}$/.test(x.name)).map((x) => ({ name: x.name.slice(1), description: (x.description || '').slice(0, 160) }));
-          return { provider, modes, models: c.models.map(({ value, label, efforts }) => ({ value, label, efforts: efforts || [] })), skills };
-        } catch (e) { return { provider, modes, models: [], skills: [], error: e.message }; }
+          return { provider, setUp: ready.includes(provider), modes, ...about(provider), models: c.models.map(({ value, label, efforts }) => ({ value, label, efforts: efforts || [] })), skills };
+        } catch (e) { return { provider, setUp: ready.includes(provider), modes, ...about(provider), models: [], skills: [], error: e.message }; }
       }));
       const claude = agents.find((a) => a.provider === 'claude');
-      return { agents, columns: tasks.view().board.columns.filter((c) => c.role === 'work').map(({ id, name }) => ({ id, name })),
-        tools: CLAUDE_TOOLS, mcp: claudeMcpNames(home), subagentModels: [...new Set(['inherit', 'opus', 'sonnet', 'haiku', ...(claude?.models || []).map((m) => m.value).filter(Boolean)])] };
+      // helper: what the chats and helpers run on; start: what a new step starts with
+      return { agents, helper: helpers.agent(), start: startAgent('', ready), columns: tasks.view().board.columns.filter((c) => c.role === 'work').map(({ id, name }) => ({ id, name })),
+        mcp: claudeMcpNames(home), subagentModels: [...new Set(['inherit', 'opus', 'sonnet', 'haiku', ...(claude?.models || []).map((m) => m.value).filter(Boolean)])] };
     },
     async tool(chat, name, a = {}) {
       const id = workspace.view().sessions.find((s) => s.workflow && s.chat === chat.key)?.workflow;
@@ -132,11 +141,18 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
       if (!given || !Array.isArray(given.nodes) || !Array.isArray(given.edges)) throw fail(400, 'Send the whole workflow: name, worktree, nodes and edges.');
       const was = new Map(old.nodes.map((n) => [n.id, n]));
       // what it leaves out of a step stays as it was; where steps sit on the graph is not its business
-      const nodes = given.nodes.map((n) => ({ ...BLANK, x: 0, y: 0, ...was.get(n?.id), ...n, ...(was.has(n?.id) ? { x: was.get(n.id).x, y: was.get(n.id).y } : { x: 0, y: 0 }) }));
+      // a step moved to another agent keeps only its extra instructions (tool names differ); one moved to OpenCode works in Auto unless it only reads
+      const blank = { ...BLANK, provider: helpers.agent() || BLANK.provider }; // a new step starts on an agent that is set up
+      const nodes = given.nodes.map((n) => {
+        const prior = was.get(n?.id), moved = !!n?.provider && n.provider !== (prior || blank).provider;
+        const kept = moved && prior ? Object.fromEntries(Object.entries(prior).filter(([k]) => k === 'system' || !SETUP.includes(k))) : prior;
+        const auto = moved && n.provider === 'opencode' && !n.mode && prior?.mode !== 'read';
+        return { ...(prior ? BLANK : blank), ...kept, ...n, ...(auto ? { mode: 'auto' } : {}), x: prior?.x ?? 0, y: prior?.y ?? 0 };
+      });
       let next = checkWorkflow({ id, name: given.name ?? old.name, worktree: given.worktree ?? old.worktree, nodes, edges: given.edges }, hub.providers);
-      const { agents, columns, tools, mcp, subagentModels } = await api.options();
-      // a tool name it adds must be one of Claude's, or belong to an MCP server that is configured here (Homebot's own included)
-      const toolKnown = (x) => { const base = x.split('(')[0]; return tools.includes(base) || ['homebot', ...mcp].some((m) => base === `mcp__${m}` || base.startsWith(`mcp__${m}__`)); };
+      const { agents, columns, mcp, subagentModels } = await api.options();
+      // a tool name it adds must be one of that agent's; Claude's may also belong to an MCP server that is configured here (Homebot's own included)
+      const toolKnown = (provider, x) => { const base = x.split('(')[0]; return TOOLS[provider].includes(base) || (provider === 'claude' && ['homebot', ...mcp].some((m) => base === `mcp__${m}` || base.startsWith(`mcp__${m}__`))); };
       for (const n of next.nodes) {
         const prior = was.get(n.id), agent = agents.find((x) => x.provider === n.provider), same = (k) => prior?.provider === n.provider && JSON.stringify(prior[k]) === JSON.stringify(n[k]);
         const unknown = (what, list) => { throw fail(400, `${n.name}: ${what} ${agent.error ? `could not be checked (${agent.error}). Leave it as it was or try again.` : `is not offered here. Choose from: ${list.join(', ') || 'none'}.`}`); };
@@ -145,12 +161,12 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
         if (n.effort && !(same('effort') && same('model')) && !model?.efforts.includes(n.effort)) unknown(`effort “${n.effort}”`, model?.efforts || []);
         for (const s of n.skills) if (!(prior?.provider === n.provider && prior.skills?.includes(s)) && !agent.skills.some((x) => x.name === s)) unknown(`skill “${s}”`, ['the names workflow_options lists']);
         const had = (k) => (prior?.provider === n.provider && Array.isArray(prior[k]) ? prior[k] : []); // what was there already may stay
-        for (const k of ['allow', 'block']) for (const x of n[k] || []) if (!had(k).includes(x) && !toolKnown(x)) throw fail(400, `${n.name}: tool “${x}” is not offered here. Use names from tools in workflow_options, or mcp__<server>__<tool> for a server in mcp.`);
+        for (const k of ['allow', 'block']) for (const x of n[k] || []) if (!had(k).includes(x) && !toolKnown(n.provider, x)) throw fail(400, `${n.name}: tool “${x}” is not offered here. Use names from the agent’s tools in workflow_options${n.provider === 'claude' ? ', or mcp__<server>__<tool> for a server in mcp' : ''}.`);
         for (const x of n.mcp || []) if (!had('mcp').includes(x) && !mcp.includes(x)) throw fail(400, `${n.name}: MCP server “${x}” is not configured here. Choose from: ${mcp.join(', ') || 'none'}.`);
         for (const a of n.agents || []) {
           const was = had('agents').find((x) => x.name === a.name);
           if (a.model && was?.model !== a.model && !subagentModels.includes(a.model)) throw fail(400, `${n.name}: subagent ${a.name}: model “${a.model}” is not offered here. Choose from: ${subagentModels.join(', ')}.`);
-          for (const x of a.tools) if (!was?.tools.includes(x) && !toolKnown(x)) throw fail(400, `${n.name}: subagent ${a.name}: tool “${x}” is not offered here.`);
+          for (const x of a.tools) if (!was?.tools.includes(x) && !toolKnown(n.provider, x)) throw fail(400, `${n.name}: subagent ${a.name}: tool “${x}” is not offered here.`);
         }
         if (n.column && prior?.column !== n.column && !columns.some((c) => c.id === n.column)) throw fail(400, `${n.name}: no such working column. Choose from: ${columns.map((c) => c.id).join(', ')}.`);
       }

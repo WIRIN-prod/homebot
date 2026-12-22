@@ -140,7 +140,7 @@ export function FlowsView({ onOpen, nav }) {
                 : <span key={d.id} className="mr-2">{d.name}</span>) : <span className="text-muted-foreground">None</span>}</td>
               <td className="px-3 py-2"><Activity runs={f.activity}/></td></tr>)}</tbody>
           </table></div>}
-        {flows && !flows.length && <p className="py-6 text-center text-sm text-muted-foreground">Prefect has no flows yet. Ask Claude or Codex in a chat to build an app.</p>}
+        {flows && !flows.length && <p className="py-6 text-center text-sm text-muted-foreground">Prefect has no flows yet. Ask Claude, Codex or OpenCode in a chat to build an app.</p>}
       </div>
     </div>
   </section>;

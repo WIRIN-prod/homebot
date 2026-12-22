@@ -47,8 +47,11 @@ async function ruleFiles(home, cwd) {
     { id: 'project', label: 'Project CLAUDE.md', scope: 'Project', path: path.join(cwd, 'CLAUDE.md'), always: true },
     { id: 'project-dot', label: '.claude/CLAUDE.md', scope: 'Project', path: path.join(cwd, '.claude/CLAUDE.md') },
     { id: 'local', label: 'CLAUDE.local.md (not committed)', scope: 'Project', path: path.join(cwd, 'CLAUDE.local.md') },
-    { id: 'agents', label: 'AGENTS.md (Claude and Codex)', scope: 'Project', path: path.join(cwd, 'AGENTS.md') },
+    { id: 'agents', label: 'AGENTS.md (all agents)', scope: 'Project', path: path.join(cwd, 'AGENTS.md') },
     { id: 'codex', label: 'Your AGENTS.md (Codex)', scope: 'Global', path: path.join(home, '.codex/AGENTS.md') },
+    // shortcut: XDG_CONFIG_HOME is not looked at here; use it if a server sets one
+    { id: 'opencode', label: 'Your AGENTS.md (OpenCode)', scope: 'Global', path: path.join(home, '.config/opencode/AGENTS.md'), always: true,
+      note: 'Without this file, OpenCode reads your CLAUDE.md. In a project it reads CLAUDE.md where there is no AGENTS.md.' },
   ];
   for (const [scope, dir] of [['Global', path.join(home, '.claude/rules')], ['Project', path.join(cwd, '.claude/rules')]])
     for (const name of await mdFiles(dir)) out.push({ id: `rule:${scope.toLowerCase()}:${name}`, label: `rules/${name}`, scope, path: path.join(dir, name) });
@@ -68,8 +71,8 @@ export async function readMemory(home, cwd) {
   memories.sort((a, b) => b.modified - a.modified);
   const instructions = [];
   for (const r of await ruleFiles(home, cwd)) {
-    try { const { text, cut } = await readText(r.path); instructions.push({ id: r.id, label: r.label, scope: r.scope, path: r.path, body: text, cut, exists: true }); }
-    catch { if (r.always) instructions.push({ id: r.id, label: r.label, scope: r.scope, path: r.path, body: '', exists: false }); }
+    try { const { text, cut } = await readText(r.path); instructions.push({ id: r.id, label: r.label, scope: r.scope, path: r.path, note: r.note, body: text, cut, exists: true }); }
+    catch { if (r.always) instructions.push({ id: r.id, label: r.label, scope: r.scope, path: r.path, note: r.note, body: '', exists: false }); }
   }
   return { folder, memories, instructions };
 }

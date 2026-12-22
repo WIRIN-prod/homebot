@@ -85,7 +85,7 @@ test('the chat knows a step’s advanced settings: what it names must exist here
   fs.writeFileSync(path.join(all.at, '.claude.json'), JSON.stringify({ mcpServers: { github: { command: 'gh-mcp' } }, projects: { '/w': { mcpServers: { db: { command: 'db' } } } } }));
   const { use, get, } = await talking(all);
   const o = JSON.parse(await use('workflow_options'));
-  assert.deepEqual([o.mcp, o.tools.includes('Bash'), o.subagentModels.slice(0, 4), o.subagentModels.includes('fake-small'), !!o.advanced.mcp], [['db', 'github'], true, ['inherit', 'opus', 'sonnet', 'haiku'], true, true]);
+  assert.deepEqual([o.mcp, o.agents.find((a) => a.provider === 'claude').tools.includes('Bash'), o.subagentModels.slice(0, 4), o.subagentModels.includes('fake-small'), !!o.advanced.mcp], [['db', 'github'], true, ['inherit', 'opus', 'sonnet', 'haiku'], true, true]);
   const { rev, workflow } = await get();
   const propose = (more) => use('workflow_propose', { rev, workflow: withStep(workflow, more) });
   const agent = { name: 'tester', description: 'Runs tests', prompt: 'Run them.', tools: ['Bash'], model: 'haiku' };
@@ -163,4 +163,28 @@ test('the chat’s process has the workflow’s tools and no others, also when i
   const inside = await list({ HOMEBOT_KIND: 'workflow' }), other = await list({});
   assert.ok(inside.includes('workflow_get') && !inside.some((n) => /terminal|app_|ticket|secret/.test(n)));
   assert.ok(other.includes('terminal_run') && !other.some((n) => n.startsWith('workflow_')));
+});
+
+test('a step the chat moves to OpenCode gets Auto and OpenCode’s own tool names; a read-only one stays read-only', async (t) => {
+  const s = setup(t);
+  const hub = createHub({ claude: fakeProvider('claude'), opencode: fakeProvider('opencode') }, { idleMs: 30, cacheMs: 0 });
+  t.after(() => hub.close());
+  const workspace = createWorkspace({ hub, file: path.join(s.at, 'w2.json'), every: 0 });
+  const drafts = createDrafts({ workspace, hub, tasks: s.tasks, home: s.at, file: path.join(s.at, 'd2.json') });
+  const { use, get } = await talking({ drafts, workspace });
+  const { rev, workflow } = await get();
+  drafts.edit(ID, { rev, workflow: { ...workflow, nodes: workflow.nodes.map((n, i) => (i === 0 ? { ...n, mode: 'edits', system: 'Be brief.', block: ['WebSearch'], turns: 5 } : i === 1 ? { ...n, mode: 'read' } : n)) } });
+  const now = await get();
+  const move = (n) => ({ id: n.id, name: n.name, prompt: n.prompt, provider: 'opencode', model: '', effort: '', skills: [] });
+  const nodes = now.workflow.nodes.map((n, i) => (i < 2 ? move(n) : n));
+  await use('workflow_propose', { rev: now.rev, workflow: { ...now.workflow, nodes } });
+  const [first, second] = drafts.view(ID).workflow.nodes;
+  assert.deepEqual([first.mode, first.system, first.block, first.turns, second.mode], ['auto', 'Be brief.', undefined, undefined, 'read']);
+  const o = JSON.parse(await use('workflow_options')).agents.find((a) => a.provider === 'opencode');
+  assert.deepEqual([o.setup, o.tools.includes('shell'), o.tools.includes('Bash')], [['system', 'allow', 'block'], true, false]);
+  const next = await get();
+  const block = (tool) => use('workflow_propose', { rev: next.rev, workflow: { ...next.workflow, nodes: next.workflow.nodes.map((n, i) => (i ? n : { ...n, block: [tool] })) } });
+  await assert.rejects(block('Bash'), /tool “Bash” is not offered/);
+  await assert.rejects(block('homebot_ticket_report'), /cannot be blocked/);
+  assert.match(await block('shell(git push *)'), /changed/);
 });

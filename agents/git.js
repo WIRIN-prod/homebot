@@ -153,18 +153,17 @@ export async function commitAll(cwd, message) {
 }
 
 // a one-line message from the changes: the model when it answers, else a plain count
-export async function suggestMessage(cwd, ask = askModel) {
+export async function suggestMessage(cwd, ask) {
   const found = await repo(cwd);
   if (!found.repo || !found.dirty) throw fail(400, 'Nothing to commit.');
   const { diff } = await diffOf(cwd, 'uncommitted');
   const files = [...diff.matchAll(/^diff --git a\/(.+?) b\//gm)].map((m) => m[1]);
   const plain = `Update ${files.length || found.dirty} file${(files.length || found.dirty) === 1 ? '' : 's'}`;
   try {
-    const said = (await ask(`Write one git commit message line, imperative mood, at most 70 characters, no quotes, for this change:\n\n${diff.slice(0, 12_000)}`)).trim().split('\n')[0].replace(/^["'`]+|["'`]+$/g, '');
+    const said = (await ask(`Write one git commit message line, imperative mood, at most 70 characters, no quotes, for this change:\n\n${diff.slice(0, 12_000)}`, { model: 'haiku', timeout: 45_000 })).trim().split('\n')[0].replace(/^["'`]+|["'`]+$/g, '');
     return said && said.length <= 120 ? said : plain;
-  } catch { return plain; }
+  } catch (e) { if (e.setup) throw e; return plain; } // with neither agent set up, say what to do
 }
-const askModel = (prompt) => exec(process.env.CLAUDE_BIN || 'claude', ['-p', prompt, '--model', 'haiku'], { timeout: 45_000, env: { ...process.env, CLAUDECODE: '' } });
 
 export async function createPullRequest(cwd) {
   await pushBranch(cwd);

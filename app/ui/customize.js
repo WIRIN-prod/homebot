@@ -1,8 +1,8 @@
 'use client';
 
-// What the agents are set up with: MCP servers, skills and plugins. Changes go through `claude` and `codex`.
+// What the agents are set up with: MCP servers, skills and plugins, changed through `claude` and `codex`, and OpenCode's providers and settings.
 import { useCallback, useEffect, useState } from 'react';
-import { Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,7 +15,11 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Problem, Rows, useLast } from './forms';
+import { Muted, Problem, Row, Rows, useLast } from './forms';
+import OpencodeSettings from './opencode-settings';
+import { mayLeave } from '../../lib/unsaved';
+import Providers from './providers';
+import SignIn from './signin';
 import { agentApi, pairs, PROVIDERS, shortened, splitCommand } from '../../lib/chat';
 
 // loads when shown, and again after a change; one thing at a time
@@ -47,20 +51,18 @@ function Confirm({ ask, onClose }) {
   </AlertDialog>;
 }
 
-const Row = ({ className = '', children }) => <div className={`flex min-h-11 items-center gap-3 rounded-xl border bg-card px-4 py-2 text-sm shadow-xs ${className}`}>{children}</div>;
-const Muted = ({ children }) => <p className="text-sm text-muted-foreground">{children}</p>;
 const where = (server) => (server.scope === 'user' ? 'all projects' : `${shortened(server.cwd, '')}${server.scope === 'project' ? ' · .mcp.json' : ''}`);
 
 function AddServer({ folders, busy, onAdd, onCancel }) {
-  const [form, setForm] = useState({ name: '', type: 'stdio', line: '', url: '', env: '', headers: '', claude: true, codex: false, cwd: 'all' });
+  const [form, setForm] = useState({ name: '', type: 'stdio', line: '', url: '', env: '', headers: '', claude: true, codex: false, opencode: false, cwd: 'all' });
   const set = (key) => (value) => setForm((old) => ({ ...old, [key]: value?.target ? value.target.value : value }));
   const places = [{ value: 'all', label: 'All projects' }, ...folders.map((f) => ({ value: f, label: shortened(f, '') }))];
   async function submit(e) {
     e.preventDefault();
     const [command = '', ...args] = splitCommand(form.line);
-    const local = form.claude && form.cwd !== 'all';
+    const local = (form.claude || form.opencode) && form.cwd !== 'all';
     await onAdd({ name: form.name.trim(), type: form.type, ...(form.type === 'stdio' ? { command, args, env: pairs(form.env, '=') } : { url: form.url.trim(), headers: pairs(form.headers, ':') }),
-      agents: ['claude', 'codex'].filter((a) => form[a]), scope: local ? 'local' : 'user', cwd: local ? form.cwd : '' });
+      agents: ['claude', 'codex', 'opencode'].filter((a) => form[a]), scope: local ? 'local' : 'user', cwd: local ? form.cwd : '' });
   }
   return <form onSubmit={submit} className="add-server rounded-xl border bg-card p-4 shadow-xs">
     <FieldGroup className="gap-3">
@@ -73,15 +75,43 @@ function AddServer({ folders, busy, onAdd, onCancel }) {
         <Field><FieldLabel htmlFor="mcp-env">Variables</FieldLabel><Textarea id="mcp-env" className="font-mono" value={form.env} onChange={set('env')} placeholder="API_KEY=value (one per line)" autoComplete="off" spellCheck={false}/></Field>
       </> : <>
         <Field><FieldLabel htmlFor="mcp-url">Address</FieldLabel><Input id="mcp-url" type="url" className="font-mono" value={form.url} onChange={set('url')} placeholder="https://example.com/mcp" required/></Field>
-        <Field><FieldLabel htmlFor="mcp-headers">Headers</FieldLabel><Textarea id="mcp-headers" className="font-mono" value={form.headers} onChange={set('headers')} placeholder="Authorization: Bearer … (one per line, Claude only)" autoComplete="off" spellCheck={false}/></Field>
+        <Field><FieldLabel htmlFor="mcp-headers">Headers</FieldLabel><Textarea id="mcp-headers" className="font-mono" value={form.headers} onChange={set('headers')} placeholder="Authorization: Bearer … (one per line, Claude and OpenCode)" autoComplete="off" spellCheck={false}/></Field>
       </>}
       <div className="flex flex-wrap items-center gap-4">
-        {['claude', 'codex'].map((a) => <label key={a} className="flex items-center gap-2 text-sm"><Switch checked={form[a]} onCheckedChange={set(a)} aria-label={`Add for ${PROVIDERS[a]}`}/>{PROVIDERS[a]}</label>)}
+        {['claude', 'codex', 'opencode'].map((a) => <label key={a} className="flex items-center gap-2 text-sm"><Switch checked={form[a]} onCheckedChange={set(a)} aria-label={`Add for ${PROVIDERS[a]}`}/>{PROVIDERS[a]}</label>)}
       </div>
-      {form.claude && <Field><FieldLabel htmlFor="mcp-where">Claude uses it in</FieldLabel>
+      {(form.claude || form.opencode) && <Field><FieldLabel htmlFor="mcp-where">{['claude', 'opencode'].filter((a) => form[a]).map((a) => PROVIDERS[a]).join(' and ')} {form.claude && form.opencode ? 'use' : 'uses'} it in</FieldLabel>
         <Select value={form.cwd} onValueChange={set('cwd')} items={places}><SelectTrigger id="mcp-where" className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{places.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectGroup></SelectContent></Select>
-        <FieldDescription>Codex always uses its servers everywhere.</FieldDescription></Field>}
-      <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button><Button type="submit" disabled={!!busy || !(form.claude || form.codex)}>{busy === 'add' && <Spinner data-icon="inline-start"/>}Add</Button></div>
+        <FieldDescription>Codex always uses its servers everywhere.{form.opencode && form.cwd !== 'all' && ' For OpenCode it is written into the project’s config, variables and headers included, which may be committed.'}</FieldDescription></Field>}
+      <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button><Button type="submit" disabled={!!busy || !(form.claude || form.codex || form.opencode)}>{busy === 'add' && <Spinner data-icon="inline-start"/>}Add</Button></div>
+    </FieldGroup>
+  </form>;
+}
+
+// an OpenCode server can be changed in place; a saved variable or header has no value here and is kept
+function EditServer({ server, busy, onSave, onCancel }) {
+  const [form, setForm] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    agentApi(`config/opencode/settings?project=${encodeURIComponent(server.cwd)}`).then((d) => {
+      const s = d.mcp.find((m) => m.name === server.name);
+      if (!s) return setError('It is no longer there.');
+      const local = s.type === 'local';
+      setForm({ type: s.type, disabled: s.disabled, line: local ? s.command.map((a) => (/[\s"']/.test(a) || !a ? (a.includes('"') ? `'${a}'` : `"${a}"`) : a)).join(' ') : '', url: s.url || '',
+        vars: Object.entries((local ? s.environment : s.headers) || {}).map(([k, v]) => `${k}${local ? '=' : ': '}${v}`).join('\n'), command: s.command });
+    }, (e) => setError(e.message));
+  }, [server]);
+  if (!form) return error ? <Problem>{error}</Problem> : <Rows n={1}/>;
+  const local = form.type === 'local';
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value, ...(key === 'line' ? { command: null } : {}) }));
+  return <form onSubmit={(e) => { e.preventDefault(); onSave({ type: form.type, disabled: form.disabled, ...(local ? { command: form.command || splitCommand(form.line), environment: pairs(form.vars, '=') } : { url: form.url.trim(), headers: pairs(form.vars, ':') }) }); }} className="rounded-xl border bg-card p-4 shadow-xs">
+    <FieldGroup className="gap-3">
+      <b className="font-medium">{server.name}</b>
+      {local ? <Field><FieldLabel htmlFor="edit-command">Command</FieldLabel><Input id="edit-command" className="font-mono" value={form.line} onChange={set('line')} required/></Field>
+        : <Field><FieldLabel htmlFor="edit-url">Address</FieldLabel><Input id="edit-url" className="font-mono" value={form.url} onChange={set('url')} required/></Field>}
+      <Field><FieldLabel htmlFor="edit-vars">{local ? 'Variables' : 'Headers'}</FieldLabel><Textarea id="edit-vars" className="font-mono" value={form.vars} onChange={set('vars')} autoComplete="off" spellCheck={false}/>
+        <FieldDescription>A name without a value keeps the saved one.</FieldDescription></Field>
+      <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button><Button type="submit" disabled={busy}>Save</Button></div>
     </FieldGroup>
   </form>;
 }
@@ -90,7 +120,18 @@ function Servers({ onAsk }) {
   const { data, error, busy, act } = useSettings('config/mcp');
   const [adding, setAdding] = useState(false);
   const [health, setHealth] = useState(null);
-  const check = async () => { const result = await act('check', 'config/mcp/check', {}); if (result) setHealth(Object.fromEntries(result.servers.map((s) => [s.name, s.status]))); };
+  const [editing, setEditing] = useState(null);
+  const [signing, setSigning] = useState(null);
+  const [live, setLive] = useState({}); // how OpenCode's servers are doing, by folder and name
+  const check = async () => {
+    const places = [...new Set((data?.servers || []).filter((s) => s.agent === 'opencode').map((s) => s.cwd))];
+    const found = Promise.all(places.map((cwd) => agentApi(`config/opencode/loaded?project=${encodeURIComponent(cwd)}`)
+      .then((r) => r.mcp.map((m) => [`${cwd}:${m.name}`, m]), () => []))).then((all) => setLive(Object.fromEntries(all.flat())));
+    const result = await act('check', 'config/mcp/check', {});
+    if (result) setHealth(Object.fromEntries(result.servers.map((s) => [s.name, s.status])));
+    await found;
+  };
+  const toggle = (s, on) => act('toggle', 'config/opencode/settings', { project: s.cwd, section: 'mcp', op: 'toggle', name: s.name, disabled: !on });
   const known = new Set((data?.servers || []).map((s) => s.name));
   const others = Object.entries(health || {}).filter(([name]) => !known.has(name));
   return <div className="flex flex-col gap-2">
@@ -102,17 +143,27 @@ function Servers({ onAsk }) {
     {adding && <AddServer folders={data?.folders || []} busy={busy} onCancel={() => setAdding(false)} onAdd={async (body) => { if (await act('add', 'config/mcp', body)) setAdding(false); }}/>}
     {!data && !error && <Rows/>}
     {data?.servers.length === 0 && <Muted>No servers added yet.</Muted>}
+    {editing && <EditServer key={`${editing.cwd}:${editing.name}`} server={editing} busy={!!busy} onCancel={() => setEditing(null)}
+      onSave={async (entry) => { if (await act('edit', 'config/opencode/settings', { project: editing.cwd, section: 'mcp', op: 'edit', name: editing.name, entry })) setEditing(null); }}/>}
+    {signing && <div className="rounded-xl border bg-card p-4 shadow-xs"><p className="mb-2 text-sm font-medium">Sign in to {signing.name}</p>
+      <SignIn key={signing.integrationID} provider={signing.integrationID} directory={signing.cwd || undefined} methods={signing.methods} onCancel={() => setSigning(null)} onDone={() => { setSigning(null); check(); }}/></div>}
     {data?.servers.map((s) => <Row key={`${s.agent}:${s.scope}:${s.cwd}:${s.name}`} className="config-server">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5"><b className="truncate font-medium">{s.name}</b><Badge variant="outline">{PROVIDERS[s.agent]}</Badge>
-          {health && s.agent === 'claude' && health[s.name] && <Badge variant={/connected/i.test(health[s.name]) ? 'secondary' : 'destructive'}>{health[s.name]}</Badge>}</div>
+          {health && s.agent === 'claude' && health[s.name] && <Badge variant={/connected/i.test(health[s.name]) ? 'secondary' : 'destructive'}>{health[s.name]}</Badge>}
+          {s.agent === 'opencode' && live[`${s.cwd}:${s.name}`] && <Badge variant={live[`${s.cwd}:${s.name}`].status === 'failed' ? 'destructive' : 'secondary'} title={live[`${s.cwd}:${s.name}`].error}>{live[`${s.cwd}:${s.name}`].status === 'needs_auth' ? 'sign-in needed' : live[`${s.cwd}:${s.name}`].status}</Badge>}</div>
         <div className="truncate font-mono text-xs text-muted-foreground" title={s.target}>{s.target}</div>
         <div className="truncate text-xs text-muted-foreground">{where(s)}{s.vars.length > 0 && ` · ${s.vars.join(', ')} set`}</div>
       </div>
+      {s.agent === 'opencode' && <>
+        {live[`${s.cwd}:${s.name}`]?.status === 'needs_auth' && live[`${s.cwd}:${s.name}`].methods.length > 0 && <Button size="sm" variant="outline" onClick={() => setSigning({ ...live[`${s.cwd}:${s.name}`], cwd: s.cwd })}>Sign in</Button>}
+        <Button variant="ghost" size="icon-sm" disabled={!!busy} aria-label={`Edit ${s.name}`} title="Edit" onClick={() => setEditing(s)}><Pencil/></Button>
+        <Switch checked={!s.disabled} disabled={!!busy} onCheckedChange={(on) => toggle(s, on)} aria-label={`Use ${s.name}`}/>
+      </>}
       <Button variant="ghost" size="icon-sm" disabled={!!busy} aria-label={`Remove ${s.name}`} title="Remove" onClick={() => onAsk({ title: `Remove ${s.name}?`, text: `${PROVIDERS[s.agent]} will no longer have this server (${where(s)}).`, action: 'Remove', run: () => act('remove', 'config/mcp/remove', s) })}><Trash2/></Button>
     </Row>)}
     {others.length > 0 && <><Muted>From plugins and claude.ai:</Muted>{others.map(([name, status]) => <Row key={name}><span className="min-w-0 flex-1 truncate">{name}</span><Badge variant={/connected/i.test(status) ? 'secondary' : 'outline'}>{status}</Badge></Row>)}</>}
-    <Muted>Open chats pick up changes at your next message. A server that needs a browser sign-in has to be signed in from a terminal (<code className="font-mono">claude mcp login</code>).</Muted>
+    <Muted>Open chats pick up changes at your next message. A server that needs a browser sign-in has to be signed in from a terminal (<code className="font-mono">claude mcp login</code>); an OpenCode one can be signed in here, after Check connections.</Muted>
   </div>;
 }
 
@@ -183,13 +234,14 @@ function Plugins({ onAsk }) {
   </div>;
 }
 
-const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins] };
+const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins], providers: ['Providers', Providers], opencode: ['OpenCode', OpencodeSettings] };
 
 // the tabs without the dialog, for a phone's Settings screens; one tab shows without the tab list
 export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
   const [ask, setAsk] = useState(null);
+  const [open, setOpen] = useState(only.includes(tab) ? tab : only[0]);
   return <>
-    <Tabs defaultValue={only.includes(tab) ? tab : only[0]} className="min-h-0 flex-1">
+    <Tabs value={open} onValueChange={(next) => mayLeave() && setOpen(next)} className="min-h-0 flex-1">
       {only.length > 1 && <TabsList>{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
       {only.map((key) => { const Pane = PANES[key][1]; return <TabsContent key={key} value={key} className="min-h-0 overflow-auto"><Pane onAsk={setAsk}/></TabsContent>; })}
     </Tabs>
@@ -198,9 +250,9 @@ export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
 }
 
 export default function Customize({ open, onClose, tab = 'mcp' }) {
-  return <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+  return <Dialog open={open} onOpenChange={(next) => !next && mayLeave() && onClose()}>
     <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-2xl">
-      <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What Claude and Codex on this server can use.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What the agents on this server can use.</DialogDescription></DialogHeader>
       <CustomizeTabs tab={tab}/>
     </DialogContent>
   </Dialog>;

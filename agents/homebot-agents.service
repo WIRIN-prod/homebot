@@ -1,7 +1,8 @@
 # Copy to ~/.config/systemd/user/, then: systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
-# Assumes the repo at ~/homebot-library and `claude` and `codex` already signed in for this user.
+# Assumes the repo at ~/homebot-library. Claude and Codex chats use this user's sign-ins, where there are any;
+# OpenCode needs neither: its provider and key are added in Homebot.
 [Unit]
-Description=Homebot agent service (chats with Claude and Codex)
+Description=Homebot agent service (chats with Claude, Codex and OpenCode)
 After=network-online.target
 
 [Service]

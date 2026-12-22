@@ -3,10 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const MODES = ['ask', 'edits', 'read', 'auto'];
-export const modeFits = (provider, mode) => MODES.includes(mode) && (mode !== 'auto' || provider === 'claude'); // no bypass mode
+export const modeFits = (provider, mode) => MODES.includes(mode) && (mode !== 'auto' || provider !== 'codex'); // Claude checks what Auto runs; OpenCode's runs all but what your settings deny (owner's decision)
 export const EFFORT_RE = /^[a-z]{0,10}$/;
-export const MODEL_RE = /^[\w.:-]{1,64}$/;
+export const MODEL_RE = /^[\w.:/@-]{1,128}$/; // OpenCode's are provider/model, with more slashes or an @
+// a conversation as Homebot names it: its agent, then that agent's id
+export const CHAT = '(?:claude|codex|opencode):[\\w-]{1,100}';
+export const CHAT_RE = new RegExp(`^${CHAT}$`);
 // what a board step keeps whatever it blocks: Homebot's own tools (ticket_report above all) and the search that may be needed to load them
-export const KEEPS = (tool) => /^mcp__(homebot($|__|\()|\*)/i.test(tool) || /^ToolSearch\b/.test(tool);
+export const KEEPS = (tool) => /^(mcp__(homebot($|__|\()|\*)|homebot($|_|\())/i.test(tool) || /^ToolSearch\b/.test(tool);
 export const fail = (status, message) => Object.assign(new Error(message), { status });
 export const isFolder = (p) => typeof p === 'string' && path.isAbsolute(p) && (() => { try { return fs.statSync(p).isDirectory(); } catch { return false; } })();

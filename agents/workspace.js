@@ -1,12 +1,12 @@
 // Projects and open sessions, kept in one small file. A session stays until you close it; its conversation
-// belongs to Claude or Codex, so closing one only removes it from here.
+// belongs to Claude, Codex or OpenCode, so closing one only removes it from here.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { EFFORT_RE, fail, isFolder, modeFits, MODEL_RE } from './check.js';
+import { CHAT_RE, EFFORT_RE, fail, isFolder, modeFits, MODEL_RE } from './check.js';
 
 const ID_RE = /^[\w.-]{1,64}$/;
-const LABELS = { claude: 'Claude', codex: 'Codex' };
+const LABELS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' };
 const title = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
 const project = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.test ? { test: p.test.trim() } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}) });
 // where the app runs is a link you will be sent to, so only a web address
@@ -178,7 +178,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (!Number.isFinite(at) || at < now() - 60_000 || at > now() + 366 * DAY) throw fail(400, 'Choose a time within the next year.');
       const sc = { id: `r_${crypto.randomBytes(5).toString('hex')}`, text: text.trim(), at: Math.round(at), repeat, created: now() };
       if (chat) {
-        if (!/^(claude|codex):[\w-]{1,100}$/.test(chat)) throw fail(400, 'Bad request.');
+        if (!CHAT_RE.test(chat)) throw fail(400, 'Bad request.');
         const found = await hub.info(chat);
         Object.assign(sc, { chat, provider: found.provider, cwd: found.cwd, project: holding(found.cwd), title: title(found.title || '') });
       } else {

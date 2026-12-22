@@ -62,7 +62,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const remember = (key, version, items) => { read.delete(key); read.set(key, { version, items }); if (read.size > 20) read.delete(read.keys().next().value); };
   let syncing = false;
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
-  const enders = []; // told how each reply ended: refused for the usage limit, or not
+  const enders = []; // told how each reply ended: refused for the usage limit, failed with what error, or neither
   const tellers = []; // see onNews
   const askless = []; // see noAsks
   const unattended = (chat) => askless.some((f) => f(chat.key));
@@ -130,6 +130,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
 
   // puts a question to the person and waits for the answer
   function raise(chat, ask, signal) {
+    // an OpenCode step in Auto never waits: what is asked about whatever the mode (sudo, deleting an app) is refused there
+    if (ask.stay && chat.provider === 'opencode' && chat.mode === 'auto' && unattended(chat)) return Promise.resolve({ decision: 'deny', message: 'Not allowed: this needs a person, and nobody watches a ticket’s step.' });
     return new Promise((resolve) => {
       const id = `ask${++asks}`;
       const answer = (reply) => { chat.asks.delete(id); resolve(reply); };
@@ -209,6 +211,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           return;
         }
         if (event.type === 'limit') { chat.limit = { resets: event.resets }; return; }
+        if (event.type === 'failed') { chat.failed = event.error; return; } // the turn ended in an error, said in its notes
         if (event.type === 'item') chat.items.set(event.item.id, { ...event.item });
         if (event.type === 'delta') { const it = chat.items.get(event.id); if (!it) return; it.text += event.text; }
         if (event.type === 'state') {
@@ -217,13 +220,13 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           chat.working = event.state === 'working';
           if (finished) {
             settle(chat); askList(chat);
-            const limit = chat.limit;
-            chat.limit = null;
+            const limit = chat.limit, failed = chat.failed || '';
+            chat.limit = chat.failed = null;
             // a turn the usage limit refused never answered what was sent into it: it goes again when the chat continues
             const steered = chat.steered || []; chat.steered = [];
             if (limit && steered.length) { chat.queue.unshift(...steered); queueList(chat); }
             const step = unattended(chat); // asked first: an ender may finish the step
-            for (const fn of enders) fn(chat.key, limit);
+            for (const fn of enders) fn(chat.key, limit, failed);
             // what is queued would only be refused too: it waits and follows the next reply
             if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
             if (!limit) tellPage(chat, 'done'); // also when it is open somewhere: the page knows whether you are looking
@@ -291,6 +294,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     if (known(key)) Object.assign(chat, { mode: found.mode || chat.mode, model: found.model || '', effort: found.effort || '' });
     return chat;
   }
+
+  // whose tool call this is: MCP tools say the chat's terminal id, OpenCode's plugin its session id
+  const chatBy = (from) => [...live.values()].find((c) => c.tid === from || c.key === `opencode:${from}`);
 
   return {
     providers: Object.keys(providers),
@@ -365,9 +371,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const permission = decline && [...chat.asks.values()].find((a) => a.ask.kind === 'permission');
       if (permission) { permission.resolve({ decision: 'deny', message: text }); askList(chat); return { queued: false, declined: true }; }
       // into the turn that is running, where the agent can take it up
-      // Claude takes it into the turn that is running, as Claude Code does; Codex and a waiting question queue it
+      // Claude and OpenCode take it into the turn that is running; Codex and a waiting question queue it
       // an act element's answer is not: Claude Code stores a steered message as an attachment, not as a user message, so it would not show as answered after a reload
-      if (chat.provider === 'claude' && chat.working && !chat.asks.size && chat.session && !answer) {
+      if (chat.provider !== 'codex' && chat.working && !chat.asks.size && chat.session && !answer) {
         chat.session.send(text, files);
         (chat.steered ||= []).push({ id: `q${++queued}`, text, files: files || [] }); // kept until the turn ends, in case the limit refuses it
         return { queued: false, steered: true };
@@ -454,22 +460,25 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     catalog(provider, cwd) {
       if (!providers[provider]) throw fail(400, 'Unknown agent.');
       const at = `${provider}\n${cwd}`, hit = catalogs.get(at);
-      if (hit && Date.now() - hit.at < 300_000) return hit.value;
+      // a provider that reads its own config afresh is asked every time, so a changed config shows
+      if (hit && !providers[provider].uncached && Date.now() - hit.at < 300_000) return hit.value;
       const value = providers[provider].catalog(cwd).catch((e) => { catalogs.delete(at); throw fail(502, e.message); });
       catalogs.set(at, { at: Date.now(), value });
       return value;
     },
     // the agent's two terminal tools: `read` the screen, or `run` a command once the person has agreed where that is needed
     terminalId: (key) => live.get(key)?.tid,
-    async terminal(tid, op, { command = '', ask: confirm = false } = {}) {
-      const chat = [...live.values()].find((c) => c.tid === tid);
+    async terminal(from, op, { command = '', ask: confirm = false } = {}) {
+      const chat = chatBy(from);
       if (!chat) throw fail(404, 'That chat is not running.');
+      const { tid } = chat;
       if (op === 'read') return terminal.screen(tid).catch(() => 'The terminal has not been used yet.');
       if (!command.trim() || command.length > 4000) throw fail(400, 'Give a command.');
       if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
+      if (chat.session?.denies?.(command)) return 'Not allowed: this step or your OpenCode settings deny this command.';
       if (chat.mode !== 'auto' || confirm || terminal.NEEDS_YOU.test(command)) {
         const reply = await raise(chat, { kind: 'permission', title: 'Run in the terminal?', detail: command, ...(confirm || terminal.NEEDS_YOU.test(command) ? { stay: true } : {}) });
-        if (reply.decision === 'deny') return 'The user said no.';
+        if (reply.decision === 'deny') return reply.message || 'The user said no.';
       }
       const r = await terminal.run(tid, chat.cwd, command);
       if (r.status === 'waiting') note(chat, `Waiting for you in the terminal “${tid}”: type the password there.`);
@@ -479,7 +488,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     },
     // the UI tools: a show_* call is checked (pictures must sit in the chat folder or uploads) and the page draws it from the tool call
     async ui(tid, tool, args) {
-      const chat = [...live.values()].find((c) => c.tid === tid);
+      const chat = chatBy(tid);
       if (!chat) throw fail(404, 'That chat is not running.');
       if (tool.startsWith('ask_') && unattended(chat)) throw fail(400, 'Nobody answers questions in this chat: it is a step of a task, and the workflow moves on when your turn ends. Do not use the ask tools. If this step may ask the user, use ticket_ask; otherwise make a sensible choice and say so in your notes.');
       let r = check(tool, args);
@@ -490,13 +499,13 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     },
     // which chat an agent's tool call comes from, for tools that live elsewhere (the board's)
     chatOf(tid) {
-      const chat = [...live.values()].find((c) => c.tid === tid);
+      const chat = chatBy(tid);
       if (!chat) throw fail(404, 'That chat is not running.');
       return { key: chat.key, cwd: chat.cwd, mode: chat.mode, ask: (a) => raise(chat, a) }; // ask: puts a question to the person, for tools that need their yes
     },
     // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode
     async appTool(tid, tool, a = {}) {
-      const chat = [...live.values()].find((c) => c.tid === tid);
+      const chat = chatBy(tid);
       if (!chat) throw fail(404, 'That chat is not running.');
       if (!apps) return 'Apps are not available here.';
       const page = a.ui && Object.keys(a.ui).length ? ' with its own page' : '';
@@ -505,7 +514,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
         if (chat.mode !== 'auto' || tool === 'delete') {
           const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.description || a.name || a.id || ''), ...(tool === 'delete' ? { stay: true } : {}) });
-          if (reply.decision === 'deny') return 'The user said no.';
+          if (reply.decision === 'deny') return reply.message || 'The user said no.';
         }
       }
       const out = { guide: () => apps.guide(), test: () => apps.test(a), list: () => apps.list(), get: () => apps.get(a.id, { withUi: true }), logs: async () => apps.runDetail(a.run || (await apps.get(a.id)).runs[0]?.id),

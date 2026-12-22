@@ -10,7 +10,9 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Problem, useLast } from './forms';
-import { agentApi, modesFor, PROVIDERS } from '../../lib/chat';
+import useAutoConfirm from './auto-confirm';
+import OpencodeSetup from './opencode-setup';
+import { agentApi, modesFor, PROVIDERS, startAgent } from '../../lib/chat';
 
 const pad = (n) => String(n).padStart(2, '0');
 // what a datetime-local box holds: the next whole hour, local time
@@ -18,7 +20,8 @@ const nextHour = () => { const d = new Date(Date.now() + 3_600_000); return `${d
 const pick = (items) => ({ items, content: <SelectContent><SelectGroup>{items.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectGroup></SelectContent> });
 
 // dialog: { project } to start from one, or null. latest: each project's newest chat, by project id
-export default function ScheduleDialog({ dialog, projects, latest, onDone }) {
+export default function ScheduleDialog({ dialog, projects, latest, ready, onDone }) {
+  const [guard, confirmAuto] = useAutoConfirm();
   const shown = useLast(dialog);
   const folders = projects.filter((p) => p.cwd);
   const [project, setProject] = useState('');
@@ -34,6 +37,7 @@ export default function ScheduleDialog({ dialog, projects, latest, onDone }) {
     if (!dialog) return;
     const first = dialog.project || folders[0]?.id || '';
     setProject(first); setTarget(latest.get(first) ? 'latest' : 'new'); setText(''); setWhen(nextHour()); setRepeat('once'); setError(''); setBusy(false);
+    setProvider(startAgent('', ready)); setMode('ask');
   }, [dialog]); // eslint-disable-line react-hooks/exhaustive-deps
   const chat = latest.get(project);
   const projectItems = pick(folders.map((p) => ({ value: p.id, label: p.label })));
@@ -75,9 +79,10 @@ export default function ScheduleDialog({ dialog, projects, latest, onDone }) {
             </Field>
             <Field>
               <FieldLabel>Permissions</FieldLabel>
-              <Select value={mode} onValueChange={setMode} items={modes.items}><SelectTrigger className="w-full" aria-label="Permissions"><SelectValue/></SelectTrigger>{modes.content}</Select>
+              <Select value={mode} onValueChange={(next) => guard(provider, next, () => setMode(next))} items={modes.items}><SelectTrigger className="w-full" aria-label="Permissions"><SelectValue/></SelectTrigger>{modes.content}</Select>
             </Field>
           </div>}
+          {target === 'new' && <OpencodeSetup provider={provider} cwd={folders.find((p) => p.id === project)?.cwd}/>}
           <Field><FieldLabel htmlFor="later-text">Message</FieldLabel><Textarea id="later-text" value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={4000} required autoFocus/></Field>
           <div className="grid grid-cols-2 gap-3">
             <Field><FieldLabel htmlFor="later-when">When</FieldLabel><Input id="later-when" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} required/></Field>
@@ -93,6 +98,7 @@ export default function ScheduleDialog({ dialog, projects, latest, onDone }) {
           <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" disabled={busy || !project}>Schedule</Button></DialogFooter>
         </FieldGroup>
       </form>}
+      {confirmAuto}
     </DialogContent>
   </Dialog>;
 }

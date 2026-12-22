@@ -20,10 +20,7 @@ Owner requests not yet built, in the order agreed. Each one gets its own design 
      - the red `!` border on the chat box.
    - Large-screen adaptations, e.g. a sidebar instead of bottom tabs and room for the file viewer beside the chat, are decided in its design.
 3. **Tools loaded on demand** (owner, 2026-12-16). Don't put every tool in the model's context. The model looks up a tool, then uses it, which lowers the tokens spent on tool definitions. This applies to Homebot's own MCP tools and the UI-element tools from item 1.
-4. **OpenCode harness for bring-your-own-key users** (owner chose OpenCode on 2026-12-16).
-   - People with their own API key and base URL, rather than a subscription, get a coding agent through OpenCode's JS SDK/server.
-   - It keeps per-command Allow/Deny, live streaming, resumable chats and MCP.
-   - The evaluation was against Crush, Goose, Aider, OpenHands and the custom-URL options of the existing Claude and Codex harnesses. OpenCode was the best fit: MIT license, JS SDK with an event stream and permission replies, 75+ providers.
+4. *(Built as ticket #25: OpenCode as a third agent, with your own API and key.)*
 5. **Apps rework** (from the phone design, 2026-12-15). Decide what each part of Apps shows and does when opened, for phone and desktop.
 6. *(Built as ticket #13, Android 1.4.0: notifications keep coming after the app is swiped away.)*
 7. **Expensive first message after a usage reset** (owner, 2026-12-16, deferred). After a 5-hour reset the prompt cache is cold, so the first message re-sends the whole conversation. Compacting after the reset doesn't help, because it reads the full history too. Two ideas:

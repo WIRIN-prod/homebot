@@ -2,7 +2,7 @@
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
 import { useEffect, useState } from 'react';
-import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Code2, Asterisk, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
+import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -59,6 +59,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
                   <DropdownMenuItem onClick={onNewChat}><MessageCircle/>New chat</DropdownMenuItem>
                   <DropdownMenuItem onClick={() => onStart('claude')}><Asterisk/>Claude</DropdownMenuItem>
                   <DropdownMenuItem onClick={() => onStart('codex')}><Code2/>Codex</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onStart('opencode')}><Braces/>OpenCode</DropdownMenuItem>
                   <DropdownMenuItem onClick={onTerminal}><SquareTerminal/>Terminal</DropdownMenuItem>
                   <DropdownMenuItem onClick={onProject}><FolderPlus/>New project</DropdownMenuItem>
                 </DropdownMenuGroup>

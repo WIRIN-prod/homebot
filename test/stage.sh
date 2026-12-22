@@ -1,7 +1,7 @@
 #!/bin/sh
 # A throwaway copy of the whole stack on https://localhost:18444: its own docs folder and its own tmux socket.
 # The live Homebot, the live tmuxlab and your tmux sessions are never touched.
-#   test/stage.sh up | down | engine-stop | engine-start
+#   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
@@ -69,7 +69,9 @@ AGENT
     engine_stop
     agents_stop
     tmux -L tlstage kill-server 2>/dev/null || true ;;
+  agents) agents_start ;; # the stand-ins again, after test/opencode-e2e.mjs had the port
+  agents-stop) agents_stop ;;
   engine-stop) engine_stop ;;
   engine-start) engine_start ;;
-  *) echo "usage: $0 up|down|engine-stop|engine-start" >&2; exit 2 ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start" >&2; exit 2 ;;
 esac

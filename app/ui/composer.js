@@ -10,13 +10,17 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
-import { agentApi, fileName, modesFor, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
+import { agentApi, fileName, modesFor, noImages, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
 import { keepDraft, readDraft } from '../../lib/drafts';
+import useAutoConfirm from './auto-confirm';
+import ModelPicker from './model-picker';
 
 function ModelMenu({ catalog, model, effort, onChange }) {
   const models = catalog?.models || [];
   const chosen = models.find((m) => m.value === (model || '')) || models.find((m) => m.value === '');
   const label = chosen?.value === (model || '') ? chosen.short || chosen.label : model || 'Model';
+  const pick = (value) => onChange({ model: value, ...(models.find((m) => m.value === value)?.efforts.includes(effort) ? {} : { effort: '' }) });
+  if (models.some((m) => m.group)) return <ModelPicker models={models} model={model} effort={effort} label={label} onPick={pick} onEffort={(value) => onChange({ effort: value })}/>;
   return <DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="model-menu min-w-0 shrink rounded-full border bg-muted/50 max-md:h-11"/>} aria-label="Model and effort" title="Applies from your next message">
       <span className="truncate">{label}{effort && ` · ${effort}`}</span><ChevronDown data-icon="inline-end"/>
@@ -24,7 +28,7 @@ function ModelMenu({ catalog, model, effort, onChange }) {
     <DropdownMenuContent className="w-64" side="top">
       <DropdownMenuGroup>
         <DropdownMenuLabel>Model</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={model || ''} onValueChange={(value) => onChange({ model: value, ...(models.find((m) => m.value === value)?.efforts.includes(effort) ? {} : { effort: '' }) })}>
+        <DropdownMenuRadioGroup value={model || ''} onValueChange={pick}>
           {models.map((m) => <DropdownMenuRadioItem key={m.value} value={m.value}>{m.label}</DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
         {!models.length && <DropdownMenuLabel className="font-normal">Loading models…</DropdownMenuLabel>}
@@ -44,13 +48,17 @@ function ModelMenu({ catalog, model, effort, onChange }) {
 
 // Homebot does these itself, so it offers them itself
 const HOMEBOT = [
-  { insert: '/plugin ', name: '/plugin', description: 'Plugins: open the list, or install, enable, remove', only: 'claude' },
-  { insert: '/mcp ', name: '/mcp', description: 'MCP servers: open the list, or add and remove' },
+  { insert: '/plugin ', name: '/plugin', description: 'Plugins: open the list, or install, enable, remove', only: ['claude'] },
+  { insert: '/mcp ', name: '/mcp', description: 'MCP servers: open the list, or add and remove', not: 'opencode' },
   { insert: '/ticket ', name: '/ticket', description: 'New ticket: turn this chat into a ticket on the project’s board' },
-  { insert: '/clear ', name: '/clear', hint: '[name]', aliases: ['new', 'reset'], description: 'New chat in this folder with the same settings; this one stays in the list', only: 'claude' },
+  { insert: '/clear ', name: '/clear', hint: '[name]', aliases: ['new', 'reset'], description: 'New chat in this folder with the same settings; this one stays in the list', only: ['claude', 'opencode'] },
+  // Claude lists these three itself
+  { insert: '/model ', name: '/model', hint: '<name>', description: 'Change the model', only: ['opencode'] },
+  { insert: '/effort ', name: '/effort', hint: '<level>', description: 'Change the effort', only: ['opencode'] },
+  { insert: '/rename ', name: '/rename', hint: '<name>', description: 'Rename this chat', only: ['opencode'] },
 ];
 const withOurs = (commands, provider) => {
-  const ours = HOMEBOT.filter((c) => !c.only || c.only === provider);
+  const ours = HOMEBOT.filter((c) => (!c.only || c.only.includes(provider)) && c.not !== provider);
   return [...ours, ...commands.filter((c) => !ours.some((o) => o.name === c.name))];
 };
 
@@ -162,6 +170,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
 
   const shell = /^!/.test(text); // `!command` runs in the terminal, so the box says so
   const modes = modesFor(provider);
+  const [guard, confirmAuto] = useAutoConfirm();
   return <div className="composer flex flex-col gap-2" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); attach(e.dataTransfer.files); }}>
     {suggestions.length > 0 && <div className="suggestions flex max-h-56 flex-col overflow-auto rounded-xl border bg-popover p-1 shadow-lg" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
       {suggestions.map((s, i) => <Button key={s.insert} variant="ghost" size="sm" role="option" aria-selected={i === picked} className={cn('h-auto shrink-0 justify-start gap-2 py-1.5 text-left', i === picked && 'bg-muted')}
@@ -170,6 +179,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
       </Button>)}
     </div>}
     {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    {noImages(catalog?.models, session.model, files) && <p className="text-sm text-muted-foreground" role="status">This model cannot look at images: it only gets the file’s path. Pick a model that takes images.</p>}
     {files.length > 0 && <AttachmentGroup>
       {files.map((f) => <Attachment key={f.key} size="sm" state={f.path ? 'done' : 'uploading'}>
         <AttachmentMedia>{f.path ? <FileText/> : <Spinner/>}</AttachmentMedia>
@@ -192,7 +202,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <InputGroupButton size="icon-sm" onClick={() => input.current.click()} aria-label="Attach files" title="Attach files or images"><Paperclip/></InputGroupButton>
         {canDictate && <InputGroupButton size="icon-sm" className={cn(listening && 'text-destructive')} onClick={dictate} aria-pressed={listening} aria-label={listening ? 'Stop dictating' : 'Dictate'} title={listening ? 'Stop dictating' : 'Speak your message'}><Mic/></InputGroupButton>}
         {!extra?.side && <>
-          <Select value={session.mode} onValueChange={(mode) => onChange({ mode })} items={modes.map(([value, label]) => ({ value, label }))}>
+          <Select value={session.mode} onValueChange={(mode) => guard(provider, mode, () => onChange({ mode }))} items={modes.map(([value, label]) => ({ value, label }))}>
             <SelectTrigger size="sm" className="min-w-0 shrink rounded-full bg-muted/50 max-md:h-11" aria-label="Permissions" title="Applies right away, also to the reply that is running"><SelectValue className="block! truncate"/></SelectTrigger>
             <SelectContent><SelectGroup>{modes.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent>
           </Select>
@@ -208,5 +218,6 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         </span>
       </InputGroupAddon>
     </InputGroup>
+    {confirmAuto}
   </div>;
 }

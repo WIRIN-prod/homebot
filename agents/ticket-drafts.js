@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fail } from './check.js';
+import { SET_UP } from './setup-text.js';
 
 const FIELDS = ['title', 'text', 'type', 'points', 'priority', 'labels', 'parent', 'workflow'];
 const labelsOf = (l) => (Array.isArray(l) ? l : String(l || '').split(',').map((x) => x.trim()).filter(Boolean));
 
-export function createTicketDrafts({ workspace, hub, tasks, file = path.join(os.homedir(), '.config', 'homebot', 'ticket-drafts.json') }) {
+export function createTicketDrafts({ workspace, hub, tasks, helpers = { agent: () => (hub.providers.includes('claude') ? 'claude' : '') }, file = path.join(os.homedir(), '.config', 'homebot', 'ticket-drafts.json') }) {
   let state; // { rev, at, ticket: the form's fields | null, note, session, project, chats: the earlier chats, kept out of the lists }
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
@@ -41,13 +42,14 @@ export function createTicketDrafts({ workspace, hub, tasks, file = path.join(os.
     chat(project, { again = false } = {}) {
       const open = sessionOf();
       if (open && state.project === project && !again) return open;
-      if (!hub.providers.includes('claude')) throw fail(400, 'Talking a ticket through needs Claude.');
+      const provider = helpers.agent();
+      if (!provider) throw fail(400, `Talking a ticket through needs Claude or OpenCode. ${SET_UP}`);
       const p = workspace.view().projects.find((x) => x.id === project && x.cwd);
       if (!p) throw fail(400, 'Choose a project that has a folder.');
       const chats = past();
       close();
-      // read: it never changes anything itself (claude.js gives it read-only tools whatever the mode says)
-      const session = workspace.createSession({ provider: 'claude', cwd: p.cwd, project, name: `New ticket · ${p.label}`, mode: 'read', newTicket: project });
+      // read: it never changes anything itself (claude.js and opencode.js give it read-only tools whatever the mode says)
+      const session = workspace.createSession({ provider, cwd: p.cwd, project, name: `New ticket · ${p.label}`, mode: 'read', newTicket: project });
       Object.assign(state, { session: session.id, project, chats, at: Date.now() });
       save();
       return session;

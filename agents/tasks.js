@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { askUrl } from './ask.js';
+import { STEP_SETUP } from '../lib/chat.js';
 import { fail, EFFORT_RE, KEEPS, modeFits, MODEL_RE } from './check.js';
 
 export const STEP_ID = /^[a-z][a-z0-9-]{0,30}$/; // a workflow's id too
@@ -73,12 +74,12 @@ const text = (v, max) => typeof v === 'string' && v.length <= max;
 
 // Claude's own tools, for the pickers; a tool list may also name MCP tools (mcp__server or mcp__server__tool) and narrow one, as in Bash(npm test:*)
 export const CLAUDE_TOOLS = ['Agent', 'Bash', 'Edit', 'Glob', 'Grep', 'NotebookEdit', 'Read', 'Skill', 'TodoWrite', 'WebFetch', 'WebSearch', 'Write'];
+// OpenCode's, by the action its rules use (edit is also write and patch; execute runs your MCP servers' tools)
+export const OPENCODE_TOOLS = ['edit', 'execute', 'glob', 'grep', 'question', 'read', 'shell', 'skill', 'subagent', 'webfetch', 'websearch'];
 const TOOL_RE = /^[A-Za-z][\w-]{0,100}(\([^()\n]{1,200}\))?$/;
 export const MCP_NAME = /^[A-Za-z0-9][\w.-]{0,63}$/;
 const AGENT_NAME = /^[a-z][a-z0-9-]{0,40}$/;
-// what a step can be set up with beyond agent, model, effort, permissions and skills; Codex takes only the extra instructions
-export const SETUP = ['system', 'allow', 'block', 'mcp', 'agents', 'turns', 'ownSettings'];
-const CODEX_SETUP = ['system'];
+export const SETUP = STEP_SETUP.claude; // Claude takes all of it
 // a step's extra setup for its session, or null when it has none; travels like `kind` (workspace → hub → provider)
 export const setupOf = (n) => { const out = Object.fromEntries(SETUP.filter((k) => k in n).map((k) => [k, n[k]])); return Object.keys(out).length ? out : null; };
 
@@ -120,7 +121,7 @@ function checkSetup(n) {
     out.turns = n.turns;
   }
   if (n.ownSettings === false) out.ownSettings = false;
-  if (n.provider !== 'claude') for (const k of Object.keys(out)) if (!CODEX_SETUP.includes(k)) delete out[k]; // what the agent cannot use is not kept
+  for (const k of Object.keys(out)) if (!STEP_SETUP[n.provider]?.includes(k)) delete out[k]; // what the agent cannot use is not kept
   return out;
 }
 
@@ -326,11 +327,20 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // a step's chat has nobody to answer an act element, and its turn ending moves the workflow on
   hub.noAsks?.((chat) => state.tasks.some((t) => ['running', 'asking'].includes(stepChat(t, chat)?.[1].state)));
 
-  hub.onEnd((chat, limit) => {
+  // the turn ended in an error (a key, a quota, a model, the connection): the step fails with it, and is neither nudged nor done
+  function broke(t, s, why) {
+    const sub = s.sub && find(s.sub), chat = s.chat;
+    if (sub) sub.work = { state: 'failed', session: s.session, started: sub.work?.started, ended: now(), notes: why };
+    Object.assign(s, { state: 'failed', ended: now(), line: why, questions: [] });
+    t.updated = now(); ended(t); save(); letGo(chat);
+  }
+
+  hub.onEnd((chat, limit, failed) => {
     if (limit) return; // the chat carries on by itself when the limit resets
     const t = state.tasks.find((x) => stepChat(x, chat));
     if (!t || t.stopped) return;
     const [id, s] = stepChat(t, chat);
+    if (failed && ['running', 'asking'].includes(s.state)) return broke(t, s, failed);
     if (s.state === 'asking') {
       if (s.fresh) { s.fresh = false; save(); } // the turn that asked; the next one is your answer, given in the chat itself
       else if (s.notes) close(t, id);

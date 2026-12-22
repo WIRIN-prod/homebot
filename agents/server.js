@@ -9,17 +9,24 @@ import { createHub } from './hub.js';
 import { createConfig } from './config.js';
 import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
+import { createOpencode } from './opencode-server.js';
+import { createOpencodeConfig } from './opencode-config.js';
+import { createSettings } from './opencode-settings.js';
+import { TOOL_ROUTES, toolKey, writeBridge } from './homebot-tools.js';
+import { opencodeProvider } from './opencode.js';
+import { createProviders } from './opencode-providers.js';
 import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { createStore } from './store.js';
 import { readHistory } from './history-worker.js';
-import { fail, isFolder, MODES } from './check.js';
+import { CHAT, CHAT_RE, fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
 import { readMemory, writeMemory } from './memory.js';
 import { latestBuild } from './build.js';
 import { shell } from './terminal.js';
 import { createApps, HOOK_BODY, ID_RE, PAGE_HELPER } from './apps.js';
 import { listenAsk } from './ask.js';
+import { createHelpers } from './helpers.js';
 import { createDrafts } from './workflow-drafts.js';
 import { createTicketDrafts } from './ticket-drafts.js';
 import { createTasks } from './tasks.js';
@@ -74,9 +81,10 @@ function servePage(req, res, apps, rest) {
 
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
-  const expected = digest(`Bearer ${key}`);
+  const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
+  const providers = opencode && createProviders({ oc: opencode, config: opencodeConfig, tasks });
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
 
   // a tool call that waits for the person answers "still waiting" after `poll`, and the tool server asks again with the same askId,
@@ -104,14 +112,37 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
   const folders = () => { const w = workspace.view(); return [...new Set([...w.projects, ...w.sessions].map((x) => x.cwd).filter((c) => c && isFolder(c)))]; };
   async function settings(req, res, url, name) {
     if (req.method === 'GET') {
-      if (name === 'mcp') return send(res, 200, { ...await config.mcpList(folders()), folders: folders() });
+      if (name === 'opencode') return send(res, 200, { ...opencodeConfig.read(url.searchParams.get('project') || '', folders()), folders: folders(), settings: opencodeConfig.settings });
+      if (name === 'mcp') {
+        const found = await config.mcpList(folders());
+        return send(res, 200, { ...found, servers: [...found.servers, ...opencodeSettings.mcpRows(folders())], folders: folders() });
+      }
+      if (name === 'opencode/settings') return send(res, 200, { ...opencodeSettings.view(url.searchParams.get('project') || '', folders()), folders: folders() });
+      if (name === 'opencode/loaded') return send(res, 200, await opencodeSettings.loaded(url.searchParams.get('project') || '', folders()));
       if (name === 'skills') return send(res, 200, { skills: config.skills(folders()) });
       if (name === 'plugins') return send(res, 200, await config.plugins());
       if (name === 'plugins/search') return send(res, 200, { plugins: await config.pluginSearch((url.searchParams.get('q') || '').slice(0, 100)) });
     } else if (req.method === 'POST') {
       const b = await body(req);
-      if (name === 'mcp') { await config.mcpAdd(b); return send(res, 200, {}); }
-      if (name === 'mcp/remove') { await config.mcpRemove(b); return send(res, 200, {}); }
+      if (name === 'opencode') return send(res, 200, opencodeConfig.save(b.project || '', b.text, b.revision, folders()));
+      if (name === 'opencode/check') return send(res, 200, opencodeConfig.check(b.project || '', b.text, folders()));
+      if (name === 'opencode/add') return send(res, 200, opencodeConfig.add(b.project || '', b.text, b.key, folders()));
+      if (name === 'opencode/undo') return send(res, 200, opencodeConfig.undo(b.project || '', b.revision, folders()));
+      if (name === 'opencode/edit') return send(res, 200, opencodeConfig.edit(b.project || '', b.path, b.value, folders()));
+      if (name === 'opencode/settings') { opencodeSettings.save(b, folders()); return send(res, 200, {}); }
+      if (name === 'mcp') {
+        if (!Array.isArray(b.agents) || !b.agents.includes('opencode')) { await config.mcpAdd(b); return send(res, 200, {}); }
+        const others = b.agents.filter((a) => a !== 'opencode');
+        opencodeSettings.mcpAdd(b, folders(), true); // refused before anything is added anywhere
+        if (others.length) await config.mcpAdd({ ...b, agents: others });
+        opencodeSettings.mcpAdd(b, folders());
+        return send(res, 200, {});
+      }
+      if (name === 'mcp/remove') {
+        if (b.agent === 'opencode') opencodeSettings.save({ section: 'mcp', op: 'remove', name: b.name, project: b.cwd }, folders());
+        else await config.mcpRemove(b);
+        return send(res, 200, {});
+      }
       if (name === 'mcp/check') return send(res, 200, { servers: await config.mcpCheck(String(b.cwd || '')) });
       if (name === 'plugins') { await config.pluginDo(b); await hub.reload(); return send(res, 200, {}); }
       if (name === 'reload') return send(res, 200, { chats: await hub.reload() });
@@ -123,12 +154,35 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
   const boardOnly = (s) => !!(s.ticket || s.workflow || s.newTicket);
 
   async function route(req, res) {
-    if (!crypto.timingSafeEqual(digest(req.headers.authorization || ''), expected)) throw fail(401, 'Wrong key.');
-    const url = new URL(req.url, 'http://agents');
+    const url = new URL(req.url, 'http://agents'), given = digest(req.headers.authorization || '');
+    // the OpenCode plugin's key opens the tool routes and nothing else
+    if (!crypto.timingSafeEqual(given, expected) && !(TOOL_ROUTES.test(url.pathname) && crypto.timingSafeEqual(given, tools))) throw fail(401, 'Wrong key.');
     const get = req.method === 'GET', post = req.method === 'POST';
     if (url.pathname.startsWith('/ui/apps/') && get && apps) return servePage(req, res, apps, url.pathname.slice('/ui/apps/'.length)); // Caddy's /apps/*
     const hook = post && apps && url.pathname.match(/^\/hook\/([^/]+)\/([^/]+)$/); // Caddy's /hooks/*, the one way in without signing in
     if (hook) return send(res, 202, await apps.hooked(hook[1], hook[2], (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8')));
+    if (url.pathname.startsWith('/api/opencode/') && opencode) {
+      const action = url.pathname.slice('/api/opencode/'.length);
+      if (get && action === 'status') return send(res, 200, opencode.status());
+      if (post && action === 'install') { opencode.install().catch((e) => console.error(e.message)); return send(res, 200, opencode.status()); } // a long download: the page watches the status
+      if (post && action === 'restart') { await opencode.restart(); return send(res, 200, opencode.status()); }
+      if (get && action === 'providers') return send(res, 200, await providers.list());
+      if (get && action === 'providers/known') return send(res, 200, await providers.known());
+      if (get && action === 'providers/uses') return send(res, 200, await providers.uses(url.searchParams.get('id') || ''));
+      if (post && action.startsWith('providers/')) {
+        const b = await body(req), what = action.slice('providers/'.length);
+        if (what === 'save') return send(res, 200, await providers.save(b));
+        if (what === 'test') return send(res, 200, await providers.test(b));
+        if (what === 'models') return send(res, 200, await providers.readModels(b));
+        if (what === 'remove') return send(res, 200, await providers.remove(String(b.id || '')));
+        if (what === 'default') return send(res, 200, await providers.setDefault(b.model));
+        const s = providers.signins; // a pasted code is in b: it goes nowhere but to these
+        if (b.directory && !folders().includes(b.directory)) throw fail(404, 'No project or chat uses that folder.');
+        if (['signin/start', 'signin/status', 'signin/complete', 'signin/cancel'].includes(what)) return send(res, 200, await s[what.slice('signin/'.length)](b));
+        if (what === 'accounts/activate') return send(res, 200, await s.activate(String(b.id || '')));
+        if (what === 'accounts/remove') return send(res, 200, await s.removeAccount(String(b.id || '')));
+      }
+    }
     if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length));
     if (url.pathname === '/api/chats' && get) { const l = await hub.list(); return send(res, 200, { ...l, chats: l.chats.filter((c) => !onBoard(c.id)) }); } // past conversations; a ticket's and a workflow's are on the board
     if (url.pathname === '/api/chats/search' && get) return send(res, 200, { chats: (await hub.search(url.searchParams.get('q') || '')).filter((c) => !onBoard(c.id)) });
@@ -138,7 +192,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if (url.pathname === '/api/workspace' && get) { // the chats of a ticket's run come apart from yours
       const w = workspace.view();
-      return send(res, 200, { ...w, sessions: w.sessions.filter((s) => !boardOnly(s)), steps: w.sessions.filter(boardOnly), tickets: tasks?.news() || [], notices: notices.list() });
+      return send(res, 200, { ...w, ready: ready(), sessions: w.sessions.filter((s) => !boardOnly(s)), steps: w.sessions.filter(boardOnly), tickets: tasks?.news() || [], notices: notices.list() });
     }
     if (url.pathname === '/api/notices' && get) { // the Android app asks by itself while its page is closed or asleep
       const after = url.searchParams.get('after');
@@ -170,10 +224,10 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       return send(res, 200, await readMemory(home, cwd));
     }
     if (url.pathname === '/api/diff' && get) return send(res, 200, await diffOf(folder(url.searchParams.get('cwd')), url.searchParams.get('source') || 'uncommitted', url.searchParams.get('sha') || ''));
-    if (url.pathname === '/api/git/message' && post) return send(res, 200, { message: await suggestMessage(folder((await body(req)).cwd)) });
+    if (url.pathname === '/api/git/message' && post) return send(res, 200, { message: await suggestMessage(folder((await body(req)).cwd), helpers.ask) });
     if (url.pathname === '/api/git/commit' && post) { const b = await body(req); await commitAll(folder(b.cwd), b.message); return send(res, 200, await repo(b.cwd)); }
     if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd)) }); }
-    if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30))));
+    if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode));
     if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
     if (url.pathname === '/api/git/pr/detail' && get) return send(res, 200, await prDetail(folder(url.searchParams.get('cwd')), url.searchParams.get('pr') || ''));
     if (url.pathname === '/api/git/pr/merge' && post) { // on GitHub only: this folder's branch stays as it is
@@ -278,7 +332,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/projects' && post) { workspace.saveProjects((await body(req)).projects); return send(res, 200, {}); }
     if (url.pathname === '/api/sessions' && post) {
       let b = await body(req);
-      if (b.chat && !/^(claude|codex):[\w-]{1,100}$/.test(b.chat)) throw fail(400, 'Bad request.');
+      if (b.chat && !CHAT_RE.test(b.chat)) throw fail(400, 'Bad request.');
       if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd), String(b.worktreeName || '')) }; // its own branch and folder
       return send(res, 200, { session: b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null }) });
     }
@@ -296,7 +350,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (action === 'close') { workspace.closeSession(id); return send(res, 200, {}); }
       return send(res, 200, { session: workspace.updateSession(id, b) });
     }
-    const m = url.pathname.match(/^\/api\/chats\/((?:claude|codex):[\w-]{1,100})\/(events|inside|older|last|stop|answer|unqueue|restart|control)$/);
+    const m = url.pathname.match(new RegExp(`^/api/chats/(${CHAT})/(events|inside|older|last|stop|answer|unqueue|restart|control)$`));
     if (!m) throw fail(404, 'Not found.');
     const [, id, action] = m;
     if (action === 'events' && get) {
@@ -346,7 +400,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const notices = createNotices();
   const apps = fake ? fakeApps({ demo: true, notices }) : createApps({ notices });
   const bridge = fake ? null : { script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url: `http://127.0.0.1:${port}`, key: process.env.AGENTS_KEY };
-  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider() }, { uploads, store, bridge, apps, notify: fake ? null : notify });
+  const state = path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'));
+  // nothing is downloaded or started until it is asked for
+  const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url, key: bridge.key || '' }) });
+  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : notify });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
@@ -358,14 +415,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
   const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, checkBranch, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
   setInterval(() => tasks.sweep(), 60_000).unref(); // each ticket's pull request is asked about every few minutes at most
-  const drafts = createDrafts({ workspace, hub, tasks, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'workflow-drafts.json') });
-  const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'ticket-drafts.json') });
+  // stand-ins have Claude, whatever this machine has
+  const helpers = fake ? undefined : createHelpers({ opencode });
+  const drafts = createDrafts({ workspace, hub, tasks, helpers, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'workflow-drafts.json') });
+  const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, helpers, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'ticket-drafts.json') });
   if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; apps.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
   apps.watch(({ app, run }) => {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text: run.message, url: `/?app=${encodeURIComponent(app)}` });
     if (!fake) notify({ kind: 'failed', title: app, text: run.message }).catch(() => {}); // ntfy out of reach must not stop the service
   }, fake ? 1000 : undefined);
-  createServer({ hub, workspace, apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
-  const stopAsk = fake ? () => {} : listenAsk({ tasks, apps });
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); process.exit(0); });
+  createServer({ hub, workspace, opencode, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const stopAsk = fake ? () => {} : listenAsk({ tasks, apps, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }

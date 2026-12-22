@@ -1,4 +1,5 @@
-// Tokens used per day, read from the agents' own history files. Counts only; the cost depends on the plan, so none is guessed.
+// Tokens used per day: Claude's and Codex's from their history files, OpenCode's from its server.
+// Claude and Codex cost depends on the plan, so none is guessed; OpenCode's is what it works out from model prices.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,15 +22,35 @@ async function eachLine(file, fn) {
 }
 
 const cache = new Map(); // reading every history file is slow, so a minute-old answer will do
-export async function usageHistory(days = 30, home = os.homedir()) {
+export async function usageHistory(days = 30, home = os.homedir(), opencode = null) {
   const hit = cache.get(`${home}\n${days}`);
   if (hit && Date.now() - hit.at < 300_000) return hit.value;
-  const value = await read(days, home);
-  cache.set(`${home}\n${days}`, { at: Date.now(), value });
+  const value = await read(days, home, opencode);
+  if (!value.problem) cache.set(`${home}\n${days}`, { at: Date.now(), value }); // a failure is asked about again
   return value;
 }
 
-async function read(days, home) {
+// OpenCode counts per range and lists the days that had anything, so: one question for the days, then one a day.
+// It leaves a fork's copied messages out by itself. A model without a price costs 0 there, which means not known.
+async function opencodeDays(since, opencode) {
+  const c = await opencode.client();
+  const stats = (from, to) => c.experimental.session.stats({ from, ...(to ? { to } : {}), tools: 'none', timezone: 'UTC' });
+  const out = new Map();
+  await Promise.all((await stats(since)).activity.map(async ({ date }) => {
+    const start = Date.parse(date);
+    let tokens = 0, cost = 0, unpriced = false;
+    for (const m of (await stats(Math.max(since, start), start + DAY)).models) {
+      const n = m.tokens.input + m.tokens.output + m.tokens.reasoning + m.tokens.cache.write;
+      tokens += n;
+      cost += m.cost;
+      if (n && !m.cost) unpriced = true;
+    }
+    if (tokens) out.set(date, { opencode: tokens, cost, unpriced });
+  }));
+  return out;
+}
+
+async function read(days, home, opencode) {
   const since = Date.now() - days * DAY;
   const out = { claude: new Map(), codex: new Map() };
   const add = (who, d, tokens) => { const m = out[who]; m.set(d, (m.get(d) || 0) + tokens); };
@@ -53,6 +74,11 @@ async function read(days, home) {
     });
     if (last) add('codex', day(at), last);
   }
-  const dates = [...new Set([...out.claude.keys(), ...out.codex.keys()])].sort();
-  return { days: dates.map((d) => ({ day: d, claude: out.claude.get(d) || 0, codex: out.codex.get(d) || 0 })), note: 'Tokens read, written and cached-written; cached reads are not counted.' };
+  let open = new Map(), problem;
+  if (opencode?.installed()) { // asking starts it, so only where there is one
+    try { open = await opencodeDays(since, opencode); }
+    catch (e) { console.error(`OpenCode usage: ${e.message}`); problem = 'OpenCode’s usage could not be read.'; }
+  }
+  const dates = [...new Set([...out.claude.keys(), ...out.codex.keys(), ...open.keys()])].sort();
+  return { days: dates.map((d) => ({ day: d, claude: out.claude.get(d) || 0, codex: out.codex.get(d) || 0, ...open.get(d) })), ...(problem ? { problem } : {}) };
 }
