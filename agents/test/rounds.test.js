@@ -10,15 +10,15 @@ import { fakeProvider } from '../fake.js';
 import { createTasks, checkWorkflow, DEFAULT, BOARD } from '../tasks.js';
 
 const wait = (ms = 100) => new Promise((r) => setTimeout(r, ms));
-const until = async (f) => { for (let i = 0; i < 400; i++) { const v = f(); if (v) return v; await wait(5); } throw new Error(`never: ${f}`); };
+const until = async (f) => { for (let i = 0; i < 400; i++) { const v = await f(); if (v) return v; await wait(5); } throw new Error(`never: ${f}`); };
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rounds-'));
 
-function setup(t, { at = dir(), told = [] } = {}) {
+function setup(t, { at = dir(), told = [], checkBranch } = {}) {
   const hub = createHub({ claude: fakeProvider('claude') }, { idleMs: 30, cacheMs: 0 });
   const workspace = createWorkspace({ hub, file: path.join(at, 'workspace.json'), every: 0 });
   if (!workspace.view().projects.length) workspace.saveProjects([{ id: 'p', label: 'P', cwd: dir() }]);
   const addWorktree = async (cwd, name) => { const d = path.join(at, `wt-${name.replace(/\W+/g, '-')}`); fs.mkdirSync(d); return d; };
-  const tasks = createTasks({ workspace, hub, apps: { runTask: async () => ({ run: 'r' }) }, addWorktree, notify: (n) => told.push(n), file: path.join(at, 'tasks.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
+  const tasks = createTasks({ workspace, hub, apps: { runTask: async () => ({ run: 'r' }) }, addWorktree, checkBranch, notify: (n) => told.push(n), file: path.join(at, 'tasks.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
   t.after(() => hub.close());
   return { tasks, hub, workspace, at, told };
 }
@@ -184,4 +184,55 @@ test('the second version\'s own workflow is replaced when you never edited it; a
   assert.equal(tasks.detail(started.id).workflow.nodes[0].model, '');
   const edited = structuredClone(old); edited.nodes[0].model = 'fable';
   assert.deepEqual(load(edited).view().workflows[0], edited);
+});
+
+test('Homebot checks the branch itself: what it finds goes back to the builder, though the checking step said ready', async (t) => {
+  const asked = [], answers = [{ ok: false, text: 'npm test failed: 3 not ok' }, { ok: true, text: 'npm test passed', tested: 'abc' }, { ok: true, text: 'fine', tested: 'abc' }];
+  const { tasks, hub, workspace } = setup(t, { checkBranch: async (cwd, command, { tested }) => { asked.push([command, tested]); await wait(20); return answers.shift(); } });
+  workspace.saveProjects([{ ...workspace.view().projects[0], test: 'npm test' }]);
+  const id = await toReview(tasks);
+  const { chat } = await until(() => { const s = step(tasks, id); return s.chat && s; });
+  await tool(tasks, chat, 'ticket_report', { notes: 'Ready.' });
+  await until(() => card(tasks, id).line === 'Homebot is checking the branch');
+  assert.equal((await tasks.status(id, 'review')).state, 'running');
+  const fixing = await until(() => { const s = step(tasks, id); return s.state === 'running' && s.fix && s.chat && s; });
+  assert.match((await said(hub, fixing.chat))[0], /3 not ok/);
+  await report(tasks, id, 'review', { notes: 'Fixed.' });
+  await report(tasks, id, 'review', { notes: 'Ready now.' });
+  await until(() => step(tasks, id).state === 'done');
+  assert.equal(tasks.detail(id).steps.review.notes, 'Ready now.\n\nnpm test passed');
+  // and once more right before anything is pushed
+  assert.equal((await tasks.start(id, 'publish')).line, 'Homebot is checking the branch.');
+  await until(async () => (await tasks.status(id, 'publish')).state === 'running');
+  await until(() => step(tasks, id, 'publish').chat);
+  assert.deepEqual(asked, [['npm test', ''], ['npm test', ''], ['npm test', 'abc']]);
+});
+
+test('nothing is published when the last look finds something, or cannot be done; Continue looks again', async (t) => {
+  const answers = [{ ok: true, text: 'fine' }, { ok: false, text: 'a GitHub token in a.js' }, new Error('git is gone'), { ok: true, text: 'fine' }];
+  const { tasks, told } = setup(t, { checkBranch: async () => { const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
+  const id = await toReview(tasks);
+  await report(tasks, id, 'review', { notes: 'Ready.' });
+  await until(() => step(tasks, id).state === 'done');
+  for (const why of [/GitHub token/, /could not check the branch: git is gone/]) {
+    await tasks.start(id, 'publish');
+    await until(() => step(tasks, id, 'publish').state === 'failed');
+    assert.equal(step(tasks, id, 'publish').chat, undefined, 'its agent never started');
+    assert.match(tasks.detail(id).steps.publish.notes, why);
+    assert.equal(told.at(-1).kind, 'needs');
+    await tasks.resume(id);
+  }
+  await tasks.start(id, 'publish');
+  await until(async () => (await tasks.status(id, 'publish')).state === 'running');
+});
+
+test('stopping a ticket stops the check, and its answer no longer counts', async (t) => {
+  let aborted = false;
+  const { tasks } = setup(t, { checkBranch: (cwd, command, { signal }) => new Promise((ok) => signal.addEventListener('abort', () => { aborted = true; ok({ ok: true, text: 'fine' }); })) });
+  const id = await toReview(tasks);
+  const { chat } = await until(() => { const s = step(tasks, id); return s.chat && s; });
+  await tool(tasks, chat, 'ticket_report', { notes: 'Ready.' });
+  await until(() => card(tasks, id).line === 'Homebot is checking the branch');
+  tasks.stop(id); await wait(50);
+  assert.ok(aborted); assert.equal(step(tasks, id).state, 'failed'); assert.equal(card(tasks, id).state, 'stopped');
 });

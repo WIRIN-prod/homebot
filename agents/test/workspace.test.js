@@ -140,6 +140,13 @@ test('a request too long to show in the list cannot be allowed from it', async (
   assert.equal(ask.long, true);
 });
 
+test('a project can carry its test command: one line, up to 500 characters', (t) => {
+  const { ws } = setup(t), p = { id: 'a', label: 'A', cwd: os.tmpdir() };
+  ws.saveProjects([{ ...p, test: ' npm test ' }]);
+  assert.equal(ws.view().projects[0].test, 'npm test');
+  for (const bad of ['a\nb', 'x'.repeat(501), 5]) assert.throws(() => ws.saveProjects([{ ...p, test: bad }]), (e) => e.status === 400);
+});
+
 test('a project can carry where its app runs and where its builds land', (t) => {
   const { ws } = setup(t);
   ws.saveProjects([{ id: 'a', label: 'A', cwd: os.tmpdir(), app: 'https://example.invalid:8443/x', build: 'dist' }]);

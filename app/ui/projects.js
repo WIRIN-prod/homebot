@@ -9,7 +9,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
@@ -342,6 +342,7 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   const [typed, setTyped] = useState(false);
   const [app, setApp] = useState('');
   const [build, setBuild] = useState('');
+  const [test, setTest] = useState('');
   const [sure, setSure] = useState(false);
   const [error, setError] = useState('');
   const shown = useLast(dialog);
@@ -349,7 +350,7 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   useEffect(() => {
     if (!dialog) return;
     const start = dialog.project?.cwd ?? dialog.cwd ?? hostRoot;
-    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTyped(!!dialog.project); setSure(false); setError('');
+    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setTest(dialog.project?.test || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTyped(!!dialog.project); setSure(false); setError('');
   }, [dialog, hostRoot]);
   const label = typed ? name : folderName(cwd);
   async function save(list, result) {
@@ -358,8 +359,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   function submit(e) {
     e.preventDefault();
     const folder = cwd.trim().replace(/(.)\/+$/, '$1');
-    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim() } : p)), {});
-    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim() };
+    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim(), test: test.trim() } : p)), {});
+    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim(), test: test.trim() };
     return save([...projects, made], { made });
   }
   const at = editing ? projects.findIndex((p) => p.id === editing.id) : -1;
@@ -377,6 +378,7 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
           <Field><FieldLabel htmlFor="project-name">Name</FieldLabel><Input id="project-name" value={label} onChange={(e) => { setName(e.target.value); setTyped(true); }} maxLength={40} required/></Field>
           <Field><FieldLabel htmlFor="project-app">Where the app runs</FieldLabel><Input id="project-app" type="url" value={app} onChange={(e) => setApp(e.target.value)} placeholder="https://" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-build">Where builds are saved</FieldLabel><Input id="project-build" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="dist, or the file itself" spellCheck={false}/></Field>
+          <Field><FieldLabel htmlFor="project-test">Test command</FieldLabel><Input id="project-test" value={test} onChange={(e) => setTest(e.target.value)} maxLength={500} placeholder="npm test" spellCheck={false} aria-describedby="project-test-hint"/><FieldDescription id="project-test-hint">Homebot runs it on a ticket’s branch before the pull request.</FieldDescription></Field>
           <Problem>{error}</Problem>
           {editing && <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => move(-1)} disabled={at <= 0}>Move up</Button>

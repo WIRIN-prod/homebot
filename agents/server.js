@@ -18,13 +18,14 @@ import { changes, findFiles, saveUpload, uploaded } from './folder.js';
 import { readMemory, writeMemory } from './memory.js';
 import { latestBuild } from './build.js';
 import { shell } from './terminal.js';
-import { createApps, ID_RE, PAGE_HELPER } from './apps.js';
+import { createApps, HOOK_BODY, ID_RE, PAGE_HELPER } from './apps.js';
 import { listenAsk } from './ask.js';
 import { createDrafts } from './workflow-drafts.js';
 import { createTicketDrafts } from './ticket-drafts.js';
 import { createTasks } from './tasks.js';
 import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
+import { checkBranch } from './branch-check.js';
 import { createNotices } from './notices.js';
 import { forApp } from '../lib/notify.js';
 import { usageHistory } from './usage-history.js';
@@ -40,10 +41,10 @@ async function body(req, limit = 1_000_000, tooLong = fail(413, 'That message is
 // the act element (its tool call id) a message answers, if it came from one
 const answers = (id) => { if (id === undefined) return undefined; if (typeof id !== 'string' || !/^[\w.:-]{1,200}$/.test(id)) throw fail(400, 'Bad answer.'); return id; };
 const message = (text) => { if (typeof text !== 'string' || !text.trim() || text.length > 100_000) throw fail(400, 'Write a message first.'); return text; };
-async function bytes(req, limit = 20_000_000) {
+async function bytes(req, limit = 20_000_000, tooLong = 'Files can be up to 20 MB.') {
   const parts = [];
   let size = 0;
-  for await (const chunk of req) { size += chunk.length; if (size > limit) throw fail(413, 'Files can be up to 20 MB.'); parts.push(chunk); }
+  for await (const chunk of req) { size += chunk.length; if (size > limit) throw fail(413, tooLong); parts.push(chunk); }
   return Buffer.concat(parts);
 }
 const folder = (cwd) => { if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
@@ -126,6 +127,8 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     const url = new URL(req.url, 'http://agents');
     const get = req.method === 'GET', post = req.method === 'POST';
     if (url.pathname.startsWith('/ui/apps/') && get && apps) return servePage(req, res, apps, url.pathname.slice('/ui/apps/'.length)); // Caddy's /apps/*
+    const hook = post && apps && url.pathname.match(/^\/hook\/([^/]+)\/([^/]+)$/); // Caddy's /hooks/*, the one way in without signing in
+    if (hook) return send(res, 202, await apps.hooked(hook[1], hook[2], (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8')));
     if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length));
     if (url.pathname === '/api/chats' && get) { const l = await hub.list(); return send(res, 200, { ...l, chats: l.chats.filter((c) => !onBoard(c.id)) }); } // past conversations; a ticket's and a workflow's are on the board
     if (url.pathname === '/api/chats/search' && get) return send(res, 200, { chats: (await hub.search(url.searchParams.get('q') || '')).filter((c) => !onBoard(c.id)) });
@@ -244,6 +247,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
         if (parts[1] === 'settings') { await apps.settings(parts[0], b.parameters); return send(res, 200, {}); }
         if (parts[1] === 'pause') { await apps.pause(parts[0], b.paused === true); return send(res, 200, {}); }
         if (parts[1] === 'mute') { apps.mute(parts[0], b.muted === true); return send(res, 200, {}); }
+        if (parts[1] === 'hook') { apps.setHook(parts[0], b.on === true); return send(res, 200, {}); }
         if (parts[1] === 'schedule') { await apps.schedule(parts[0], { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }); return send(res, 200, {}); }
         if (parts[1] === 'delete') { await apps.remove(parts[0]); return send(res, 200, {}); }
       }
@@ -352,7 +356,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
-  const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
+  const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, checkBranch, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
   setInterval(() => tasks.sweep(), 60_000).unref(); // each ticket's pull request is asked about every few minutes at most
   const drafts = createDrafts({ workspace, hub, tasks, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'workflow-drafts.json') });
   const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'ticket-drafts.json') });

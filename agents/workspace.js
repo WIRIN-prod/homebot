@@ -8,7 +8,7 @@ import { EFFORT_RE, fail, isFolder, modeFits, MODEL_RE } from './check.js';
 const ID_RE = /^[\w.-]{1,64}$/;
 const LABELS = { claude: 'Claude', codex: 'Codex' };
 const title = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
-const project = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}) });
+const project = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.test ? { test: p.test.trim() } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}) });
 // where the app runs is a link you will be sent to, so only a web address
 const webAddress = (s) => { try { return ['http:', 'https:'].includes(new URL(s).protocol) && s.length <= 300; } catch { return false; } };
 // sent when the limit has reset: the conversation is still there, so it carries on rather than starting over
@@ -17,7 +17,7 @@ const TRIES = 10;
 // the chats that set up a workflow or a new ticket have only the tools for that
 const kindOf = (s) => (s.workflow ? { kind: 'workflow' } : s.newTicket ? { kind: 'ticket' } : {});
 const wellFormed = (p) => p && ID_RE.test(p.id || '') && typeof p.label === 'string' && p.label.trim() && p.label.trim().length <= 40
-  && (!p.app || webAddress(p.app)) && (!p.build || (typeof p.build === 'string' && p.build.length <= 300));
+  && (!p.app || webAddress(p.app)) && (!p.build || (typeof p.build === 'string' && p.build.length <= 300)) && (!p.test || (typeof p.test === 'string' && p.test.length <= 500 && !/[\r\n]/.test(p.test)));
 
 function read(file, seed) {
   let text;

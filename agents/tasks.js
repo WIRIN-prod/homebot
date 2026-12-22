@@ -181,7 +181,7 @@ export function checkBoard(b, workflows) {
   return { columns, types, points: [...new Set(b.points)].sort((x, y) => x - y) };
 }
 
-export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
+export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, checkBranch = null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
   homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
   let state;
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
@@ -268,6 +268,28 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const reached = (t, was = []) => doneFrom(t).filter((x) => !was.includes(x) && (x.steps || !upFrom(x).some((up) => stateOf(up) === 'running')));
   const tellDone = (list) => list.forEach((x) => notices?.add({ kind: 'board', title: `Ticket done: #${x.n} ${x.title}`, text: x.pr ? 'Pull request ready' : '', url: `/?s=${x.id}` }));
 
+  // Homebot's own look at the branch (branch-check.js), while the step stands still; it can outlast many of Prefect's calls
+  const checking = new Map(); // ticket/step: how to stop it
+  const underCheck = (t, id) => checking.has(`${t.id}/${id}`);
+  function verify(t, id, then) {
+    const at = `${t.id}/${id}`, stop = new AbortController();
+    if (checking.has(at)) return;
+    checking.set(at, stop);
+    const command = workspace.view().projects.find((p) => p.id === t.project)?.test || '';
+    Promise.resolve().then(() => checkBranch(t.cwd, command, { signal: stop.signal, tested: t.tested || '' }))
+      .catch((e) => ({ ok: false, broken: true, text: `Homebot could not check the branch: ${e.message}` })) // not checked is not passed
+      .then((r) => {
+        if (stop.signal.aborted) return;
+        checking.delete(at);
+        if (find(t.id) !== t) return;
+        t.tested = r.tested || '';
+        then(r);
+      }).catch((e) => console.error(e));
+  }
+  const stopChecks = (t) => { for (const [at, stop] of checking) if (at.startsWith(`${t.id}/`)) { stop.abort(); checking.delete(at); } };
+  // the step that publishes: nothing comes after it, and an earlier step did the work
+  const publishes = (t, id) => t.workflow.worktree !== false && !nodeOf(t, id).back && !t.workflow.edges.some((e) => e.from === id) && t.workflow.edges.some((e) => e.to === id);
+
   // the run is over, one way or the other: you hear about it once
   function ended(t) {
     if (t.finished || stateOf(t) === 'running') return;
@@ -333,12 +355,18 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     }
     const failed = !said || s.failed || (!s.changes && /^STATUS:\s*failed\b/im.test(said));
     const line = !said ? 'It stopped twice without a report.' : failed ? 'Its report says why.' : '';
+    // a checking step's "ready" is not taken on its word: what Homebot finds goes back like the step's own findings
+    if (checkBranch && !failed && !s.fix && !s.changes && !s.checked && nodeOf(t, id).back) return verify(t, id, (r) => {
+      if (s.chat !== chat || s.state !== 'running') return;
+      Object.assign(s, { checked: true, notes: `${said}\n\n${r.text}`.slice(0, NOTE_MAX), changes: !r.ok && !r.broken, failed: !!r.broken });
+      close(t, id);
+    });
     // what it found goes to the builder, and what the builder fixed comes back to be checked; Prefect sees a step that is not done yet
     if (!failed && (s.fix || (s.changes && roundsNow(s) < MAX_ROUNDS))) {
       if (s.fix) Object.assign(s.rounds.at(-1), { fixed: said, fixedBy: s.session });
       else (s.rounds ||= []).push({ found: said, checked: s.session });
       if (t.branch) fs.rmSync(notesFile(t, id), { force: true }); // or it would be read as the next report
-      Object.assign(s, { state: 'waiting', fix: !s.fix, notes: '', changes: false, questions: [] });
+      Object.assign(s, { state: 'waiting', fix: !s.fix, notes: '', changes: false, checked: false, questions: [] });
       t.updated = now(); save(); letGo(chat);
       setImmediate(() => api.status(t.id, id).catch(() => {}));
       return;
@@ -379,7 +407,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (st === 'idle' || (st !== 'running' && t.moved > (t.finished || 0))) return kept;
     if (st === 'done') return firstOf('done').id;
     if (st !== 'running' || needsYou(t)) return firstOf('needs')?.id || kept;
-    const on = order(t.workflow).find((o) => ['running', 'asking'].includes(t.steps[o.id]?.state)), at = on && actor(t, on.id);
+    const on = order(t.workflow).find((o) => ['running', 'asking'].includes(t.steps[o.id]?.state) || underCheck(t, o.id)), at = on && actor(t, on.id);
     return at && column(at.column) ? at.column : kept; // between steps, or waiting for room: where you put it
   }
   // one line on where it stands, for its card
@@ -388,6 +416,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const st = stateOf(t), [id, s] = Object.entries(t.steps).find(([, x]) => asksYou(x) || x.state === 'failed') || Object.entries(t.steps).find(([, x]) => x.state === 'running' || x.state === 'asking') || [];
     if (st === 'stopped') return t.error || t.why || 'Stopped';
     if (st === 'done') return t.merged ? 'Merged' : t.pr ? 'Pull request ready' : '';
+    if (t.workflow.nodes.some((n) => underCheck(t, n.id))) return 'Homebot is checking the branch';
     if (!s) return 'Waiting for its next step';
     const name = actor(t, id).name;
     if (s.state === 'failed') return `${name} could not finish`;
@@ -515,7 +544,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const sub = each ? todo(t)[0] : null;
     // every sub-ticket was done before this try: nothing is left to build
     if (each && !sub && leaves(t).length) { Object.assign(s, { state: 'done', ended: now(), line: 'Everything inside was already done.' }); ended(t); return save(); }
-    Object.assign(s, { state: 'running', started: s.started || now(), sub: sub?.id || '', chat: '', session: '', notes: '', failed: false, changes: false, fix: !!s.fix, nudged: false, quiet: 0, line: '' });
+    Object.assign(s, { state: 'running', started: s.started || now(), sub: sub?.id || '', chat: '', session: '', notes: '', failed: false, changes: false, checked: false, fix: !!s.fix, nudged: false, quiet: 0, line: '' });
     if (sub) sub.work = { state: 'running', started: now() };
     try {
       const session = workspace.createSession({ provider: node.provider, cwd: t.cwd, project: t.project, name: `#${sub?.n || t.n} ${sub?.title || t.title} · ${node.name}${s.fix ? ' (fixes)' : ''}`, mode: node.mode, model: node.model, effort: node.effort, ticket: t.id, setup: setupOf(node) });
@@ -681,8 +710,15 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     async status(id, stepId) {
       const t = get(id), s = stepOf(t, stepId);
       watch(t, stepId);
-      if (s.state === 'waiting' && s.asked && !t.stopped && !full(actor(t, stepId).column)) await begin(t, stepId);
-      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : s.state === 'asking' ? 'Waiting for your answers.' : s.state === 'waiting' && s.asked ? 'Waiting for room in its column.' : s.line || '';
+      if (s.state === 'waiting' && s.asked && !t.stopped && !full(actor(t, stepId).column)) {
+        if (!checkBranch || s.cleared || !publishes(t, stepId)) await begin(t, stepId);
+        else verify(t, stepId, (r) => { // the last look before anything is pushed
+          if (r.ok) s.cleared = true;
+          else { Object.assign(s, { state: 'failed', ended: now(), notes: r.text, line: 'Homebot’s check of the branch says why.' }); ended(t); }
+          save();
+        });
+      }
+      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : s.state === 'asking' ? 'Waiting for your answers.' : underCheck(t, stepId) ? 'Homebot is checking the branch.' : s.state === 'waiting' && s.asked ? 'Waiting for room in its column.' : s.line || '';
       const state = t.stopped && s.state !== 'done' ? 'failed' : s.state === 'gated' || s.state === 'asking' ? 'waiting' : s.state, sub = s.state === 'running' && s.sub && find(s.sub);
       // what Prefect names its task run (the step, the sub-ticket it builds, or the fixes it waits for) and publishes when the step is over
       const name = `${nodeOf(t, stepId).name}${s.fix ? ` · fixes by ${actor(t, stepId).name}, round ${roundsNow(s)}` : ''}${sub ? ` · #${sub.n} ${sub.title}` : ''}`.slice(0, 200);
@@ -691,7 +727,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     stop(id) {
       const t = get(id);
       if (stateOf(t) !== 'running') throw fail(409, 'This ticket is not running.');
-      t.stopped = true; t.finished = now();
+      t.stopped = true; t.finished = now(); stopChecks(t);
       for (const s of Object.values(t.steps)) if (['running', 'asking', 'gated'].includes(s.state)) {
         if (s.chat) { try { hub.stop(s.chat); } catch {} letGo(s.chat); } // stop throws when it is not running any more
         const sub = s.sub && find(s.sub); if (sub?.work) sub.work.state = 'stopped';

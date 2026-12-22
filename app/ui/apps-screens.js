@@ -192,6 +192,7 @@ export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) 
   const [values, setValues] = useState(null);
   const [sec_, setSec] = useState({});
   const [tab, setTab] = useState('overview');
+  const [copied, setCopied] = useState(false);
   const load = useCallback(async () => {
     try {
       const a = await agentApi(`apps/${id}`);
@@ -212,6 +213,7 @@ export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) 
   const failed = last && FAILED.has(last.run.state);
   const running = last && (last.run.state === 'RUNNING' || last.run.state === 'PENDING');
   const schema = app.parameterSchema || {};
+  const hookUrl = app.hook ? `${window.location.origin}/hooks/${id}/${app.hook}` : '';
   const ask = (text) => onAsk(text);
   const status = app.paused ? ['', 'Paused', 'It will not run until you turn it on.']
     : running ? ['running', 'Running now', `Started ${when(last.run.at)}.`]
@@ -285,6 +287,13 @@ export function AppPane({ id, secrets, onReload, onClose, onAsk, onOpen, nav }) 
               <ToggleGroup variant="outline" size="sm" className="flex-wrap" value={[cron ?? '']} onValueChange={([v]) => v !== undefined && setCron(v)} aria-label="Schedule presets">{PRESETS.map(([c, l]) => <ToggleGroupItem key={l} value={c}>{l}</ToggleGroupItem>)}</ToggleGroup>
               <div className="flex gap-2"><Input aria-label="Cron" value={cron ?? ''} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * *  (empty for manual only)"/>
                 <Button variant="outline" disabled={busy === 'sched' || (cron ?? '') === (app.cron || '')} onClick={() => act('sched', () => agentApi(`apps/${id}/schedule`, { cron: cron ?? '', timezone: app.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone }))}>Save schedule</Button></div></section>
+
+            <section className="app-hook flex flex-col gap-2" aria-label="Webhook">
+              <label className="flex w-fit items-center gap-2 text-sm font-medium">Webhook<Switch checked={!!app.hook} disabled={busy === 'hook'} onCheckedChange={(on) => act('hook', () => agentApi(`apps/${id}/hook`, { on }))} aria-label="Webhook"/></label>
+              <p className="text-sm text-muted-foreground">Another program or device can start this app by sending a POST to its address. Anyone who has the address can start it, so keep it private.</p>
+              {app.hook && <div className="flex flex-wrap gap-2"><Input readOnly aria-label="Webhook address" className="min-w-48 flex-1 font-mono text-xs" value={hookUrl} onFocus={(e) => e.target.select()}/>
+                <Button variant="outline" onClick={() => navigator.clipboard?.writeText(hookUrl).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>{copied ? 'Copied' : 'Copy'}</Button>
+                <Button variant="outline" disabled={busy === 'hook'} onClick={() => { if (confirm('Make a new address? The old one stops working at once.')) act('hook', () => agentApi(`apps/${id}/hook`, { on: true })); }}>New address</Button></div>}</section>
 
             {Object.keys(schema).length > 0 && <section className="flex flex-col gap-3" aria-label="Settings"><h3 className="text-sm font-medium">Settings</h3>
               <p className="text-xs text-muted-foreground">Scheduled runs and Run now both start from these.</p>

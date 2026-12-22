@@ -12,7 +12,9 @@ export const ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
 export const SECRET_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const MAX_CODE = 200_000;
 const NOTIFY_MAX = 10; // notifications an app may send in an hour
-const CALL_MAX = 30; // calls a page may make to its app in a minute
+const CALL_MAX = 30; // calls a page may make to its app in a minute; its webhook has as many of its own
+export const HOOK_BODY = 200_000; // what a webhook call may carry
+const HOOK_RE = /^[A-Za-z0-9_-]{43}$/;
 const UI_TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
   json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain; charset=utf-8' };
 const UI_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}){0,3}$/; // no hidden names, no "..", at most 4 deep
@@ -48,6 +50,9 @@ Rules
       from homebot import notify                 # already there, next to main.py
       notify("Gold fell below 70,000", "Now 69,850 per 10 g", "/?app=gold-watch")   # title, then optional text and link
   The title already starts with the app's name. The link is a Homebot page ("/?…"); leave it out to open the app's page. At most ${NOTIFY_MAX} an hour are sent, so notify on what matters, not on every run. app_test prints the notification instead of sending it.
+- To be started by another program or device (home automation, n8n, a script), an app can have a webhook. The user turns it on under Settings on the app's page and gets its address; tell them so. To read what the caller sent, give run() an argument called payload:
+      def run(payload: dict = {}):               # the JSON object that was posted; anything else comes as {"text": "..."}
+  Without a payload argument a call only starts the app. Never trust a payload: check its values before using them.
 - To use an AI agent inside a step, call the user's own Homebot or an API they gave you a secret for.
 - Files are not kept between runs; use an API or a service the user already has for storage.
 
@@ -217,7 +222,7 @@ export function createApps({
     const { code, requirements = '', cron = '', timezone = 'UTC', parameters = {}, secrets = [], ui } = args;
     if (!tested()[hashOf(code, requirements, ui)]) throw fail(409, `This exact program has not passed app_test yet. Run app_test with the same code and requirements${ui ? ' and ui' : ''} first.`);
     if (/^\s*(from|import)\s+homebot\b/m.test(code) && !(homebot && key)) throw fail(503, 'Apps reach Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide), then this app can send notifications.');
-    const m = { id, name: String(args.name || id).slice(0, 60), description: String(args.description || '').slice(0, 500), cron: cron.trim(), timezone, parameters, secrets, muted: old?.muted === true, created: old?.created || Date.now(), updated: Date.now() };
+    const m = { id, name: String(args.name || id).slice(0, 60), description: String(args.description || '').slice(0, 500), cron: cron.trim(), timezone, parameters, secrets, muted: old?.muted === true, ...(old?.hook ? { hook: old.hook } : {}), created: old?.created || Date.now(), updated: Date.now() };
     const backup = old ? `${target}.old` : '';
     if (backup) { fs.rmSync(backup, { recursive: true, force: true }); fs.cpSync(target, backup, { recursive: true }); }
     fs.mkdirSync(target, { recursive: true });
@@ -244,6 +249,7 @@ export function createApps({
 
   // waits for a run to finish; then what it handed to result(), or its error, or its state and last log lines
   const calls = new Map(); // app id: when its page called it in the last minute
+  const hooks = new Map(); // app id: when its webhook was called in the last minute
   async function settle(id, run, wait) {
     const until = Date.now() + wait;
     let r = await pf(`/flow_runs/${run}`);
@@ -287,15 +293,37 @@ export function createApps({
       const d = await deploymentOf(id);
       const dir_ = appDir(id);
       const runs = (await pf('/flow_runs/filter', { deployments: { id: { any_: [d.id] } }, sort: 'START_TIME_DESC', limit: 20 })).map((r) => brief(r));
-      return { ...(manifest(id) || { id, name: id }), deployment: d.id, paused: !!d.paused, schedules: d.schedules, parameterSchema: d.parameter_openapi_schema?.properties || {}, parameters: d.parameters || {},
+      const m = manifest(id) || { id, name: id }; // withUi is an agent asking: the webhook's address is not for its chat
+      return { ...m, ...(withUi && m.hook ? { hook: 'on' } : {}), deployment: d.id, paused: !!d.paused, schedules: d.schedules, parameterSchema: d.parameter_openapi_schema?.properties || {}, parameters: d.parameters || {},
         code: read(path.join(dir_, 'main.py')), requirements: read(path.join(dir_, 'requirements.txt')), runs, ui: hasUi(id), uiFiles: uiFiles(id),
         ...(withUi ? { uiCode: Object.fromEntries(uiFiles(id).map((f) => [f, read(path.join(dir_, 'ui', f))])) } : {}) };
     },
-    async run(id, parameters = {}) {
+    async run(id, parameters = {}, { message = 'Started by hand', max = 20_000 } = {}) {
       const d = await deploymentOf(id);
-      if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters) || JSON.stringify(parameters).length > 20_000) throw fail(400, 'parameters is an object.');
-      const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message: 'Started by hand' } });
+      if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters) || JSON.stringify(parameters).length > max) throw fail(400, 'parameters is an object.');
+      const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message } });
       return { run: r.id };
+    },
+    // the app page's Webhook switch: on makes a new address, so the old one stops working
+    setHook(id, on) {
+      const { hook, ...m } = manifest(id) || {}; if (!m.id) throw fail(404, `There is no app called ${id}.`);
+      fs.writeFileSync(path.join(appDir(id), 'app.json'), JSON.stringify(on ? { ...m, hook: crypto.randomBytes(32).toString('base64url') } : m, null, 2));
+    },
+    // a call to the app's webhook, from a caller that is not signed in: the token is all it has, and starting this app all it can do
+    async hooked(id, token, raw = '') {
+      const m = ID_RE.test(id || '') ? manifest(id) : null;
+      if (!m?.hook || !HOOK_RE.test(token || '') || !crypto.timingSafeEqual(Buffer.from(m.hook), Buffer.from(token))) throw fail(404, 'Not found.');
+      const at = now(), recent = (hooks.get(id) || []).filter((t) => t > at - 60_000);
+      if (recent.length >= CALL_MAX) throw fail(429, `A webhook may be called ${CALL_MAX} times a minute.`);
+      hooks.set(id, [...recent, at]);
+      const d = await deploymentOf(id);
+      if (d.paused) throw fail(409, 'This app is turned off.');
+      // Prefect would cancel a second run without a word; the caller should know, so it can try again
+      const going = await pf('/flow_runs/filter', { deployments: { id: { any_: [d.id] } }, flow_runs: { state: { type: { any_: ['RUNNING', 'PENDING'] } } }, limit: 1 });
+      if (going.length) throw fail(409, 'This app is still running. Try again when it has finished.');
+      let sent; try { sent = JSON.parse(raw || '{}'); } catch {}
+      const payload = sent && typeof sent === 'object' && !Array.isArray(sent) ? sent : { text: raw };
+      return api_.run(id, d.parameter_openapi_schema?.properties?.payload ? { payload } : {}, { message: 'Started by its webhook', max: HOOK_BODY * 2 });
     },
     // an app's own page asks its backend: run the flow with these settings and wait up to `wait` ms for what run returned
     async call(id, parameters = {}, { wait = 60_000 } = {}) {

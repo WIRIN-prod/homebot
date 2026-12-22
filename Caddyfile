@@ -64,6 +64,18 @@
 		}
 	}
 
+	# an app's webhook: the only way in without signing in. The address holds a long random token the agent service checks, and only
+	# an address of exactly this form gets through, rebuilt from its two matched parts, so it can reach nothing else there.
+	@hook {
+		method POST
+		path_regexp hook ^/hooks/([a-z][a-z0-9-]{1,40})/([A-Za-z0-9_-]{43})$
+	}
+	handle @hook {
+		rewrite * /hook/{re.hook.1}/{re.hook.2}
+		request_header Authorization "Bearer {$AGENTS_KEY}"
+		reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
+	}
+
 	# Prefect's own screens (runs, flow graphs, logs), for signed-in users only. It is served under /prefect, so the path is kept.
 	handle /prefect/* {
 		route {
