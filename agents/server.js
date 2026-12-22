@@ -112,7 +112,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
   const folders = () => { const w = workspace.view(); return [...new Set([...w.projects, ...w.sessions].map((x) => x.cwd).filter((c) => c && isFolder(c)))]; };
   async function settings(req, res, url, name) {
     if (req.method === 'GET') {
-      if (name === 'opencode') return send(res, 200, { ...opencodeConfig.read(url.searchParams.get('project') || '', folders()), folders: folders() });
+      if (name === 'opencode') return send(res, 200, { ...opencodeConfig.read(url.searchParams.get('project') || '', folders()), folders: folders(), settings: opencodeConfig.settings });
       if (name === 'mcp') {
         const found = await config.mcpList(folders());
         return send(res, 200, { ...found, servers: [...found.servers, ...opencodeSettings.mcpRows(folders())], folders: folders() });
@@ -125,6 +125,9 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     } else if (req.method === 'POST') {
       const b = await body(req);
       if (name === 'opencode') return send(res, 200, opencodeConfig.save(b.project || '', b.text, b.revision, folders()));
+      if (name === 'opencode/check') return send(res, 200, opencodeConfig.check(b.project || '', b.text, folders()));
+      if (name === 'opencode/add') return send(res, 200, opencodeConfig.add(b.project || '', b.text, b.key, folders()));
+      if (name === 'opencode/undo') return send(res, 200, opencodeConfig.undo(b.project || '', b.revision, folders()));
       if (name === 'opencode/edit') return send(res, 200, opencodeConfig.edit(b.project || '', b.path, b.value, folders()));
       if (name === 'opencode/settings') { opencodeSettings.save(b, folders()); return send(res, 200, {}); }
       if (name === 'mcp') {

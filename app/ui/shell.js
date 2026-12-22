@@ -39,6 +39,7 @@ import ProjectsTab from './phone/projects-tab';
 import ProjectScreen from './phone/project-screen';
 import { markSeen } from '../../lib/seen';
 import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from '../../lib/chat';
+import { mayLeave, unsavedAt } from '../../lib/unsaved';
 
 // fetched when first opened: most visits need neither the terminal nor Customize
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
@@ -119,6 +120,7 @@ export default function Shell({ hostRoot, home }) {
 
   // changes keeps what it does not name, so an open terminal stays while you move around the library, and the reverse
   const navigate = useCallback((changes, { replace = false } = {}) => {
+    if (!mayLeave()) return;
     const next = { ...readRoute(), ...changes };
     // a terminal, a session's chat, a past chat and a new one share one place
     for (const key of PANES) if (changes[key]) for (const other of PANES) if (other !== key) next[other] = '';
@@ -144,7 +146,7 @@ export default function Shell({ hostRoot, home }) {
   const openApp = useCallback((id) => show('app', id), [show]);
   const openPast = useCallback((id) => show('chat', id), [show]);
   const openTicket = useCallback((id) => navigate(matchMedia(NARROW).matches ? { ...HOME, tab: 'board', ticket: id } : { app: TASKS, ticket: id }), [navigate]);
-  const openAgent = useCallback((a) => { if (a.url) { history.pushState({ hb: 1 }, '', a.url); setRoute(readRoute()); return setMoves((n) => n + 1); } if (/^t_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
+  const openAgent = useCallback((a) => { if (a.url) { if (!mayLeave()) return; history.pushState({ hb: 1 }, '', a.url); setRoute(readRoute()); return setMoves((n) => n + 1); } if (/^t_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
   const openSearch = () => setSearchOpen(true);
   const newChat = useCallback((where) => show('new', where || '1'), [show]);
   const customize = useCallback((tab) => setCustomizing(tab || 'mcp'), []);
@@ -162,7 +164,11 @@ export default function Shell({ hostRoot, home }) {
     }
     setRoute(first);
     try { native()?.setVolumeScroll(localStorage.getItem('homebot-volume') !== 'off'); } catch {}
-    const onPop = () => setRoute({ ...readRoute(), back: true }); // back: the phone slides the screen out
+    const onPop = () => {
+      const at = unsavedAt(); // Back already happened: declined, the screen is put back
+      if (!mayLeave()) return history.pushState({ ...history.state, hb: 1 }, '', at);
+      setRoute({ ...readRoute(), back: true }); // back: the phone slides the screen out
+    };
     const onKey = (event) => {
       // keys typed into a terminal belong to it; Ctrl+Shift+K is the one that opens search from there
       if (event.target.closest?.('.xterm')) {

@@ -17,6 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Muted, Problem, Row, Rows, useLast } from './forms';
 import OpencodeSettings from './opencode-settings';
+import { mayLeave } from '../../lib/unsaved';
 import Providers from './providers';
 import SignIn from './signin';
 import { agentApi, pairs, PROVIDERS, shortened, splitCommand } from '../../lib/chat';
@@ -238,8 +239,9 @@ const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugi
 // the tabs without the dialog, for a phone's Settings screens; one tab shows without the tab list
 export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
   const [ask, setAsk] = useState(null);
+  const [open, setOpen] = useState(only.includes(tab) ? tab : only[0]);
   return <>
-    <Tabs defaultValue={only.includes(tab) ? tab : only[0]} className="min-h-0 flex-1">
+    <Tabs value={open} onValueChange={(next) => mayLeave() && setOpen(next)} className="min-h-0 flex-1">
       {only.length > 1 && <TabsList>{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
       {only.map((key) => { const Pane = PANES[key][1]; return <TabsContent key={key} value={key} className="min-h-0 overflow-auto"><Pane onAsk={setAsk}/></TabsContent>; })}
     </Tabs>
@@ -248,7 +250,7 @@ export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
 }
 
 export default function Customize({ open, onClose, tab = 'mcp' }) {
-  return <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+  return <Dialog open={open} onOpenChange={(next) => !next && mayLeave() && onClose()}>
     <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-2xl">
       <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What the agents on this server can use.</DialogDescription></DialogHeader>
       <CustomizeTabs tab={tab}/>

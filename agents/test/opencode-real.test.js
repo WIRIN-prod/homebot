@@ -9,6 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHub } from '../hub.js';
 import { opencodeProvider } from '../opencode.js';
+import { createOpencodeConfig } from '../opencode-config.js';
 import { createOpencode } from '../opencode-server.js';
 
 // the last message of yours picks what the pretend model does
@@ -112,4 +113,13 @@ test('with the real OpenCode: edits, asks, denies, stops, and carries on after a
   assert.equal((await hub.list()).chats.length, 1, 'the subagent is not a chat');
   await say('carry on', 'ask');
   assert.equal(view.items.at(-1).text, 'All done.');
+
+  // saved in the config editor while the chat is open: the next message has it
+  const editor = createOpencodeConfig({ home, env: {} }), got = editor.read('');
+  fs.rmSync(path.join(cwd, 'made.txt'));
+  editor.save('', got.text.replace('"git push *"', '"touch *"'), got.revision);
+  await sleep(2000); // OpenCode rereads changed files within about a second
+  await say('runtouch', 'auto');
+  assert.equal(made('made.txt'), false);
+  assert.equal(view.items.findLast((i) => i.kind === 'tool').status, 'error');
 });

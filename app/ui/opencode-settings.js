@@ -1,6 +1,6 @@
 'use client';
 
-// OpenCode's common settings as forms, for all projects or one. Each change is saved into its own config or Markdown files;
+// OpenCode's common settings as forms, or the whole file as text, for all projects or one. Each change is saved into its own config or Markdown files;
 // a saved secret never comes back.
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -14,7 +14,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Muted, Problem, Row, Rows } from './forms';
 import ModelPicker from './model-picker';
+import OpencodeEditor from './opencode-editor';
 import { agentApi, shortened } from '../../lib/chat';
+import { mayLeave } from '../../lib/unsaved';
 
 const ACTIONS = ['*', 'shell', 'edit', 'read', 'glob', 'grep', 'webfetch', 'websearch', 'external_directory', 'subagent', 'skill', 'question', 'homebot_*'];
 const TEMPLATES = {
@@ -170,6 +172,7 @@ function Plugins({ data, loaded, save, busy, onAsk }) {
 
 export default function OpencodeSettings({ onAsk }) {
   const [project, setProject] = useState('');
+  const [view, setView] = useState('forms');
   const [data, setData] = useState();
   const [folders, setFolders] = useState([]);
   const [loaded, setLoaded] = useState();
@@ -181,6 +184,7 @@ export default function OpencodeSettings({ onAsk }) {
     agentApi(`config/opencode/loaded?project=${at}`).then(setLoaded, () => {}); // only with OpenCode installed and running
   }, [at]);
   useEffect(() => { setData(undefined); setLoaded(undefined); load(); }, [load]);
+  const show = (next) => { if (next === view || !mayLeave()) return; if (next === 'forms') load(); setView(next); };
   async function save(change) {
     setBusy(true); setError('');
     try {
@@ -195,7 +199,9 @@ export default function OpencodeSettings({ onAsk }) {
   const places = [{ value: 'all', label: 'All projects' }, ...folders.map((f) => ({ value: f, label: shortened(f, '') }))];
   const props = { data, save, busy, onAsk };
   return <div className="opencode-settings flex flex-col gap-2">
-    <Select value={project || 'all'} onValueChange={(v) => setProject(v === 'all' ? '' : v)} items={places}><SelectTrigger aria-label="Settings for" className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{places.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectGroup></SelectContent></Select>
+    <Select value={project || 'all'} onValueChange={(v) => mayLeave() && setProject(v === 'all' ? '' : v)} items={places}><SelectTrigger aria-label="Settings for" className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{places.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectGroup></SelectContent></Select>
+    <Choice label="How to edit" value={view} onChange={show} options={[['forms', 'Forms'], ['file', 'Config file']]}/>
+    {view === 'file' ? <OpencodeEditor key={project} project={project} onAsk={onAsk}/> : <>
     <Problem>{error}</Problem>
     {!data && !error && <Rows/>}
     {data && <div key={project} className="flex flex-col gap-2">
@@ -214,5 +220,6 @@ export default function OpencodeSettings({ onAsk }) {
         <Plugins loaded={loaded} {...props}/>
       </>}
     </div>}
+    </>}
   </div>;
 }

@@ -135,18 +135,45 @@ function deepest(issue) {
   return inner.sort((a, b) => score(b) - score(a))[0] || issue;
 }
 
-function problem(text) {
+// every mistake as "Line N: …", in the order of the file
+function problems(text) {
   const { tree, errors } = read(text);
-  if (errors.length) return `Line ${lineAt(text, errors[0].offset)}: the text is not valid JSONC (${printParseErrorCode(errors[0].error).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}).`;
+  if (errors.length) {
+    const lines = new Map(); // one a line: what follows a first mistake is mostly its echo
+    for (const e of errors) if (!lines.has(lineAt(text, e.offset))) lines.set(lineAt(text, e.offset), printParseErrorCode(e.error).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase());
+    return [...lines].slice(0, 10).map(([line, what]) => `Line ${line}: the text is not valid JSONC (${what}).`);
+  }
   const result = checker.safeParse(parse(text, [], PARSE));
-  if (result.success) return '';
-  const issue = deepest(result.error.issues[0]);
-  const at = issue.code === 'unrecognized_keys' ? [...issue.path, issue.keys[0]] : issue.path;
-  let node;
-  for (let n = at.length; tree && !node && n >= 0; n--) node = findNodeAtLocation(tree, at.slice(0, n));
-  const what = issue.code === 'unrecognized_keys' ? 'OpenCode has no setting of this name' : issue.message;
-  return `Line ${lineAt(text, node?.offset || 0)}: ${at.join('.') || 'the file'}: ${what}.`;
+  if (result.success) return [];
+  const found = result.error.issues.map(deepest).flatMap((issue) => (issue.code === 'unrecognized_keys'
+    ? issue.keys.map((k) => ({ at: [...issue.path, k], what: 'OpenCode has no setting of this name' }))
+    : [{ at: issue.path, what: issue.message }]));
+  return found.map(({ at, what }) => {
+    let node;
+    for (let n = at.length; tree && !node && n >= 0; n--) node = findNodeAtLocation(tree, at.slice(0, n));
+    return { line: lineAt(text, node?.offset || 0), what: `${at.join('.') || 'the file'}: ${what}.` };
+  }).sort((a, b) => a.line - b.line).slice(0, 20).map((p) => `Line ${p.line}: ${p.what}`);
 }
+const problem = (text) => problems(text)[0] || '';
+
+// ---- the top-level settings, for the editor's list, each with a value to start from ----
+const resolve = (s) => { while (s?.$ref?.startsWith('#/$defs/')) s = { ...s, $ref: undefined, ...SCHEMA.$defs[s.$ref.slice(8)] }; return s; };
+function starter(schema) {
+  const s = resolve(schema);
+  if (s.anyOf) return starter(s.anyOf[0]);
+  if (s.enum) return s.enum[0];
+  if (s.type === 'boolean') return true;
+  if (s.type === 'integer' || s.type === 'number') return s.minimum ?? (s.exclusiveMinimum ?? 0) + 1;
+  if (s.type === 'array') return [];
+  if (s.type === 'object') return Object.fromEntries((s.required || []).map((k) => [k, starter(s.properties[k])]));
+  return '';
+}
+// where an empty string or the first choice would be refused, or mean something unwanted
+const STARTERS = { $schema: 'https://opencode.ai/config.json', model: 'provider/model', small_model: 'provider/model', default_agent: 'build' };
+const SETTINGS = Object.entries(SCHEMA.properties).map(([name, s]) => ({ name, description: s.description || resolve(s).description || '', old: !!s.deprecated }))
+  .sort((a, b) => a.old - b.old);
+// read once when OpenCode starts, or (a local plugin's own code) not watched
+const AT_START = ['plugins', 'plugin', 'server', 'logLevel'];
 
 // old V1 fields that are still allowed
 function deprecated(value, schema = SCHEMA, at = [], found = []) {
@@ -180,6 +207,8 @@ const real = (file) => {
   catch { try { return path.resolve(path.dirname(file), fs.readlinkSync(file)); } catch { return file; } } // a link to a file not yet written
 };
 const contents = (file) => { try { return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { if (e.code === 'ENOENT') return null; throw fail(500, `${file} cannot be read (${e.code}).`); } };
+const formatting = (text) => ({ formattingOptions: { insertSpaces: !/^\t/m.test(text), tabSize: 2, eol: text.includes('\r\n') ? '\r\n' : '\n' } });
+const values = (text) => (text?.trim() && !read(text).errors.length ? parse(text, [], PARSE) : {});
 const revisionOf = (text) => (text === null ? 'new' : crypto.createHash('sha256').update(text).digest('hex'));
 
 export function createOpencodeConfig({ home = os.homedir(), env = process.env, backups = path.join(home, '.local/share/homebot/opencode-config-backups') } = {}) {
@@ -193,17 +222,34 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
       if (!folders.some((f) => path.resolve(f) === dir)) throw fail(404, 'No project or chat uses that folder.');
       places = [...NAMES.map((n) => path.join(dir, '.opencode', n)), ...NAMES.map((n) => path.join(dir, n))];
     }
-    const found = places.filter(there);
     // a new file goes at the top of the project, as .jsonc
-    const file = found[0] || places[scope ? 2 : 0];
-    return { file, others: found.slice(1) };
+    return { file: places.find(there) || places[scope ? 2 : 0], places };
   }
 
+  // the other config files OpenCode reads there: beside this one, above the project, for all projects, and the machine's
+  function others(scope, file, places) {
+    const found = [...places];
+    if (scope) {
+      for (let dir = path.dirname(path.resolve(String(scope))); ; dir = path.dirname(dir)) {
+        found.push(...['', '.opencode'].flatMap((sub) => NAMES.map((n) => path.join(dir, sub, n))));
+        if (dir === path.dirname(dir)) break;
+      }
+      found.push(...NAMES.map((n) => path.join(global, n)));
+    }
+    found.push(...NAMES.map((n) => path.join('/etc/opencode', n)));
+    return [...new Set(found)].filter((f) => f !== file && there(f));
+  }
+
+  // one step back, kept out of the project, where it could be committed with its keys
+  const backupOf = (target) => path.join(backups, `${crypto.createHash('sha256').update(target).digest('hex').slice(0, 16)}-${path.basename(target)}`);
+  // only while the file is still what was last saved here, so a change made elsewhere is not undone with it
+  const undoable = (target, text) => text !== null && there(backupOf(target)) && contents(`${backupOf(target)}.saved`) === revisionOf(text);
+
   function show(scope, folders = []) {
-    const { file, others } = locate(scope, folders);
+    const { file, places } = locate(scope, folders);
     const text = contents(real(file));
     const wrong = text === null ? '' : problem(text);
-    return { file, others, exists: text !== null, text: text === null ? '' : mask(text), revision: revisionOf(text),
+    return { file, others: others(scope, file, places), exists: text !== null, text: text === null ? '' : mask(text), revision: revisionOf(text), undo: undoable(real(file), text),
       problem: wrong, warnings: text === null || wrong ? [] : deprecated(parse(text, [], PARSE)) };
   }
 
@@ -212,13 +258,12 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
     const target = real(file);
     const wrong = problem(text);
     if (wrong) throw fail(400, wrong);
-    if (current !== null) {
-      fs.mkdirSync(backups, { recursive: true, mode: 0o700 });
-      // kept out of the project, where it could be committed with its keys
-      replace(path.join(backups, `${crypto.createHash('sha256').update(target).digest('hex').slice(0, 16)}-${path.basename(target)}`), current);
-    }
+    fs.mkdirSync(backups, { recursive: true, mode: 0o700 });
+    if (current !== null) replace(backupOf(target), current);
+    else fs.rmSync(backupOf(target), { force: true });
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
     replace(target, text);
+    replace(`${backupOf(target)}.saved`, revisionOf(text));
   }
   function replace(file, text) {
     const temp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
@@ -231,21 +276,60 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
     }
   }
 
+  // the file as it is, if it is still the one that was shown
+  function opened(scope, revision, folders) {
+    const { file } = locate(scope, folders);
+    const current = contents(real(file));
+    if (revision !== revisionOf(current)) throw fail(409, `${file} changed since it was opened. Open it again.`);
+    return { file, current };
+  }
+  // what a save answers: the file again, and which changed settings may wait for a restart
+  function saved(scope, folders, before, after) {
+    const old = values(before), now = values(after);
+    return { ...show(scope, folders), restart: AT_START.filter((k) => JSON.stringify(old[k]) !== JSON.stringify(now[k])) };
+  }
+
   return {
     global, // the folder of the all-projects config and Markdown files
+    settings: SETTINGS,
     read: show,
     save(scope, text, revision, folders = []) {
       if (typeof text !== 'string') throw fail(400, 'Bad request.');
-      const { file } = locate(scope, folders);
-      const current = contents(real(file));
-      if (revision !== revisionOf(current)) throw fail(409, `${file} changed since it was opened. Open it again.`);
-      write(file, unmask(text, current || ''), current);
-      return show(scope, folders);
+      const { file, current } = opened(scope, revision, folders);
+      const next = unmask(text, current || '');
+      write(file, next, current);
+      return saved(scope, folders, current, next);
+    },
+    undo(scope, revision, folders = []) {
+      const { file, current } = opened(scope, revision, folders);
+      if (!undoable(real(file), current)) throw fail(409, 'There is nothing to undo: nothing was saved here, or the file was changed elsewhere since.');
+      const before = contents(backupOf(real(file)));
+      write(file, before, current);
+      return saved(scope, folders, current, before);
+    },
+    // what would be wrong with saving this text; nothing is written
+    check(scope, text, folders = []) {
+      if (typeof text !== 'string') throw fail(400, 'Bad request.');
+      const current = contents(real(locate(scope, folders).file));
+      let whole = text;
+      if (!read(text).errors.length) try { whole = unmask(text, current || ''); } catch (e) { return { problems: [e.message], revision: revisionOf(current) }; }
+      return { problems: problems(whole), revision: revisionOf(current) };
+    },
+    // the text with this setting in it, and where it is; one that is there is left as it is
+    add(scope, text, key, folders = []) {
+      locate(scope, folders);
+      if (typeof text !== 'string') throw fail(400, 'Bad request.');
+      if (!Object.hasOwn(SCHEMA.properties, key)) throw fail(400, 'OpenCode has no setting of this name.');
+      const where = (t) => { const { tree } = read(t); return tree && findNodeAtLocation(tree, [key])?.parent.offset; };
+      if (where(text) !== undefined) return { text, at: where(text) };
+      const base = text.trim() ? text : '{}\n';
+      if (read(base).errors.length) throw fail(409, 'Fix the mistakes in the text first.');
+      const made = applyEdits(base, modify(base, [key], Object.hasOwn(STARTERS, key) ? STARTERS[key] : starter(SCHEMA.properties[key]), formatting(base)));
+      return { text: made, at: where(made) };
     },
     // what the files say, secrets included: for this service's own use, never for an answer
     values(scope, folders = []) {
-      const text = contents(real(locate(scope, folders).file));
-      return text?.trim() && !read(text).errors.length ? parse(text, [], PARSE) : {};
+      return values(contents(real(locate(scope, folders).file)));
     },
     // settings, for the forms: [path, value] pairs written together; no value removes one
     editMany(scope, changes, folders = []) {
@@ -256,7 +340,7 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
       let text = current?.trim() ? current : '{}\n';
       if (read(text).errors.length) throw fail(409, `${file} is broken, so it was not changed. ${problem(text)}`);
       for (const [at, value] of changes) {
-        try { text = value === undefined ? without(text, at) : applyEdits(text, modify(text, at, value, { formattingOptions: { insertSpaces: !/^\t/m.test(text), tabSize: 2, eol: text.includes('\r\n') ? '\r\n' : '\n' } })); }
+        try { text = value === undefined ? without(text, at) : applyEdits(text, modify(text, at, value, formatting(text))); }
         catch { throw fail(400, `${at.join('.')} cannot be set in this file.`); }
       }
       write(file, unmask(text, current || ''), current);

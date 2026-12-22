@@ -96,7 +96,7 @@ test('a new file is made, for all projects or one; OpenCode’s old fields are a
   fs.writeFileSync(path.join(project, '.opencode/opencode.json'), '{}');
   const both = config.read(project, [project]);
   assert.equal(both.file, path.join(project, '.opencode/opencode.json'));
-  assert.deepEqual(both.others, [made.file]);
+  assert.deepEqual(both.others, [made.file, path.join(home, '.config/opencode/opencode.jsonc')]);
 });
 
 test('bad text, wrong types and a changed file are refused and the file is left alone', () => {

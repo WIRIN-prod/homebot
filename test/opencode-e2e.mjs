@@ -69,7 +69,7 @@ try {
     await desk.reload();
     await said(desk, 'You said: hello from the computer');
     await desk.getByRole('button', { name: 'Chat options' }).click();
-    await desk.getByRole('menuitem', { name: 'Restart OpenCode (reload)' }).waitFor();
+    await desk.getByText('OpenCode reads changed settings and skills by itself.').waitFor();
     await desk.keyboard.press('Escape');
     const id = new URL(desk.url()).searchParams.get('s');
     await post(desk, `/agents/api/sessions/${id}/close`, {});
