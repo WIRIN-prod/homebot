@@ -396,11 +396,12 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
 }
 
 // ticket: the open one's id ('' for the board), kept in the address so Back from a step's chat returns to it
-export function TasksPane({ nav, projects = [], onSession, onAnswer, ticket, onTicket, drawChat, refresh }) {
+export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSession, onAnswer, ticket, onTicket, drawChat, refresh }) {
   const { data, error, load, setData } = useBoard();
   const narrow = useNarrow();
   const [screen, setScreen] = useState('board'); // board | new | workflows | settings
   const view = ticket ? 'ticket' : screen;
+  useEffect(() => { if (newTicket) { setScreen('new'); onNewTicket?.(); } }, [newTicket, onNewTicket]); // the palette's New ticket
   const setView = (v) => { setScreen(v); if (ticket) onTicket(''); };
   const openTicket = (id) => { setScreen('board'); onTicket(id); };
   const [project, setProject] = useState('');

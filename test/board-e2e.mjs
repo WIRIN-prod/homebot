@@ -52,6 +52,20 @@ await check('the Board rail button opens the board; what is inside a ticket is c
   await page.getByRole('button', { name: 'Back to the board' }).click();
 });
 
+await check('Ctrl+K finds a ticket by number or title and opens it, by keyboard alone', async () => {
+  await page.goto(BASE);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('reset email');
+  await page.getByRole('option', { name: /Send a reset email/ }).waitFor();
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: 'Send a reset email' }).waitFor();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('New ticket');
+  await page.keyboard.press('Enter');
+  await page.getByLabel('Title').waitFor();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+});
+
 await check('Keep for later adds a ticket to the backlog', async () => {
   await page.getByRole('button', { name: 'New ticket' }).click();
   await page.getByLabel('Title').fill('Sign in with Google');
