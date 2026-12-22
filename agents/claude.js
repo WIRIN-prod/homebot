@@ -167,7 +167,7 @@ export function claudeReader(emit) {
           tools.set(tool.id, tool);
           item(tool);
         }
-        if (c.type !== 'text' || parent) return; // a subagent's instructions are not a message from you
+        if (c.type !== 'text' || parent || m.isSidechain) return; // a subagent's instructions are not a message from you
         if (c.text.startsWith(COMPACTED)) {
           if (!compacted) item({ id: `u:${m.uuid}:${i}`, kind: 'note', text: 'Conversation compacted' });
           compacted = false;
@@ -238,7 +238,8 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       const read = claudeReader((e) => { if (e.type === 'item') items.set(e.item.id, e.item); });
       for (const m of await getSessionMessages(id)) read(m);
       for (const agent of await Promise.resolve(listSubagents?.(id)).catch(() => []) || []) {
-        for (const m of await getSubagentMessages(id, agent).catch(() => [])) read(m);
+        // a forked skill's helper has no parent call, so mark its prompts as not yours (they would show as your messages)
+        for (const m of await getSubagentMessages(id, agent).catch(() => [])) read(m.type === 'user' && !m.parent_tool_use_id ? { ...m, isSidechain: true } : m);
       }
       return [...items.values()];
     },

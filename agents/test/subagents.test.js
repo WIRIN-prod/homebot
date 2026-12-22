@@ -74,6 +74,19 @@ test('history brings the subagents back, and asks for their messages to be forwa
   assert.equal(options.forwardSubagentText, true);
 });
 
+test('a forked skill helper\'s prompts never show as your messages', async () => {
+  const sdk = {
+    getSessionMessages: async () => [{ type: 'user', uuid: 'u1', message: { content: 'Do a code review' } }],
+    listSubagents: async () => ['fork1'],
+    // a forked skill's helper: its prompts carry no parent call
+    getSubagentMessages: async () => [{ type: 'user', uuid: 'f1', message: { content: 'Review target: main' } },
+      { type: 'user', uuid: 'f2', message: { content: [{ type: 'text', text: 'The first list is in' }] } },
+      { type: 'assistant', uuid: 'f3', message: { id: 'f3', content: [{ type: 'text', text: 'findings' }] } }],
+  };
+  const users = (await claudeProvider(sdk).history('s')).filter((i) => i.kind === 'user').map((i) => i.text);
+  assert.deepEqual(users, ['Do a code review']);
+});
+
 test('a screen gets the newest messages without what subagents did inside, and asks for that by card', async () => {
   const history = [{ id: 'A', kind: 'tool', name: 'Agent', agent: {} },
     ...Array.from({ length: 900 }, (_, n) => ({ id: `c${n}`, kind: n % 2 ? 'tool' : 'assistant', text: 'inner', parent: 'A' })),
