@@ -117,6 +117,30 @@ function TypeTag({ board, t }) {
   return <span className={`text-xs font-semibold ${TINT[ty.color] || ''}`}>{ty.name} #{t.n}</span>;
 }
 
+// what a ticket inside `parent` can wait for: the other tickets of the outermost one, but not those it is inside or that are inside it
+function waitChoices(tickets, parent, self = '') {
+  const by = new Map(tickets.map((x) => [x.id, x]));
+  const chain = (x) => { const all = []; for (; x; x = by.get(x.parent)) all.push(x); return all; };
+  const above = chain(by.get(parent)), top = above.at(-1);
+  return top ? tickets.filter((x) => { const up = chain(x); return up.at(-1) === top && !above.includes(x) && !up.some((y) => y.id === self); }).sort((a, b) => a.n - b.n) : [];
+}
+
+function WaitsFor({ board, choices, value = [], onChange }) {
+  if (!choices.length) return null;
+  return <fieldset className="flex min-w-0 flex-col gap-1 sm:col-span-2">
+    <legend className="mb-1 text-xs text-muted-foreground">Waits for (it starts once these are done)</legend>
+    <div className="flex max-h-40 flex-col overflow-y-auto rounded border px-2 py-1">{choices.map((x) => <label key={x.id} className="flex min-h-7 items-center gap-2 text-sm max-md:min-h-11">
+      <input type="checkbox" checked={value.includes(x.id)} onChange={(e) => onChange(e.target.checked ? [...value, x.id] : value.filter((id) => id !== x.id))}/>
+      <span className="min-w-0 truncate">{typeOf(board, x).name} #{x.n} {x.title}</span></label>)}</div>
+  </fieldset>;
+}
+
+// "Waits for #12, #13", each a link to that ticket
+function Waits({ ids, tickets, onOpen }) {
+  const list = (ids || []).map((id) => tickets.find((x) => x.id === id)).filter(Boolean);
+  return <span>Waits for {list.map((x, i) => <span key={x.id}>{i > 0 && ', '}<button type="button" className="underline max-md:min-h-11 max-md:px-1" title={x.title} onClick={() => onOpen(x.id)}>#{x.n}</button></span>)}</span>;
+}
+
 // how far the tickets inside one have got, in story points (in tickets while some are unsized)
 function Inside({ progress: { done, total, unit } }) {
   const text = `${done} of ${total} ${total === 1 ? unit.slice(0, -1) : unit}`;
@@ -144,7 +168,7 @@ function Card({ board, t, all, onOpen, onDrag }) {
   </button>;
 }
 
-const blankTicket = (projects, initial) => ({ project: projects.filter((p) => p.cwd)[0]?.id || '', type: 'story', parent: '', title: '', text: '', points: '', priority: 'medium', labels: '', workflow: '', ...initial });
+const blankTicket = (projects, initial) => ({ project: projects.filter((p) => p.cwd)[0]?.id || '', type: 'story', parent: '', after: [], title: '', text: '', points: '', priority: 'medium', labels: '', workflow: '', ...initial });
 
 // value and onChange: the form is the New ticket screen's draft, shared with the chat beside it
 function TicketForm({ board, workflows, projects, tickets, initial, value, onChange, onDone, onCancel }) {
@@ -165,11 +189,12 @@ function TicketForm({ board, workflows, projects, tickets, initial, value, onCha
     catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
-    <Field id="tk-project" label="Project"><Pick id="tk-project" value={f.project} onChange={(project) => setF({ ...f, project, parent: '' })} items={usable.map((p) => [p.id, p.label])}/></Field>
-    <Field id="tk-type" label="Type"><Pick id="tk-type" value={f.type} onChange={(type) => setF({ ...f, type, parent: '' })} items={board.types.map((t) => [t.id, t.name])}/></Field>
+    <Field id="tk-project" label="Project"><Pick id="tk-project" value={f.project} onChange={(project) => setF({ ...f, project, parent: '', after: [] })} items={usable.map((p) => [p.id, p.label])}/></Field>
+    <Field id="tk-type" label="Type"><Pick id="tk-type" value={f.type} onChange={(type) => setF({ ...f, type, parent: '', after: [] })} items={board.types.map((t) => [t.id, t.name])}/></Field>
     <Field id="tk-title" label="Title" className="sm:col-span-2"><Input id="tk-title" value={f.title} maxLength={100} required onChange={(e) => setF({ ...f, title: e.target.value })}/></Field>
     <Field id="tk-text" label="What it is and what done looks like (Markdown)" className="sm:col-span-2"><Textarea id="tk-text" rows={6} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })}/></Field>
-    {ty.parents.length > 0 && <Field id="tk-parent" label="Inside"><Pick id="tk-parent" value={f.parent || NONE} onChange={(p) => setF({ ...f, parent: p === NONE ? '' : p })} items={[[NONE, 'Nothing'], ...parents.map((t) => [t.id, `${typeOf(board, t).name} #${t.n} ${t.title}`])]}/></Field>}
+    {ty.parents.length > 0 && <Field id="tk-parent" label="Inside"><Pick id="tk-parent" value={f.parent || NONE} onChange={(p) => setF({ ...f, parent: p === NONE ? '' : p, after: [] })} items={[[NONE, 'Nothing'], ...parents.map((t) => [t.id, `${typeOf(board, t).name} #${t.n} ${t.title}`])]}/></Field>}
+    {f.parent && <WaitsFor board={board} choices={waitChoices(tickets, f.parent)} value={f.after} onChange={(after) => setF({ ...f, after })}/>}
     {ty.points && <Field id="tk-points" label="Story points"><Pick id="tk-points" value={String(f.points || NONE)} onChange={(p) => setF({ ...f, points: p === NONE ? '' : p })} items={[[NONE, 'Not sized'], ...board.points.map((p) => [String(p), String(p)])]}/></Field>}
     {!f.parent && <Field id="tk-workflow" label="Workflow"><Pick id="tk-workflow" value={f.workflow || NONE} onChange={(w) => setF({ ...f, workflow: fromPick(w) })} items={workflowItems(board, workflows, f.type)}/></Field>}
     <Field id="tk-priority" label="Priority"><Pick id="tk-priority" value={f.priority} onChange={(priority) => setF({ ...f, priority })} items={PRIORITIES}/></Field>
@@ -322,7 +347,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       <Field id="ed-title" label="Title" className="sm:col-span-2"><Input id="ed-title" value={edit.title} maxLength={100} onChange={(e) => set('title')(e.target.value)}/></Field>
       <Field id="ed-text" label="Description (Markdown)" className="sm:col-span-2"><Textarea id="ed-text" rows={8} value={edit.text} onChange={(e) => set('text')(e.target.value)}/></Field>
       <Field id="ed-type" label="Type"><Pick id="ed-type" value={edit.type} onChange={set('type')} items={board.types.map((x) => [x.id, x.name])}/></Field>
-      <Field id="ed-parent" label="Inside"><Pick id="ed-parent" value={edit.parent || NONE} onChange={(p) => set('parent')(p === NONE ? '' : p)} items={[[NONE, 'Nothing'], ...tickets.filter((x) => x.project === t.project && x.id !== t.id && typeOf(board, edit).parents.includes(x.type)).map((x) => [x.id, `${typeOf(board, x).name} #${x.n} ${x.title}`])]}/></Field>
+      <Field id="ed-parent" label="Inside"><Pick id="ed-parent" value={edit.parent || NONE} onChange={(p) => { const parent = p === NONE ? '' : p; setEdit({ ...edit, parent, after: parent === t.parent ? t.after : [] }); }} items={[[NONE, 'Nothing'], ...tickets.filter((x) => x.project === t.project && x.id !== t.id && typeOf(board, edit).parents.includes(x.type)).map((x) => [x.id, `${typeOf(board, x).name} #${x.n} ${x.title}`])]}/></Field>
+      {edit.parent && !t.started && <WaitsFor board={board} choices={waitChoices(tickets, edit.parent, t.id)} value={edit.after} onChange={set('after')}/>}
       {typeOf(board, edit).points && <Field id="ed-points" label="Story points"><Pick id="ed-points" value={edit.points == null || edit.points === '' ? NONE : String(edit.points)} onChange={(p) => set('points')(p === NONE ? '' : p)} items={[[NONE, 'Not sized'], ...board.points.map((p) => [String(p), String(p)])]}/></Field>}
       <Field id="ed-priority" label="Priority"><Pick id="ed-priority" value={edit.priority} onChange={set('priority')} items={PRIORITIES}/></Field>
       <Field id="ed-labels" label="Labels, separated by commas"><Input id="ed-labels" value={edit.labels} onChange={(e) => set('labels')(e.target.value)}/></Field>
@@ -330,12 +356,13 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       <div className="flex gap-2 sm:col-span-2"><Button size="sm" onClick={saveEdit}>Save</Button><Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Cancel</Button></div>
     </div> : <div className="flex flex-col gap-1">
       <div className="flex items-start gap-2"><h3 className="min-w-0 flex-1 text-lg font-semibold tracking-tight">{t.title}</h3>
-        <Button size="sm" variant="ghost" onClick={() => setEdit({ title: t.title, text: t.text, type: t.type, parent: t.parent, points: t.points, priority: t.priority, labels: (t.labels || []).join(', '), ...(!t.steps ? { workflow: t.chosen || '' } : {}) })}>Edit</Button></div>
+        <Button size="sm" variant="ghost" onClick={() => setEdit({ title: t.title, text: t.text, type: t.type, parent: t.parent, after: t.after, points: t.points, priority: t.priority, labels: (t.labels || []).join(', '), ...(!t.steps ? { workflow: t.chosen || '' } : {}) })}>Edit</Button></div>
       <p className="text-xs text-muted-foreground">
         {projects.find((p) => p.id === t.project)?.label || t.project}{parent && <> · in <button type="button" className="underline" onClick={() => onOpen(parent.id)}>{typeOf(board, parent).name} #{parent.n}</button></>}
         {t.points != null && ` · ${t.points} points`} · {t.priority} priority{t.labels?.length ? ` · ${t.labels.join(', ')}` : ''} · added {when(t.created)}
         {t.branch && <> · branch <code>{t.branch}</code></>}
       </p>
+      {t.after.length > 0 && <p className="ticket-waits text-xs text-muted-foreground"><Waits ids={t.after} tickets={tickets} onOpen={onOpen}/></p>}
       {t.text ? <Markdown text={t.text}/> : <p className="text-sm text-muted-foreground">No description.</p>}
     </div>}
     <Problem>{error || t.error}</Problem>
@@ -349,11 +376,12 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       {t.children > 0 && <Inside progress={t.progress}/>}
       {adding && <div className="rounded border p-3"><TicketForm board={board} workflows={workflows} projects={projects} tickets={tickets} initial={{ project: t.project, type: childTypes[0].id, parent: t.id }}
         onDone={() => { setAdding(false); load(); onChanged('add'); }} onCancel={() => setAdding(false)}/></div>}
-      <ul className="ticket-inside flex flex-col divide-y rounded-xl border empty:hidden">{t.inside.map((k) => { const chat = k.work?.session || (k.steps && Object.values(k.steps).findLast((s) => s.session)?.session); return <li key={k.id} className="flex items-center pr-1 hover:bg-accent" style={{ paddingLeft: `${k.depth}rem` }}>
+      <ul className="ticket-inside flex flex-col divide-y rounded-xl border empty:hidden">{t.inside.map((k) => { const chat = k.work?.session || (k.steps && Object.values(k.steps).findLast((s) => s.session)?.session); return <li key={k.id} className="flex flex-wrap items-center pr-1 hover:bg-accent" style={{ paddingLeft: `${k.depth}rem` }}>
         <button type="button" className="flex min-h-[var(--row)] min-w-0 flex-1 items-center gap-2 px-3 py-1 text-left" onClick={() => onOpen(k.id)}>
           <StatusDot state={k.column === done ? 'finished' : DOT[k.work?.state || k.state]}/><TypeTag board={board} t={k}/><span className="min-w-0 flex-1 truncate text-sm">{k.title}</span>
           <span className="text-xs text-muted-foreground">{k.column === done ? 'Done' : { running: 'Building', failed: 'Failed', stopped: 'Stopped' }[k.work?.state] || (k.steps ? k.line || k.state : '')}</span></button>
-        {chat && <Button size="xs" variant="ghost" onClick={() => onSession(chat)}>Open chat</Button>}</li>; })}</ul>
+        {chat && <Button size="xs" variant="ghost" onClick={() => onSession(chat)}>Open chat</Button>}
+        {k.after.length > 0 && <p className="basis-full px-3 pb-1 text-xs text-muted-foreground"><Waits ids={k.after} tickets={tickets} onOpen={onOpen}/></p>}</li>; })}</ul>
     </section>}
 
     {t.steps && <section className="flex flex-col gap-2">

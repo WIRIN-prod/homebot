@@ -267,6 +267,40 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const sum = (list) => (unit === 'points' ? list.reduce((n, k) => n + k.points, 0) : list.length);
     return { done: sum(counted.filter(isDone)), total: sum(counted), unit };
   };
+  // the unfinished tickets one waits for: its own and those of what it is inside
+  const waitingFor = (t) => [...new Set(upFrom(t).flatMap((x) => x.after || []))].map(find).filter((x) => x && !isDone(x));
+  const numbers = (ids) => ids.map((id) => `#${find(id)?.n}`).join(', ');
+  const started = (t) => !!(t.steps || t.work) || children(t).some(started);
+  // what a ticket waits for is inside the same outermost ticket and never leads back to it. Waiting for a ticket is waiting
+  // for all inside it, and what is inside one waits for what that one waits for.
+  function checkWaits(list, changed) {
+    if (!list.some((x) => x.after?.length)) return;
+    const by = new Map(list.map((x) => [x.id, x]));
+    const chain = (x) => { const all = []; for (; x; x = by.get(x.parent)) all.push(x); return all; };
+    for (const x of list) for (const id of x.after || []) {
+      const on = by.get(id), mine = chain(x), theirs = chain(on);
+      if (on === x) throw fail(400, `#${x.n} cannot wait for itself.`);
+      if (mine.includes(on)) throw fail(400, `#${x.n} cannot wait for #${on.n}, which it is inside.`);
+      if (theirs.includes(x)) throw fail(400, `#${x.n} cannot wait for #${on.n}, which is inside it.`);
+      if (mine.at(-1) !== theirs.at(-1)) throw fail(400, `#${x.n} can only wait for tickets inside the same outermost ticket, and #${on.n} is not.`);
+    }
+    const seen = new Set(), path = [];
+    const visit = (x) => {
+      const at = path.findIndex((s) => s.x === x);
+      if (at >= 0) {
+        const loop = path.slice(at), mine = loop.findIndex((s) => s.x.id === changed), from = mine >= 0 ? mine : Math.max(loop.findIndex((s) => s.how === 'waits for'), 0);
+        const turned = [...loop.slice(from), ...loop.slice(0, from)];
+        throw fail(400, `#${turned[0].x.n} ${turned.map((s, i) => `${s.how} #${turned[(i + 1) % turned.length].x.n}`).join(', which ')}.`);
+      }
+      if (seen.has(x)) return;
+      const step = { x };
+      path.push(step);
+      for (const id of chain(x).flatMap((u) => u.after || [])) { step.how = 'waits for'; visit(by.get(id)); }
+      for (const k of list.filter((y) => y.parent === x.id)) { step.how = 'holds'; visit(k); }
+      path.pop(); seen.add(x);
+    };
+    [by.get(changed), ...list].forEach(visit);
+  }
   const todo = (t) => leaves(t).filter((k) => !k.steps && !isDone(k));
   const within = (t, top) => { for (let up = t; up; up = up.parent && find(up.parent)) if (up === top) return true; return false; };
 
@@ -453,7 +487,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (s.fix) earlier.add(node.id); // it fixes what it, or chats like it, reported before
     const parent = t.parent && find(t.parent);
     const head = (x) => `${typeOf(x).name} #${x.n}: ${x.title}${x.points != null ? ` (${x.points} points)` : ''}`;
-    const inside = under(t).map(({ t: k, depth }) => `${'  '.repeat(depth)}- ${head(k)}${isDone(k) ? ' (done)' : k.steps ? ' (has its own run: leave it alone)' : ''}`);
+    const inside = under(t).map(({ t: k, depth }) => `${'  '.repeat(depth)}- ${head(k)}${isDone(k) ? ' (done)' : k.steps ? ' (has its own run: leave it alone)' : ''}${k.after?.length ? ` (waits for ${numbers(k.after)})` : ''}`);
     const around = []; for (let up = sub?.parent && find(sub.parent); up && up !== t; up = up.parent && find(up.parent)) around.push(up);
     const ahead = !s.fix && wf.nodes.some((n) => n.each && !earlier.has(n.id)); // a step still to finish builds what is inside
     return [
@@ -467,7 +501,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       !s.fix && round ? `You, or a chat like you, checked this before and found:\n${round.found}\n\nWhat the "${nodeOf(t, node.back).name}" step says it did about that:\n${round.fixed || '(nothing: it was interrupted)'}\n\nCheck those points, and that the fixes broke nothing else.` : '',
       s.last && !s.fix ? `An earlier try at this step ended like this:\n${s.last}` : '',
       t.note ? `The user says about this: ${t.note}` : '',
-      'You have ticket tools: ticket_list, ticket_create, ticket_update and ticket_report. Tickets you create go inside this ticket' + (ahead ? ', and its run works through them.' : '; nothing builds them in this run, so add one only for follow-up work the user should know about.'),
+      'You have ticket tools: ticket_list, ticket_create, ticket_update and ticket_report. Tickets you create go inside this ticket' + (ahead ? ', and its run works through them. Tickets inside are built at the same time unless `after` says otherwise: give `after` (with ticket_create or ticket_update) for each one that needs another’s work or changes the same files.' : '; nothing builds them in this run, so add one only for follow-up work the user should know about.'),
       'When you finish, call ticket_report with what you did and anything the next steps need; that report is what the user reads on the ticket. Report failed: true only if the step really cannot be done, and say what you would need.',
       node.questions ? 'If you need the user to decide something, call ticket_ask once with all your questions, then end your turn. The answers arrive as the next message.' : 'Nobody answers questions during this step. Make a sensible choice and say in your report what you chose.',
       'Do not use AskUserQuestion or the ask_choice, ask_confirm and ask_form tools: nobody sees them here.',
@@ -510,16 +544,25 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         out.parent = p.id;
       } else out.parent = '';
     }
+    if ('after' in f) {
+      if (!Array.isArray(f.after) || f.after.length > MAX_INSIDE) throw fail(400, `after is a list of up to ${MAX_INSIDE} ticket numbers.`);
+      out.after = [...new Set(f.after.map((x) => get(x).id))];
+      if (t && started(t) && out.after.some((id) => !t.after?.includes(id))) throw fail(409, 'It has already started, so it cannot be made to wait any more.');
+    }
+    if ('parent' in f || 'after' in f) {
+      const next = { parent: '', n: state.next, ...t, ...out, id: t?.id || 'new' };
+      checkWaits(t ? state.tasks.map((x) => (x === t ? next : x)) : [...state.tasks, next], next.id);
+    }
     return out;
   }
 
   // a new ticket's fields, checked, with what is left out at its default
-  const fieldsOf = (f) => checkFields({ type: f.type || 'story', priority: f.priority || 'medium', labels: f.labels || [], points: f.points ?? null, text: f.text || '', ...('workflow' in f ? { workflow: f.workflow } : {}), project: f.project, title: f.title, parent: f.parent || '' });
+  const fieldsOf = (f) => checkFields({ type: f.type || 'story', priority: f.priority || 'medium', labels: f.labels || [], points: f.points ?? null, text: f.text || '', ...('workflow' in f ? { workflow: f.workflow } : {}), project: f.project, title: f.title, parent: f.parent || '', after: f.after || [] });
   // the whole ticket in plain words, for the person to say yes to
   const spelled = (f, start) => {
     const wf = state.workflows.find((w) => w.id === workflowFor(f));
     return [`${typeOf(f).name}: ${f.title}`, `Priority: ${f.priority}`, ...(f.points != null ? [`Points: ${f.points}`] : []), ...(f.labels.length ? [`Labels: ${f.labels.join(', ')}`] : []),
-      ...(f.parent ? [`Inside: #${find(f.parent).n} ${find(f.parent).title}`] : []), `Workflow: ${wf ? `${wf.name}${f.chosen ? '' : ' (its type’s)'}` : 'none, worked inside its parent'}`,
+      ...(f.parent ? [`Inside: #${find(f.parent).n} ${find(f.parent).title}`] : []), ...(f.after.length ? [`Waits for: ${numbers(f.after)}`] : []), `Workflow: ${wf ? `${wf.name}${f.chosen ? '' : ' (its type’s)'}` : 'none, worked inside its parent'}`,
       start ? 'Starts at once.' : 'Waits in the Backlog until you start it.', ...(f.text ? ['', f.text] : [])].join('\n');
   };
 
@@ -591,6 +634,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     return { ...t, chats: undefined, work: t.work && { ...t.work, notes: undefined },
       steps: t.steps && Object.fromEntries(Object.entries(t.steps).map(([id, s]) => { const { notes, last, ...rest } = s; return [id, { ...rest, ...(s.rounds ? { rounds: s.rounds.map(({ found, fixed, ...r }) => r) } : {}), reported: !!notes, ...(s.state === 'running' && s.chat ? { live: hub.state(s.chat) } : {}) }]; })),
       state: stateOf(t), column: columnOf(t), needs: needsYou(t), line: lineOf(t), nested: !!t.parent && !t.steps, workflowId: t.steps ? t.workflow.id : workflowFor(t),
+      after: t.after || [], started: started(t),
       children: all.length, closed: all.filter(isDone).length, progress: progress(t) };
   };
   // the project an agent's ticket tools work on: its ticket's, or the project whose folder the chat is in
@@ -678,6 +722,8 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       if (!c) throw fail(400, 'No such column.');
       const st = stateOf(t);
       if (st === 'running') throw fail(409, 'This ticket is running; it moves by itself. Stop it to move it.');
+      const waits = (c.role === 'work' || c.start) && st !== 'done' && !t.steps && workflowFor(t) ? waitingFor(t) : [];
+      if (waits.length) throw fail(409, `#${t.n} waits for ${numbers(waits.map((x) => x.id))}. Start it once that is done.`);
       const was = doneFrom(t);
       Object.assign(t, { column: c.id, moved: Date.now(), updated: Date.now() });
       save();
@@ -762,14 +808,17 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const take = (x) => { gone.add(x); for (const k of children(x)) if (k.steps) k.parent = ''; else take(k); };
       take(t);
       for (const s of workspace.view().sessions) if (s.ticket === t.id) workspace.closeSession(s.id);
-      state.tasks = state.tasks.filter((x) => !gone.has(x)); save();
+      state.tasks = state.tasks.filter((x) => !gone.has(x));
+      // nothing waits for a forgotten ticket, or for one that is now in another tree
+      for (const x of state.tasks) if (x.after) x.after = x.after.filter((id) => find(id) && upFrom(find(id)).at(-1) === upFrom(x).at(-1));
+      save();
     },
     // the agents' ticket tools; chat is { key, cwd } of the calling chat
     async tool(chat, name, a = {}) {
       const project = projectOfChat(chat);
       const own = ticketOfChat(chat.key);
       const mine = (id) => { const t = get(id); if (t.project !== project) throw fail(404, 'No such ticket on this project.'); return t; };
-      const line = (t) => `#${t.n} ${typeOf(t).name} · ${column(columnOf(t))?.name} · ${t.title}${t.points != null ? ` · ${t.points} pts` : ''}${t.parent ? ` · in #${find(t.parent)?.n}` : ''}`;
+      const line = (t) => `#${t.n} ${typeOf(t).name} · ${column(columnOf(t))?.name} · ${t.title}${t.points != null ? ` · ${t.points} pts` : ''}${t.parent ? ` · in #${find(t.parent)?.n}` : ''}${t.after?.length ? ` · waits for ${numbers(t.after)}` : ''}`;
       if (name === 'ticket_list') return state.tasks.filter((t) => t.project === project).map(line).join('\n') || 'The board has no tickets for this project yet.';
       if (name === 'ticket_create') {
         if (state.tasks.filter((t) => t.author === 'ai' && t.created > Date.now() - 3_600_000).length >= 100) throw fail(429, 'That is 100 tickets in an hour. Stop and report.');
@@ -778,7 +827,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         if (own && !within(parent, own)) throw fail(400, `A step adds tickets only inside its own ticket, #${own.n}.`);
         const kind = a.type || state.board.types.find((x) => parent && x.parents.includes(parent.type))?.id || 'story';
         if (own && !typeOf({ type: kind }).parents.includes(parent.type)) throw fail(400, `Inside a ${typeOf(parent).name} you can add: ${state.board.types.filter((x) => x.parents.includes(parent.type)).map((x) => x.id).join(', ') || 'nothing, so add it to the ticket around it'}.`);
-        const f = { title: a.title, text: a.text, points: a.points, priority: a.priority, labels: a.labels, type: kind, project, parent: parent && typeOf({ type: kind }).parents.includes(parent.type) ? parent.id : '' };
+        const f = { title: a.title, text: a.text, points: a.points, priority: a.priority, labels: a.labels, after: a.after, type: kind, project, parent: parent && typeOf({ type: kind }).parents.includes(parent.type) ? parent.id : '' };
         if (own) return `Created ${line(find((await api.add(f, 'ai')).id))}`; // a step's ticket goes inside its own; nobody is asked
         // anywhere else the person says yes first, unless the chat is in Auto mode; that yes is also their OK to start it
         if (a.workflow !== undefined) f.workflow = a.workflow;
@@ -798,7 +847,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         const t = mine(a.id);
         if (t !== own && t.parent !== own?.id && stateOf(t) === 'running') throw fail(409, 'That ticket is running in its own workflow.');
         const { done, id, ...fields } = a, was = doneFrom(t);
-        for (const k of Object.keys(fields)) if (!['title', 'text', 'points', 'priority', 'labels'].includes(k)) throw fail(400, `You cannot change “${k}”.`);
+        for (const k of Object.keys(fields)) if (!['title', 'text', 'points', 'priority', 'labels', 'after'].includes(k)) throw fail(400, `You cannot change “${k}”.`);
         Object.assign(t, checkFields(fields, t), { updated: Date.now() });
         if (typeof done === 'boolean' && !t.steps) Object.assign(t, { column: (done ? firstOf('done') : firstOf('todo') || inbox()).id, moved: Date.now() });
         save();
