@@ -1,7 +1,7 @@
 #!/bin/sh
 # A throwaway copy of the whole stack on https://localhost:18444: its own docs folder and its own tmux socket.
 # The live Homebot, the live tmuxlab and your tmux sessions are never touched.
-#   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits)
+#   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits, the fence)
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"

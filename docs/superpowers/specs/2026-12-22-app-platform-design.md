@@ -50,21 +50,19 @@ version folder (`packages/`), never into the image. Check it with `apps-runtime/
 | `/tmp` | tmpfs | read and write |
 
 The container runs with a read-only root file system, no capabilities, `no-new-privileges`, limits on memory and
-processes, and as the agent service's user id (`--user`). Homebot writes `app.json` and `secrets.json` **in place**
+processes. It starts as root for the fence (below), and the app runs as the agent service's user id. Homebot writes `app.json` and `secrets.json` **in place**
 (never by renaming a new file over them: a mounted single file would keep showing the old one). Both are read on every
 use, so a change needs no restart.
 
 The environment can override the folders (`HOMEBOT_APP`, `HOMEBOT_DATA`, `HOMEBOT_CONFIG`) and the port
 (`HOMEBOT_PORT`, 8000).
 
-The fence (below) changes the start: it begins as root, sets the network rules, then drops to the normal user.
-
 ## Folders and containers (built: `agents/app-box.js`)
 
 Not yet used by the agent service.
 
 - `createAppBox()`: `test({id, files, calls})`, `create` / `update({id, name, files, secrets})`, `start` (also restart),
-  `stop`, `remove`, `get`, `list`, `logs`, `setSecret`, `checkData` / `watch`. `files` is a map of file name to text.
+  `setDevices`, `stop`, `remove`, `get`, `list`, `logs`, `setSecret`, `checkData` / `watch`. `files` is a map of file name to text.
 - A test builds `.tests/<hash>/app` (files and packages) and starts it on empty data with the app's settings and
   secrets. `create` and `update` move that very folder to `versions/<n>/`, so what was tested is what runs.
 - An update starts beside the running container, on the same data, and takes its name only once healthy. A new version
@@ -128,12 +126,26 @@ Plain ES modules in `server.js`; no TypeScript, no build step, no web framework.
 - Sample: `apps-runtime/examples/todo-node/`. `apps-runtime/test/shared.test.mjs` holds both languages to the same
   behaviour.
 
-## Networks and the fence
+## Networks and the fence (built: `apps-runtime/fence.sh`, `agents/app-box.js`)
 
 One Docker network per app with a small range set explicitly (such as a /28); Docker's default ranges are large and run
-out after a few dozen networks. Inside the container, rules set by root at start refuse the home network and Homebot's
-own services except what the app is given. The internet and the ask endpoint stay open. The app's user cannot change
-the rules.
+out after a few dozen networks.
+
+Every container of an app, the install and test ones too, starts as root with only `NET_ADMIN`, `SETUID`, `SETGID` and
+`SETPCAP`. The image's entrypoint sets the rules in the container's own network and then drops to the app's user with no
+capability left, so the app cannot change them. A rule that cannot be set ends the start. The rules are set again on
+every start, `docker restart` included.
+
+- Open: answers to incoming requests, the container itself, the ask endpoint's address and port, the allowed devices,
+  port 53 of a DNS server Docker asks from inside the container (a router, say), and the internet.
+- Refused: private, Tailscale (100.64/10), link-local, multicast and reserved ranges, and every address of this machine,
+  public ones too. All IPv6 except loopback.
+- `app.json` `"devices": [{"address": "192.168.1.20", "port": 8123}]`, IPv4 only. Refused there: Homebot's own ports on
+  this machine, loopback, Docker's networks and the apps' networks. `setDevices(id, devices)` checks the list, saves it
+  and restarts a running app; the list is checked again at every start.
+- The environment's ports are read for that check (`READER_PORT`, `AGENTS_PORT`, `DB_PORT`, `ASK_PORT`,
+  `TMUXLAB_UPSTREAM`, `HOMEBOT_SITES`, plus 80, 443, 2019, 4200). A new port of Homebot's belongs in `homebotPorts`.
+- The image's unit tests run without the fence by naming an `--entrypoint`.
 
 ## Addresses and sign-in
 

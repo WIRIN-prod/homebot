@@ -9,13 +9,14 @@ data=$(mktemp -d /tmp/homebot-app-test.XXXXXX)
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$data"' EXIT
 
 docker build -q -t "$image" "$here" >/dev/null
-docker run --rm --read-only --tmpfs /tmp -v "$here/python:/opt/homebot:ro" -w /opt/homebot "$image" python -m unittest
+docker run --rm --read-only --tmpfs /tmp --user "$(id -u):$(id -g)" -v "$here/python:/opt/homebot:ro" -w /opt/homebot --entrypoint python "$image" -m unittest
 
 docker run --rm --read-only --tmpfs /tmp --user "$(id -u):$(id -g)" -v "$here:/src:ro" \
-  "$image" node --test /src/test/shared.test.mjs
+  --entrypoint node "$image" --test /src/test/shared.test.mjs
 
 start() {
-  docker run -d --name "$name" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  docker run -d --name "$name" --user 0:0 --read-only --tmpfs /tmp --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add SETPCAP \
+    --security-opt no-new-privileges -e "HOMEBOT_UID=$(id -u)" -e "HOMEBOT_GID=$(id -g)" \
     --memory 256m --pids-limit 128 -p 127.0.0.1::8000 -v "$here/examples/$sample:/app:ro" -v "$here/examples/$sample/app.json:/homebot/app.json:ro" \
     -v "$data:/data" "$image" >/dev/null
   url=http://$(docker port "$name" 8000/tcp)
@@ -31,8 +32,8 @@ for sample in todo todo-node; do
 
   start # a new container, the same data folder
   curl -sf "$url/api/items" | grep -q 'water the plants'
-  [ "$(docker exec "$name" id -u)" = "$(id -u)" ] && [ "$(id -u)" != 0 ]
-  ! docker exec "$name" touch /app/x /opt/x 2>/dev/null
+  [ "$(docker exec "$name" awk '/^Uid/ {print $2}' /proc/1/status)" = "$(id -u)" ] && [ "$(id -u)" != 0 ]
+  ! docker exec --user "$(id -u):$(id -g)" "$name" touch /app/x /opt/x 2>/dev/null
   if docker top "$name" | grep -i prefect; then echo 'a Prefect process is running'; exit 1; fi
   echo "memory: $(docker stats --no-stream --format '{{.MemUsage}}' "$name")"
   echo "sample app $sample: OK"

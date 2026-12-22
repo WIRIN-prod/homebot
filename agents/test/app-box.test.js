@@ -33,7 +33,12 @@ function setup(options = {}) {
     return ok();
   };
   const fetcher = async (url) => new Response(url.endsWith('/bad') ? 'no' : '{"ok":true}', { status: url.endsWith('/bad') ? 500 : 200 });
-  const box = createAppBox({ dir, prefix: 't', exec, fetcher, wait: 0, poll: 1, ...options });
+  // a made-up machine: one address at home, one public, one Docker bridge
+  const interfaces = () => ({ lo: [{ family: 'IPv4', address: '127.0.0.1', cidr: '127.0.0.1/8', internal: true }],
+    eth0: [{ family: 'IPv4', address: '192.168.50.2', cidr: '192.168.50.2/24' }],
+    wan0: [{ family: 'IPv4', address: '203.0.113.7', cidr: '203.0.113.7/24' }],
+    'br-1': [{ family: 'IPv4', address: '172.30.0.1', cidr: '172.30.0.1/16' }] });
+  const box = createAppBox({ dir, prefix: 't', exec, fetcher, wait: 0, poll: 1, interfaces, ask: 'http://172.30.0.1:7692', ...options });
   return { box, dir, broken, containers, networks, ran };
 }
 const make = async (box, id = 'todo', f = files) => { assert.equal((await box.test({ id, files: f })).passed, true); return box.create({ id, files: f }); };
@@ -48,7 +53,6 @@ test('only files that passed the test can be kept, and the tested folder is what
   const kept = ran.findLast((a) => a[0] === 'run').join(' ');
   for (const flag of ['--restart unless-stopped', '--cap-drop ALL', '--security-opt no-new-privileges', '--read-only', '--memory 512m', '--pids-limit 256', '--cpus 1', 'max-size=5m',
     `${dir}/todo/secrets.json:/homebot/secrets.json:ro`, `${dir}/todo/data:/data`]) assert.ok(kept.includes(flag), flag);
-  assert.ok(!kept.includes(' -e '));
   await assert.rejects(box.create({ id: 'todo', files }), /already/);
   await assert.rejects(box.update({ id: 'todo', files: { ...files, 'main.py': '# changed' } }), /not passed/);
 });
@@ -137,4 +141,56 @@ test('a taken network range is skipped, and bad names and files are refused', as
   }
   await assert.rejects(box.test({ id: '../x', files }), /app id/);
   await assert.rejects(box.test({ id: 'todo', files, calls: [{ path: 'http://elsewhere' }] }), /calls/);
+});
+
+test('every container of an app starts behind the fence, the install ones too, with no secret on a command line', async () => {
+  const { box, ran } = setup();
+  await make(box);
+  box.setSecret('todo', 'key', 'hunter22');
+  await box.start('todo');
+  const runs = ran.filter((a) => a[0] === 'run').map((a) => a.join(' '));
+  assert.ok(runs.some((a) => a.includes('--rm')), 'an install ran');
+  for (const line of runs) {
+    for (const part of ['--user 0:0', '--cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add SETPCAP', 'no-new-privileges',
+      `HOMEBOT_UID=${process.getuid()}`, `HOMEBOT_GID=${process.getgid()}`, 'HOMEBOT_OPEN=172.30.0.1:7692 ', 'HOMEBOT_SHUT=192.168.50.2 203.0.113.7 172.30.0.1 ']) assert.ok(`${line} `.includes(part), part);
+    assert.doesNotMatch(line, /hunter22|docker\.sock|--privileged/);
+  }
+});
+
+test('allowed devices are opened one address and port at a time; a change restarts the app', async () => {
+  const { box, ran, containers, broken, dir } = setup();
+  await make(box);
+  const opened = () => ran.findLast((a) => a[0] === 'run').find((a) => a.startsWith('HOMEBOT_OPEN='));
+  await box.setDevices('todo', [{ address: '192.168.50.20', port: 8123 }, { address: '192.168.50.2', port: 8096 }]);
+  assert.equal(opened(), 'HOMEBOT_OPEN=172.30.0.1:7692 192.168.50.20:8123 192.168.50.2:8096');
+  await box.update({ id: 'todo', files: (await box.test({ id: 'todo', files }), files) });
+  assert.match(opened(), /192\.168\.50\.20:8123/, 'kept through an update, and held while testing');
+  broken.health = true;
+  await assert.rejects(box.setDevices('todo', []), /healthy/);
+  assert.equal((await box.get('todo')).devices.length, 2, 'a change that does not start is not kept');
+  broken.health = false;
+  containers.get('t-todo').running = false;
+  const before = ran.length;
+  await box.setDevices('todo', []);
+  assert.ok(!ran.slice(before).some((a) => a[0] === 'run'), 'a stopped app stays stopped');
+});
+
+test('Homebot, this machine’s own ports and Docker’s networks cannot be allowed', async () => {
+  const { box, dir, ran } = setup();
+  await make(box);
+  const bad = [
+    { address: '192.168.50.2', port: 7690 }, { address: '203.0.113.7', port: 18443 }, { address: '192.168.50.2', port: 4200 }, // Homebot on this machine
+    { address: '127.0.0.1', port: 80 }, { address: '0.0.0.0', port: 80 }, { address: '224.0.0.1', port: 80 },
+    { address: '172.30.0.5', port: 5432 }, { address: '10.213.0.2', port: 8000 }, // Docker, and other apps
+    { address: 'printer.local', port: 80 }, { address: '192.168.50.20 0.0.0.0/0', port: 80 }, { address: '192.168.50.0/24', port: 80 },
+    { address: '192.168.50.20', port: 0 }, { address: '192.168.50.20', port: '80' }, { address: '192.168.50.20' }, null,
+  ];
+  for (const device of bad) await assert.rejects(box.setDevices('todo', [device]), (e) => e.status === 400, JSON.stringify(device));
+  await assert.rejects(box.setDevices('todo', 'all'), (e) => e.status === 400);
+  // written into app.json some other way: the app does not start
+  const file = path.join(dir, 'todo', 'app.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), devices: [bad[0]] }));
+  const before = ran.length;
+  await assert.rejects(box.start('todo'), (e) => e.status === 400);
+  assert.ok(!ran.slice(before).some((a) => a[0] === 'run'));
 });

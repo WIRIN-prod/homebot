@@ -3,15 +3,25 @@
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { BlockList, isIPv4 } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ID_RE, SECRET_RE, UI_NAME } from './apps.js';
+import { askUrl } from './ask.js';
 import { fail } from './check.js';
 
 const PORT = 8000; // inside the container; each app has an address of its own, so nothing is published on the host
 const FILES = 100, FILE = 2_000_000, TOTAL = 10_000_000;
-const CALLS = 20, ANSWER = 100_000;
+const CALLS = 20, ANSWER = 100_000, DEVICES = 20;
+
+// the ports Homebot itself answers on, on this machine: reader, agents, database, ask, terminals, Prefect, Caddy
+function homebotPorts(env = process.env) {
+  const port = (value, or) => Number(new URL(value.includes('://') ? value : `http://${value}`).port) || or;
+  return new Set([80, 443, 2019, 4200, Number(env.READER_PORT) || 13000, Number(env.AGENTS_PORT) || 7690, Number(env.DB_PORT) || 15433,
+    Number(env.ASK_PORT) || 7692, port(env.TMUXLAB_UPSTREAM || '127.0.0.1:7681', 7681),
+    ...(env.HOMEBOT_SITES || 'https://homebot.local:18443').split(/[\s,]+/).filter(Boolean).map((site) => port(site, 443))]);
+}
 const clip = (s, n = 6000) => (s.length > n ? `… (cut)\n${s.slice(-n)}` : s);
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 // in place, never by renaming over it: the container has this one file mounted
@@ -39,6 +49,7 @@ export function createAppBox({
   net = process.env.HOMEBOT_APP_NET || '10.213', // the first half of a /16; every app takes a /28 of it
   image = process.env.HOMEBOT_APP_IMAGE || 'homebot-app:latest',
   memory = '512m', cpus = '1', pids = 256, dataLimit = 1e9, wait = 40_000, poll = 500,
+  ask = askUrl(), interfaces = os.networkInterfaces,
   exec = run, fetcher = globalThis.fetch,
 } = {}) {
   dir = path.resolve(dir);
@@ -79,9 +90,35 @@ export function createAppBox({
     throw fail(502, 'There is no free network range left for another app.');
   }
 
+  const local = () => Object.entries(interfaces()).flatMap(([name, list]) => (list || []).filter((a) => a.family === 'IPv4').map((a) => ({ ...a, name })));
+
+  // what app.json may open at home: one address and port each, never Homebot, Docker's networks or another app
+  function allowed(devices = []) {
+    if (!Array.isArray(devices) || devices.length > DEVICES) throw fail(400, `"devices" lists at most ${DEVICES} entries like {"address": "192.168.1.20", "port": 8123}.`);
+    const never = new BlockList(), here = new Set(local().map((a) => a.address)), ports = homebotPorts();
+    for (const [range, bits] of [['0.0.0.0', 8], ['127.0.0.0', 8], ['224.0.0.0', 3], [`${net}.0.0`, 16]]) never.addSubnet(range, bits);
+    for (const a of local()) if (/^(docker|br-|veth)/.test(a.name)) never.addSubnet(a.address, Number(a.cidr.split('/')[1]));
+    return devices.map((d) => {
+      const { address, port } = d || {};
+      // shortcut: IPv4 only, since app containers have no IPv6; add it when a device at home has nothing else
+      if (!isIPv4(address || '') || !Number.isInteger(port) || port < 1 || port > 65535) throw fail(400, 'A device is an IPv4 address and a port, like {"address": "192.168.1.20", "port": 8123}.');
+      if (never.check(address) || (here.has(address) && ports.has(port))) throw fail(400, `${address}:${port} belongs to Homebot or to this machine's own networks, so an app cannot be given it.`);
+      return `${address}:${port}`;
+    });
+  }
+
+  // read by apps-runtime/fence.sh, which starts as root with just enough to set the rules and then drop it all
+  function fence(id) {
+    const at = ask ? new URL(ask) : null;
+    const open = [...(at && isIPv4(at.hostname) ? [`${at.hostname}:${at.port || 80}`] : []), ...allowed(manifest(id)?.devices)];
+    const shut = local().filter((a) => !a.address.startsWith('127.')).map((a) => a.address);
+    return ['--user', '0:0', '--cap-drop', 'ALL', ...['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP'].flatMap((cap) => ['--cap-add', cap]),
+      '-e', `HOMEBOT_UID=${process.getuid()}`, '-e', `HOMEBOT_GID=${process.getgid()}`, '-e', `HOMEBOT_OPEN=${open.join(' ')}`, '-e', `HOMEBOT_SHUT=${shut.join(' ')}`];
+  }
+
   // what every container of an app is held to, the throwaway ones too
-  const held = async (id) => ['--label', `homebot.app=${prefix}`, '--network', await network(id), '--user', `${process.getuid()}:${process.getgid()}`,
-    '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+  const held = async (id) => ['--label', `homebot.app=${prefix}`, ...fence(id), '--network', await network(id),
+    '--read-only', '--tmpfs', '/tmp', '--security-opt', 'no-new-privileges',
     '--memory', memory, '--memory-swap', memory, '--cpus', cpus, '--pids-limit', String(pids), '--log-driver', 'json-file', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=2'];
 
   // secrets reach the app as a mounted file only: never in its environment or on a command line
@@ -291,6 +328,14 @@ export function createAppBox({
       const trash = path.join(dir, '.trash');
       fs.mkdirSync(trash, { recursive: true });
       fs.renameSync(appDir(id), path.join(trash, `${id}-${Date.now()}`));
+    }),
+    // the devices at home the app may reach; a running app is restarted behind the new fence
+    setDevices: (id, devices) => locked(id, async () => {
+      const old = mustHave(id), file = path.join(appDir(id), 'app.json');
+      allowed(devices);
+      writeJson(file, { ...old, devices: devices.map(({ address, port }) => ({ address, port })) });
+      try { if ((await state(nameOf(id))).running) { await ready(); await swap(id, old.version); } }
+      catch (e) { writeJson(file, old); throw e; }
     }),
     // an empty value removes the secret; the app reads the file on every use, so it needs no restart
     setSecret(id, name, value) {
