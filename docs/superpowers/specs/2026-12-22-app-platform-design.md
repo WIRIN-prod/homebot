@@ -15,7 +15,7 @@ exists; the rest is the plan.
 - The canvas is read from the code of the running version, without running it. Code that cannot be read clearly fails
   the app's test. Hand-building by drag and drop is not the goal.
 - Home network devices are off by default and allowed one by one (address and port). Every app can use the internet.
-- Claude inside an app is a switch per app, off at first, with a daily limit (20 calls). On for `dhan-digest`.
+- Claude inside an app is a switch per app, off at first, with a daily limit (20 calls). On for the app moved over, which used it before.
 - Secrets belong to one app. Each app gets a limited key of its own, never the master key.
 - Apps sleep after 30 minutes without use, with a "keep awake" switch per app.
 - Only people signed in to Homebot open an app, with a per-app switch for "anyone on my network" (which includes people
@@ -63,8 +63,9 @@ The environment can override the folders (`HOMEBOT_APP`, `HOMEBOT_DATA`, `HOMEBO
 ## Folders and containers (built: `agents/app-box.js`)
 
 The agent service uses it for the gate, webhooks, the ask endpoint and notices. The screens and the agents' tools reach it
-through `agents/app-api.js`, which also lists the old apps (`agents/apps.js`) not moved yet: those run, pause, mute, open
-and delete as before, and cannot be changed. The stand-in (`agents/fake-apps.js`) is this platform with docker pretended.
+through `agents/app-api.js`, which also lists the old apps (`agents/apps.js`) not moved yet: those run, pause, mute
+and delete as before, and cannot be changed; their pages are no longer served. Caddy sends an old `/apps/<id>/` link to
+`/open-app`, so it ends at the app's plain link. The stand-in (`agents/fake-apps.js`) is this platform with docker pretended.
 
 - `createAppBox()`: `test({id, files, calls, schedules, webhook})`, `create` / `update({id, name, files, secrets, schedules,
   webhook})`, `start` (also restart), `setDevices`, `stop`, `remove`, `get`, `list`, `logs`, `setSecret`, `pause`, `mute`,
@@ -76,6 +77,7 @@ and delete as before, and cannot be changed. The stand-in (`agents/fake-apps.js`
 - Containers and networks are `<prefix>-<id>`, labelled `homebot.app=<prefix>`. Each network is a /28 of
   `<net>.0.0/16`. The environment sets `HOMEBOT_WEBAPPS`, `HOMEBOT_APP_PREFIX`, `HOMEBOT_APP_NET` (10.213),
   `HOMEBOT_APP_IMAGE`. No host port is published: the host reaches the container's own address on port 8000.
+- After a crash Docker starts the container again; it counts as running once it has stayed up 10 s.
 - Limits: 512 MB (1 GB with flows), 1 CPU, 256 processes, 10 MB of log, 1 GB of data (checked every minute by `watch`).
 - Real containers: `test/stage.sh apps`.
 
@@ -111,8 +113,8 @@ One port, 8000:
 - Memory with FastAPI and uvicorn serving the sample: about 36 MiB. No Prefect process runs.
 
 The old format (`run()` with `@flow`, `@task`, `Secret.load`, and `from homebot import notify, result`) keeps working,
-so `dhan-digest` moves without a code change. Not carried over: the old page helper (`homebot.js`, `homebot.call`), which
-moving an app with a page has to deal with.
+so the existing scheduled app moves without a code change. Not carried over: the old page helper (`homebot.js`, `homebot.call`), which
+the move command refuses.
 
 ## An app in Node.js (built)
 
@@ -298,9 +300,14 @@ Kept by Homebot, so it shows while an app sleeps or is broken (built, above).
 
 ## Rules while building
 
-- Never touch the live Prefect, its worker, `homebot-task`, the live agent service or the real `dhan-digest`. Test
+- Never touch the live Prefect, its worker, `homebot-task`, the live agent service or a real app. Test
   against a stage with its own names, ports, networks and folders.
 - `runTask` in `agents/apps.js` keeps behaving as it does now.
 - The repository is public: only made-up apps, names and addresses.
 - Desktop and phone change together.
 - Containers share one kernel: strong separation for apps the user asked for, not a safe place for hostile software.
+
+## The whole thing
+
+`test/stage.sh whole` (after `up`): one app from a chat to asleep, woken, webhook, schedule and another app crashing, with
+real containers, the stage's Caddy and a browser.

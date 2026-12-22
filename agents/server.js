@@ -24,7 +24,7 @@ import { changes, findFiles, saveUpload, uploaded } from './folder.js';
 import { readMemory, writeMemory } from './memory.js';
 import { latestBuild } from './build.js';
 import { shell } from './terminal.js';
-import { createApps, HOOK_BODY, ID_RE, PAGE_HELPER } from './apps.js';
+import { createApps, HOOK_BODY } from './apps.js';
 import { createAppApi } from './app-api.js';
 import { listenAsk } from './ask.js';
 import { createHelpers } from './helpers.js';
@@ -60,28 +60,6 @@ async function bytes(req, limit = 20_000_000, tooLong = 'Files can be up to 20 M
 const folder = (cwd) => { if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
 const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
-// an app's own page: only its files load, and it may only reach its own backend (its paths, on this host)
-const HOST_RE = /^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:\d{1,5})?$/;
-export function pagePolicy(id, host, proto = 'https') {
-  const at = HOST_RE.test(host || '') && /^https?$/.test(proto) ? `${proto}://${host}` : '';
-  const own = at ? `${at}/apps/${id}/` : "'self'", backend = at ? `${at}/agents/api/apps/${id}/` : "'self'";
-  return ["default-src 'none'", `script-src ${own}`, `style-src ${own}`, `img-src ${own} data:`, `font-src ${own}`, `media-src ${own}`, `connect-src ${backend}`,
-    "frame-src 'none'", "worker-src 'none'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'none'", "base-uri 'none'"].join('; ');
-}
-function servePage(req, res, apps, rest) {
-  const [id, ...parts] = rest.split('/');
-  if (!ID_RE.test(id)) throw fail(404, 'Not found.');
-  if (!parts.length) { res.writeHead(308, { location: `/apps/${id}/` }); return res.end(); } // so the page's relative links resolve inside it
-  let name; try { name = decodeURIComponent(parts.join('/')); } catch { throw fail(404, 'Not found.'); }
-  if (!name || name.endsWith('/')) name += 'index.html';
-  const file = name === 'homebot.js' ? { body: PAGE_HELPER, type: 'text/javascript; charset=utf-8' } : apps.uiFile(id, name);
-  if (!file) throw fail(404, 'This app has no such page.');
-  res.writeHead(200, { 'content-type': file.type, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin',
-    'cross-origin-opener-policy': 'same-origin', // a Homebot window it opens is cut off from it, so its script cannot reach into one
-    'content-security-policy': pagePolicy(id, req.headers['x-forwarded-host'] || req.headers.host, req.headers['x-forwarded-proto'] || 'https') });
-  res.end(file.body);
-}
-
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
 export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000 }) {
@@ -167,7 +145,6 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (url.pathname === '/open-app' && get) return reply(gate.open(url.searchParams, req.headers));
       if (url.pathname === '/api/signout' && post) { gate.signOut(req.headers); return send(res, 200, {}); }
     }
-    if (url.pathname.startsWith('/ui/apps/') && get && apps) return servePage(req, res, apps.old, url.pathname.slice('/ui/apps/'.length)); // Caddy's /apps/*
     const hook = post && apps && url.pathname.match(/^\/hook\/([^/]+)\/([^/]+)$/); // Caddy's /hooks/*, the one way in without signing in
     if (hook) return send(res, 202, await apps.hooked(hook[1], hook[2], (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8')));
     if (url.pathname.startsWith('/api/opencode/') && opencode) {
@@ -301,14 +278,12 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       // Prefect's own screens: the Board's flow and the apps not moved yet
       if (get && parts[0] === 'runs') return send(res, 200, parts[1] ? await apps.old.runDetail(parts[1]) : await apps.old.runs(window || 604800, url.searchParams.get('flow') || ''));
       if (get && parts[0] === 'flows') return send(res, 200, { flows: await apps.old.flows() });
-      if (get && parts.length === 3 && parts[1] === 'call') return send(res, 200, await apps.old.callStatus(parts[0], parts[2])); // an old app's page
       if (get && parts.length === 3 && parts[1] === 'runs') return send(res, 200, apps.runOf(parts[0], parts[2]));
       if (get && parts.length === 1) return send(res, 200, await apps.get(parts[0]));
       if (get && parts.length === 2 && parts[1] === 'canvas') return send(res, 200, apps.canvas(parts[0], url.searchParams.get('run') || ''));
       if (post && parts.length === 2) {
         const [id, action] = parts, b = await body(req);
         if (action === 'run') return send(res, 200, await apps.run(id, b.parameters, b.flow && String(b.flow)));
-        if (action === 'call') return send(res, 200, await apps.old.call(id, b.parameters ?? {})); // from an old app's page
         const change = {
           secrets: () => apps.setSecret(id, String(b.name), b.remove ? '' : String(b.value || '') || null),
           settings: () => apps.settings(id, b.settings),

@@ -84,17 +84,9 @@
 			respond 404
 		}
 
-		# an app's own page (its ui folder, read by the agent service, which sets a strict policy): signed-in users only, the same check
-		handle /apps/* {
-			route {
-				forward_auth 127.0.0.1:{$READER_PORT:13000} {
-					uri /api/tmux-auth
-				}
-				rewrite * /ui{uri}
-				request_header Authorization "Bearer {$AGENTS_KEY}"
-				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
-			}
-		}
+		# a link to an app's page as it was before (/apps/<id>/) leads to the app's own address, signing in on the way
+		@oldpage path_regexp oldpage ^/apps/([a-z][a-z0-9-]{1,40})(/.*)?$
+		redir @oldpage /open-app?app={re.oldpage.1}&by=port&to=/
 
 		# an app's webhook: the only way in without signing in. The address holds a long random token the agent service checks, and only
 		# an address of exactly this form gets through, rebuilt from its two matched parts, so it can reach nothing else there.

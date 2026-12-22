@@ -160,7 +160,18 @@ Caddy uses the host's network so each address gets its own certificate from the 
 
 ## Apps
 
-Small web apps that the agents write for you: each has its own page, backend, saved data and address, and runs in a container of its own. Describe one in a chat ("a to-do list I can open on my phone", "every morning, fetch the weather and tell me"). The agent builds it, tries it in a throwaway container and asks you before keeping it, or before changing, running or deleting it. Apps live in `~/.config/homebot/webapps`, and need Docker for the user the agent service runs as.
+Small web apps that the agents write for you: each has its own page, backend, saved data and address, and runs in a container of its own. Describe one in a chat ("a to-do list I can open on my phone", "every morning, fetch the weather and tell me"). The agent builds it, tries it in a throwaway container and asks you before keeping it, or before changing, running or deleting it. Apps live in `~/.config/homebot/webapps`.
+
+### Setting up Apps
+
+Once, on top of [Chats](#chats) (the agent service must run):
+
+1. **Docker** for the user the agent service runs as (in the `docker` group). The app image is built by itself the first time an app is tried, which takes a few minutes.
+2. **The agent service's settings**, `~/.config/homebot/agents.env`: `HOMEBOT_SITES` with every address you use (the same value as in `.env`), and `ASK_BIND` with `ASK_KEY` (16 or more random characters). `ASK_BIND` is where apps report their runs and send notifications: a Docker gateway, the Prefect network's if you use the [Board](#board), else `172.17.0.1`. Restart the service afterwards.
+3. **Caddy** has to be told the apps' addresses (see [App addresses](#app-addresses)).
+4. **DNS**, one wildcard entry, for the addresses by name. The plain links work without it.
+
+### Making an app
 
 **Apps** in the sidebar (a tab on a phone) shows a card for each app: its state (Running, Sleeping, Starting, Failed or Off), what starts it, when it last ran, and **Open**. A failed app says what is wrong and has **Fix with agent**. **Dashboard** (an overview of all runs), **Runs** and **Flows** sit above the cards.
 
@@ -183,6 +194,14 @@ Each app has two addresses:
 - `https://<app>.<your Homebot name>`, for example `https://todo.homebot.local:18443`. It needs one wildcard DNS entry on your network (`*.homebot.local` pointing where `homebot.local` does).
 - a plain link: your usual Homebot address with a port of the app's own, which also works by IP address and over Tailscale. The ports are 18500 to 18539; `HOMEBOT_APP_PORTS` changes them.
 
+The wildcard entry is made where your network's DNS lives, often the router. With dnsmasq, for a server at `192.0.2.10`:
+
+```
+address=/homebot.local/192.0.2.10
+```
+
+That answers `homebot.local` and every `<app>.homebot.local`. A hosts file cannot hold a wildcard. Some devices do not ask DNS for names ending in `.local`; use the plain link there.
+
 Caddy has to be told every address. In the project folder, after setting `HOMEBOT_SITES`:
 
 ```sh
@@ -190,6 +209,8 @@ sed -i '/^HOMEBOT_APP_SITES=/d' .env && node --env-file=.env scripts/app-sites.m
 ```
 
 Do it again when `HOMEBOT_SITES` or the ports change; adding an app needs nothing. The agent service reads `HOMEBOT_SITES` and `HOMEBOT_APP_PORTS` too, so put the same values in `~/.config/homebot/agents.env`.
+
+An old link to `/apps/<app>/` leads to the app's plain link.
 
 An app opens only for someone signed in to Homebot. It gets a cookie of its own for that; it never sees Homebot's, and signing out of Homebot ends it too.
 
@@ -232,9 +253,17 @@ curl -X POST https://homebot.local:18443/hooks/my-app/THE_TOKEN -H 'content-type
 - **Keep the address private:** it needs no sign-in, so whoever has it can start the app, and nothing else. **New address** ends the old one at once.
 - **Only from your network:** a service on the internet cannot reach Homebot, and Homebot should not be opened to it. The caller must also trust Homebot's certificate (see [HTTPS setup](#https-setup)).
 
+### Limits
+
+- One app gets 512 MB of memory (1 GB with a schedule, webhook or background job), one CPU core and 256 processes. An app that uses more is slowed or ended, and the others carry on. One that crashes is started again and answers about 10 seconds later.
+- 1 GB of saved data. It is checked every minute, and an app over it is stopped until you delete or shrink it: this is not a disk quota.
+- 40 apps with the default ports. An app's code is at most 100 text files of 2 MB each, 10 MB in all.
+- 10 notifications an hour, 30 webhook calls a minute, and the Claude limit you set.
+- What keeps apps apart, and what does not, is in [SECURITY.md](../SECURITY.md).
+
 ### Apps made before (not moved yet)
 
-Older apps, which all run in one shared Prefect worker (`~/.config/homebot/apps`), are listed as **Not moved yet**. They keep running as before, including their webhooks, notifications and their page at `/apps/<id>/`. You can run, pause and delete them, but not change them until they are moved (below). The same Prefect stack runs the Board's flow, so keep it running, also after every app is moved:
+Older apps, which all run in one shared Prefect worker (`~/.config/homebot/apps`), are listed as **Not moved yet**. They keep running as before, including their webhooks and notifications. Their own page is no longer served. You can run, pause and delete them, but not change them until they are moved (below). The same Prefect stack runs the Board's flow, so keep it running, also after every app is moved:
 
 ```sh
 docker compose -f prefect/docker-compose.yml up -d
@@ -262,7 +291,7 @@ Do this once, when updating from a Homebot with the old Apps. Restarting the age
    node --env-file="$HOME/.config/homebot/agents.env" agents/move-apps.js my-app
    ```
    The command pauses the old app, waits for a running run to end, copies its code, settings, schedule, time zone, webhook (the address stays the same), muted state and its own secrets, tests it in a container without running its flow, starts it, and only then removes the old deployment. A paused app stays paused. A schedule that falls due meanwhile runs once. The master key `homebot-ask-key` is not copied: the app gets a key of its own and **Use Claude** is switched on for it. If a step fails, the old app is put back as it was; if the command is interrupted, run it again.
-   - It does not move an app whose page calls `homebot.call`: have an agent make that one again under a new name.
+   - It does not move an app whose page calls `homebot.call`: have an agent make that one again under a new name. Such a page does not open in the meantime.
    - A moved app reaches no device on your home network until you allow it under [Access](#access).
 6. **Look at the app** on the Apps screen. Renew an expired sign-in or key there, then turn it on if it was paused.
 7. **Remove the old secrets** from the shared Prefect once you will not go back. The move command prints the commands. Never remove `homebot-task-key`: it is the Board's.

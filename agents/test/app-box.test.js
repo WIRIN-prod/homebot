@@ -37,7 +37,7 @@ function setup(options = {}) {
     }
     if (verb === 'run' && args.includes('--rm')) return broken.install ? no('No matching distribution') : ok();
     if (verb === 'run') { const code = args[args.indexOf('-v') + 1].split(':')[0]; containers.set(args[args.indexOf('--name') + 1], { code, sick: !!broken.health, running: true }); return ok(); }
-    if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`${c.running && !c.sick} 0 10.0.0.2\n`) : no('No such object'); }
+    if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`${c.running && !c.sick} ${c.restarts || 0} 10.0.0.2 ${c.started || ''}\n`) : no('No such object'); }
     if (verb === 'rm') { for (const n of args.slice(2)) containers.delete(n); return ok(); }
     if (verb === 'rename') { containers.set(args[2], containers.get(args[1])); containers.delete(args[1]); return ok(); }
     if (verb === 'stop') { containers.get(last).running = false; return ok(); }
@@ -638,4 +638,15 @@ test('going back keeps today’s data unless the copy is chosen, which keeps tod
   assert.ok(kept, 'today’s data was kept');
   await box.goBack('todo', 2, { copy: true });
   assert.equal(note(), 'today');
+});
+
+test('an app that crashed and was restarted answers again once it has stayed up', async () => {
+  const { box, containers } = setup();
+  await make(box);
+  const c = containers.get([...containers.keys()].find((n) => n.endsWith('-todo')));
+  Object.assign(c, { restarts: 1, started: new Date().toISOString() });
+  assert.equal((await box.get('todo')).running, false, 'just restarted: it may be crashing in a loop');
+  c.started = new Date(Date.now() - 60_000).toISOString();
+  assert.equal((await box.get('todo')).running, true);
+  assert.equal(await box.address('todo'), '10.0.0.2:8000');
 });

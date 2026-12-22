@@ -41,7 +41,7 @@ function NewApp({ onBuild }) {
 function AppCard({ a, onOpen, onAsk }) {
   const state = stateOf(a);
   const Icon = a.ui ? AppWindow : a.cron ? Clock : Workflow;
-  const page = a.ui && (a.notMoved ? `/apps/${a.id}/` : addresses(a).port);
+  const page = a.ui && addresses(a).port; // only an app on the platform has a page
   return <Card size="sm" className="app-card shadow-xs" role="group" aria-label={a.name}>
     <CardHeader><CardTitle className="flex items-center gap-2"><Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden/>
       <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => onOpen(a.id)}>{a.name}</button>

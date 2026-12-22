@@ -52,7 +52,7 @@ export async function moveApp(id, {
     if (read(path.join(folder, 'requirements.txt')).trim()) files['requirements.txt'] = read(path.join(folder, 'requirements.txt'));
     for (const name of listed(path.join(folder, 'ui'))) files[`ui/${name}`] = read(path.join(folder, 'ui', name));
     if (Object.entries(files).some(([name, text]) => name.startsWith('ui/') && /homebot\.(js|call)\b/.test(text))) {
-      throw new Error(`${id}’s page uses homebot.call, which the new platform does not have, so its buttons would stop working. It stays an old app; have an agent make it again under a new name.`);
+      throw new Error(`${id}’s page uses homebot.call, which the new platform does not have, and Homebot no longer serves old apps’ pages. It stays an old app, without its page; have an agent make it again under a new name.`);
     }
     const left = listed(folder).filter((f) => !['app.json', 'main.py', 'requirements.txt', 'prefect.yaml', 'homebot.py'].includes(f) && !f.startsWith('ui/') && !f.includes('__pycache__'));
 

@@ -11,14 +11,10 @@ import { fail } from './check.js';
 export const ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
 export const SECRET_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const NOTIFY_MAX = 10; // notifications an app may send in an hour
-export const CALL_MAX = 30; // calls a page may make to its app in a minute; its webhook has as many of its own
+export const CALL_MAX = 30; // calls an app's webhook takes in a minute
 export const HOOK_BODY = 200_000; // what a webhook call may carry
 export const HOOK_RE = /^[A-Za-z0-9_-]{43}$/;
-const UI_TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
-  json: 'application/json', svg: 'image/svg+xml', txt: 'text/plain; charset=utf-8' };
 export const UI_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}){0,3}$/; // no hidden names, no "..", at most 4 deep
-const RESULT = 'HOMEBOT_RESULT ';
-const FINAL = ['COMPLETED', 'FAILED', 'CRASHED', 'CANCELLED'];
 const clip = (s, n = 6000) => (s.length > n ? `… (cut)\n${s.slice(-n)}` : s);
 
 // one call to Prefect's API
@@ -50,27 +46,6 @@ export function appNotifier(notices, now = Date.now) {
   };
 }
 
-// served at /apps/<id>/homebot.js: what an app's page calls its backend with
-export const PAGE_HELPER = `// Homebot's helper for an app's page. homebot.call(parameters) runs the app with them and gives back what run returned.
-(() => {
-  const api = '/agents/api/apps/' + location.pathname.split('/')[2] + '/call';
-  async function ask(url, body) {
-    const r = await fetch(url, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || 'Homebot answered ' + r.status);
-    return data;
-  }
-  window.homebot = {
-    async call(parameters = {}) {
-      let d = await ask(api, { parameters });
-      while (d.pending) d = await ask(api + '/' + d.run); // Homebot waits a while on each ask
-      if (d.error) throw Object.assign(new Error(d.error), { run: d.run, logs: d.logs });
-      return 'result' in d ? d.result : { state: d.state, logs: d.logs };
-    },
-  };
-})();
-`;
-
 export function createApps({
   dir = process.env.HOMEBOT_APPS || path.join(os.homedir(), '.config', 'homebot', 'apps'),
   api = process.env.PREFECT_API || 'http://127.0.0.1:4200/prefect/api',
@@ -94,7 +69,6 @@ export function createApps({
   const send = appNotifier(notices, now);
 
   const uiDir = (id) => path.join(appDir(id), 'ui');
-  const hasUi = (id) => { try { return fs.statSync(path.join(uiDir(id), 'index.html')).isFile(); } catch { return false; } };
   const uiFiles = (id) => { try { return fs.readdirSync(uiDir(id), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(uiDir(id), path.join(f.parentPath ?? f.path, f.name))).sort(); } catch { return []; } };
 
   const deployments = async () => (await pf('/deployments/filter', { deployments: { tags: { all_: ['homebot-app'] } }, limit: 200 })) || [];
@@ -103,28 +77,7 @@ export function createApps({
     run: r.name || '', flow: r.flow_id || '', deploymentId: r.deployment_id || '', params: Object.keys(r.parameters || {}).length };
   const DONE = ['COMPLETED', 'FAILED', 'CRASHED', 'RUNNING', 'PENDING', 'CANCELLING', 'CANCELLED'];
 
-  // waits for a run to finish; then what it handed to result(), or its error, or its state and last log lines
-  const calls = new Map(); // app id: when its page called it in the last minute
   const hooks = new Map(); // app id: when its webhook was called in the last minute
-  async function settle(id, run, wait) {
-    const until = Date.now() + wait;
-    let r = await pf(`/flow_runs/${run}`);
-    while (!FINAL.includes(r.state?.type) && Date.now() < until) { await new Promise((ok) => setTimeout(ok, 1000)); r = await pf(`/flow_runs/${run}`); }
-    const state = r.state?.type || 'PENDING';
-    if (!FINAL.includes(state)) return { run, pending: true, state };
-    const lines = async () => (await pf('/logs/filter', { logs: { flow_run_id: { any_: [run] } }, sort: 'TIMESTAMP_DESC', limit: 200 })) || [];
-    let logs = await lines();
-    // logs reach Prefect in batches, so the last ones can come a moment after the run is marked done
-    for (let i = 0; state === 'COMPLETED' && !logs.some((l) => String(l.message).startsWith(RESULT)) && i < 3; i++) { await new Promise((ok) => setTimeout(ok, 1000)); logs = await lines(); }
-    const found = logs.find((l) => String(l.message).startsWith(RESULT));
-    if (state === 'COMPLETED' && found) {
-      try { return { run, state, result: JSON.parse(String(found.message).slice(RESULT.length)) }; } catch {} // cut off or not JSON: fall through to the log lines
-    }
-    const tail = logs.filter((l) => !String(l.message).startsWith(RESULT)).slice(0, 20).reverse().map((l) => String(l.message).slice(0, 1000));
-    if (state === 'COMPLETED') return { run, state, logs: tail };
-    const why = state === 'CANCELLED' ? 'The run was cancelled; another run of this app may still have been going. Try again in a moment.' : (r.state?.message || `The run ended ${state.toLowerCase()}.`);
-    return { run, state, error: why.slice(0, 2000), logs: tail };
-  }
 
   const api_ = {
     // the apps not moved to the platform yet, by their folders
@@ -142,7 +95,7 @@ export function createApps({
         const m = manifest(d.name) || {};
         const sc = (d.schedules || [])[0];
         return { id: d.name, deployment: d.id, name: m.name || d.name, description: m.description || d.description || '', cron: sc?.schedule?.cron || m.cron || '', timezone: sc?.schedule?.timezone || m.timezone || '',
-          active: !d.paused && (!sc || sc.active !== false), paused: !!d.paused, secrets: m.secrets || [], ui: hasUi(d.name), last: brief(recent.find((r) => r.deployment_id === d.id)),
+          active: !d.paused && (!sc || sc.active !== false), paused: !!d.paused, secrets: m.secrets || [], last: brief(recent.find((r) => r.deployment_id === d.id)),
           next: Date.parse(upcoming.find((r) => r.deployment_id === d.id)?.expected_start_time) || 0 };
       }).sort((a, b) => a.name.localeCompare(b.name));
     },
@@ -152,7 +105,7 @@ export function createApps({
       const runs = (await pf('/flow_runs/filter', { deployments: { id: { any_: [d.id] } }, sort: 'START_TIME_DESC', limit: 20 })).map((r) => brief(r));
       const m = manifest(id) || { id, name: id }; // withUi is an agent asking: the webhook's address is not for its chat
       return { ...m, ...(withUi && m.hook ? { hook: 'on' } : {}), deployment: d.id, paused: !!d.paused, schedules: d.schedules, parameterSchema: d.parameter_openapi_schema?.properties || {}, parameters: d.parameters || {},
-        code: read(path.join(dir_, 'main.py')), requirements: read(path.join(dir_, 'requirements.txt')), runs, ui: hasUi(id), uiFiles: uiFiles(id),
+        code: read(path.join(dir_, 'main.py')), requirements: read(path.join(dir_, 'requirements.txt')), runs, uiFiles: uiFiles(id),
         ...(withUi ? { uiCode: Object.fromEntries(uiFiles(id).map((f) => [f, read(path.join(dir_, 'ui', f))])) } : {}) };
     },
     async run(id, parameters = {}, { message = 'Started by hand', max = 20_000 } = {}) {
@@ -176,35 +129,6 @@ export function createApps({
       let sent; try { sent = JSON.parse(raw || '{}'); } catch {}
       const payload = sent && typeof sent === 'object' && !Array.isArray(sent) ? sent : { text: raw };
       return api_.run(id, d.parameter_openapi_schema?.properties?.payload ? { payload } : {}, { message: 'Started by its webhook', max: HOOK_BODY * 2 });
-    },
-    // an app's own page asks its backend: run the flow with these settings and wait up to `wait` ms for what run returned
-    async call(id, parameters = {}, { wait = 60_000 } = {}) {
-      const at = now(), recent = (calls.get(id) || []).filter((t) => t > at - 60_000);
-      if (recent.length >= CALL_MAX) throw fail(429, `An app's page may call it ${CALL_MAX} times a minute. Wait a moment.`);
-      calls.set(id, [...recent, at]);
-      const { run } = await api_.run(id, parameters);
-      return settle(id, run, wait);
-    },
-    // a call that was still going: ask again with its run
-    async callStatus(id, runId, { wait = 20_000 } = {}) {
-      if (!/^[0-9a-f-]{36}$/.test(runId || '')) throw fail(400, 'Bad run.');
-      const d = await deploymentOf(id);
-      const r = await pf(`/flow_runs/${runId}`);
-      if (r?.deployment_id !== d.id) throw fail(404, 'That run is not this app\'s.');
-      return settle(id, runId, wait);
-    },
-    // a file of the app's front end, or null; only regular files inside its ui folder, never through a symlink
-    uiFile(id, name) {
-      if (!ID_RE.test(id || '') || !UI_NAME.test(name || '') || name.split('/').some((p) => p === '.' || p === '..')) return null;
-      const type = UI_TYPES[name.split('.').pop().toLowerCase()];
-      if (!type) return null;
-      try {
-        const root = uiDir(id);
-        if (!fs.lstatSync(appDir(id)).isDirectory() || !fs.lstatSync(root).isDirectory()) return null; // lstat: a symlinked folder is not a folder
-        const file = path.join(root, name);
-        if (fs.realpathSync(file) !== path.join(fs.realpathSync(root), name) || !fs.lstatSync(file).isFile()) return null;
-        return { body: fs.readFileSync(file), type };
-      } catch { return null; }
     },
     // one run: its steps with their states, and its log
     async runDetail(runId) {

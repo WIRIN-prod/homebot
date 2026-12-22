@@ -177,7 +177,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
   const groups = Object.keys(app.settings || {}).length;
   const settings = old ? [] : Object.entries(app.settings || {}).flatMap(([group, args]) => Object.entries(args).map(([name, v]) => ({ group, name, spec: specOf(v), label: groups > 1 ? `${group}: ${name.replace(/_/g, ' ')}` : '' })));
   const at = !old && app.ui ? addresses(app) : null;
-  const href = old ? app.ui && `/apps/${id}/` : at?.port;
+  const href = at?.port;
   const ask = (text) => onAsk(text);
   const stopped = !old && !app.running && (!app.asleep || !!app.wakeFailed);
   const status = stopped ? ['failed', 'Not running', app.stopped || (app.wakeFailed ? 'It did not start again.' : 'Its container is not running.')]

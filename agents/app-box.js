@@ -102,6 +102,7 @@ async function sizeOf(folder) {
   }
   return total;
 }
+const SETTLED = 10_000; // how long a restarted app must stay up to count as running again
 
 export function createAppBox({
   dir = process.env.HOMEBOT_WEBAPPS || path.join(os.homedir(), '.config', 'homebot', 'webapps'),
@@ -202,11 +203,13 @@ export function createAppBox({
       '-v', `${data}:/data`, ...(testing ? [] : ['-v', `${path.join(config, 'ask.json')}:/homebot/ask.json:ro`]), image], 'Starting the app failed');
   }
 
+  // "serving": running, and after a crash up long enough that it is not restarting in a loop
   async function state(container) {
-    const r = await docker(['inspect', '-f', '{{.State.Running}} {{.RestartCount}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', container]);
-    if (r.code) return { running: false, restarts: 0, ip: '' };
-    const [running, restarts, ip = ''] = r.out.trim().split(' ');
-    return { running: running === 'true', restarts: Number(restarts), ip };
+    const r = await docker(['inspect', '-f', '{{and .State.Running (not .State.Restarting)}} {{.RestartCount}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}} {{.State.StartedAt}}', container]);
+    if (r.code) return { running: false, serving: false, restarts: 0, ip: '' };
+    const [running, restarts, ip = '', started] = r.out.trim().split(' ');
+    const up = running === 'true';
+    return { running: up, serving: up && (!Number(restarts) || Date.now() - Date.parse(started) >= SETTLED), restarts: Number(restarts), ip };
   }
 
   // waits for /_homebot/health, and for the flows when it has some (the first start of Prefect takes a while);
@@ -634,7 +637,7 @@ export function createAppBox({
 
   const notifier = appNotifier(notices, now);
   const hooks = new Map(); // app id: when its webhook was called in the last minute
-  const running = async (id) => { const s = await state(nameOf(id)); return s.running && !s.restarts ? s.ip : ''; };
+  const running = async (id) => { const s = await state(nameOf(id)); return s.serving ? s.ip : ''; };
 
   // a call to the app's webhook, from a caller that is not signed in: the token is all it has
   async function hooked(id, token, raw = '') {
@@ -826,7 +829,7 @@ export function createAppBox({
     async get(id) {
       const m = mustHave(id);
       const s = await state(nameOf(id));
-      return { ...m, running: s.running && !s.restarts, address: s.ip ? `http://${s.ip}:${PORT}` : '' };
+      return { ...m, running: s.serving, address: s.ip ? `http://${s.ip}:${PORT}` : '' };
     },
     list: () => ids().sort().map(manifest),
     waking: (id) => waking.has(id),
@@ -839,7 +842,7 @@ export function createAppBox({
       const kept = known.get(id);
       if (kept && Date.now() < kept.until) return kept.address;
       const s = await state(nameOf(id));
-      const address = s.running && !s.restarts && s.ip ? `${s.ip}:${PORT}` : '';
+      const address = s.serving && s.ip ? `${s.ip}:${PORT}` : '';
       if (address) known.set(id, { address, until: Date.now() + 3000 });
       return address;
     },

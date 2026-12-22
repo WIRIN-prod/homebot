@@ -38,7 +38,7 @@ test('a paused or running app says so, and 30 calls a minute is the limit', asyn
   await apps.pause('door', true); await assert.rejects(apps.hooked('door', await token()), refused(409)); await apps.pause('door', false);
   await apps.run('door', { slow: 300 }); await assert.rejects(apps.hooked('door', await token()), /still running/);
   at = 61_000; await new Promise((r) => setTimeout(r, 320));
-  for (const r of (await apps.get('door')).runs) await apps.callStatus('door', r.id, { wait: 0 });
+  for (const r of (await apps.get('door')).runs) await apps.runDetail(r.id); // looking at the slow run is what ends it in the stand-in
   for (let i = 0; i < 30; i++) await apps.hooked('door', await token());
   await assert.rejects(apps.hooked('door', await token()), refused(429));
 });
