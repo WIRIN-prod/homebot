@@ -50,7 +50,7 @@ export function fakeRun(home) {
   };
 }
 
-export const board = { tool: null, workflow: null, ticket: null }; // the staging stack's ticket, workflow and New ticket draft tools, set by server.js
+export const board = { tool: null, workflow: null, ticket: null, apps: null }; // the staging stack's ticket, workflow and New ticket draft tools, and apps, set by server.js
 // walks a ticket's workflow as task-flow.py does, one step after another
 export async function fakeFlow(tasks, id) {
   for (const { id: step } of tasks.order(id).steps) {
@@ -159,7 +159,19 @@ export function fakeProvider(name) {
           for (let k = 1; k <= 150; k++) item({ id: `fl${++n}`, kind: 'assistant', text: `flood line ${k}.` });
           return emit({ type: 'state', state: 'idle' });
         }
-        if (/^show (all|bad|odd)$/.test(text)) { // calls the show tools, checked as the service checks them
+        const change = text.match(/Change my Homebot app[\s\S]*\(id ([a-z0-9-]+)\)[\s\S]*add a step$/);
+        if (change && board.apps) { // changes the app as an agent does: read, change, test, ask, update
+          const id = change[1], app = await board.apps.get(id, { agent: true });
+          const files = { ...app.files, 'main.py': `${app.files['main.py'].replace('def run(', '@step\ndef tidy_up():\n    return "tidy"\n\n@flow\ndef run(').replace('@flow\n@step', '@step').replace('    save(summarise(report))', '    save(summarise(report))\n    tidy_up()')}` };
+          const tested = await board.apps.test({ id, files });
+          if (!tested.passed) say(tested.output);
+          else {
+            const { decision } = await ask({ kind: 'permission', title: `Change the app “${id}”?`, detail: 'Adds a step that tidies up.' }, abort.signal);
+            if (stopped) return;
+            if (decision !== 'deny') await board.apps.update({ id, files });
+            say(decision === 'deny' ? 'Okay, I did not change it.' : 'Changed: it now tidies up at the end.');
+          }
+        } else if (/^show (all|bad|odd)$/.test(text)) { // calls the show tools, checked as the service checks them
           const wide = Array.from({ length: 10 }, (_, k) => `Column number ${k + 1}`);
           const calls = text === 'show all' ? Object.keys(UI_SAMPLES).filter((t) => t.startsWith('show_')).map((t) => [t, UI_SAMPLES[t]])
             : text === 'show bad' ? [['show_image', { images: [{ src: '../../etc/passwd' }] }]]

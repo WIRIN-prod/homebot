@@ -138,7 +138,8 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const r = box.runOf(id, run);
     const printed = r.log || r.steps.map((s) => s.log).filter(Boolean).join('\n');
     return { ...brief(r), app: id, trigger: r.trigger,
-      steps: r.steps.map((s) => ({ name: s.name, state: STATE[s.status], seconds: seconds(s), runs: 1 })),
+      steps: r.steps.map((s) => ({ name: s.name, state: STATE[s.status], seconds: seconds(s), runs: 1, ms: s.ended ? Math.max(0, s.ended - s.started) : 0,
+        ...('input' in s ? { input: s.input } : {}), ...('output' in s ? { output: s.output } : {}), ...(s.error ? { error: s.error } : {}) })),
       logs: [...printed.split('\n'), ...(r.error ? [r.error] : [])].filter(Boolean).map((message) => ({ logger: 'prefect.flow_runs', message })) };
   }
 

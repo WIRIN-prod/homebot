@@ -2,7 +2,7 @@
 
 // Apps: small web apps the agents write. The list sits beside the chats; an app opens in the main pane.
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ExternalLink, LayoutDashboard, MessageCircle, MoreHorizontal, Play, Plus, Trash2, Workflow } from 'lucide-react';
+import { ChevronDown, ExternalLink, LayoutDashboard, MessageCircle, MoreHorizontal, Play, Trash2, Workflow } from 'lucide-react';
 import { cn } from 'cn';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -14,10 +14,10 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Textarea } from '@/components/ui/textarea';
 import { Problem } from './forms';
 import StatusDot from './status-dot';
 import AppCanvas from './app-canvas';
+import { addresses, Schedule, Secrets, SettingsForm, specOf, Webhook } from './app-forms';
 import { agentApi, ago } from '../../lib/chat';
 import { sayCron } from '../../lib/canvas';
 import { BAD, BAR, FAILED, OK, OVERVIEW, dot, runView, sec, when } from './apps';
@@ -117,14 +117,6 @@ const outputOf = (detail) => (detail?.logs || []).filter((l) => l.logger === 'pr
 
 // where one run's steps and output are: an app not moved yet has them in Prefect
 const runUrl = (app, id, run) => (app?.notMoved ? `apps/runs/${run}` : `apps/${id}/runs/${run}`);
-// the app's own addresses, on the host name Homebot is open at: a port of its own, and <app>.<name> where there is a name
-function addresses(app) {
-  const { hostname, host } = window.location;
-  return { port: `https://${hostname}:${app.port}/`, name: /^[\d.]+$|^\[/.test(hostname) ? '' : `https://${app.id}.${host}/` };
-}
-
-const PRESETS = [['', 'Manual only'], ['0 * * * *', 'Every hour'], ['*/15 * * * *', 'Every 15 minutes'], ['0 9 * * *', 'Daily at 09:00'], ['0 9 * * 1-5', 'Weekdays at 09:00']];
-
 function Log({ detail }) {
   const [all, setAll] = useState(false);
   const text = all ? (detail.logs || []).map((l) => l.message).join('\n') : outputOf(detail);
@@ -153,68 +145,24 @@ function Run({ run, url, onOpen, onShow }) {
   </li>;
 }
 
-// one field of the app's settings, by the type it declares
-function Field({ id: key, name, spec, value, onChange }) {
-  const label = spec.title || name.replace(/_/g, ' ');
-  const id = `app-setting-${key}`;
-  if (spec.type === 'boolean') return <div className="flex items-center justify-between gap-3"><label htmlFor={id} className="text-sm">{label}</label><Switch id={id} checked={!!value} onCheckedChange={onChange}/></div>;
-  const numeric = spec.type === 'integer' || spec.type === 'number';
-  const structured = !numeric && spec.type !== 'string';
-  return <div className="flex flex-col gap-1.5"><label htmlFor={id} className="text-sm">{label}</label>
-    {structured ? <Textarea id={id} className="font-mono text-xs" rows={3} value={typeof value === 'string' ? value : JSON.stringify(value ?? null)} onChange={(e) => onChange(e.target.value)}/>
-      : <Input id={id} type={numeric ? 'number' : 'text'} value={value ?? ''} onChange={(e) => onChange(e.target.value)}/>}</div>;
-}
-const coerce = (spec, v) => (spec.type === 'integer' ? Math.trunc(Number(v)) : spec.type === 'number' ? Number(v) : spec.type === 'boolean' || spec.type === 'string' ? v : (() => { try { return JSON.parse(v); } catch { return v; } })());
-const specOf = (v) => ({ type: typeof v === 'object' ? 'object' : typeof v });
-
-// this app's own secrets; act(name, fn) runs a change, then reloads
-function Secrets({ app, act }) {
-  const [sec_, setSec] = useState({});
-  const send = (body) => agentApi(`apps/${app.id}/secrets`, body);
-  return <section className="app-secrets flex flex-col gap-2" aria-label="Secrets"><h3 className="text-sm font-medium">Secrets</h3>
-    <p className="text-xs text-muted-foreground">Keys and passwords of this app alone. Values are never shown again, and the agents never see them.</p>
-    <ul>{app.secretsSet.map((s) => <li key={s} className="flex items-center gap-2 py-1 text-sm"><span className="flex-1">{s}</span>
-      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s}`} onClick={() => act('sec', () => send({ remove: true, name: s }))}><Trash2/></Button></li>)}</ul>
-    {!app.secretsSet.length && <p className="text-sm text-muted-foreground">None stored yet.</p>}
-    <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); act('sec', async () => { await send({ name: sec_.name, value: sec_.value }); setSec({}); }); }}>
-      <Input aria-label="Secret name" placeholder="name" value={sec_.name || ''} onChange={(e) => setSec({ ...sec_, name: e.target.value })}/>
-      <Input aria-label="Secret value" type="password" autoComplete="off" placeholder="value" value={sec_.value || ''} onChange={(e) => setSec({ ...sec_, value: e.target.value })}/>
-      <Button type="submit" variant="outline" disabled={!sec_.name || !sec_.value}><Plus data-icon="inline-start"/>Add</Button></form></section>;
-}
-
-// one flow's schedule
-function Schedule({ app, flow, title, busy, act }) {
-  const saved = app.schedules?.[flow];
-  const [cron, setCron] = useState(saved?.cron || '');
-  const zone = saved?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return <section className="app-schedule flex flex-col gap-2" aria-label={title}><h3 className="text-sm font-medium">{title}</h3>
-    <p className="text-sm text-muted-foreground">{sayCron(cron)}{cron ? `, ${zone}` : ''}</p>
-    <ToggleGroup variant="outline" size="sm" className="flex-wrap" value={[cron]} onValueChange={([v]) => v !== undefined && setCron(v)} aria-label="Schedule presets">{PRESETS.map(([c, l]) => <ToggleGroupItem key={l} value={c}>{l}</ToggleGroupItem>)}</ToggleGroup>
-    <div className="flex gap-2"><Input aria-label="Cron" value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * *  (empty for manual only)"/>
-      <Button variant="outline" disabled={busy === 'sched' || cron === (saved?.cron || '')} onClick={() => act('sched', () => agentApi(`apps/${app.id}/schedule`, { flow, cron, timezone: zone }))}>Save schedule</Button></div></section>;
-}
-
 export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
   const [app, setApp] = useState(null);
   const [last, setLast] = useState(null); // the newest finished run, in full
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const [values, setValues] = useState(null);
   const [sec_, setSec] = useState({});
   const [tab, setTab] = useState('canvas');
   const [chosen, setChosen] = useState(''); // the run on the canvas; '' is the newest
   const [nudge, setNudge] = useState(0);
-  const [copied, setCopied] = useState(false);
   const load = useCallback(async () => {
     try {
       const a = await agentApi(`apps/${id}`);
       const newest = a.runs.find((r) => r.state !== 'SCHEDULED');
       const detail = newest ? await agentApi(runUrl(a, id, newest.id)).catch(() => null) : null;
       setApp(a); setLast(newest ? { run: newest, detail } : null); setError(''); // together, so the status never shows before the last run is known
-      setValues((v) => v ?? structuredClone(a.settings || {}));
     } catch (e) { setError(e.message); }
   }, [id]);
-  useEffect(() => { setApp(null); setLast(null); setValues(null); setTab('canvas'); setChosen(''); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { setApp(null); setLast(null); setTab('canvas'); setChosen(''); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
   const act = async (name, fn) => { setBusy(name); setError(''); try { await fn(); await load(); onReload(); } catch (e) { setError(e.message); } finally { setBusy(''); } };
   if (!app) return <div className="flex flex-col gap-3 p-4">{nav}<Problem>{error}</Problem>{!error && <Skeleton className="h-24"/>}</div>;
 
@@ -227,11 +175,10 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
   const runnable = old || app.flows;
   const flows = old || !app.flows ? [] : [...new Set([app.flowNames?.includes('run') ? 'run' : app.flowNames?.[0] || 'run', ...Object.keys(app.schedules || {})])];
   const [mainCron, zone] = old ? [app.cron, app.timezone] : [app.schedules?.[flows[0]]?.cron, app.schedules?.[flows[0]]?.timezone];
-  const settings = old ? [] : Object.entries(app.settings || {}).flatMap(([group, args]) => Object.entries(args).map(([name, v]) => [group, name, specOf(v)]));
   const groups = Object.keys(app.settings || {}).length;
+  const settings = old ? [] : Object.entries(app.settings || {}).flatMap(([group, args]) => Object.entries(args).map(([name, v]) => ({ group, name, spec: specOf(v), label: groups > 1 ? `${group}: ${name.replace(/_/g, ' ')}` : '' })));
   const at = !old && app.ui ? addresses(app) : null;
   const href = old ? app.ui && `/apps/${id}/` : at?.port;
-  const hookUrl = !old && app.hook ? `${window.location.origin}/hooks/${id}/${app.hook}` : '';
   const ask = (text) => onAsk(text);
   const status = !old && !app.running ? ['failed', 'Not running', app.stopped || 'Its container is not running.']
     : app.paused ? ['', 'Paused', 'It will not run until you turn it on.']
@@ -261,7 +208,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
       <div className="min-w-40 flex-1"><h2 className="truncate font-semibold">{app.name}</h2>
         <p className="app-status flex items-baseline gap-1.5 text-xs text-muted-foreground"><StatusDot state={status[0]} className="self-center"/>
           <span className="line-clamp-2"><span className="app-status-title font-medium text-foreground">{status[1]}</span>{` · ${status[2]}${next}${runnable ? ` ${sayCron(mainCron)}${mainCron && zone ? `, ${zone}` : ''}.` : ''}`}</span></p></div>
-      {!old && <Button size="sm" variant="outline" onClick={() => ask(`Change my Homebot app “${app.name}” (id ${id}). First read it with app_get. What I want changed: `)}><MessageCircle data-icon="inline-start"/>Change with agent</Button>}
+      {!old && <Button size="sm" variant="outline" onClick={() => ask(`Change my Homebot app “${app.name}” (id ${id}).${failed ? ` Its last run (${last.run.id}) failed with: ${last.run.message || 'no message'}.` : ''} First read it with app_get, test your change with app_test, then app_update. What I want changed: `)}><MessageCircle data-icon="inline-start"/>Change with agent</Button>}
       {href && <Button size="sm" variant="outline" className="app-open" nativeButton={false} render={<a href={href} target="_blank" rel="noopener noreferrer"/>}>Open<ExternalLink data-icon="inline-end"/></Button>}
       {runnable && <Button size="sm" disabled={busy === 'run' || missing.length > 0} title={missing.length ? 'Add its secrets first' : undefined}
         onClick={() => act('run', async () => { setChosen(''); setTimeout(() => setNudge((n) => n + 1), 200); await agentApi(`apps/${id}/run`, { parameters: {} }); setNudge((n) => n + 1); })}><Play data-icon="inline-start"/>Run</Button>}
@@ -273,8 +220,9 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
       </DropdownMenu>
     </header>
     <Tabs value={shown} onValueChange={setTab} className="min-h-0 flex-1 gap-0 overflow-auto">
-      {(error || old || stopped || missing.length > 0 || failed) && <div className="flex flex-col gap-2 px-3.5 pt-2.5">
+      {(error || old || stopped || app.dropped || missing.length > 0 || failed) && <div className="flex flex-col gap-2 px-3.5 pt-2.5">
         <Problem>{error}</Problem>
+        {app.dropped && <Alert className="app-dropped"><AlertTitle>Some saved settings were dropped</AlertTitle><AlertDescription>The new version no longer has these, or takes another kind of value: {app.dropped.join(', ')}. Saving its settings clears this note.</AlertDescription></Alert>}
         {old && <Alert className="app-not-moved"><AlertTitle>Not moved yet</AlertTitle><AlertDescription>This app still runs the old way, as before. It can be changed once it has been moved to the new platform.</AlertDescription></Alert>}
         {stopped && <Alert className="app-stopped"><AlertTitle>Not running</AlertTitle><AlertDescription>{app.stopped || 'Its container is not running.'}</AlertDescription>
           <AlertAction><Button size="sm" variant="outline" disabled={busy === 'start'} onClick={() => act('start', () => agentApi(`apps/${id}/start`, {}))}>Start</Button></AlertAction></Alert>}
@@ -294,7 +242,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
       </div>}
       <TabsList className="mx-3.5 my-2 shrink-0">{tabs.map(([v, l]) => <TabsTrigger key={v} value={v}>{l}</TabsTrigger>)}</TabsList>
 
-      {!old && <TabsContent value="canvas" className="flex min-h-80 flex-col border-t"><AppCanvas id={id} chosen={chosen} onChoose={setChosen} nudge={nudge} onNews={load}/></TabsContent>}
+      {!old && <TabsContent value="canvas" className="flex min-h-80 flex-col border-t"><AppCanvas app={app} chosen={chosen} onChoose={setChosen} nudge={nudge} onNews={load} onSaved={async () => { await load(); onReload(); }} onAsk={onAsk}/></TabsContent>}
 
       <TabsContent value="runs" className="flex-none"><div className="mx-auto flex max-w-3xl flex-col gap-4 p-3.5">
         {old && about}
@@ -314,20 +262,9 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, nav }) {
             {about}
             {flows.map((flow) => <Schedule key={flow} app={app} flow={flow} title={flows.length > 1 ? `Schedule: ${flow}` : 'Schedule'} busy={busy} act={act}/>)}
 
-            {app.flows && <section className="app-hook flex flex-col gap-2" aria-label="Webhook">
-              <label className="flex w-fit items-center gap-2 text-sm font-medium">Webhook<Switch checked={!!app.hook} disabled={busy === 'hook'} onCheckedChange={(on) => act('hook', () => agentApi(`apps/${id}/hook`, { on }))} aria-label="Webhook"/></label>
-              <p className="text-sm text-muted-foreground">Another program or device can start this app by sending a POST to its address. Anyone who has the address can start it, so keep it private.</p>
-              {app.hook && <div className="flex flex-wrap gap-2"><Input readOnly aria-label="Webhook address" className="min-w-48 flex-1 font-mono text-xs" value={hookUrl} onFocus={(e) => e.target.select()}/>
-                <Button variant="outline" onClick={() => navigator.clipboard?.writeText(hookUrl).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>{copied ? 'Copied' : 'Copy'}</Button>
-                <Button variant="outline" disabled={busy === 'hook'} onClick={() => { if (confirm('Make a new address? The old one stops working at once.')) act('hook', () => agentApi(`apps/${id}/hook`, { on: true })); }}>New address</Button></div>}</section>}
+            {app.flows && <Webhook app={app} busy={busy} act={act}/>}
 
-            {settings.length > 0 && <section className="flex flex-col gap-3" aria-label="Settings"><h3 className="text-sm font-medium">Settings</h3>
-              {settings.map(([group, name, spec]) => <Field key={`${group}.${name}`} id={`${group}-${name}`} name={name} spec={{ ...spec, title: groups > 1 ? `${group}: ${name.replace(/_/g, ' ')}` : undefined }} value={values?.[group]?.[name]} onChange={(v) => setValues({ ...values, [group]: { ...values[group], [name]: v } })}/>)}
-              <Button className="w-fit" variant="outline" disabled={busy === 'settings'} onClick={() => act('settings', () => {
-                const out = structuredClone(app.settings);
-                for (const [group, name, spec] of settings) out[group][name] = coerce(spec, values?.[group]?.[name] ?? out[group][name]);
-                return agentApi(`apps/${id}/settings`, { settings: out });
-              })}>Save settings</Button></section>}
+            {settings.length > 0 && <SettingsForm app={app} items={settings} busy={busy} act={act}/>}
 
             <Secrets app={app} act={act}/>
       </div></TabsContent>}

@@ -64,6 +64,24 @@ function checkSettings(settings) {
   }
   return settings;
 }
+// whether a value fits the type a version's graph gives a setting; "null" is one the code does not tell
+const WANTS = { boolean: ['true or false', (v) => typeof v === 'boolean'], number: ['a number', Number.isFinite], string: ['text', (v) => typeof v === 'string'],
+  list: ['a list, like ["a", "b"]', Array.isArray], object: ['an object, like {"a": 1}', (v) => v !== null && typeof v === 'object' && !Array.isArray(v)] };
+const fits = (spec, v) => !WANTS[spec.type] || (v === null ? spec.default === null : WANTS[spec.type][1](v));
+const declared = (graph, step, name) => Object.hasOwn(graph.steps, step) ? graph.steps[step].settings.find((s) => s.name === name) : undefined;
+
+// only what changes is checked, so a value saved before is never in the way of another
+function checkTypes(graph, settings, saved = {}) {
+  for (const [step, args] of Object.entries(settings)) {
+    for (const [name, value] of Object.entries(args)) {
+      if (JSON.stringify(value) === JSON.stringify(saved[step]?.[name])) continue;
+      const spec = declared(graph, step, name);
+      if (!spec) throw fail(400, `“${step}” has no setting called “${name}”.`);
+      if (!fits(spec, value)) throw fail(400, `“${name}” of “${step}” must be ${WANTS[spec.type][0]}.`);
+    }
+  }
+}
+
 // what an update brings are defaults: a value already saved stays
 const withSaved = (defaults, saved = {}) => ({ ...saved, ...Object.fromEntries(Object.entries(defaults).map(([name, args]) => [name, { ...args, ...saved[name] }])) });
 
@@ -343,10 +361,21 @@ export function createAppBox({
       fs.mkdirSync(path.join(target, 'data'), { recursive: true, mode: 0o700 });
       fs.mkdirSync(versions, { recursive: true });
       const version = Math.max(0, ...fs.readdirSync(versions).map(Number).filter(Number.isInteger)) + 1;
-      const { stopped, ...before } = old || {};
+      const { stopped, dropped, ...before } = old || {};
       const m = { created: Date.now(), ...before, settings: withSaved(settings, old?.settings), flowNames: readJson(path.join(box, 'passed')) || [], id, name: String(name || old?.name || id).slice(0, 60), description: String(description ?? old?.description ?? '').slice(0, 500), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now(), flows: hasFlows(files) };
       if (schedules) m.schedules = Object.fromEntries(Object.entries(schedules).map(([flow, s]) => [flow, checkSchedule(flow, s)]));
       if (webhook) m.webhook = webhook;
+      // what the new code no longer has, or takes another kind of value for, is dropped; the app's screen names what was saved
+      const code = readJson(path.join(box, 'graph.json'));
+      if (code) {
+        const gone = [];
+        m.settings = Object.fromEntries(Object.entries(m.settings).map(([step, args]) => [step, Object.fromEntries(Object.entries(args).filter(([name, value]) => {
+          const spec = declared(code, step, name), keeps = !!spec && fits(spec, value);
+          if (!keeps && Object.hasOwn(old?.settings?.[step] || {}, name)) gone.push(`${step}.${name}`);
+          return keeps;
+        }))]).filter(([, args]) => Object.keys(args).length));
+        if (gone.length) m.dropped = gone;
+      }
       fs.renameSync(path.join(box, 'app'), path.join(versions, String(version)));
       // beside the versions, not in them: the graph belongs to the code and the app cannot write it
       fs.mkdirSync(path.join(target, 'graphs'), { recursive: true });
@@ -593,7 +622,13 @@ export function createAppBox({
     },
     hasPage: (id) => fs.existsSync(appFile(id, path.join('versions', String(mustHave(id).version), 'ui', 'index.html'))),
     secretNames: (id) => { mustHave(id); return Object.keys(readJson(appFile(id, 'secrets.json')) || {}).sort(); },
-    setSettings: (id, settings) => { checkSettings(settings); return edit(id, (m) => { m.settings = settings; }); },
+    // read by the app on every use, so they count from its next run or click
+    setSettings: (id, settings) => { checkSettings(settings); return edit(id, (m) => {
+      const code = readJson(graphFile(id, m.version));
+      if (code) checkTypes(code, settings, m.settings);
+      m.settings = settings;
+      delete m.dropped;
+    }); },
     checkData,
     checkFailed,
     hooked,

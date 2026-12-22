@@ -46,7 +46,7 @@ const newsroom = [
 ].join('\n');
 const MORE = [
   { id: 'tally', name: 'Tally counter', description: 'A button that counts', files: { 'ui/index.html': PAGE, 'main.py': 'from homebot import app\n' } },
-  { id: 'reading', name: 'Reading list', files: { 'main.py': 'from homebot import app, step\n\n@step\ndef list_books():\n    return []\n\n@app.get("/api/books")\ndef books():\n    return list_books()\n' } },
+  { id: 'reading', name: 'Reading list', files: { 'main.py': 'from homebot import app, step\n\n@step\ndef list_books(*, limit=10):\n    return []\n\n@app.get("/api/books")\ndef books():\n    return list_books()\n' } },
   { id: 'newsroom', name: 'Morning digest', files: { 'main.py': newsroom } },
 ];
 const names = ['giga-jackalope', 'fragrant-fossa', 'neat-mouflon', 'calm-otter', 'brisk-heron'];
@@ -93,8 +93,10 @@ function fakeFlows(docker, box) {
       const names = box().graph(c.id)?.paths.find((p) => p.name === flow)?.nodes.map((n) => n.step) || [];
       const version = box().find({ id: c.id }).version, trigger = url.pathname === '/hook' ? 'webhook' : 'hand';
       const report = (steps, more) => box().record(c.id, { run, seq: Date.now() * 1000 + ++runs % 1000, trigger, name: flow, version, steps, ...more });
+      // what a step got: the saved settings, and the secrets, as a careless app would pass them on
+      const given = { ...box().find({ id: c.id }).settings?.[flow], ...JSON.parse(fs.readFileSync(path.join(c.code, '../../secrets.json'), 'utf8')) };
       const done = () => {
-        report(names.map((name, i) => ({ name, status: error && i === names.length - 1 ? 'failed' : 'ok', started: at - 1000, ended: at, ...(error && i === names.length - 1 ? { error } : {}) })),
+        report(names.map((name, i) => ({ name, input: given, output: `${name} done`, status: error && i === names.length - 1 ? 'failed' : 'ok', started: at - 1000, ended: at, ...(error && i === names.length - 1 ? { error } : {}) })),
           { status: error ? 'failed' : 'ok', started: at - 2000, ended: at, error, log: 'forecast sent to you' });
         if (error) failed.set(c.id, [...failed.get(c.id) || [], { id: run, flow, message: error }]);
       };

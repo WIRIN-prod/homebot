@@ -95,7 +95,7 @@ test('pause, mute, schedule, settings, webhook and delete; an update keeps what 
   assert.deepEqual([seen.paused, seen.muted, seen.schedules.run.cron, seen.settings.run.city], [true, true, '*/5 * * * *', 'Mumbai']);
   assert.match(seen.hook, /^[\w-]{43}$/);
   assert.equal((await apps.get('todo', { agent: true })).hook, 'on', 'an agent is not shown the address');
-  const next = { ...app, files: { ...files, 'main.py': `${files['main.py']}# 2\n` }, secrets: undefined, schedules: undefined, settings: { run: { city: 'Pune', n: 1 } } };
+  const next = { ...app, files: { ...files, 'main.py': files['main.py'].replace('"Delhi"):', '"Delhi", n: int = 0):') }, secrets: undefined, schedules: undefined, settings: { run: { city: 'Pune', n: 1 } } };
   await assert.rejects(apps.update(next), /not passed/);
   await apps.test(next); await apps.update(next);
   const after = await apps.get('todo');
@@ -148,4 +148,41 @@ test('a chat creates an app only after the user’s yes, and gets a link back', 
   assert.match(asked[0].title, /Create the app “todo” with its own page \(runs 0 9 \* \* \*\)\?/);
   answer = 'allow';
   assert.match(await hub.appTool(tid, 'create', app), /"link": "https:\/\/homebot\.local:\d+\/"/);
+});
+
+const typed = { 'main.py': 'from prefect import flow\nfrom homebot import step\n\n@step\ndef fetch(city, *, limit=10, ratio=0.5, loud=False, tags=[], extra={}):\n    return city\n\n@flow\ndef run(city: str = "Delhi"):\n    return fetch(city)\n' };
+
+test('a saved setting must fit what the code declares, and is used by the next run', async () => {
+  const { apps } = await made({ files: typed });
+  const save = (step, values) => apps.settings('todo', { run: { city: 'Delhi' }, [step]: values });
+  for (const [values, why] of [[{ limit: 'ten' }, /“limit” of “fetch” must be a number/], [{ ratio: null }, /must be a number/], [{ loud: 'yes' }, /must be true or false/],
+    [{ tags: {} }, /must be a list/], [{ extra: [] }, /must be an object/], [{ nope: 1 }, /“fetch” has no setting called “nope”/]]) {
+    await assert.rejects(save('fetch', values), why);
+  }
+  await assert.rejects(save('gone', { a: 1 }), /no setting/);
+  await assert.rejects(apps.settings('todo', { run: { city: 5 } }), /must be text/);
+  await save('fetch', { limit: 3, ratio: 2, loud: true, tags: ['a'], extra: { a: 1 } });
+  assert.equal((await apps.get('todo')).settings.fetch.limit, 3);
+  assert.equal((await apps.get('todo')).version, 1, 'no new version');
+});
+
+test('values the new code no longer has, or that no longer fit it, are dropped and named', async () => {
+  const { apps } = await made({ files: typed });
+  await apps.settings('todo', { run: { city: 'Pune' }, fetch: { limit: 3, loud: true, ratio: 1 } });
+  const files = { 'main.py': typed['main.py'].replace('loud=False, ', '').replace('ratio=0.5', 'ratio="half"') };
+  const next = { ...app, files, settings: { fetch: { unknown: 1 } } };
+  await apps.test(next); await apps.update(next);
+  const after = await apps.get('todo');
+  assert.deepEqual([after.settings, after.dropped], [{ run: { city: 'Pune' }, fetch: { limit: 3 } }, ['fetch.loud', 'fetch.ratio']]);
+  await apps.settings('todo', after.settings);
+  assert.equal((await apps.get('todo')).dropped, undefined, 'saying it once is enough');
+});
+
+test('one run in full has each step’s input and output, with secrets hidden', async () => {
+  const { apps } = await made();
+  await apps.setSecret('todo', 'key', 'hunter2-long');
+  apps.box.record('todo', { run: 'r1', seq: Date.now() * 1000, trigger: 'hand', name: 'run', status: 'failed', started: 1000, ended: 3000,
+    steps: [{ name: 'fetch', status: 'failed', started: 1000, ended: 3000, input: { city: 'hunter2-long' }, output: ['hunter2-long'], error: 'no hunter2-long', log: 'x' }] });
+  const [step] = apps.runOf('todo', 'r1').steps;
+  assert.deepEqual([step.input, step.output, step.error, step.ms], [{ city: '•••' }, ['•••'], 'no •••', 2000]);
 });

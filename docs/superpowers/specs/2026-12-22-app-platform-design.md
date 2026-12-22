@@ -199,7 +199,14 @@ What the run history reads now, and the canvas later.
   an older version brings that version's graph. The screen asks every 2 s, every 0.7 s while a run is going.
 - `lib/canvas.js`: `layout` (one lane per path, a column by longest way from the trigger, long connections in rows of
   their own) and `runState` (the record names steps, not nodes: a step drawn twice is placed by what ran before it).
-- A click on a step does nothing yet: the step panel is the next ticket.
+- A click or Enter on a trigger or step opens its panel (`app/ui/app-panel.js`; its forms, shared with the Settings tab,
+  are `app/ui/app-forms.js`). Input and output come from `GET /api/apps/<id>/runs/<run>`; code is the step's lines of the
+  running version's files, so a run of an older version shows neither code nor settings.
+- `box.setSettings` refuses a changed value that does not fit the type in the running version's graph. An update drops
+  saved values the new code no longer has or takes another type for, and names them in `app.json` `"dropped"` until the
+  next save.
+- **Change with agent** prefills a new chat with the app, the step and the failed run; `app_update` asks for approval
+  unless the chat is in auto mode.
 
 ## Networks and the fence (built: `apps-runtime/fence.sh`, `agents/app-box.js`)
 

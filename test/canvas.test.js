@@ -87,6 +87,7 @@ test('a step used twice is told apart by what ran before it; in a loop it counts
     [edge('start', 'n1'), edge('n1', 'n2'), edge('n2', 'n3'), edge('n3', 'n4')])] };
   const got = runState(graph, ran('ok', [s('a'), s('send'), s('b'), s('b', 'failed'), s('b'), s('send')]));
   assert.deepEqual(['0:n2', '0:n3', '0:n4'].map((id) => [got[id].state, got[id].count, got[id].ms]), [['ok', 1, 1000], ['failed', 3, 3000], ['ok', 1, 1000]]);
+  assert.deepEqual(['0:n2', '0:n3', '0:n4'].map((id) => got[id].at), [[1], [2, 3, 4], [5]]); // which of the run's steps the panel shows
 });
 
 test('the branch not taken is skipped', () => {
