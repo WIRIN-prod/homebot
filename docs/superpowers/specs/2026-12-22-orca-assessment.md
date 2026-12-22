@@ -73,7 +73,7 @@ Verdicts: **adopt** (take the idea as it is), **adapt** (take it, changed to fit
 |---|---|---|---|
 | [Scheduled prompts][docs:cli/automations]: cron, fresh or reused session | Run later: once or daily, to a new or the latest chat (`agents/workspace.js`) | Fewer repeat choices | **adapt** (item 7) |
 | [Precheck command][docs:cli/automations] that can skip a run | None for chats | A run spends usage even with nothing to do | **adopt** (item 7) |
-| Missed-run grace, run history | Retries three times; apps have run history in Prefect | No history for scheduled chats | **skip**: the chat is the history |
+| Missed-run grace, run history | A failed send is tried again an hour later, three tries in all (`runSchedule` in `agents/workspace.js`); apps have run history (guide, Apps) | No history for scheduled chats | **skip**: the chat is the history |
 | [Bots reached through webhooks][docs:remote-servers], by way of Orca's cloud sign-in | Apps: schedules, and webhooks on your own network (guide, Apps) | Webhooks start apps, not chats | **have** |
 
 ### Workspace UI
@@ -81,7 +81,7 @@ Verdicts: **adopt** (take the idea as it is), **adapt** (take it, changed to fit
 | Orca | Homebot today | Gap | Verdict |
 |---|---|---|---|
 | [Agents feed][docs:activity] with unread, plus an experimental Activity inbox | Home "Now" (`app/ui/home.js`), phone Overview (`app/ui/phone/overview-tab.js`); tickets only as a count on Board | Split by size and by kind | **adapt** (item 3) |
-| [State shown by shape and colour][docs:model/agents-sessions]: spinner, ?, check | A coloured dot (`app/ui/status-dot.js`), with words for screen readers in most lists | Colour alone for sighted colour-blind users | **adopt**, inside item 3 |
+| [State shown by shape and colour][docs:model/agents-sessions]: spinner, ?, check | A coloured dot (`app/ui/status-dot.js`); "needs you" also has a ring. Chat rows and the phone's Projects tab put it in words for screen readers (`app/ui/session-row.js`, `app/ui/projects.js`, `app/ui/phone/projects-tab.js`) | Running, finished and failed dots differ only by colour | **adopt**, inside item 3 |
 | [Jump palette][docs:model/quick-open] | Ctrl/Cmd+K over tickets, chats, projects, sessions, files (`app/ui/shell.js`) | None | **have** |
 | [Split panes][docs:model/tabs-panes-splits], pop-out windows | Two tab groups, a terminal panel, file beside terminal | No free splitting | **skip**: does not carry to a phone |
 | [Quick Commands][docs:terminal], shared with the phone | `/` commands and skills in chats; a key bar in terminals | No saved one-tap commands | **adapt** (item 6) |
@@ -126,7 +126,7 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 
 **Value.** Home on the desktop shows what is waiting or running but not what finished and is unread. The phone's Overview shows finished chats. Neither lists tickets. You have to look in two or three places.
 
-**Smallest scope.** One component used by both Home and Overview: **Needs you** (chats, tickets, terminals) and **Finished** (chats and tickets from the last day, unread ones bold until opened). Status dots gain a shape for "needs you" and "finished". Apps stay out: their notices are not kept anywhere to list from.
+**Smallest scope.** One component used by both Home and Overview: **Needs you** (chats, tickets, terminals) and **Finished** (chats and tickets from the last day, unread ones bold until opened). Status dots for running, finished and failed gain different shapes. Apps stay out: their notices are not kept anywhere to list from.
 
 **Files.** `app/ui/home.js`, `app/ui/phone/overview-tab.js`, a new shared component, `app/ui/status-dot.js`, `lib/seen.js`, `agents/tasks.js` (`news()` if it lacks a finished time).
 
@@ -148,6 +148,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 
 **Security.** This deletes files. Never `--force`. Ignored files (a copied `.env`, local data) are not protected by git's checks, so list them before asking.
 
+**Deploy.** Agent service and web app; restarting the agent service stops replies in progress.
+
 **Done when.** A merged ticket's worktree can be removed from the phone, and one with uncommitted or unpushed work cannot. Tests cover both refusals.
 
 ### 5. Set up a new worktree (5 points)
@@ -161,6 +163,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 **Depends on.** Better after item 4, since installed dependencies make worktrees much bigger.
 
 **Security.** A decision for you: copying `.env` puts secrets in more folders, where every agent step can read them. Empty by default. Both fields live in Homebot's settings and are never read from a file in the repository, so a pull request cannot add a command or a file to copy. No symlinks, no paths outside the project. The setup command runs with your rights and without Homebot's own keys, like the test command.
+
+**Deploy.** Agent service and web app (the restart stops replies in progress). Only worktrees made afterwards are affected.
 
 **Done when.** A project with both set gets a worktree whose tests run at once; a path outside the project or not ignored is refused. Tests cover the refusals.
 
@@ -176,6 +180,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 
 **Security.** A stored command is something a signed-in person could type anyway. Not pressing Enter keeps a wrong tap harmless. Do not store secrets in them; say so in the form.
 
+**Deploy.** Agent service and web app; restarting the agent service stops replies in progress.
+
 **Done when.** A command saved on the desktop is one tap away in a terminal on the phone.
 
 ### 7. Better scheduled messages (3 points)
@@ -189,6 +195,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 **Depends on.** Nothing.
 
 **Security.** The check is a command that runs unattended with your rights. Only the signed-in person sets it: no agent tool may. Run it without Homebot's own keys.
+
+**Deploy.** Agent service and web app; restarting the agent service stops replies in progress. Existing schedules keep working, with no check.
 
 **Done when.** A schedule with a failing check sends nothing and shows "skipped"; tests cover send, skip and time-out.
 
@@ -240,6 +248,19 @@ Send back to Implement
 
 Phone: the ticket's buttons wrap to two rows; **Changes** and **Send back** open as full-height sheets, with the Send button fixed at the bottom.
 
+```
+#59 Faster board
+[Pull request] [Changes]
+[Send back]    [Merge]
+--- Send back sheet ------
+[x] Check failing: build
+[ ] @reviewer, tasks.js:40
+    "this re-renders…"
+[x] Your note, git.js:12
+Anything else: [________]
+[Cancel]   [Send 2 items]
+```
+
 To learn: whether one list for checks, comments and notes is clear enough about which text came from someone else.
 
 ### C. Quick commands (item 6)
@@ -253,6 +274,17 @@ Desktop terminal, a button in the pane header:
 ```
 
 Phone terminal: a ⚡ key at the start of the key bar opens the same list as a bottom sheet.
+
+```
+--- Commands -------------
+Logs
+  docker compose logs -f…
+Tests
+  npm test
++ Add command
+--------------------------
+[⚡] [Esc] [Tab] [Ctrl] …
+```
 
 To learn: whether one tap to type, a second on Enter, feels quick enough.
 
