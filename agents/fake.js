@@ -134,7 +134,7 @@ export function fakeProvider(name) {
           catch (e) { say(`That did not work: ${e.message}`); }
           emit({ type: 'state', state: 'idle' }); return;
         }
-        if (/wait/.test(text)) return;
+        if (/wait/.test(text) && !step(text)) return; // a step's prompt says "waits for"
         if (board.tool && (step(text) || /^My answers:/.test(text))) { // on the staging stack it plays its part of a ticket
           const use = (tool, args) => board.tool({ key: `${name}:${chatId}`, cwd: chat.cwd }, tool, args);
           await new Promise((r) => setTimeout(r, 400));
@@ -241,7 +241,7 @@ export function fakeProvider(name) {
           if (turn) { if (!/exhaust/.test(turn)) say(`You said: ${unmarked(text)}`); return; }
           stopped = false; abort = new AbortController(); turn = text;
           emit({ type: 'state', state: 'working' });
-          setTimeout(() => finish(text).finally(() => { if (!/wait/.test(text) || stopped) turn = ''; }), 30);
+          setTimeout(() => finish(text).finally(() => { if (!/wait/.test(text) || step(text) || stopped) turn = ''; }), 30);
         },
         setMode: async (m) => { mode = m; },
         stop() { turn = ''; stopped = true; abort.abort(); item({ id: `s${++n}`, kind: 'note', text: 'Stopped' }); emit({ type: 'state', state: 'idle' }); },

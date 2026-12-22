@@ -60,7 +60,9 @@ function Settings({ board, workflows, onSaved }) {
   return <div className="flex flex-col gap-4">
     <section className="flex flex-col gap-2">
       <h3 className="font-semibold">Columns</h3>
-      <p className="text-xs text-muted-foreground">Cards move left to right. Dropping a card in a working column starts its workflow; each workflow step says which column its card sits in. A limit caps how many steps work in a column at once; the rest wait.</p>
+      <p className="text-xs text-muted-foreground">Cards move left to right. Dropping a card in a working column starts its workflow; each workflow step says which column its card sits in. A limit caps how many sessions work in a column at once; the rest wait.</p>
+      <div className="flex items-center gap-2"><Label htmlFor="board-sessions">Sessions at once</Label><Input id="board-sessions" className="w-20" type="number" min={1} max={20} value={b.sessions} onChange={(e) => setB({ ...b, sessions: Number(e.target.value) || 0 })}/></div>
+      <p className="text-xs text-muted-foreground">How many agent sessions the whole board runs at once. Tickets inside one that do not wait for each other are built at the same time, each in its own git worktree; 1 builds them one after another.</p>
       {b.columns.map((c, i) => <div key={c.id} className="grid grid-cols-[1fr_auto] gap-2 rounded border p-2 sm:grid-cols-[1.2fr_1.6fr_5rem_13rem_auto]">
         <Input aria-label="Column name" value={c.name} maxLength={30} onChange={(e) => setCol(i, { name: e.target.value })}/>
         <div className="flex gap-1 sm:order-last">
@@ -148,6 +150,9 @@ function Inside({ progress: { done, total, unit } }) {
     <span className="text-xs text-muted-foreground tabular-nums">{text}</span>
   </Progress>;
 }
+
+// a step's sessions: one for each ticket inside being built at once, else the step's own
+const sessionsOf = (s) => s?.open || (s ? [s] : []);
 
 function Card({ board, t, all, onOpen, onDrag }) {
   const parent = t.parent && all.find((x) => x.id === t.parent);
@@ -317,8 +322,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const saveEdit = () => act('edit', { fields: { ...edit, ...('labels' in edit ? { labels: edit.labels.split(',').map((l) => l.trim()).filter(Boolean) } : {}) } }).then((ok) => ok && setEdit(null));
   const firstWork = board.columns.find((c) => c.role === 'work');
   const runnable = !!(t.steps || t.workflowId);
-  const asking = t.workflow?.nodes.find((n) => t.steps[n.id]?.state === 'asking');
-  const permit = t.steps && Object.values(t.steps).find((s) => s.live?.ask?.kind === 'permission');
+  const asking = t.workflow?.nodes.map((n) => ({ id: n.id, at: sessionsOf(t.steps[n.id]).find((r) => r.state === 'asking') })).find((x) => x.at);
+  const permit = t.steps && Object.values(t.steps).flatMap(sessionsOf).find((s) => s.live?.ask?.kind === 'permission');
   const done = board.columns.find((c) => c.role === 'done')?.id;
   const parent = t.parent && tickets.find((x) => x.id === t.parent);
   const childTypes = board.types.filter((x) => x.parents.includes(t.type));
@@ -337,7 +342,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         : <div className="w-44"><Pick label="Move to" value={t.column} onChange={(column) => act('move', { column })} items={board.columns.map((c) => [c.id, c.id === t.column ? `In ${c.name}` : `Move to ${c.name}`])}/></div>}
       {t.state !== 'running' && <Button size="sm" variant="ghost" onClick={() => { if (t.children && !sure) return setSure(true); act('remove').then((ok) => ok && onOpen(parent ? parent.id : '')); }}><Trash2/>{sure ? `Forget it and the ${t.inside.length} inside?` : 'Forget'}</Button>}
     </div>
-    {asking && <Questions key={t.steps[asking.id].questions.map((q) => q.question).join()} questions={t.steps[asking.id].questions} onSend={(answers) => act('answer', { step: asking.id, answers })}/>}
+    {asking && <Questions key={asking.at.questions.map((q) => q.question).join()} questions={asking.at.questions} onSend={(answers) => act('answer', { step: asking.id, answers })}/>}
     {permit && <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="text-sm font-semibold">{permit.live.ask.title}</p>
       {permit.live.ask.detail && <pre className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{permit.live.ask.detail}</pre>}
       <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
@@ -389,11 +394,12 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       <ReactFlowProvider><Graph wf={t.workflow} board={board} states={t.steps} onSelect={(sid) => t.steps[sid]?.session && onSession(t.steps[sid].session)}/></ReactFlowProvider>
       <ol className="flex flex-col divide-y rounded-xl border">{t.workflow.nodes.map((n) => { const s = t.steps[n.id] || {}; return <li key={n.id} className="flex flex-col gap-1 px-3 py-2">
         <div className="flex items-center gap-2">
-          <StatusDot state={DOT[s.live?.state === 'needs' ? 'needs' : s.state] || ''}/>
+          <StatusDot state={DOT[sessionsOf(s).some((r) => r.live?.state === 'needs') ? 'needs' : s.state] || ''}/>
           <div className="min-w-0 flex-1"><div className="text-sm font-medium">{n.name}</div>
-            <div className={`text-xs text-muted-foreground ${s.state === 'failed' ? 'break-words' : 'truncate'}`}>{s.state === 'gated' ? 'Waiting for your OK to start' : s.state === 'asking' ? 'Waiting for your answers' : s.state === 'running' && (s.sub || s.fix) ? t.line : s.live?.state === 'needs' ? `Needs you: ${s.live.line}` : s.live?.line || s.line || s.state}</div></div>
+            <div className={`text-xs text-muted-foreground ${s.state === 'failed' ? 'break-words' : 'truncate'}`}>{s.state === 'gated' ? 'Waiting for your OK to start' : s.state === 'asking' ? 'Waiting for your answers' : s.state === 'running' && (s.sub || s.fix || s.open) ? t.line : s.live?.state === 'needs' ? `Needs you: ${s.live.line}` : s.live?.line || s.line || s.state}</div></div>
           {s.state === 'gated' && <Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button>}
-          {s.session && <Button size="sm" variant="ghost" onClick={() => onSession(s.session)}>Open chat</Button>}
+          {s.open?.length > 1 ? s.open.filter((r) => r.session).map((r) => { const n = t.inside.find((k) => k.id === r.sub)?.n; return <Button key={r.sub} size="sm" variant="ghost" onClick={() => onSession(r.session)}>Open #{n}</Button>; })
+            : s.session && <Button size="sm" variant="ghost" onClick={() => onSession(s.session)}>Open chat</Button>}
         </div>
         {s.rounds?.map((r, i) => <details key={i} className="ticket-round rounded bg-muted/40 px-2 py-1"><summary className="cursor-pointer text-xs">Sent back {i + 1}: {r.fixed ? 'fixed' : s.fix && s.state === 'running' && i === s.rounds.length - 1 ? 'being fixed' : 'not fixed yet'}</summary>
           <div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {n.name} found</h5>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div><Markdown text={r.found}/>
@@ -412,7 +418,11 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
   const visible = tickets.filter((t) => !t.nested); // what is inside a ticket shows in it
   const [col, setCol] = useState(board.columns[0]?.id);
   const [over, setOver] = useState('');
-  const busy = (c) => tickets.filter((t) => t.steps && Object.entries(t.steps).some(([id, s]) => s.state === 'running' && t.workflow.nodes.find((n) => n.id === id)?.column === c.id)).length;
+  // sessions running here, as the service counts them for the limit: while a step's findings are fixed, the builder's column has them
+  const busy = (c) => tickets.reduce((all, t) => all + Object.entries(t.steps || {}).reduce((n, [id, s]) => {
+    const node = t.workflow.nodes.find((x) => x.id === id), by = s.fix ? t.workflow.nodes.find((x) => x.id === node?.back) : node;
+    return n + (by?.column === c.id ? sessionsOf(s).filter((r) => r.state === 'running').length : 0);
+  }, 0), 0);
   const sort = (list) => [...list].sort((a, b) => ['urgent', 'high', 'medium', 'low'].indexOf(a.priority) - ['urgent', 'high', 'medium', 'low'].indexOf(b.priority) || b.updated - a.updated);
   const column = (c) => { const list = sort(visible.filter((t) => t.column === c.id)); return <section key={c.id} aria-label={c.name}
     className={`board-column flex min-h-0 flex-col gap-2 rounded-xl bg-muted/40 p-2 ${narrow ? '' : 'w-72 shrink-0'} ${over === c.id ? 'ring-2 ring-ring' : ''}`}

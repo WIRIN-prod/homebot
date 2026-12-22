@@ -56,7 +56,7 @@ export function Graph({ wf, board, states = null, selected = '', onSelect, onCha
   const name = (c) => board?.columns.find((x) => x.id === c)?.name || '';
   const nodes = useMemo(() => wf.nodes.map((n) => {
     const s = states?.[n.id], fixes = wf.nodes.some((m) => m.back === n.id && states?.[m.id]?.fix && states[m.id].state === 'running');
-    const state = fixes ? 'running' : s?.live?.state === 'needs' ? 'needs' : s?.fix && s.state === 'running' ? 'waiting' : s?.state;
+    const state = fixes ? 'running' : (s?.open || [s]).some((r) => r?.live?.state === 'needs') ? 'needs' : s?.fix && s.state === 'running' ? 'waiting' : s?.state;
     return { id: n.id, type: 'step', position: { x: n.x, y: n.y }, selected: n.id === selected, data: { node: n, columnName: name(n.column), state, selected: n.id === selected } };
   }), [wf, states, selected, board]); // eslint-disable-line react-hooks/exhaustive-deps
   const edges = useMemo(() => [

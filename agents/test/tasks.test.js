@@ -88,6 +88,7 @@ test('a ticket can run a workflow its type has not, or none; added to a working 
 
 test('fire and forget: plan asks once, every sub-ticket gets its own session, and you hear of the pull request', async (t) => {
   const { tasks, workspace, hub, told } = setup(t, { pr: { url: 'https://github.com/o/r/pull/7' } });
+  tasks.saveBoard({ ...BOARD, sessions: 1 }); // one after another, in the shared folder
   const s = await story(tasks);
   await tasks.move(s.id, 'planning');
   await tasks.start(s.id, 'plan');
@@ -209,6 +210,7 @@ test('a step can still wait for your OK', async (t) => {
 
 test('a failed step sends the card to Needs you; Continue resumes there with your note, in the same worktree', async (t) => {
   const { tasks, hub } = setup(t);
+  tasks.saveBoard({ ...BOARD, sessions: 1 }); // one after another, in the shared folder
   const s = await story(tasks);
   await assert.rejects(tasks.resume(s.id), /not waiting to continue/);
   await tasks.move(s.id, 'planning');
@@ -364,6 +366,7 @@ test('a step cannot use the ask tools (nobody answers, and its turn ending moves
 
 test('a finished run says its ticket is done, once; the tickets it worked through stay quiet', async (t) => {
   const { tasks, notices, done } = setup(t, { pr: { url: 'https://github.com/o/r/pull/7' } });
+  tasks.saveBoard({ ...BOARD, sessions: 1 }); // one after another, in the shared folder
   const epic = await tasks.add({ project: 'p', title: 'Accounts', type: 'epic' });
   const s = await story(tasks, { parent: epic.id });
   const [a, b] = [await tasks.add({ project: 'p', title: 'one', type: 'task', parent: s.id }), await tasks.add({ project: 'p', title: 'two', type: 'task', parent: s.id })];
