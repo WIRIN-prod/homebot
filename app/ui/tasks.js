@@ -415,9 +415,9 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
       {nav}
       {view !== 'board' ? <Button size="sm" variant="ghost" onClick={() => setView('board')} aria-label="Back to the board"><ChevronLeft/>Board</Button> : <><SquareKanban className="size-4 text-muted-foreground"/><h2 className="font-semibold">Board</h2></>}
       <span className="flex-1"/>
-      {view === 'board' && <div className="flex gap-2 max-md:order-last max-md:basis-full">{/* a phone puts these on their own row, under the actions */}
+      {view === 'board' && <div className="flex min-w-0 gap-2 max-md:order-last max-md:basis-full">{/* a phone puts these on their own row, under the actions */}
         <div className="w-40"><Pick label="Project" value={project || NONE} onChange={(p) => setProject(p === NONE ? '' : p)} items={[[NONE, 'All projects'], ...projects.filter((p) => p.cwd).map((p) => [p.id, p.label])]}/></div>
-        <Input aria-label="Filter tickets" className="h-8 w-36 max-md:w-auto max-md:flex-1" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)}/>
+        <Input aria-label="Filter tickets" className="h-8 w-36 max-md:h-11 max-md:w-auto max-md:flex-1" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)}/>
       </div>}
       <Button size="sm" variant={view === 'workflows' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'workflows' ? 'board' : 'workflows')}><Workflow/>Workflows</Button>
       <Button size="sm" variant={view === 'settings' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'settings' ? 'board' : 'settings')} aria-label="Board settings"><Settings2/></Button>
