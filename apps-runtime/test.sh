@@ -15,7 +15,7 @@ docker run --rm --read-only --tmpfs /tmp --user "$(id -u):$(id -g)" -v "$here/py
   grep -E -A30 '^(Ran|OK|FAIL|ERROR|Traceback)'
 
 docker run --rm --read-only --tmpfs /tmp --user "$(id -u):$(id -g)" -v "$here:/src:ro" \
-  --entrypoint node "$image" --test /src/test/shared.test.mjs
+  --entrypoint node "$image" --test /src/test/shared.test.mjs /src/test/graph.test.mjs
 
 start() {
   docker run -d --name "$name" --user 0:0 --read-only --tmpfs /tmp --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add SETPCAP \

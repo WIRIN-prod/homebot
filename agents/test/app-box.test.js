@@ -9,6 +9,16 @@ import { notifyKey } from '../ask.js';
 
 const files = { 'main.py': 'from homebot import app\n', 'requirements.txt': 'httpx\n', 'ui/index.html': '<p>hi</p>' };
 
+// what reading the code gives (apps-runtime/test/graph.test.mjs has the real reading)
+const node = (id, step) => ({ id, step });
+const GRAPH = {
+  steps: {},
+  paths: [
+    { type: 'page', name: 'GET /api/x', method: 'GET', path: '/api/x', starts: ['run'], nodes: [node('n1', 'a'), node('n2', 'b')], edges: [{ from: 'start', to: 'n1' }, { from: 'n1', to: 'n2' }] },
+    { type: 'flow', name: 'run', starts: [], nodes: [], edges: [] },
+  ],
+};
+
 // a stand-in docker: remembers containers and networks; `broken` says what goes wrong
 function setup(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-box-'));
@@ -31,6 +41,7 @@ function setup(options = {}) {
     if (verb === 'rm') { for (const n of args.slice(2)) containers.delete(n); return ok(); }
     if (verb === 'rename') { containers.set(args[2], containers.get(args[1])); containers.delete(args[1]); return ok(); }
     if (verb === 'stop') { containers.get(last).running = false; return ok(); }
+    if (verb === 'exec') return broken.graph ? ok(JSON.stringify({ errors: [broken.graph] })) : ok(JSON.stringify({ graph: GRAPH }));
     if (verb === 'logs') return ok('Traceback: boom hunter22');
     return ok();
   };
@@ -418,4 +429,33 @@ test('Run now reaches a flow, and a page-only app has none; its files are read w
   await assert.rejects(box.test({ id: 'todo', files, settings: { a: 1 } }), /settings/);
   box.setSecret('todo', 'key', 'hunter22');
   assert.doesNotMatch(await box.logs('todo'), /hunter22/);
+});
+
+test('the graph is kept with its version, and code it cannot show fails the test', async () => {
+  const { box, dir, broken } = setup();
+  broken.graph = 'main.py line 3: "a" is a step, or calls one, but is not called by its name here.';
+  const refused = await box.test({ id: 'todo', files });
+  assert.equal(refused.passed, false); assert.match(refused.output, /canvas cannot show[\s\S]*main\.py line 3/);
+  await assert.rejects(box.create({ id: 'todo', files }), /not passed/);
+  broken.graph = '';
+  await make(box);
+  assert.ok(fs.existsSync(path.join(dir, 'todo', 'graphs', '1.json')));
+  assert.equal(fs.existsSync(path.join(dir, 'todo', 'versions', '1', 'graph.json')), false);
+  await box.setSchedule('todo', 'run', { cron: '0 9 * * *' });
+  const [page, flow] = box.graph('todo').paths;
+  assert.deepEqual(page.triggers, [{ type: 'page', method: 'GET', path: '/api/x' }]);
+  assert.deepEqual(flow.triggers, [{ type: 'schedule', cron: '0 9 * * *', timezone: 'UTC' }, { type: 'job', from: ['GET /api/x'] }, { type: 'hand' }]);
+});
+
+test('a run the graph does not account for marks the canvas as maybe incomplete', async () => {
+  const { box } = setup();
+  await make(box);
+  let n = 0;
+  const report = (name, ...steps) => box.record('todo', { run: `r${++n}`, seq: n, trigger: 'page', version: 1, name, status: 'ok', started: Date.now(), steps: steps.map((s) => ({ name: s, status: 'ok' })) });
+  report('GET /api/x', 'a', 'b');
+  report('GET /api/x', 'b'); // a step skipped is a branch not taken
+  report('GET /nowhere'); // a request that ran no step says nothing
+  assert.equal(box.graph('todo').incomplete, undefined);
+  report('GET /api/x', 'b', 'a');
+  assert.match(box.graph('todo').incomplete, /a after b/);
 });

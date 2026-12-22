@@ -148,6 +148,8 @@ async function flows() {
   await box.checkFailed((f) => failures.push(f));
   assert.equal(failures.length, 1, 'none from a muted app');
   await box.mute(id, false);
+  assert.deepEqual(box.graph(id).paths.map((p) => p.name).sort(), ['GET /api/ask', 'GET /api/double', 'broken', 'run', 'slow']);
+  assert.equal(box.graph(id).incomplete, undefined);
 
   // an update: the new version's flows take over once the old container is gone
   await keep('update', id, { 'main.py': `${oldFormat}# 2\n` }, [{ flow: 'slow' }]);
@@ -170,7 +172,12 @@ try {
     assert.match(await ask(sample, '/api/items'), /water the plants/, 'data is kept through an update');
     await box.start(sample);
     assert.match(await ask(sample, '/api/items'), /water the plants/, 'data is kept through a restart');
-    console.log(`${sample}: create, update, restart OK`);
+    // the canvas read from this code accounts for what ran
+    await until(() => box.runs(sample).length >= 2, 'its record');
+    const graph = box.graph(sample);
+    assert.deepEqual(graph.paths.find((p) => p.name === 'POST /api/items').nodes.map((n) => n.step), ['add_item', 'list_items']);
+    assert.equal(graph.incomplete, undefined);
+    console.log(`${sample}: create, update, restart, canvas OK`);
   }
 
   // packages are installed into the version folder

@@ -27,6 +27,7 @@ exists; the rest is the plan.
       app.json          name, settings, declared secrets, switches
       secrets.json      {"name": "value"}, readable by the owner only
       versions/<n>/     main.py or server.js, requirements.txt or package.json, packages, ui/
+      graphs/<n>.json   the canvas's graph of that version
       data/             the only thing the app can write; kept over restarts and updates
 
 Never inside `~/.config/homebot/apps`: the old shared worker has that folder mounted writable.
@@ -174,6 +175,22 @@ What the run history reads now, and the canvas later.
 - Secrets are replaced by `•••` in the runner and again in Homebot, before anything is cut. A secret the app renewed
   itself is known only inside its flow runs.
 - All of it is what the app says: a screen shows it as text, never as HTML.
+
+## The graph for the canvas (built: `apps-runtime/python/graph.py`, `node/graph.js`)
+
+- `app_test` reads the code in the test container (`ast`, `acorn`; it is never run) and fails what it cannot show. Each
+  language gives the same trees of calls; one walker makes the graph, so both give the same one.
+- Kept as `graphs/<n>.json`, never mounted: `steps` (name, description, kind `web|data|claude|notification|code`,
+  settings `{name, type, default}`, secrets, file, lines) and `paths`, one per route (`page`) and per flow (`flow`):
+  `nodes` `{id, step, repeats?, groups?, loose?}` and `edges` `{from, to, label?}` from `start`. A step used twice is two
+  nodes. A branch is its condition (`else`, `on error`) as the edge's label.
+- `box.graph(id)` gives the running version's, each path with its `triggers` now (`page`, `schedule`, `webhook`, `job`,
+  `hand`); null for a version kept before graphs.
+- Refused: a step (or a helper that calls one) used other than by calling it by name, or called from a class or object;
+  a step defined inside a function; two steps of one name; a path, step name or `start()` that is not a plain string.
+- A run that reports a step or an order not in the graph sets `incomplete` (`canvasIncomplete` on the app).
+- A loop or a helper is followed as written. A route added another way (`add_api_route`, `include_router(prefix=)`) is
+  not seen; its runs mark the canvas incomplete.
 
 ## Networks and the fence (built: `apps-runtime/fence.sh`, `agents/app-box.js`)
 

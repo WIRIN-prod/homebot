@@ -1,10 +1,12 @@
 // A stand-in for the app platform, so browser tests and demos need no docker and no Prefect. The platform itself is the
 // real one; docker, the apps' containers and the old apps' Prefect are pretended.
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createAppApi } from './app-api.js';
 import { appPorts, createAppBox } from './app-box.js';
 import { createApps } from './apps.js';
@@ -41,6 +43,8 @@ function fakeDocker() {
     if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`true 0 ${c.ip}\n`) : { code: 1, out: 'No such object' }; }
     if (verb === 'rm') for (const name of args.slice(2)) containers.delete(name);
     if (verb === 'rename') { containers.set(args[2], containers.get(args[1])); containers.delete(args[1]); }
+    // the canvas's graph is read for real, with this machine's Python: it only parses (Node apps need the image's acorn)
+    if (verb === 'exec') return ok(execFileSync('python3', ['-I', fileURLToPath(new URL('../apps-runtime/python/graph.py', import.meta.url)), containers.get(args[3]).code], { encoding: 'utf8' }));
     if (verb === 'logs') return ok('the app printed this');
     return ok();
   };

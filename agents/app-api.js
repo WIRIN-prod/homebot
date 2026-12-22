@@ -47,6 +47,11 @@ Node.js (server.js)
 
 Steps: the user sees the app as a flow of steps. Make one step for each meaningful action (fetch, summarise, save, send),
 with a clear name that is its own in the app. A route calls steps; it is not a step itself.
+The canvas is read from your code without running it, so app_test fails code it cannot read:
+- Call a step by its own name where it is used. Do not keep it in a variable, list or object, or pass it on as a value
+  (choose between steps with if). Define steps at the top level, not inside functions, classes or objects.
+- Write route paths, step names and the flow in start("...") as plain strings, and Node step settings as plain values.
+- A step's comment or docstring is its description.
 
 Data: only the folder data_dir (Node: dataDir) is kept, over restarts and updates. SQLite from the standard library
 (Node: node:sqlite) works there. Everything else is read-only or thrown away.
@@ -122,7 +127,8 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const m = need(id);
     const { hook, ...rest } = m;
     const [up, next] = await Promise.all([running(id), box.upcoming(id)]);
-    return { ...rest, ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id),
+    const incomplete = box.graph(id)?.incomplete;
+    return { ...rest, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id),
       runs: box.runs(id, { limit: 20 }).map(brief), upcoming: next.map((r) => due(id, r)) };
   }
 

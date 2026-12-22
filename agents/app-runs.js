@@ -69,6 +69,31 @@ function prune(dir) {
   }
 }
 
+// Why a run does not fit the graph of its code (apps-runtime/python/graph.py), or ''. Steps are in the order they
+// started: each must be one the trigger can reach after the one before, unless the two repeat or run side by side.
+export function unfit(graph, run) {
+  if (!run.steps.length) return '';
+  const path = graph.paths.find((p) => p.name === run.name);
+  if (!path) return `${run.name} ran steps, but the canvas has no such trigger.`;
+  const reaches = (from, to) => {
+    const seen = new Set(), look = [from];
+    while (look.length) {
+      const at = look.pop();
+      for (const e of path.edges) if (e.from === at && !seen.has(e.to)) { seen.add(e.to); look.push(e.to); }
+    }
+    return seen.has(to);
+  };
+  const follows = (a, b) => a.loose || b.loose || a.groups?.some((g) => b.groups?.includes(g)) || reaches(a.id, b.id);
+  let before = null;
+  for (const { name } of run.steps) {
+    const nodes = path.nodes.filter((n) => n.step === name);
+    if (!nodes.length) return `${run.name} ran the step ${name}, which the canvas does not show there.`;
+    if (before && !before.nodes.some((a) => nodes.some((b) => follows(a, b)))) return `${run.name} ran ${name} after ${before.name}, an order the canvas does not show.`;
+    before = { name, nodes };
+  }
+  return '';
+}
+
 export function createRuns({ now = Date.now } = {}) {
   // closed when read, so nothing stays "running" for ever and a late report still counts
   const closed = (r) => {
@@ -87,6 +112,7 @@ export function createRuns({ now = Date.now } = {}) {
       fs.writeFileSync(path.join(dir, `${file}.new`), JSON.stringify(record), { mode: 0o600 });
       fs.renameSync(path.join(dir, `${file}.new`), path.join(dir, file));
       if (!old) prune(dir);
+      return record;
     },
     // newest first, the steps only counted; `since` and `limit` are read off the file names, so older runs cost nothing
     list: (dir, { since = 0, limit = KEPT_ALL } = {}) => filesIn(dir).filter((f) => Number(startedOf(f)) >= since).sort((a, b) => startedOf(b).localeCompare(startedOf(a))).slice(0, limit)

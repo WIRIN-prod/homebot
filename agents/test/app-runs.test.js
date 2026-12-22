@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createRuns, KEPT, KEPT_ALL, SILENT } from '../app-runs.js';
+import { createRuns, KEPT, KEPT_ALL, SILENT, unfit } from '../app-runs.js';
 
 const T = 1_800_000_000_000;
 function setup(secrets = []) {
@@ -81,4 +81,15 @@ test('what an app says is checked, cut and has no secrets in it', () => {
   // a key called __proto__ stays a plain key
   s.save(report({ run: 'p', steps: [{ name: 'p', status: 'ok', input: JSON.parse('{"__proto__": {"a": 1}}') }] }));
   assert.deepEqual(Object.keys(s.get('p').steps[0].input), ['__proto__']);
+});
+
+test('steps that repeat or run side by side may come in any order; an unknown step or trigger may not', () => {
+  const nodes = [{ id: 'n1', step: 'a', groups: ['loop1'] }, { id: 'n2', step: 'b', groups: ['loop1'] }, { id: 'n3', step: 'c', loose: true }];
+  const graph = { paths: [{ name: 'run', nodes, edges: [{ from: 'start', to: 'n1' }, { from: 'n1', to: 'n2' }, { from: 'start', to: 'n3' }] }] };
+  const run = (name, ...steps) => unfit(graph, { name, steps: steps.map((s) => ({ name: s })) });
+  assert.equal(run('run', 'a', 'b', 'a', 'b'), '');
+  assert.equal(run('run', 'c', 'a'), '');
+  assert.equal(run('run', 'a', 'c'), '');
+  assert.match(run('run', 'z'), /step z/);
+  assert.match(run('other', 'a'), /no such trigger/);
 });

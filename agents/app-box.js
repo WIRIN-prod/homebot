@@ -7,7 +7,7 @@ import { BlockList, isIPv4 } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRuns, hider } from './app-runs.js';
+import { createRuns, hider, unfit } from './app-runs.js';
 import { appNotifier, CALL_MAX, HOOK_RE, ID_RE, SECRET_RE, UI_NAME } from './apps.js';
 import { askUrl, notifyKey } from './ask.js';
 import { fail } from './check.js';
@@ -43,7 +43,7 @@ const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, 
 const run = (cmd, args, opts) => new Promise((resolve) => execFile(cmd, args, { maxBuffer: 4_000_000, ...opts }, (error, stdout, stderr) =>
   resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, out: `${stdout}${stderr}`, missing: error?.code === 'ENOENT' })));
 
-// shortcut: read from the text, so an unusual spelling of @flow is missed; read the code's tree when ticket 9 parses it
+// shortcut: read from the text, since it is needed before the test container starts; an unusual spelling of @flow is missed
 const hasFlows = (files) => 'flows.py' in files || /^[ \t]*@(prefect\.)?flow\b/m.test(files['main.py'] || '');
 
 function checkSchedule(flow, s) {
@@ -99,6 +99,7 @@ export function createAppBox({
   const mustHave = (id) => { const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`); return m; };
   const nameOf = (id) => `${prefix}-${id}`;
   const appFile = (id, name) => path.join(appDir(id), name);
+  const graphFile = (id, version) => path.join(appDir(id), 'graphs', `${Number(version)}.json`);
   // where the app reaches Homebot, and the key that opens only its own notifications and questions
   const writeAsk = (id) => writeJson(appFile(id, 'ask.json'), ask && askKey ? { url: ask, app: id, key: notifyKey(askKey, id) } : {});
   const known = new Map(); // app id: its container's address, kept briefly since every request for a page asks
@@ -250,6 +251,16 @@ export function createAppBox({
     return { ok, line: `${ok ? 'ok    ' : 'FAILED'} ${flow === undefined ? `${method} ${p}` : `flow ${flow}`} → ${got || 'no answer'} ${answer.slice(0, 300)}` };
   }
 
+  // the canvas's graph, read from the code inside the test container (apps-runtime/python/graph.py); never run
+  async function readGraph(container) {
+    const r = await docker(['exec', '--user', `${process.getuid()}:${process.getgid()}`, container, 'python', '-I', '/opt/homebot/graph.py', '/app'], { timeout: 90_000 });
+    try {
+      const out = JSON.parse(r.out.trim().split('\n').at(-1));
+      if (out.graph || out.errors) return out;
+    } catch {}
+    return { errors: [`The code could not be read for the canvas:\n${clip(r.out, 1500)}`] };
+  }
+
   // installs the packages and starts this version on empty data, in containers that are thrown away
   async function test({ id, files, calls = [], schedules, webhook, settings = {} }) {
     appDir(id);
@@ -281,8 +292,12 @@ export function createAppBox({
         if (flows) try { flowNames = (await (await fetcher(url.replace(`:${PORT}`, `:${FLOWS}`) + '/health', { redirect: 'manual', signal: AbortSignal.timeout(5000) })).json()).flows; } catch {}
         const results = [];
         for (const c of calls) results.push(await call(url, c));
-        passed = results.every((r) => r.ok);
-        const output = ['The app started and is healthy.', ...results.map((r) => r.line), ...(passed ? [] : ['Its log:', await logs(container, id)])].join('\n');
+        const { graph, errors } = await readGraph(container);
+        const called = results.every((r) => r.ok);
+        passed = called && !!graph;
+        const output = ['The app started and is healthy.', ...results.map((r) => r.line), ...(errors ? ['The canvas cannot show this code:', ...errors] : []),
+          ...(called ? [] : ['Its log:', await logs(container, id)])].join('\n');
+        if (passed) writeJson(path.join(box, 'graph.json'), graph);
         if (passed) fs.writeFileSync(path.join(box, 'passed'), JSON.stringify((Array.isArray(flowNames) ? flowNames : []).filter((f) => FLOW_RE.test(f))));
         return { passed, output: hide(output) };
       } finally {
@@ -333,6 +348,9 @@ export function createAppBox({
       if (schedules) m.schedules = Object.fromEntries(Object.entries(schedules).map(([flow, s]) => [flow, checkSchedule(flow, s)]));
       if (webhook) m.webhook = webhook;
       fs.renameSync(path.join(box, 'app'), path.join(versions, String(version)));
+      // beside the versions, not in them: the graph belongs to the code and the app cannot write it
+      fs.mkdirSync(path.join(target, 'graphs'), { recursive: true });
+      if (fs.existsSync(path.join(box, 'graph.json'))) fs.copyFileSync(path.join(box, 'graph.json'), graphFile(id, version));
       if (!fs.existsSync(path.join(target, 'secrets.json'))) writeJson(path.join(target, 'secrets.json'), {});
       // no await between reading the other apps' ports and writing this one's, so no two apps get the same
       const taken = new Set(ids().filter((other) => other !== id).map((other) => manifest(other).port));
@@ -345,7 +363,7 @@ export function createAppBox({
       writeJson(path.join(target, 'app.json'), m);
       try { await swap(id, version); }
       catch (e) {
-        if (old) { writeJson(path.join(target, 'app.json'), old); fs.renameSync(path.join(versions, String(version)), path.join(box, 'app')); }
+        if (old) { writeJson(path.join(target, 'app.json'), old); fs.renameSync(path.join(versions, String(version)), path.join(box, 'app')); fs.rmSync(graphFile(id, version), { force: true }); }
         else { await docker(['network', 'rm', nameOf(id)]).catch(() => {}); fs.rmSync(target, { recursive: true, force: true }); }
         throw e;
       }
@@ -448,7 +466,27 @@ export function createAppBox({
     minute.count += 1;
     minute.size += JSON.stringify(report ?? null).length;
     if (minute.count > REPORTS || minute.size > REPORTED) throw fail(429, 'This app reports too much. Its runner sends it again later.');
-    runs.save(appFile(id, 'runs'), report, Object.values(readJson(appFile(id, 'secrets.json')) || {}));
+    const saved = runs.save(appFile(id, 'runs'), report, Object.values(readJson(appFile(id, 'secrets.json')) || {}));
+    if (!saved) return;
+    // a run the graph does not account for is said on the canvas, not hidden
+    const file = graphFile(id, saved.version), graph = readJson(file);
+    const why = graph && !graph.incomplete && unfit(graph, saved);
+    if (why) writeJson(file, { ...graph, incomplete: why });
+  }
+
+  // the running version's graph, each path with what starts it now (schedules and the webhook are settings, not code);
+  // null for a version that was kept before graphs
+  function graph(id) {
+    const m = mustHave(id), kept = readJson(graphFile(id, m.version));
+    if (!kept) return null;
+    const triggers = (p) => {
+      if (p.type === 'page') return [{ type: 'page', method: p.method, path: p.path }];
+      const schedule = m.schedules?.[p.name];
+      const from = kept.paths.filter((other) => other.starts.includes(p.name)).map((other) => other.name);
+      return [...(schedule ? [{ type: 'schedule', ...schedule }] : []), ...((m.webhook ? m.webhook === p.name : m.hook && p.name === 'run') ? [{ type: 'webhook', on: !!m.hook }] : []),
+        ...(from.length ? [{ type: 'job', from }] : []), { type: 'hand' }];
+    };
+    return { version: m.version, ...(kept.incomplete ? { incomplete: kept.incomplete } : {}), steps: kept.steps, paths: kept.paths.map((p) => ({ ...p, triggers: triggers(p) })) };
   }
 
   const seen = new Set(), since = new Map(), from = now(); // failed runs already told, and up to when each app was asked
@@ -561,6 +599,7 @@ export function createAppBox({
     hooked,
     useClaude,
     record,
+    graph,
     runs: (id, some) => { mustHave(id); return runs.list(appFile(id, 'runs'), some); },
     runOf(id, run) {
       mustHave(id);
