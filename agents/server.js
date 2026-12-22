@@ -11,6 +11,7 @@ import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
 import { createOpencode } from './opencode-server.js';
 import { createOpencodeConfig } from './opencode-config.js';
+import { TOOL_ROUTES, toolKey, writeBridge } from './homebot-tools.js';
 import { opencodeProvider } from './opencode.js';
 import { createProviders } from './opencode-providers.js';
 import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
@@ -81,7 +82,7 @@ const mode = (value) => { if (value !== undefined && !MODES.includes(value)) thr
 
 export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), ready = () => [], home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
-  const expected = digest(`Bearer ${key}`);
+  const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
   const providers = opencode && createProviders({ oc: opencode, config: opencodeConfig, tasks });
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
 
@@ -132,8 +133,9 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
   const boardOnly = (s) => !!(s.ticket || s.workflow || s.newTicket);
 
   async function route(req, res) {
-    if (!crypto.timingSafeEqual(digest(req.headers.authorization || ''), expected)) throw fail(401, 'Wrong key.');
-    const url = new URL(req.url, 'http://agents');
+    const url = new URL(req.url, 'http://agents'), given = digest(req.headers.authorization || '');
+    // the OpenCode plugin's key opens the tool routes and nothing else
+    if (!crypto.timingSafeEqual(given, expected) && !(TOOL_ROUTES.test(url.pathname) && crypto.timingSafeEqual(given, tools))) throw fail(401, 'Wrong key.');
     const get = req.method === 'GET', post = req.method === 'POST';
     if (url.pathname.startsWith('/ui/apps/') && get && apps) return servePage(req, res, apps, url.pathname.slice('/ui/apps/'.length)); // Caddy's /apps/*
     const hook = post && apps && url.pathname.match(/^\/hook\/([^/]+)\/([^/]+)$/); // Caddy's /hooks/*, the one way in without signing in
@@ -376,7 +378,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const notices = createNotices();
   const apps = fake ? fakeApps({ demo: true, notices }) : createApps({ notices });
   const bridge = fake ? null : { script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url: `http://127.0.0.1:${port}`, key: process.env.AGENTS_KEY };
-  const opencode = fake ? null : createOpencode(); // nothing is downloaded or started until it is asked for
+  const state = path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'));
+  // nothing is downloaded or started until it is asked for
+  const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url, key: bridge.key || '' }) });
   const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : notify });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();

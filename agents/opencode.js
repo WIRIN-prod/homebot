@@ -5,6 +5,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { clip, imageFiles, summarize } from './claude.js';
 import { fail } from './check.js';
+import { toolsFor } from './homebot-tools.js';
+import { UI_NAMES } from './ui-tools.js';
 
 const NAMES = { shell: 'Bash', edit: 'Edit', write: 'Write', patch: 'Edit', read: 'Read', grep: 'Grep', glob: 'Glob', subagent: 'Agent', webfetch: 'WebFetch', websearch: 'WebSearch' };
 
@@ -40,7 +42,9 @@ function toolItem(messageId, c, cwd, scrub) {
   const patch = metadata?.files?.map((f) => f.patch.slice(Math.max(f.patch.indexOf('@@'), 0)).trimEnd()).join('\n');
   const diff = !changes ? '' : patch || [...lines('-', args.oldString), ...lines('+', args.newString ?? args.content)].join('\n');
   const output = status === 'error' ? scrub(error?.message) : content.map((x) => x.text || x.name || '').join('\n');
-  return { id: `${messageId}:${c.id}`, kind: 'tool', name: NAMES[c.name] || c.name, summary: Object.keys(args).length ? summarize(args) : '',
+  // Homebot's tools are named as Codex names them, which the page already knows
+  const own = c.name.startsWith('homebot_') && c.name.slice(8);
+  return { ...(UI_NAMES.has(own) ? { ui: { tool: own, data: args } } : {}), id: `${messageId}:${c.id}`, kind: 'tool', name: own ? `homebot: ${own}` : NAMES[c.name] || c.name, summary: Object.keys(args).length ? summarize(args) : '',
     files: changed.map((f) => path.resolve(cwd, f)), status: status === 'completed' ? 'ok' : status === 'error' ? 'error' : 'running', output: clip(output), ...(diff ? { diff: clip(diff, 8000) } : {}) };
 }
 
@@ -48,19 +52,38 @@ function toolItem(messageId, c, cwd, scrub) {
 const rule = (action, resource, effect) => ({ action, resource, effect });
 const same = (a) => (b) => a.action === b.action && a.resource === b.resource && a.effect === b.effect;
 
+// the tools of the New ticket and workflow chats, which no other chat has
+const OTHERS = ['homebot_workflow_*', 'homebot_ticket_draft', 'homebot_ticket_propose'].map((a) => rule(a, '*', 'deny'));
+// the file with the key Homebot's plugin uses (homebot-tools.js writeBridge). A shell command can still read it.
+const CLOSED = [rule('read', '*opencode-bridge/tools.json', 'deny'), rule('edit', '*opencode-bridge/tools.json', 'deny'), rule('external_directory', '*/opencode-bridge/*', 'deny')];
+
 // The last matching rule wins and session rules beat the config, so what the user configured is said again after the mode's rules.
-export function sessionRules(mode, configured, always = [], uploads = '') {
+export function sessionRules(mode, configured, always = [], uploads = '', kind = '') {
   const denies = configured.filter((r) => r.effect === 'deny');
-  if (mode === 'auto') return [rule('*', '*', 'allow'), ...configured.map((r) => (r.effect === 'ask' ? { ...r, effect: 'allow' } : r))];
-  const own = [rule('*', '*', 'ask'), ...['read', 'glob', 'grep', 'question', 'skill', 'homebot_*'].map((a) => rule(a, '*', 'allow')),
-    rule('read', '*.env', 'ask'), rule('read', '*.env.*', 'ask'), rule('read', '*.env.example', 'allow'),
-    ...(uploads ? [rule('external_directory', `${uploads}/*`, 'allow')] : []),
-    ...(mode === 'edits' ? [rule('edit', '*', 'allow')] : mode === 'read' ? [rule('edit', '*', 'deny')] : [])];
+  const env = (effect) => [rule('read', '*.env', effect), rule('read', '*.env.*', effect), rule('read', '*.env.example', 'allow')];
+  const files = uploads ? [rule('external_directory', `${uploads}/*`, 'allow')] : [];
+  // these two chats have their own tools and nothing else; the New ticket chat may also read the code
+  if (kind) return [rule('*', '*', 'deny'), ...toolsFor(kind).map((t) => rule(`homebot_${t.name}`, '*', 'allow')),
+    ...(kind === 'ticket' ? [...['read', 'glob', 'grep'].map((a) => rule(a, '*', 'allow')), ...env('deny'), ...files] : []), ...denies, ...CLOSED];
+  // Homebot asks by itself where its tools need it
+  const homebot = [rule('homebot_*', '*', 'allow'), ...OTHERS];
+  if (mode === 'auto') return [rule('*', '*', 'allow'), ...configured.map((r) => (r.effect === 'ask' ? { ...r, effect: 'allow' } : r)), ...OTHERS, ...CLOSED];
+  const own = [rule('*', '*', 'ask'), ...['read', 'glob', 'grep', 'question', 'skill'].map((a) => rule(a, '*', 'allow')),
+    ...env('ask'), ...files, ...(mode === 'edits' ? [rule('edit', '*', 'allow')] : mode === 'read' ? [rule('edit', '*', 'deny')] : [])];
   const kept = mode === 'read' ? denies : configured;
   const mine = always.filter((r) => mode !== 'read' || r.action !== 'edit');
   // what was allowed "always" sits above the configured asks, and below the denies and their exceptions
   const from = kept.findIndex((r) => r.effect === 'deny');
-  return [...own, ...kept, ...(mine.length ? [...mine, ...(from < 0 ? [] : kept.slice(from).filter((r) => r.effect !== 'ask'))] : [])];
+  const after = from < 0 ? [] : kept.slice(from).filter((r) => r.effect !== 'ask');
+  return [...own, ...kept, ...homebot, ...after.filter((r) => /^(\*|homebot)/.test(r.action)), ...(mine.length ? [...mine, ...after] : []), ...CLOSED];
+}
+
+// whether your shell rules deny a command. OpenCode applies them to its own shell only, not to Homebot's shared terminal.
+// shortcut: splits on the usual separators rather than parsing the shell, so quoting can fool it; parse it if that matters
+export function denied(rules, command) {
+  const wild = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/ \*$/, '( .*)?').replace(/\*/g, '.*')}$`, 's').test(value);
+  const shell = rules.filter((r) => wild(r.action, 'shell'));
+  return [command, ...command.split(/&&|\|\||[;|&\n()]/)].some((part) => shell.findLast((r) => wild(r.resource, part.trim()))?.effect === 'deny');
 }
 
 // a project's config is loaded in the background when it is first asked about; until then it has no rules and no models
@@ -170,7 +193,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         commands: [],
       };
     },
-    async open({ id, cwd, mode, model, effort, setup, uploads, emit, ask }) {
+    async open({ id, cwd, mode, model, effort, kind, setup, uploads, emit, ask }) {
       let c = await oc.client();
       let location = { directory: cwd }, session, sessionID = id;
       let current = mode, always = [], metadata = {};
@@ -183,7 +206,8 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         const has = session.model;
         if (want && (model || effort || has) && (has?.providerID !== want.providerID || has?.id !== want.id || (has?.variant || '') !== (want.variant || ''))) await c.session.switchModel({ sessionID: id, model: want });
       }
-      const rules = async () => sessionRules(current, await configuredRules(c, location, session?.agent), always, uploads);
+      let configured = [];
+      const rules = async () => sessionRules(current, configured = await configuredRules(c, location, session?.agent), always, uploads, kind);
       if (!id) {
         const ref = model || effort ? await chosen(c, location, model, effort) : null;
         session = await c.session.create({ location, permissions: await rules(), ...(ref ? { model: ref } : {}) });
@@ -385,6 +409,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
           });
         },
         setMode(next) { current = next; return apply(); },
+        denies: (command) => denied(configured, command),
         async stop() {
           stopping = true;
           try {

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { OpenCode } from '@opencode/client';
 import { fail } from './check.js';
@@ -36,7 +37,10 @@ export function target(platform = process.platform, arch = process.arch) {
 
 // what the server, and so every command its agent runs, gets to see of this service's environment
 const PASS = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_\w+|TERM|TZ|TMPDIR|XDG_\w+|SSH_AUTH_SOCK|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR)|(https?|no|all)_proxy)$/i;
-export const childEnv = (env, password) => ({
+const PLUGIN = fileURLToPath(new URL('./opencode-plugin', import.meta.url));
+// bridge: the file that tells Homebot's plugin how to reach the service; the plugin is added here, not to your config files
+export const childEnv = (env, password, bridge = '') => ({
+  ...(bridge ? { OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [{ package: PLUGIN, options: { file: bridge } }] }) } : {}),
   ...Object.fromEntries(Object.entries(env).filter(([k]) => PASS.test(k))),
   OPENCODE_PASSWORD: password, OPENCODE_DISABLE_FREE_MODELS: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
 });
@@ -50,7 +54,7 @@ const sleep = (ms, signal) => new Promise((ok) => {
 });
 
 export function createOpencode({ env = process.env, home = env.HOME || os.homedir(), dir = path.join(home, '.local/share/homebot/opencode'), hashes = HASHES,
-  registry = 'https://registry.npmjs.org', pause = 1000, stable = 60_000, readyWait = 30_000, idle = 60_000 } = {}) {
+  registry = 'https://registry.npmjs.org', pause = 1000, stable = 60_000, readyWait = 30_000, idle = 60_000, bridge = '' } = {}) {
   const installed = path.join(dir, VERSION), binary = path.join(installed, 'bin/opencode');
   const has = () => fs.existsSync(binary);
   let installing = null, progress = 0, installError = '', serverError = '';
@@ -143,7 +147,7 @@ export function createOpencode({ env = process.env, home = env.HOME || os.homedi
     const mask = process.umask(0o077);
     let proc;
     // output is dropped, never copied into Homebot's log: it can repeat a key
-    try { proc = spawn(binary, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], { cwd: home, env: childEnv(env, password), stdio: 'ignore' }); }
+    try { proc = spawn(binary, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], { cwd: home, env: childEnv(env, password, bridge), stdio: 'ignore' }); }
     finally { process.umask(mask); }
     child = proc;
     let gone = '', since = 0;
@@ -223,6 +227,7 @@ export function createOpencode({ env = process.env, home = env.HOME || os.homedi
 
   return {
     home,
+    bridge,
     // a second server with its own empty home, for trying a provider without touching this one's config, keys or log
     sandbox(tmp) {
       const bare = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('XDG_')));

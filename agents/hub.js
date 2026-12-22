@@ -293,6 +293,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     return chat;
   }
 
+  // whose tool call this is: MCP tools say the chat's terminal id, OpenCode's plugin its session id
+  const chatBy = (from) => [...live.values()].find((c) => c.tid === from || c.key === `opencode:${from}`);
+
   return {
     providers: Object.keys(providers),
     info,
@@ -462,12 +465,14 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     },
     // the agent's two terminal tools: `read` the screen, or `run` a command once the person has agreed where that is needed
     terminalId: (key) => live.get(key)?.tid,
-    async terminal(tid, op, { command = '', ask: confirm = false } = {}) {
-      const chat = [...live.values()].find((c) => c.tid === tid);
+    async terminal(from, op, { command = '', ask: confirm = false } = {}) {
+      const chat = chatBy(from);
       if (!chat) throw fail(404, 'That chat is not running.');
+      const { tid } = chat;
       if (op === 'read') return terminal.screen(tid).catch(() => 'The terminal has not been used yet.');
       if (!command.trim() || command.length > 4000) throw fail(400, 'Give a command.');
       if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
+      if (chat.session?.denies?.(command)) return 'Not allowed: your OpenCode settings deny this command.';
       if (chat.mode !== 'auto' || confirm || terminal.NEEDS_YOU.test(command)) {
         const reply = await raise(chat, { kind: 'permission', title: 'Run in the terminal?', detail: command, ...(confirm || terminal.NEEDS_YOU.test(command) ? { stay: true } : {}) });
         if (reply.decision === 'deny') return 'The user said no.';
@@ -480,7 +485,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     },
     // the UI tools: a show_* call is checked (pictures must sit in the chat folder or uploads) and the page draws it from the tool call
     async ui(tid, tool, args) {
-      const chat = [...live.values()].find((c) => c.tid === tid);
+      const chat = chatBy(tid);
       if (!chat) throw fail(404, 'That chat is not running.');
       if (tool.startsWith('ask_') && unattended(chat)) throw fail(400, 'Nobody answers questions in this chat: it is a step of a task, and the workflow moves on when your turn ends. Do not use the ask tools. If this step may ask the user, use ticket_ask; otherwise make a sensible choice and say so in your notes.');
       let r = check(tool, args);
@@ -491,13 +496,13 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     },
     // which chat an agent's tool call comes from, for tools that live elsewhere (the board's)
     chatOf(tid) {
-      const chat = [...live.values()].find((c) => c.tid === tid);
+      const chat = chatBy(tid);
       if (!chat) throw fail(404, 'That chat is not running.');
       return { key: chat.key, cwd: chat.cwd, mode: chat.mode, ask: (a) => raise(chat, a) }; // ask: puts a question to the person, for tools that need their yes
     },
     // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode
     async appTool(tid, tool, a = {}) {
-      const chat = [...live.values()].find((c) => c.tid === tid);
+      const chat = chatBy(tid);
       if (!chat) throw fail(404, 'That chat is not running.');
       if (!apps) return 'Apps are not available here.';
       const page = a.ui && Object.keys(a.ui).length ? ' with its own page' : '';
