@@ -153,6 +153,10 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
         if (what === 'models') return send(res, 200, await providers.readModels(b));
         if (what === 'remove') return send(res, 200, await providers.remove(String(b.id || '')));
         if (what === 'default') return send(res, 200, await providers.setDefault(b.model));
+        const s = providers.signins; // a pasted code is in b: it goes nowhere but to these
+        if (['signin/start', 'signin/status', 'signin/complete', 'signin/cancel'].includes(what)) return send(res, 200, await s[what.slice('signin/'.length)](b));
+        if (what === 'accounts/activate') return send(res, 200, await s.activate(String(b.id || '')));
+        if (what === 'accounts/remove') return send(res, 200, await s.removeAccount(String(b.id || '')));
       }
     }
     if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length));

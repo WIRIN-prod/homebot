@@ -93,8 +93,20 @@ test('with the real OpenCode: from an empty home, add a custom address and key, 
   assert.equal(listed.model, 'acme/m1');
   assert.deepEqual(listed.providers.find((p) => p.id === 'acme').models, [{ id: 'm1', name: 'm1' }]);
 
+  // a browser sign-in up to where the provider would be asked: nothing leaves this machine
+  const offered = (await call('providers/known')).providers.find((p) => p.id === 'openai').signins;
+  assert.match(offered[0].id, /headless|device/);
+  const at = await call('providers/signin/start', { provider: 'openai', method: 'chatgpt-browser' });
+  assert.deepEqual([at.paste, at.serverOnly, at.type], [true, false, 'oauth'], at.error);
+  const pasted = await call('providers/signin/complete', { provider: 'openai', attemptID: at.attemptID, code: 'http://localhost:1455/auth/callback?code=PASTEDSECRET999&state=wrong' });
+  assert.match(pasted.error, /different sign-in/);
+  assert.doesNotMatch(pasted.error, /PASTEDSECRET999/);
+  assert.equal((await call('providers/signin/status', { provider: 'openai', attemptID: at.attemptID })).status, 'pending');
+  await call('providers/signin/cancel', { provider: 'openai', attemptID: at.attemptID });
+  assert.equal((await call('providers/signin/status', { provider: 'openai', attemptID: at.attemptID })).status, 'failed');
+
   const logs = () => everything(path.join(home, '.local/share/opencode/log'));
-  const secrets = new RegExp([GOOD, BAD, POOR, HEADER].join('|'));
+  const secrets = new RegExp([GOOD, BAD, POOR, HEADER, 'PASTEDSECRET999'].join('|'));
   assert.doesNotMatch(logs(), secrets, 'the tests did not reach OpenCode’s log');
   assert.doesNotMatch(fs.readFileSync(path.join(home, '.config/opencode/opencode.jsonc'), 'utf8'), new RegExp(GOOD));
 

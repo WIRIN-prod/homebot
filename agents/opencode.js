@@ -9,7 +9,7 @@ import { fail } from './check.js';
 const NAMES = { shell: 'Bash', edit: 'Edit', write: 'Write', patch: 'Edit', read: 'Read', grep: 'Grep', glob: 'Glob', subagent: 'Agent', webfetch: 'WebFetch', websearch: 'WebSearch' };
 
 // ---- what keys never get out through: a provider's error can repeat the one it was sent ----
-const KEYLIKE = /\b(?:sk|pk|rk|key|gsk|xai)[-_][\w*-]{8,}|\bAIza[\w-]{20,}|\bBearer\s+[\w.*=-]{8,}/g;
+const KEYLIKE = /\b(?:sk|pk|rk|key|gsk|xai)[-_][\w*-]{8,}|\beyJ[\w-]{10,}\.[\w-]+\.[\w-]*|\bgh[opsur]_\w{20,}|\bya29\.[\w-]{20,}|\bAIza[\w-]{20,}|\bBearer\s+[\w.*=-]{8,}/g;
 export const scrubber = (secrets = []) => {
   const known = secrets.filter((s) => typeof s === 'string' && s.length >= 6).sort((a, b) => b.length - a.length);
   return (text) => known.reduce((t, s) => t.split(s).join('[key]'), String(text ?? '')).replace(KEYLIKE, '[key]');

@@ -16,9 +16,11 @@ function setup(t, { sessions = [], tasks } = {}) {
   const config = createOpencodeConfig({ home, env: {} }), creds = [], removed = [];
   let n = 0;
   const entries = () => config.values('').providers || {};
-  const known = [{ id: 'groq', name: 'Groq', methods: [{ type: 'key' }] }, { id: 'copilot', name: 'Copilot', methods: [{ type: 'oauth' }] },
+  const known = [{ id: 'groq', name: 'Groq', methods: [{ type: 'key' }] }, { id: 'copilot', name: 'Copilot', methods: [{ type: 'oauth', id: 'device', label: 'Device code' }] },
+    { id: 'linear', name: 'An MCP server', methods: [{ type: 'oauth', id: 'mcp', label: 'MCP' }] },
     { id: 'azure', name: 'Azure', methods: [{ type: 'key', form: [{ key: 'resourceName', title: 'Resource', required: true, type: 'string' }] }] }];
   const client = {
+    mcp: { list: async () => ({ data: [{ name: 'linear', integrationID: 'linear' }] }) },
     plugin: { list: async () => ({ data: [{ id: 'opencode.config.policy' }] }) },
     integration: { list: async () => ({ data: [...known, ...Object.keys(entries()).filter((id) => !known.some((k) => k.id === id)).map((id) => ({ id, name: entries()[id].name || id, methods: [{ type: 'key' }] }))] }) },
     provider: { list: async () => ({ data: [...new Set([...Object.keys(entries()), ...creds.map((c) => c.integrationID)])].map((id) => ({ id, name: entries()[id]?.name || known.find((k) => k.id === id)?.name || id, settings: entries()[id]?.settings, headers: entries()[id]?.headers })) }) },
@@ -49,7 +51,7 @@ test('a custom provider goes into the config, its key only into the credential s
   const listed = await s.providers.list();
   assert.doesNotMatch(JSON.stringify([made, listed]), new RegExp(`${KEY}|${HEADER}`));
   assert.deepEqual(listed.providers, [{ id: 'my-gateway', name: 'My Gateway', custom: true, kind: 'openai', address: 'https://gw.example/v1', headers: ['X-Team'], hasKey: true,
-    models: [{ id: 'm1', name: 'M One' }], credentials: [{ id: 'cred_1', provider: 'my-gateway', label: 'Homebot', active: true }] }]);
+    models: [{ id: 'm1', name: 'M One' }], credentials: [{ id: 'cred_1', provider: 'my-gateway', label: 'Homebot', active: true, type: 'key' }], editable: true }]);
 
   const anthropic = await s.providers.save(custom({ name: 'Other', kind: 'anthropic', headers: {} }));
   assert.equal(s.config.values('').providers[anthropic.id].package, '@opencode/ai/providers/anthropic-compatible');
@@ -104,13 +106,25 @@ test('bad input is refused', async (t) => {
   assert.equal(s.creds.length, 1);
 });
 
-test('a known provider needs a key, with any extra fields it asks for, and only those with keys are offered', async (t) => {
+test('a known provider needs a key, with any extra fields it asks for, and only those with a key or a sign-in are offered', async (t) => {
   const s = setup(t);
-  assert.deepEqual((await s.providers.known()).providers.map((p) => [p.id, p.fields.map((f) => f.key)]), [['azure', ['resourceName']], ['groq', []]]);
+  assert.deepEqual((await s.providers.known()).providers.map((p) => [p.id, p.key, p.fields.map((f) => f.key), p.signins.map((m) => m.id)]),
+    [['azure', true, ['resourceName'], []], ['copilot', false, [], ['device']], ['groq', true, [], []]]);
   await s.providers.save({ provider: 'azure', key: KEY, fields: { resourceName: 'res', other: 'dropped' } });
   assert.deepEqual(s.creds[0].value, { type: 'key', key: KEY, metadata: { resourceName: 'res' } });
   await s.providers.save({ id: 'azure', provider: 'azure', key: 'sk-SECOND00000000000000' });
   assert.deepEqual(s.creds.map((c) => c.value), [{ type: 'key', key: 'sk-SECOND00000000000000', metadata: { resourceName: 'res' } }]);
+});
+
+test('accounts are listed without their tokens, and saving a key leaves the sign-ins alone', async (t) => {
+  const s = setup(t), TOKEN = 'ACCESSTOKEN0123456789';
+  s.creds.push({ id: 'cred_o', integrationID: 'copilot', label: 'Work', active: true, value: { type: 'oauth', access: TOKEN, refresh: TOKEN } });
+  const [p] = (await s.providers.list()).providers;
+  assert.deepEqual([p.id, p.hasKey, p.editable, p.credentials.map((c) => [c.label, c.type])], ['copilot', false, true, [['Work', 'oauth']]]);
+  assert.doesNotMatch(JSON.stringify(p), new RegExp(TOKEN));
+  s.creds.push({ id: 'cred_g', integrationID: 'groq', label: 'Mine', active: true, value: { type: 'oauth', access: TOKEN } });
+  await s.providers.save({ provider: 'groq', key: KEY });
+  assert.deepEqual(s.removed, [], 'a sign-in is another account, not the key it replaces');
 });
 
 test('removing says what still uses it, and takes the key and the entry with it', async (t) => {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loaded, scrubber } from './opencode.js';
+import { createSignins } from './opencode-signin.js';
 import { fail } from './check.js';
 
 const PACKAGES = { openai: '@opencode/ai/providers/openai-compatible', anthropic: '@opencode/ai/providers/anthropic-compatible' };
@@ -60,6 +61,12 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
     catch (e) { if (e.status) throw e; throw fail(502, `OpenCode: ${scrubber(secrets)(e.message)}`); }
   }
 
+  // OpenCode reads what was just written or signed in to a moment later
+  async function shown(check) {
+    for (const until = Date.now() + settle; Date.now() < until && !(await check()); await sleep(200));
+  }
+  const signins = createSignins({ open, location, shown: (c, id) => shown(async () => (await c.model.list({ location: location() })).data.some((m) => m.providerID === id)) });
+
   async function list() {
     if (!oc.installed()) return { installed: false, model: '', providers: [] };
     const c = await open();
@@ -70,24 +77,29 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
     const ids = [...new Set([...listed.map((p) => p.id), ...Object.keys(mine), ...creds.map((x) => x.integrationID).filter((id) => llm.has(id))])];
     const providers = ids.map((id) => {
       const entry = mine[id] || {}, custom = isCustom(entry);
-      // only these four fields: what OpenCode lists holds the key itself
-      const credentials = creds.filter((x) => x.integrationID === id).map((x) => ({ id: x.id, provider: x.integrationID, label: x.label, active: x.active }));
+      // only these fields: what OpenCode lists holds the keys and tokens themselves
+      const credentials = creds.filter((x) => x.integrationID === id).map((x) => ({ id: x.id, provider: x.integrationID, label: x.label, active: x.active, type: x.value?.type }));
       const found = custom ? Object.entries(entry.models || {}).map(([m, v]) => ({ id: m, name: v?.name || m }))
         : models.filter((m) => m.providerID === id && m.enabled !== false).map((m) => ({ id: m.id, name: m.name }));
       return {
         id, name: entry.name || listed.find((p) => p.id === id)?.name || known.find((k) => k.id === id)?.name || id,
         custom, ...(custom ? { kind: kindOf(entry), address: bare(entry.settings.baseURL) } : {}),
-        headers: Object.keys(entry.headers || {}), hasKey: credentials.length > 0 || !!entry.settings?.apiKey, models: found, credentials,
+        headers: Object.keys(entry.headers || {}), hasKey: credentials.some((x) => x.type === 'key') || !!entry.settings?.apiKey, models: found, credentials,
+        editable: custom || !!keyMethod(known.find((k) => k.id === id)) || signins.methods(known.find((k) => k.id === id)).length > 0,
       };
     });
     return { installed: true, model: defaultModel(), providers };
   }
 
-  // the providers OpenCode knows that take a key; ones with only a sign-in are not offered here
+  // the providers OpenCode knows that take a key or a sign-in; the sign-ins of MCP servers are not providers
   async function known() {
     const c = await open(), mine = entries();
-    return { providers: (await integrations(c)).filter((i) => keyMethod(i) && !isCustom(mine[i.id]))
-      .map((i) => ({ id: i.id, name: i.name, fields: (keyMethod(i).form || []).map((f) => ({ key: f.key, title: f.title || f.key, placeholder: f.placeholder || '', required: !!f.required && !f.when })) }))
+    const [all, mcp] = await Promise.all([integrations(c), c.mcp.list({ location: location() })]);
+    const servers = new Set(mcp.data.map((s) => s.integrationID));
+    return { providers: all.filter((i) => !isCustom(mine[i.id]) && !servers.has(i.id))
+      .map((i) => ({ id: i.id, name: i.name, key: !!keyMethod(i), signins: signins.methods(i),
+        fields: (keyMethod(i)?.form || []).map((f) => ({ key: f.key, title: f.title || f.key, placeholder: f.placeholder || '', required: !!f.required && !f.when })) }))
+      .filter((p) => p.key || p.signins.length)
       .sort((a, b) => a.name.localeCompare(b.name)) };
   }
 
@@ -158,11 +170,6 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
     return { id, custom: isCustom(old), old, entry: { ...old }, creds, key, metadata: active?.value.metadata, secrets: [key, ...Object.values(old?.headers || {})] };
   }
 
-  // OpenCode reads the config file a moment after it is written
-  async function shown(check) {
-    for (const until = Date.now() + settle; Date.now() < until && !(await check()); await sleep(200));
-  }
-
   async function save(form) {
     const c = await open();
     const p = await plan(c, form);
@@ -191,7 +198,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
       if (p.typed || (fields && p.key)) {
         await c.credential.create({ integrationID: p.id, label: 'Homebot', value: { type: 'key', key: p.key, ...(p.metadata ? { metadata: p.metadata } : {}) } });
         // the key it replaces goes; after a new address every old one goes, so none can be switched back to and sent there
-        for (const x of p.creds) if (x.active || p.changed) await c.credential.remove({ credentialID: x.id });
+        for (const x of p.creds) if ((x.active && x.value?.type === 'key') || p.changed) await c.credential.remove({ credentialID: x.id });
       }
       const first = p.custom ? Object.keys(p.entry.models)[0] : '';
       await shown(async () => (await c.model.list({ location: location() })).data.some((m) => m.providerID === p.id && (!first || m.id === first)));
@@ -246,6 +253,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
   }
 
   return {
+    signins,
     list,
     known,
     save,
