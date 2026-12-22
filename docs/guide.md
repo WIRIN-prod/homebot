@@ -234,7 +234,7 @@ Enter these under **Pipelines** for the project whose folder Homebot runs from (
 
 | Step | Command |
 |---|---|
-| Web app tests | `npm ci && npm test` |
+| Web app tests | `npm install --no-audit --no-fund --no-package-lock && npm test` |
 | Agent tests | `cd agents && npm ci && npm test` |
 | Web image | `docker build -t homebot-check . && docker image rm homebot-check` |
 
