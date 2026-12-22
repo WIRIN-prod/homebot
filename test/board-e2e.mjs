@@ -509,7 +509,7 @@ await check('phone: the git bar of a step\'s chat merges its open pull request',
   await phone.getByRole('combobox', { name: 'Column' }).click();
   await phone.getByRole('option', { name: /^Done/ }).click();
   await phone.locator('.ticket-card', { hasText: 'A coloured banner' }).click();
-  await phone.locator('.ticket-inside').getByRole('button', { name: 'Open chat' }).first().click();
+  await phone.getByRole('group', { name: 'Live view of the run' }).getByRole('button', { name: /Review/ }).click(); // in the ticket's folder: a sub-ticket's goes once its work is joined
   const bar = phone.locator('.git-bar');
   await bar.getByRole('button', { name: 'Merge', exact: true }).click({ timeout: 15_000 });
   const dialog = await mergeDialog(phone, { remove: false });
