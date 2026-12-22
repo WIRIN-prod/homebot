@@ -29,6 +29,7 @@ import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { checkBranch } from './branch-check.js';
 import { createNotices } from './notices.js';
+import { readyAgents } from './ready.js';
 import { forApp } from '../lib/notify.js';
 import { usageHistory } from './usage-history.js';
 import { addWorktree, commitAll, createPullRequest, diffOf, mergePullRequest, prDetail, pullBranch, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
@@ -76,7 +77,7 @@ function servePage(req, res, apps, rest) {
 
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, ready = () => [], home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
@@ -146,7 +147,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if (url.pathname === '/api/workspace' && get) { // the chats of a ticket's run come apart from yours
       const w = workspace.view();
-      return send(res, 200, { ...w, sessions: w.sessions.filter((s) => !boardOnly(s)), steps: w.sessions.filter(boardOnly), tickets: tasks?.news() || [], notices: notices.list() });
+      return send(res, 200, { ...w, ready: ready(), sessions: w.sessions.filter((s) => !boardOnly(s)), steps: w.sessions.filter(boardOnly), tickets: tasks?.news() || [], notices: notices.list() });
     }
     if (url.pathname === '/api/notices' && get) { // the Android app asks by itself while its page is closed or asleep
       const after = url.searchParams.get('after');
@@ -374,7 +375,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text: run.message, url: `/?app=${encodeURIComponent(app)}` });
     if (!fake) notify({ kind: 'failed', title: app, text: run.message }).catch(() => {}); // ntfy out of reach must not stop the service
   }, fake ? 1000 : undefined);
-  createServer({ hub, workspace, opencode, apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  createServer({ hub, workspace, opencode, ready: fake ? () => ['claude', 'codex', 'opencode'] : () => readyAgents({ opencode }), apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, apps });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }

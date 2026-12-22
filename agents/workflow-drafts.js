@@ -19,7 +19,7 @@ export const SETUP_HELP = {
   turns: 'a limit on its turns, 1 to 500; leave out for none; Claude only',
   ownSettings: 'false to leave out the user\'s own settings and hooks (the project\'s still load); leave out to load them; Claude only',
 };
-export const MODE_HELP = { ask: 'asks before acting', edits: 'may edit files, asks for the rest', read: 'reads and plans only', auto: 'works by itself (Claude only); what steps nobody watches need' };
+export const MODE_HELP = { ask: 'asks before acting', edits: 'may edit files, asks for the rest', read: 'reads and plans only', auto: 'works by itself (Claude and OpenCode; nothing checks what OpenCode runs); what Claude steps nobody watches need' };
 
 // new steps have no place yet: lay the graph out again, each step one column after what it waits for
 function place(wf) {
@@ -132,7 +132,9 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
       if (!given || !Array.isArray(given.nodes) || !Array.isArray(given.edges)) throw fail(400, 'Send the whole workflow: name, worktree, nodes and edges.');
       const was = new Map(old.nodes.map((n) => [n.id, n]));
       // what it leaves out of a step stays as it was; where steps sit on the graph is not its business
-      const nodes = given.nodes.map((n) => ({ ...BLANK, x: 0, y: 0, ...was.get(n?.id), ...n, ...(was.has(n?.id) ? { x: was.get(n.id).x, y: was.get(n.id).y } : { x: 0, y: 0 }) }));
+      // Auto is not carried over to OpenCode, where nothing checks the commands: the chat has to ask for it
+      const unchecked = (n) => n?.provider === 'opencode' && !n.mode && was.get(n.id)?.provider !== 'opencode';
+      const nodes = given.nodes.map((n) => ({ ...BLANK, x: 0, y: 0, ...was.get(n?.id), ...n, ...(unchecked(n) ? { mode: 'edits' } : {}), ...(was.has(n?.id) ? { x: was.get(n.id).x, y: was.get(n.id).y } : { x: 0, y: 0 }) }));
       let next = checkWorkflow({ id, name: given.name ?? old.name, worktree: given.worktree ?? old.worktree, nodes, edges: given.edges }, hub.providers);
       const { agents, columns, tools, mcp, subagentModels } = await api.options();
       // a tool name it adds must be one of Claude's, or belong to an MCP server that is configured here (Homebot's own included)

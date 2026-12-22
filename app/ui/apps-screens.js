@@ -69,7 +69,7 @@ export function AppsDashboard({ apps, onOpen, nav }) {
               {STATES.map(([key, name, , tone]) => <ToggleGroupItem key={key} value={key} className="state-tab h-auto flex-1 flex-col gap-0.5 py-1.5" aria-label={`${name}: ${counts[key]}`}>
                 <span className={cn('h-0.5 w-5 rounded-full', tone)}/><span className="text-base font-semibold tabular-nums">{counts[key]}</span><span className="text-xs text-muted-foreground @max-lg:hidden">{name}</span></ToggleGroupItem>)}
             </ToggleGroup>
-            {!groups.length && <p className="py-2 text-sm text-muted-foreground">{apps?.length ? `Nothing ${STATES.find(([k]) => k === current)[1].toLowerCase()} in this period.` : 'No apps yet. Ask Claude or Codex in a chat to build one.'}</p>}
+            {!groups.length && <p className="py-2 text-sm text-muted-foreground">{apps?.length ? `Nothing ${STATES.find(([k]) => k === current)[1].toLowerCase()} in this period.` : 'No apps yet. Ask Claude, Codex or OpenCode in a chat to build one.'}</p>}
             <ul className="flex flex-col">
               {groups.map((g) => <li key={g.name} className="app-group border-t py-2 first:border-t-0">
                 <button type="button" className="flex w-full items-center gap-2 text-left" aria-expanded={open === g.name} onClick={() => setOpen(open === g.name ? '' : g.name)}>

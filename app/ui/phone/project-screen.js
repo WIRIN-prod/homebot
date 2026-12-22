@@ -12,19 +12,22 @@ import { SidebarMenu } from '@/components/ui/sidebar';
 import { AGENT_ICON, ChatRows, ProjectMenu, Waiting } from '../projects';
 import { SessionList } from '../sessions';
 import { Problem } from '../forms';
-import { agentApi, PROVIDERS } from '../../../lib/chat';
+import { agentApi, PROVIDERS, startAgent } from '../../../lib/chat';
+import OpencodeSetup from '../opencode-setup';
 import { PhoneHeader } from './phone-shell';
 
 const segmentOf = {}; // which segment each project was left on, so Back from a file lands on Files again
 
-function NewChatBox({ project, onCreated }) {
+const lastAgent = () => { try { return localStorage.getItem('homebot-new-agent') || ''; } catch { return ''; } };
+
+function NewChatBox({ project, ready, onCustomize, onCreated }) {
   const [text, setText] = useState('');
-  const [provider, setProvider] = useState('claude');
+  const [picked, setProvider] = useState('');
+  const provider = picked || startAgent(lastAgent(), ready);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false); // state lags a frame: two quick taps would start two chats
   const [error, setError] = useState('');
-  useEffect(() => { try { const p = localStorage.getItem('homebot-new-agent'); if (PROVIDERS[p]) setProvider(p); } catch {} }, []);
-  const other = Object.keys(PROVIDERS).find((p) => p !== provider);
+  const keys = Object.keys(PROVIDERS), other = keys[(keys.indexOf(provider) + 1) % keys.length];
   const Icon = AGENT_ICON[provider];
   async function send() {
     const words = text.trim();
@@ -44,6 +47,7 @@ function NewChatBox({ project, onCreated }) {
   }
   return <div className="shrink-0 border-t p-2">
     <Problem>{error}</Problem>
+    <OpencodeSetup provider={provider} cwd={project.cwd} onCustomize={onCustomize} className="mb-2"/>
     <InputGroup className="bg-secondary dark:bg-secondary">
       <InputGroupTextarea value={text} rows={1} className="max-h-32" aria-label={`New chat in ${project.label}`} placeholder={`New ${PROVIDERS[provider]} chat in ${project.label}…`}
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); send(); } }}/>
@@ -56,7 +60,7 @@ function NewChatBox({ project, onCreated }) {
 }
 
 // id: the project's id, 'none' for chats in no project; files(cwd): the Files pane for that folder
-export default function ProjectScreen({ id, workspace, terminals, files, onBack, onOpenChat, onOpenTerm, onGo, onEditChat, onEditTerm, onFlag, onAnswer, onArrange, onEditProject, onMemory }) {
+export default function ProjectScreen({ id, workspace, terminals, files, onBack, onOpenChat, onOpenTerm, onGo, onEditChat, onEditTerm, onFlag, onAnswer, onArrange, onEditProject, onMemory, onCustomize }) {
   const [segment, setSegment] = useState(segmentOf[id] || 'chats');
   const [showParked, setShowParked] = useState(false);
   const pick = (to) => { segmentOf[id] = to; setSegment(to); };
@@ -100,7 +104,7 @@ export default function ProjectScreen({ id, workspace, terminals, files, onBack,
           {showParked && rows(resting.sort((a, b) => (b.updated || 0) - (a.updated || 0)))}
         </SidebarMenu>
       </div>
-      {hasFiles && <NewChatBox project={project} onCreated={async (sid) => { await workspace.refresh(); onOpenChat(sid); }}/>}
+      {hasFiles && <NewChatBox project={project} ready={workspace.ready} onCustomize={onCustomize} onCreated={async (sid) => { await workspace.refresh(); onOpenChat(sid); }}/>}
     </>}
   </div>;
 }

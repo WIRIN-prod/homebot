@@ -14,7 +14,7 @@ import { SessionList, terminalState } from './sessions';
 import ScheduleDialog from './schedule-dialog';
 import UsageHistory from './usage-history';
 import { useUsage, windowsOf } from './usage';
-import { agentApi, ago, isClutter, latestByProject, projectFor, PROVIDERS, relOf, resetsIn, shownProjects } from '../../lib/chat';
+import { agentApi, ago, isClutter, latestByProject, METERED, projectFor, PROVIDERS, relOf, resetsIn, shownProjects } from '../../lib/chat';
 
 // a card with a title row
 const Section = ({ title, className, empty, children }) => <section className={cn('flex flex-col rounded-xl border bg-card pb-2 shadow-xs', className)} aria-label={title}>
@@ -194,11 +194,11 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
           </Section>
         </div>
         <Section title="Usage left">
-          <div className="grid gap-6 px-3.5 @lg:grid-cols-2 @3xl:grid-cols-1">{Object.keys(PROVIDERS).map((p) => <Usage key={p} provider={p}/>)}</div>
+          <div className="grid gap-6 px-3.5 @lg:grid-cols-2 @3xl:grid-cols-1">{METERED.map((p) => <Usage key={p} provider={p}/>)}</div>
           <UsageHistory/>
         </Section>
       </div>
     </div>
-    <ScheduleDialog dialog={later} projects={projects} latest={latest} onDone={(made) => { setLater(null); if (made) workspace.refresh(); }}/>
+    <ScheduleDialog dialog={later} projects={projects} latest={latest} ready={workspace.ready} onDone={(made) => { setLater(null); if (made) workspace.refresh(); }}/>
   </section>;
 }

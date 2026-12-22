@@ -1,6 +1,6 @@
 'use client';
 
-// One conversation with Claude or Codex: an open session, or a past chat you are reading.
+// One conversation with Claude, Codex or OpenCode: an open session, or a past chat you are reading.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -34,12 +34,13 @@ import { AgentCard, Steps, Thinking, Tool } from './steps';
 import { Element, ElementContext } from './elements';
 import { Choices } from './elements/choice-ask';
 import FileDrawer from './file-drawer';
+import OpencodeSetup from './opencode-setup';
 import { PhoneHeader } from './phone/phone-shell';
 import FiveHourBar from './phone/usage-bar';
 import UsageSheet from './phone/usage-sheet';
 import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash } from '../../lib/chat';
 
-const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'] };
+const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'], opencode: [AGENT_ICON.opencode, 'text-opencode'] };
 // sending always takes you to the bottom, wherever you were reading
 function Follow({ when }) {
   const { scrollToEnd } = useMessageScroller();
@@ -457,6 +458,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
       {!side && cwd && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
+      {session && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setCatalogRound((n) => n + 1)} onCustomize={onCustomize}/>}
       {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider === 'claude' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, model: !!hello, info: !side && <>

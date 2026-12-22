@@ -4,7 +4,7 @@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Meters, useUsage } from '../usage';
 import UsageHistory from '../usage-history';
-import { PROVIDERS } from '../../../lib/chat';
+import { METERED, PROVIDERS } from '../../../lib/chat';
 
 function ProviderMeters({ provider }) {
   const { got, now } = useUsage(provider);
@@ -18,7 +18,7 @@ export default function UsageSheet({ open, onClose, providers }) {
   return <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
     <SheetContent side="bottom" className="usage-sheet max-h-[85dvh] overflow-auto pb-[calc(1rem+env(safe-area-inset-bottom))]">
       <SheetHeader><SheetTitle>Usage</SheetTitle><SheetDescription>What is left of each window, and when it resets.</SheetDescription></SheetHeader>
-      {open && providers.map((p) => <ProviderMeters key={p} provider={p}/>)}
+      {open && providers.filter((p) => METERED.includes(p)).map((p) => <ProviderMeters key={p} provider={p}/>)}
       <UsageHistory/>
     </SheetContent>
   </Sheet>;

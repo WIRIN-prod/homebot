@@ -342,3 +342,11 @@ test('without OpenCode installed there are no chats, no error, and nothing is st
 test('a deleted session has no version', async () => {
   assert.equal(await opencodeProvider(server()).version('ses_gone'), null);
 });
+
+test('the catalog groups models under their provider’s name', async () => {
+  const oc = server();
+  const client = await oc.client();
+  client.provider = { list: async () => ({ data: [{ id: 'acme', name: 'Acme AI' }] }) };
+  const got = await opencodeProvider(oc).catalog(os.tmpdir());
+  assert.deepEqual(got.models.map((m) => m.group), [undefined, 'Acme AI']);
+});

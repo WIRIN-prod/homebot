@@ -16,6 +16,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Problem } from './forms';
 import StatusDot from './status-dot';
+import useAutoConfirm from './auto-confirm';
 import { agentApi, modesFor, PROVIDERS } from '../../lib/chat';
 
 export const DOT = { needs: 'asking', gated: 'asking', asking: 'asking', running: 'running', done: 'finished', failed: 'failed', stopped: 'failed', waiting: '', idle: '' };
@@ -162,6 +163,7 @@ function Advanced({ node, options, onChange }) {
 // who does a step, how freely, with which skills, where its card sits, whether it waits for you, and what it is told
 function StepForm({ wf, node, board, options, onChange, onRemove }) {
   const set = (k) => (v) => onChange({ ...node, [k]: v });
+  const [guard, confirmAuto] = useAutoConfirm();
   const agent = options?.agents.find((a) => a.provider === node.provider), known = !!agent && !agent.error;
   const models = [[NONE, agent?.models.find((m) => !m.value)?.label || 'Default'], ...(agent?.models || []).filter((m) => m.value).map((m) => [m.value, m.label])];
   const effortsOf = (model) => agent?.models.find((m) => m.value === model)?.efforts || [];
@@ -176,7 +178,8 @@ function StepForm({ wf, node, board, options, onChange, onRemove }) {
       onChange={(v) => { const model = v === NONE ? '' : v; onChange({ ...node, model, effort: effortsOf(model).includes(node.effort) ? node.effort : '' }); }}/></Field>
     <Field id="step-effort" label="Effort"><Pick key={node.model || NONE} id="step-effort" value={node.effort || NONE} onChange={(v) => set('effort')(v === NONE ? '' : v)} items={withOwn([[NONE, 'Default'], ...effortsOf(node.model).map((e) => [e, e[0].toUpperCase() + e.slice(1)])], node.effort, known)}/></Field>
     {agent?.error && <p className="text-xs text-muted-foreground sm:col-span-2">{PROVIDERS[node.provider]}’s models and skills could not be read: {agent.error} What is set here stays as it is.</p>}
-    <Field id="step-mode" label="Permissions"><Pick id="step-mode" value={node.mode} onChange={set('mode')} items={modesFor(node.provider)}/></Field>
+    <Field id="step-mode" label="Permissions"><Pick id="step-mode" value={node.mode} onChange={(mode) => guard(node.provider, mode, () => set('mode')(mode))} items={modesFor(node.provider)}/></Field>
+    {confirmAuto}
     <Field id="step-column" label="Card sits in, while this step runs"><Pick id="step-column" value={node.column || NONE} onChange={(v) => set('column')(v === NONE ? '' : v)} items={withOwn([[NONE, 'Where it already is'], ...board.columns.filter((c) => c.role === 'work').map((c) => [c.id, c.name])], node.column, true)}/></Field>
     <Field id="step-back" label="Sends work back to, when it finds something wrong" className="sm:col-span-2"><Pick id="step-back" value={node.back || NONE} onChange={(v) => set('back')(v === NONE ? '' : v)} items={backs.some(([v]) => v === (node.back || NONE)) ? backs : [...backs, [node.back, `${nameOf(node.back)} (not before this step)`]]}/>
       {node.back && <p className="text-xs text-muted-foreground">{nameOf(node.back)} fixes it in a fresh chat, then this step checks again: up to three times, then the ticket needs you.</p>}</Field>

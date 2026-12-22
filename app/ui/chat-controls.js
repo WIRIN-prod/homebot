@@ -13,7 +13,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Problem, Rows, useLast } from './forms';
-import { agentApi } from '../../lib/chat';
+import { agentApi, PROVIDERS } from '../../lib/chat';
 
 // extra: items put first (a phone puts the header's buttons here); live: false for a past chat, which has only those
 export function ChatMenu({ provider, started, thinking, onThinking, onOpen, onFork, onSide, onReload, onRestart, extra, live = true }) {
@@ -32,7 +32,7 @@ export function ChatMenu({ provider, started, thinking, onThinking, onOpen, onFo
         <DropdownMenuItem disabled={!started} onClick={onFork}><GitFork/>Fork chat</DropdownMenuItem>
         <DropdownMenuItem disabled={!started} onClick={onSide}><MessagesSquare/>Side chat</DropdownMenuItem>
         <DropdownMenuItem disabled={!started} onClick={onReload}><BookOpen/>Reload skills and plugins</DropdownMenuItem>
-        <DropdownMenuItem disabled={!started} onClick={onRestart} title="Reloads skills, plugins, MCP servers and settings"><RotateCw/>Restart {provider === 'codex' ? 'Codex' : 'Claude'} (reload)</DropdownMenuItem>
+        <DropdownMenuItem disabled={!started} onClick={onRestart} title="Reloads skills, plugins, MCP servers and settings"><RotateCw/>Restart {PROVIDERS[provider]} (reload)</DropdownMenuItem>
         <DropdownMenuCheckboxItem checked={thinking} onCheckedChange={onThinking}><Brain/>Show thinking</DropdownMenuCheckboxItem>
       </DropdownMenuGroup></>}
     </DropdownMenuContent>

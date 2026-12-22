@@ -164,3 +164,16 @@ test('the chat’s process has the workflow’s tools and no others, also when i
   assert.ok(inside.includes('workflow_get') && !inside.some((n) => /terminal|app_|ticket|secret/.test(n)));
   assert.ok(other.includes('terminal_run') && !other.some((n) => n.startsWith('workflow_')));
 });
+
+test('a step the chat moves to OpenCode does not get Auto unless it says so', async (t) => {
+  const s = setup(t);
+  const hub = createHub({ claude: fakeProvider('claude'), opencode: fakeProvider('opencode') }, { idleMs: 30, cacheMs: 0 });
+  t.after(() => hub.close());
+  const workspace = createWorkspace({ hub, file: path.join(s.at, 'w2.json'), every: 0 });
+  const drafts = createDrafts({ workspace, hub, tasks: s.tasks, home: s.at, file: path.join(s.at, 'd2.json') });
+  const { use, get } = await talking({ drafts, workspace });
+  const { rev, workflow } = await get();
+  const nodes = workflow.nodes.map((n, i) => (i ? n : { ...n, provider: 'opencode', mode: undefined, model: '', effort: '', skills: [] }));
+  await use('workflow_propose', { rev, workflow: { ...workflow, nodes } });
+  assert.equal(drafts.view(ID).workflow.nodes[0].mode, 'edits');
+});

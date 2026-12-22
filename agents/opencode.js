@@ -158,13 +158,15 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
     async catalog(cwd) {
       const c = await oc.client(), location = { directory: cwd };
       await loaded(c, location);
-      const [{ data: models }, { data: usual }] = await Promise.all([c.model.list({ location }), c.model.default({ location })]);
+      const [{ data: models }, { data: usual }, providers] = await Promise.all([c.model.list({ location }), c.model.default({ location }),
+        c.provider?.list({ location }).then((r) => r.data, () => [])]);
+      const group = (m) => providers?.find((p) => p.id === m.providerID)?.name || m.providerID;
       const efforts = (m) => (m?.variants || []).map((v) => v.id);
       const found = models.filter((m) => m.enabled !== false);
       const first = usual && found.find((m) => m.providerID === usual.providerID && m.id === usual.id);
       return {
         models: [{ value: '', label: first ? `${first.name} (default)` : 'Default', short: first?.name || 'Default', efforts: efforts(first) },
-          ...found.map((m) => ({ value: `${m.providerID}/${m.id}`, label: m.name, efforts: efforts(m) }))],
+          ...found.map((m) => ({ value: `${m.providerID}/${m.id}`, label: m.name, group: group(m), efforts: efforts(m) }))],
         commands: [],
       };
     },
