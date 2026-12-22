@@ -29,13 +29,14 @@ function held() {
     } });
   } };
 }
+const endTurn = async (chat) => { const end = await until(() => turns.get(chat)); turns.delete(chat); end(); };
 // reports from a step's chat, then ends its turn
 async function report(tasks, chat, args) {
   await tool(tasks, chat, 'ticket_report', args);
-  (await until(() => turns.get(chat)))();
+  await endTurn(chat);
 }
 
-function setup(t, { at = dir() } = {}) {
+function setup(t, { at = dir(), told = [], now } = {}) {
   const hub = createHub({ claude: held() }, { idleMs: 30, cacheMs: 0 });
   const workspace = createWorkspace({ hub, file: path.join(at, 'workspace.json'), every: 0 });
   if (!workspace.view().projects.length) {
@@ -45,9 +46,9 @@ function setup(t, { at = dir() } = {}) {
     fs.writeFileSync(path.join(repo, 'base'), 'base\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'first');
     workspace.saveProjects([{ id: 'p', label: 'P', cwd: repo }]);
   }
-  const tasks = createTasks({ workspace, hub, apps: { runTask: async () => ({ run: 'r' }) }, addWorktree, file: path.join(at, 'tasks.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
+  const tasks = createTasks({ workspace, hub, apps: { runTask: async () => ({ run: 'r' }) }, addWorktree, notify: (n) => told.push(n), ...(now ? { now } : {}), file: path.join(at, 'tasks.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
   t.after(() => hub.close());
-  return { tasks, hub, workspace, at };
+  return { tasks, hub, workspace, at, told };
 }
 const card = (tasks, id) => tasks.view().tasks.find((x) => x.id === id);
 const impl = (tasks, id) => card(tasks, id).steps.implement;
@@ -162,7 +163,7 @@ test('one that fails does not stop the others; what waits for it is not built an
   assert.equal(impl(tasks, id).state, 'running', 'b goes on');
   await build(tasks, workspace, b, 'b');
   await until(() => impl(tasks, id).state === 'failed');
-  assert.match(impl(tasks, id).line, /#2 could not be built.*#4 still waits/);
+  assert.match(impl(tasks, id).line, /#2 could not be built.*#4 waits for #2, which is not done/);
   assert.equal(card(tasks, made.c.id).work, undefined);
   assert.equal(card(tasks, made.b.id).column, 'done');
 });
@@ -199,4 +200,177 @@ test('a restart carries every open session on', async (t) => {
 test('the number of sessions at once is checked', () => {
   assert.equal(checkBoard({ ...BOARD, sessions: undefined }, [DEFAULT]).sessions, 6);
   for (const n of [0, 21, 1.5, 'x']) assert.throws(() => checkBoard({ ...BOARD, sessions: n }, [DEFAULT]), /Sessions at once/);
+});
+
+// a sub-ticket's session writes a file in its folder, commits it and reports
+async function write(tasks, workspace, r, file, content) {
+  const { cwd } = sessionOf(workspace, r.session);
+  fs.writeFileSync(path.join(cwd, file), content); git(cwd, 'add', '-A'); git(cwd, 'commit', '-qm', `${file}: ${content}`);
+  await report(tasks, r.chat, { notes: `wrote ${content}` });
+  return cwd;
+}
+// the next message that chat gets, after the first `seen`
+const message = (hub, chat, seen) => until(async () => (await said(hub, chat))[seen]);
+
+test('a failure is told at once and only once; Continue starts what failed and what waited, in the folders they had', async (t) => {
+  const { tasks, workspace, told } = setup(t);
+  const { id, made } = await planned(tasks, ['a', 'b', 'c'], { c: ['a'] });
+  await tasks.start(id, 'implement');
+  const [a, b] = await open(tasks, id, 2);
+  const { cwd } = sessionOf(workspace, a.session);
+  fs.writeFileSync(path.join(cwd, 'half'), 'half\n'); git(cwd, 'add', '-A'); git(cwd, 'commit', '-qm', 'half');
+  await report(tasks, a.chat, { failed: true, notes: 'cannot' });
+  await until(() => told.length);
+  assert.equal(impl(tasks, id).state, 'running');
+  assert.match(`${told[0].title} ${told[0].text}`, /#2 a/);
+  await build(tasks, workspace, b, 'b');
+  await until(() => impl(tasks, id).state === 'failed');
+  await wait(30);
+  assert.equal(told.length, 1, 'the end of the step is not a second notice');
+  tasks.news(); // nor is the page's list
+
+  await tasks.resume(id);
+  await tasks.start(id, 'implement');
+  const [again] = await open(tasks, id, 1);
+  assert.equal(again.sub, made.a.id, 'b stays done');
+  assert.equal(sessionOf(workspace, again.session).cwd, cwd);
+  assert.ok(fs.existsSync(path.join(cwd, 'half')));
+});
+
+test('a conflict goes back to the chat that did the work, then joins; others join meanwhile', async (t) => {
+  const { tasks, workspace, hub } = setup(t);
+  const { id, made } = await planned(tasks, ['a', 'b', 'c']);
+  await tasks.start(id, 'implement');
+  const [a, b, c] = await open(tasks, id, 3);
+  const root = card(tasks, id).cwd;
+  await write(tasks, workspace, a, 'same', 'from a\n');
+  await until(() => card(tasks, made.a.id).column === 'done');
+  const cwd = await write(tasks, workspace, b, 'same', 'from b\n');
+  const text = await message(hub, b.chat, 1);
+  assert.match(text, /same/);
+  assert.match(text, /rebase/);
+  assert.match(text, /both sides/);
+  assert.match(text, /tests/);
+  assert.match(text, /ticket_report/);
+  await build(tasks, workspace, c, 'c'); // does not wait for the conflict
+  await until(() => card(tasks, made.c.id).column === 'done');
+  assert.equal(card(tasks, made.b.id).column !== 'done', true);
+  fs.writeFileSync(path.join(cwd, 'same'), 'from a\nfrom b\n');
+  git(cwd, 'add', 'same'); execFileSync('git', ['-C', cwd, 'rebase', '--continue'], { stdio: 'pipe', env: { ...process.env, GIT_EDITOR: 'true' } });
+  await report(tasks, b.chat, { notes: 'resolved' });
+  await until(() => impl(tasks, id).state === 'done');
+  assert.equal(fs.readFileSync(path.join(root, 'same'), 'utf8'), 'from a\nfrom b\n');
+  assert.ok(fs.existsSync(path.join(root, 'c')));
+  assert.equal(git(root, 'rev-list', '--merges', '--count', 'HEAD'), '0');
+  assert.match(tasks.detail(id).steps.implement.notes, /wrote from b[\s\S]*resolved/);
+});
+
+test('a conflict still there after three tries fails that ticket and keeps its work', async (t) => {
+  const { tasks, workspace, hub, told } = setup(t);
+  const { id, made } = await planned(tasks, ['a', 'b']);
+  await tasks.start(id, 'implement');
+  const [a, b] = await open(tasks, id, 2);
+  await write(tasks, workspace, a, 'same', 'from a\n');
+  await until(() => card(tasks, made.a.id).column === 'done');
+  const cwd = await write(tasks, workspace, b, 'same', 'from b\n');
+  for (let i = 1; i <= 3; i++) {
+    await message(hub, b.chat, i);
+    assert.equal(told.length, 0);
+    await report(tasks, b.chat, { notes: 'I tried' });
+  }
+  await until(() => impl(tasks, id).state === 'failed');
+  assert.equal((await said(hub, b.chat)).length, 4);
+  assert.match(tasks.detail(made.b.id).work.notes, /conflicts[\s\S]*same/);
+  assert.ok(fs.existsSync(cwd));
+  assert.match(git(cwd, 'log', '--all', '--format=%s'), /same: from b/);
+});
+
+test('a restart between the report and the join still joins it', async (t) => {
+  const at = dir(), one = setup(t, { at });
+  const { id } = await planned(one.tasks, ['a', 'b']);
+  await one.tasks.start(id, 'implement');
+  const [a] = await open(one.tasks, id, 2);
+  const { cwd } = sessionOf(one.workspace, a.session), root = card(one.tasks, id).cwd;
+  fs.writeFileSync(path.join(cwd, 'a'), 'a\n'); git(cwd, 'add', '-A'); git(cwd, 'commit', '-qm', 'a');
+  one.hub.close();
+  const file = path.join(at, 'tasks.json'), saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  Object.assign(saved.tasks.find((x) => x.id === id).steps.implement.open[0], { state: 'joining', notes: 'built' });
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const { tasks } = setup(t, { at });
+  await tasks.status(id, 'implement');
+  await until(() => fs.existsSync(path.join(root, 'a')));
+});
+
+test('a restart during a conflict sends the chat the conflict again, not just “carry on”', async (t) => {
+  const at = dir(), one = setup(t, { at });
+  const { id, made } = await planned(one.tasks, ['a', 'b']);
+  await one.tasks.start(id, 'implement');
+  const [a, b] = await open(one.tasks, id, 2);
+  await write(one.tasks, one.workspace, a, 'same', 'from a\n');
+  await until(() => card(one.tasks, made.a.id).column === 'done');
+  await write(one.tasks, one.workspace, b, 'same', 'from b\n');
+  await message(one.hub, b.chat, 1);
+  one.hub.close();
+  const two = setup(t, { at });
+  const sent = [];
+  two.workspace.send = async (to, { text }) => { sent.push(text); return { chat: b.chat }; };
+  await two.tasks.status(id, 'implement');
+  await until(() => sent.length);
+  assert.match(sent[0], /rebase[\s\S]*same|same[\s\S]*rebase/);
+});
+
+test('the usage limit pauses a session and nothing pushes it on', async (t) => {
+  let clock = Date.now();
+  const { tasks, workspace, hub } = setup(t, { now: () => clock });
+  const { id } = await planned(tasks, ['a', 'b']);
+  await tasks.start(id, 'implement');
+  const [a, b] = await open(tasks, id, 2);
+  turns.delete(a.chat); // the prompt's turn stays open as far as the board knows
+  await workspace.send(a.session, { text: 'exhaust' });
+  await endTurn(a.chat);
+  await until(() => sessionOf(workspace, a.session).resume);
+  for (let i = 0; i < 3; i++) { clock += 3_600_000; await tasks.status(id, 'implement'); await wait(20); }
+  assert.equal((await said(hub, a.chat)).length, 2);
+  assert.equal(impl(tasks, id).open.length, 2);
+  assert.equal((await said(hub, b.chat)).length, 1);
+});
+
+test('waiting for a ticket whose own run is going: the step waits; once that run is not going, it ends and says so', async (t) => {
+  const { tasks } = setup(t);
+  const s = await tasks.add({ project: 'p', type: 'feature', title: 'Parts' });
+  const a = await tasks.add({ project: 'p', type: 'story', parent: s.id, title: 'a' });
+  const c = await tasks.add({ project: 'p', type: 'story', parent: s.id, title: 'c', after: [a.id] });
+  await tasks.move(a.id, 'planning');
+  await tasks.move(s.id, 'planning');
+  await tasks.start(s.id, 'plan');
+  const { chat } = await until(() => { const p = card(tasks, s.id).steps.plan; return p.chat && p; });
+  await report(tasks, chat, { notes: 'the plan' });
+  await until(() => card(tasks, s.id).steps.plan.state === 'done');
+  const held = await tasks.start(s.id, 'implement');
+  assert.deepEqual([held.state, held.line], ['waiting', `#${c.n} waits for #${a.n}, which is still running.`]);
+  tasks.stop(a.id);
+  const over = await tasks.status(s.id, 'implement');
+  assert.deepEqual([over.state, over.line], ['failed', `#${c.n} waits for #${a.n}, which is not done.`]);
+});
+
+test('what a ticket waits for, changed during the run, counts from the next start', async (t) => {
+  const { tasks } = setup(t);
+  sessions(tasks, 2);
+  const { id, made } = await planned(tasks, ['a', 'b', 'c']);
+  await tasks.start(id, 'implement');
+  const [a] = await open(tasks, id, 2);
+  tasks.edit(made.c.id, { after: [made.b.id] });
+  await report(tasks, a.chat, { notes: 'done' });
+  await until(() => (impl(tasks, id).open || []).some((r) => r.sub === made.c.id));
+});
+
+test('a sub-ticket its own session marks done is done only once its work is joined', async (t) => {
+  const { tasks } = setup(t);
+  const { id, made } = await planned(tasks, ['a', 'b'], { b: ['a'] });
+  await tasks.start(id, 'implement');
+  const [a] = await open(tasks, id, 1);
+  await tool(tasks, a.chat, 'ticket_update', { id: made.a.id, done: true });
+  await tasks.status(id, 'implement');
+  assert.notEqual(card(tasks, made.a.id).column, 'done');
+  assert.equal(impl(tasks, id).open.length, 1);
 });

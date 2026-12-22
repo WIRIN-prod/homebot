@@ -350,12 +350,15 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // the step that publishes: nothing comes after it, and an earlier step did the work
   const publishes = (t, id) => t.workflow.worktree !== false && !nodeOf(t, id).back && !t.workflow.edges.some((e) => e.from === id) && t.workflow.edges.some((e) => e.to === id);
 
+  // a step that failed over sub-tickets has said so already, when each of them failed
+  const toldAlready = (t) => Object.values(t.steps || {}).some((s) => s.state === 'failed' && s.lost?.length);
+
   // the run is over, one way or the other: you hear about it once
   function ended(t) {
     if (t.finished || stateOf(t) === 'running') return;
     t.finished = now();
     const bad = Object.entries(t.steps).find(([, s]) => s.state === 'failed');
-    if (bad) return tell('needs', t, `${actor(t, bad[0]).name} could not finish. ${bad[1].line || ''}`.trim());
+    if (bad) return toldAlready(t) ? undefined : tell('needs', t, `${actor(t, bad[0]).name} could not finish. ${bad[1].line || ''}`.trim());
     const done = reached(t); // now: while the pull request is looked up, another ticket may reach Done
     Promise.resolve(t.branch ? pullRequest(t.cwd) : null).catch(() => null).then((pr) => {
       const link = pr?.url || Object.values(t.steps).map((s) => (s.notes || '').match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0]).findLast(Boolean);
@@ -392,7 +395,12 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (!s.open?.includes(r)) return;
     s.open.splice(s.open.indexOf(r), 1);
     s.lost.push(r.sub);
-    if (sub) sub.work = { state: 'failed', session: r.session, started: sub.work?.started, ended: now(), notes };
+    if (sub) {
+      sub.work = { state: 'failed', session: r.session, started: sub.work?.started, ended: now(), notes };
+      const line = `#${sub.n} ${sub.title} could not be built. The others carry on.`;
+      tell('needs', t, line);
+      notices?.add({ kind: 'blocked', title: `Needs you: #${t.n} ${t.title}`, text: line, url: `/?s=${t.id}`, session: t.id });
+    }
     t.updated = now(); save(); letGo(r.chat);
     again(t, id);
   }
@@ -449,14 +457,14 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const step = t.steps[id], said = reported(t, id, s), sub = s.sub && find(s.sub), chat = s.chat;
     if (!said && !s.nudged) {
       s.nudged = true; s.quiet = 0; save();
-      setImmediate(() => workspace.send(s.session, { text: NUDGE }).catch((e) => { if (s.chat === chat && s.state === 'running') drop(t, id, s, e.message); }));
+      setImmediate(() => workspace.send(s.session, { text: s.conflict ? clash(t, s) : NUDGE }).catch((e) => { if (s.chat === chat && s.state === 'running') drop(t, id, s, e.message); }));
       return;
     }
     const failed = !said || s.failed || (!s.changes && /^STATUS:\s*failed\b/im.test(said));
     const line = !said ? 'It stopped twice without a report.' : failed ? 'Its report says why.' : '';
     if (s !== step) { // one of several: its work is brought back first, so what waits for it starts with it
-      if (failed) return lose(t, id, s, said || line);
-      Object.assign(s, { state: 'joining', notes: said, questions: [] }); save(); letGo(chat);
+      if (failed) return lose(t, id, s, [s.said, said || line].filter(Boolean).join('\n\n'));
+      Object.assign(s, { state: 'joining', notes: said, conflict: null, questions: [] }); save();
       return void join(t, id, s);
     }
     // a checking step's "ready" is not taken on its word: what Homebot finds goes back like the step's own findings
@@ -494,24 +502,39 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     letGo(chat);
   }
 
+  const TRIES = 3; // at resolving a conflict, before the sub-ticket counts as failed
+  const clash = (t, r) => `Your work could not be added to the ticket's branch ${t.branch}: it changes the same places as work that is already there. Files: ${r.conflict.join(', ')}.\n\nIn your folder ${r.cwd}: finish the rebase onto ${t.branch} (if none is open and the files have no leftover conflict markers, run git rebase ${t.branch}). Keep the intent of both sides, git add what you resolved and git rebase --continue until it is finished. Then run the tests, commit, and call ticket_report again.`;
+
   const joining = new Set();
+  // the sub-ticket's own chat, which knows its work, is asked to sort it out; then it reports and is joined again
+  async function resolve(t, id, r, files) {
+    const said = [r.said, r.notes].filter(Boolean).join('\n\n');
+    if ((r.tries || 0) >= TRIES) return lose(t, id, r, `${said}\n\nIts work conflicts with what is already on the ticket's branch, in: ${files.join(', ')}. It is kept in ${r.cwd}.`);
+    Object.assign(r, { state: 'running', tries: (r.tries || 0) + 1, said, notes: '', conflict: files, nudged: false, quiet: 0 });
+    save();
+    try { await workspace.send(r.session, { text: clash(t, r) }); } catch (e) { lose(t, id, r, `${said}\n\nIts chat could not be asked to resolve a conflict: ${e.message}`); }
+  }
+
   async function join(t, id, r) {
     const sub = find(r.sub), s = t.steps[id];
     if (joining.has(r) || !sub) return;
     joining.add(r);
-    try {
-      const res = await joinWorktree(t.cwd, r.cwd, `#${sub.n} ${sub.title}`);
-      if (find(t.id) !== t) return;
-      if (res.state === 'conflict') return lose(t, id, r, `${r.notes}\n\nIts work conflicts with what is already on the ticket's branch, in: ${res.files.join(', ')}. It is kept in ${r.cwd}.`);
-      built(sub, r);
-      s.built++;
-      if (s.open?.includes(r)) s.open.splice(s.open.indexOf(r), 1); // a stop meanwhile has emptied it
-      save();
-      const closed = await closeWorktree(t.cwd, r.cwd);
-      if (!closed.closed) console.error(`${r.cwd} stays: ${closed.why}`);
-      again(t, id);
-    } catch (e) { lose(t, id, r, `${r.notes}\n\nIts work could not be joined: ${e.message}`); }
+    let res;
+    try { res = await joinWorktree(t.cwd, r.cwd, `#${sub.n} ${sub.title}`); }
+    catch (e) { return lose(t, id, r, `${r.notes}\n\nIts work could not be joined: ${e.message}`); }
     finally { joining.delete(r); }
+    if (find(t.id) !== t) return;
+    if (res.state === 'conflict') {
+      if (!t.stopped && s.open?.includes(r)) await resolve(t, id, r, res.files); // stopped: it stays as it is
+      return;
+    }
+    built(sub, { session: r.session, notes: [r.said, r.notes].filter(Boolean).join('\n\n') });
+    s.built++;
+    if (s.open?.includes(r)) s.open.splice(s.open.indexOf(r), 1); // a stop meanwhile has emptied it
+    save(); letGo(r.chat);
+    const closed = await closeWorktree(t.cwd, r.cwd);
+    if (!closed.closed) console.error(`${r.cwd} stays: ${closed.why}`);
+    again(t, id);
   }
   const letGo = (chat) => setTimeout(() => { if (chat && hub.state(chat).state !== 'working') hub.release(chat); }, 1000).unref?.();
 
@@ -672,10 +695,13 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // a step's chat starts: one for the step, or one for the next sub-ticket
   async function begin(t, id) {
     const s = t.steps[id], node = actor(t, id), each = node.each && !s.fix; // fixes are one chat for the whole branch: findings cross sub-tickets
-    const sub = each ? ready(t)[0] : null;
+    if (each) keepWaits(t, s);
+    const sub = each ? ready(t, s)[0] : null;
     // every sub-ticket was done before this try: nothing is left to build
     if (each && !sub && leaves(t).length) {
-      Object.assign(s, todo(t).length ? { state: 'failed', ended: now(), line: stuck(t) } : { state: 'done', ended: now(), line: 'Everything inside was already done.' });
+      const held = coming(t, s);
+      if (held) { s.line = held; return save(); }
+      Object.assign(s, todo(t).length ? { state: 'failed', ended: now(), line: stuck(t, s) } : { state: 'done', ended: now(), line: 'Everything inside was already done.' });
       ended(t); return save();
     }
     Object.assign(s, { state: 'running', started: s.started || now(), sub: sub?.id || '', chat: '', session: '', notes: '', failed: false, changes: false, checked: false, fix: !!s.fix, nudged: false, quiet: 0, line: '' });
@@ -697,11 +723,22 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   };
 
   // the sub-tickets that wait for nothing unfinished inside this run, in number order
-  const waitsInside = (t, k) => [...new Set(upFrom(k).filter((x) => x !== t && within(x, t)).flatMap((x) => x.after || []))].map(find).filter((x) => x && !isDone(x));
-  const ready = (t) => todo(t).filter((k) => !waitsInside(t, k).length);
-  const stuck = (t, lost = []) => {
-    const left = todo(t).filter((k) => !lost.includes(k.id));
-    return [lost.length ? `${numbers(lost)} could not be built.` : '', ...left.map((k) => `#${k.n} still waits for ${numbers(waitsInside(t, k).map((x) => x.id))}.`)].filter(Boolean).join(' ');
+  // what waits for what is taken as it was when the step started: a change made during the run counts from the next start
+  const keepWaits = (t, s) => { s.after ||= Object.fromEntries(under(t).map(({ t: k }) => [k.id, k.after || []])); };
+  const waitsInside = (t, k, s) => [...new Set(upFrom(k).filter((x) => x !== t && within(x, t)).flatMap((x) => s.after?.[x.id] ?? x.after ?? []))].map(find).filter((x) => x && !isDone(x));
+  const ready = (t, s) => todo(t).filter((k) => !waitsInside(t, k, s).length);
+  const waits = (k, on, how) => `#${k.n} waits for ${numbers(on.map((x) => x.id))}, which ${how}.`;
+  const stuck = (t, s) => {
+    const lost = s.lost || [], left = todo(t).filter((k) => !lost.includes(k.id));
+    return [lost.length ? `${numbers(lost)} could not be built.` : '', ...left.map((k) => waits(k, waitsInside(t, k, s), waitsInside(t, k, s).length > 1 ? 'are not done' : 'is not done'))].filter(Boolean).join(' ');
+  };
+  // something waited for is being built by a run of its own (its own, one around it or one inside it), so it may yet be done
+  const coming = (t, s) => {
+    for (const k of todo(t)) {
+      const on = waitsInside(t, k, s).filter((x) => [...upFrom(x).filter((y) => !within(t, y)), ...under(x).map((u) => u.t)].some((y) => stateOf(y) === 'running'));
+      if (on.length && !s.lost?.includes(k.id)) return waits(k, on, on.length > 1 ? 'are still running' : 'is still running');
+    }
+    return '';
   };
   // several at once, each in a worktree of its own; a limit of 1, no worktree, or a run from before this: one after another
   const together = (t, id) => {
@@ -734,14 +771,17 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   async function fill(t, id) {
     const s = t.steps[id];
     if (!s.open) Object.assign(s, { open: [], lost: [], built: s.built || 0, sub: '', chat: '', fix: false, notes: '' });
+    keepWaits(t, s);
     for (const r of s.open) if (r.state === 'joining') join(t, id, r); // a restart came between the report and the join
     const live = () => !t.stopped && t.steps[id] === s && ['waiting', 'running'].includes(s.state);
-    const next = () => ready(t).filter((k) => !s.lost.includes(k.id) && !s.open.some((r) => r.sub === k.id));
+    const next = () => ready(t, s).filter((k) => !s.lost.includes(k.id) && !s.open.some((r) => r.sub === k.id));
     while (live() && next().length && s.built + s.open.length < MAX_INSIDE && !noRoom(actor(t, id).column)) await openOne(t, id, next()[0]);
     if (!live() || s.open.length) return;
-    if (next().length && s.built < MAX_INSIDE) { s.state = 'waiting'; return save(); } // no room yet
+    if (next().length && s.built < MAX_INSIDE) { Object.assign(s, { state: 'waiting', line: '' }); return save(); } // no room yet
+    const held = coming(t, s);
+    if (held) { Object.assign(s, { state: 'waiting', line: held }); return save(); }
     const left = todo(t).length;
-    finish(t, id, !!left, !left ? '' : next().length ? tooMany : stuck(t, s.lost), '');
+    finish(t, id, !!left, !left ? '' : next().length ? tooMany : stuck(t, s), '');
   }
 
   // a running step whose chat went silent: the service restarted, its process died, or it waits on something in the background
@@ -754,7 +794,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (now() - s.quiet > (hub.background?.(s.chat) ? QUIET_BUSY : QUIET)) close(t, id, s);
   }
 
-  const slim = ({ notes, last, ...s }) => ({ ...s, reported: !!notes, ...(s.state === 'running' && s.chat ? { live: hub.state(s.chat) } : {}) });
+  const slim = ({ notes, last, after, said, ...s }) => ({ ...s, reported: !!notes, ...(s.state === 'running' && s.chat ? { live: hub.state(s.chat) } : {}) });
   const brief = (t) => {
     const all = leaves(t);
     return { ...t, chats: undefined, work: t.work && { ...t.work, notes: undefined },
@@ -773,7 +813,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     return p.id;
   };
 
-  const standing = () => state.tasks.filter((t) => t.steps).map((t) => ({ id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' }));
+  const standing = () => state.tasks.filter((t) => t.steps).map((t) => ({ told: !t.stopped && toldAlready(t), id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' }));
   const needy = (list) => new Set(list.filter((x) => x.state === 'needs').map((x) => x.id));
   let needing = needy(standing()); // what already waited when the service started is not news
 
@@ -802,9 +842,9 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     // tickets as the page wants them. One that started needing you since the last call gets its notice here: pages and apps call this every few seconds.
     news() {
       const list = standing();
-      for (const x of list) if (x.state === 'needs' && !needing.has(x.id)) notices?.add({ kind: 'blocked', title: `Needs you: ${x.name}`, text: x.line, url: `/?s=${x.id}`, session: x.id });
+      for (const x of list) if (x.state === 'needs' && !x.told && !needing.has(x.id)) notices?.add({ kind: 'blocked', title: `Needs you: ${x.name}`, text: x.line, url: `/?s=${x.id}`, session: x.id });
       needing = needy(list);
-      return list;
+      return list.map(({ told, ...x }) => x);
     },
     saveWorkflow(wf) {
       const clean = checkWorkflow(wf, hub.providers);
@@ -911,7 +951,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
           });
         }
       }
-      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : records(s).some((r) => r.state === 'asking') ? 'Waiting for your answers.' : underCheck(t, stepId) ? 'Homebot is checking the branch.' : s.state === 'waiting' && s.asked ? (full(actor(t, stepId).column) ? 'Waiting for room in its column.' : 'Waiting for a free session.') : s.line || '';
+      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : records(s).some((r) => r.state === 'asking') ? 'Waiting for your answers.' : underCheck(t, stepId) ? 'Homebot is checking the branch.' : s.state === 'waiting' && s.asked ? s.line || (full(actor(t, stepId).column) ? 'Waiting for room in its column.' : 'Waiting for a free session.') : s.line || '';
       const state = t.stopped && s.state !== 'done' ? 'failed' : s.state === 'gated' || s.state === 'asking' ? 'waiting' : s.state;
       const subs = s.state === 'running' ? records(s).map((r) => r.sub && find(r.sub)).filter(Boolean) : [];
       // what Prefect names its task run (the step, the sub-tickets it builds, or the fixes it waits for) and publishes when the step is over
@@ -982,7 +1022,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         const { done, id, ...fields } = a, was = doneFrom(t);
         for (const k of Object.keys(fields)) if (!['title', 'text', 'points', 'priority', 'labels', 'after'].includes(k)) throw fail(400, `You cannot change “${k}”.`);
         Object.assign(t, checkFields(fields, t), { updated: Date.now() });
-        if (typeof done === 'boolean' && !t.steps) Object.assign(t, { column: (done ? firstOf('done') : firstOf('todo') || inbox()).id, moved: Date.now() });
+        if (typeof done === 'boolean' && !t.steps && t.work?.state !== 'running') Object.assign(t, { column: (done ? firstOf('done') : firstOf('todo') || inbox()).id, moved: Date.now() });
         save();
         tellDone(reached(t, was));
         return `Updated ${line(t)}`;

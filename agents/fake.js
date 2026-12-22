@@ -101,7 +101,7 @@ export function fakeProvider(name) {
         chat.items.get(key).text = text;
         for (const part of text.match(/[\s\S]{1,8}/g)) emit({ type: 'delta', id: key, text: part });
       };
-      const step = (text) => /^You are the ".+" step of ticket/.test(text); // its prompt is full of the words below
+      const step = (text) => /^(You are the ".+" step of ticket|Your work could not be added to the ticket)/.test(text); // its prompt is full of the words below
       const run = async (text) => {
         if (text === 'ask choice and wait') { // an element shown while the turn goes on, as a model that ignores "end your turn" would
           item({ id: `t${++n}`, kind: 'tool', name: 'mcp__homebot__ask_choice', summary: 'ask_choice', files: [], status: 'ok', output: ASKED, ui: { tool: 'ask_choice', data: UI_SAMPLES.ask_choice } });
