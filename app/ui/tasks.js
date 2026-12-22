@@ -112,28 +112,28 @@ const typeOf = (board, t) => board.types.find((x) => x.id === t.type) || { name:
 
 function TypeTag({ board, t }) {
   const ty = typeOf(board, t);
-  return <span className={`text-[11px] font-semibold ${TINT[ty.color] || ''}`}>{ty.name} #{t.n}</span>;
+  return <span className={`text-xs font-semibold ${TINT[ty.color] || ''}`}>{ty.name} #{t.n}</span>;
 }
 
 function Card({ board, t, all, onOpen, onDrag }) {
   const parent = t.parent && all.find((x) => x.id === t.parent);
   return <button type="button" draggable={t.state !== 'running'} onDragStart={(e) => { e.dataTransfer.setData('text/plain', t.id); onDrag?.(t.id); }} onClick={() => onOpen(t.id)}
-    className={`ticket-card flex w-full flex-col gap-1 rounded border border-l-2 bg-card px-2 py-1.5 text-left hover:bg-accent ${EDGE[typeOf(board, t).color] || ''}`}>
+    className={`ticket-card flex min-h-[var(--row)] w-full flex-col gap-2 rounded-xl border border-l-2 bg-card p-3 text-left shadow-sm transition-[transform,box-shadow,background-color] duration-150 hover:-translate-y-px hover:bg-accent hover:shadow-md active:scale-[0.98] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100 ${EDGE[typeOf(board, t).color] || ''}`}>
     <div className="flex items-center gap-1.5">
       <TypeTag board={board} t={t}/>
-      {t.points != null && <span className="rounded bg-muted px-1 text-[11px] tabular-nums" title="Story points">{t.points}</span>}
-      {t.priority === 'urgent' || t.priority === 'high' ? <span className="text-[11px] text-destructive" title={`${t.priority} priority`}>{t.priority === 'urgent' ? '!!' : '!'}</span> : null}
+      {t.points != null && <span className="rounded-full bg-muted px-2 text-xs tabular-nums" title="Story points">{t.points}</span>}
+      {t.priority === 'urgent' || t.priority === 'high' ? <span className="rounded-full bg-destructive/10 px-2 text-xs text-destructive" title={`${t.priority} priority`}>{t.priority === 'urgent' ? '!!' : '!'}</span> : null}
       <span className="flex-1"/>
       {t.author === 'ai' && <Bot className="size-3.5 text-muted-foreground" aria-label="Added by the AI"/>}
       {t.state !== 'idle' && <StatusDot state={DOT[t.needs ? 'needs' : t.state]}/>}
     </div>
-    <span className="line-clamp-2 text-[13px]">{t.title}</span>
-    {(parent || t.children > 0) && <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+    <span className="line-clamp-2 text-sm">{t.title}</span>
+    {(parent || t.children > 0) && <div className="flex items-center gap-2 text-xs text-muted-foreground">
       {parent && <span className="min-w-0 truncate">in {typeOf(board, parent).name} #{parent.n}</span>}
       <span className="flex-1"/>
       {t.children > 0 && <span className="tabular-nums" title="Done inside / inside">{t.closed}/{t.children}{t.childPoints ? ` · ${t.childPoints} pts` : ''}</span>}
     </div>}
-    {t.line && <span className={`truncate text-[11px] ${t.needs || t.state === 'failed' ? 'text-warning' : t.pr ? 'text-success' : 'text-muted-foreground'}`}>{t.line}</span>}
+    {t.line && <span className={`truncate text-xs ${t.needs || t.state === 'failed' ? 'text-warning' : t.pr ? 'text-success' : 'text-muted-foreground'}`}>{t.line}</span>}
   </button>;
 }
 
@@ -251,7 +251,7 @@ function Questions({ questions, onSend }) {
   const [answers, setAnswers] = useState(questions.map(() => ''));
   const [busy, setBusy] = useState(false);
   const set = (i, v) => setAnswers((old) => old.map((a, j) => (j === i ? v : a)));
-  return <form className="ticket-questions flex flex-col gap-3 rounded border border-l-2 border-l-warning p-3" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await onSend(answers); setBusy(false); }}>
+  return <form className="ticket-questions flex flex-col gap-3 rounded-xl border border-l-2 border-l-warning p-3" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await onSend(answers); setBusy(false); }}>
     <h4 className="font-semibold">{questions.length > 1 ? `${questions.length} questions before it goes on` : 'One question before it goes on'}</h4>
     {questions.map((q, i) => <div key={i} className="flex flex-col gap-1.5">
       <Label htmlFor={`q-${i}`} className="text-sm whitespace-pre-wrap">{q.question}</Label>
@@ -265,7 +265,7 @@ function Questions({ questions, onSend }) {
 // it stopped: carry on where it was, with a word of advice if you like
 function Resume({ t, onSend }) {
   const [note, setNote] = useState('');
-  return <div className="flex flex-col gap-2 rounded border border-l-2 border-l-warning p-3">
+  return <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3">
     <p className="text-sm">{t.line}</p>
     <Field id="tk-note" label="Anything it should know? (optional)"><Textarea id="tk-note" rows={2} maxLength={4000} value={note} onChange={(e) => setNote(e.target.value)}/></Field>
     <div><Button size="sm" onClick={() => onSend(note)}>Continue</Button></div>
@@ -291,7 +291,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const parent = t.parent && tickets.find((x) => x.id === t.parent);
   const childTypes = board.types.filter((x) => x.parents.includes(t.type));
   const set = (k) => (v) => setEdit({ ...edit, [k]: v });
-  return <div className="flex flex-col gap-3">
+  return <div className="flex flex-col gap-6">
     <div className="flex flex-wrap items-center gap-2">
       <TypeTag board={board} t={t}/>
       {t.author === 'ai' && <Badge variant="outline"><Bot/>Added by the AI</Badge>}
@@ -306,12 +306,12 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       {t.state !== 'running' && <Button size="sm" variant="ghost" onClick={() => { if (t.children && !sure) return setSure(true); act('remove').then((ok) => ok && onOpen(parent ? parent.id : '')); }}><Trash2/>{sure ? `Forget it and the ${t.inside.length} inside?` : 'Forget'}</Button>}
     </div>
     {asking && <Questions key={t.steps[asking.id].questions.map((q) => q.question).join()} questions={t.steps[asking.id].questions} onSend={(answers) => act('answer', { step: asking.id, answers })}/>}
-    {permit && <div className="flex flex-col gap-2 rounded border border-l-2 border-l-warning p-3"><p className="text-sm font-semibold">{permit.live.ask.title}</p>
+    {permit && <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="text-sm font-semibold">{permit.live.ask.title}</p>
       {permit.live.ask.detail && <pre className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{permit.live.ask.detail}</pre>}
       <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
         <Button size="sm" variant="ghost" onClick={() => onSession(permit.session)}>Open chat</Button></div></div>}
     {(t.state === 'failed' || t.state === 'stopped') && <Resume t={t} onSend={(note) => act('continue', { note })}/>}
-    {edit ? <div className="grid gap-3 rounded border p-3 sm:grid-cols-2">
+    {edit ? <div className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2">
       <Field id="ed-title" label="Title" className="sm:col-span-2"><Input id="ed-title" value={edit.title} maxLength={100} onChange={(e) => set('title')(e.target.value)}/></Field>
       <Field id="ed-text" label="Description (Markdown)" className="sm:col-span-2"><Textarea id="ed-text" rows={8} value={edit.text} onChange={(e) => set('text')(e.target.value)}/></Field>
       <Field id="ed-type" label="Type"><Pick id="ed-type" value={edit.type} onChange={set('type')} items={board.types.map((x) => [x.id, x.name])}/></Field>
@@ -322,7 +322,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       {!t.steps && <Field id="ed-workflow" label="Workflow"><Pick id="ed-workflow" value={edit.workflow || NONE} onChange={(w) => set('workflow')(fromPick(w))} items={workflowItems(board, workflows, edit.type)}/></Field>}
       <div className="flex gap-2 sm:col-span-2"><Button size="sm" onClick={saveEdit}>Save</Button><Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Cancel</Button></div>
     </div> : <div className="flex flex-col gap-1">
-      <div className="flex items-start gap-2"><h3 className="min-w-0 flex-1 text-base font-semibold">{t.title}</h3>
+      <div className="flex items-start gap-2"><h3 className="min-w-0 flex-1 text-lg font-semibold tracking-tight">{t.title}</h3>
         <Button size="sm" variant="ghost" onClick={() => setEdit({ title: t.title, text: t.text, type: t.type, parent: t.parent, points: t.points, priority: t.priority, labels: (t.labels || []).join(', '), ...(!t.steps ? { workflow: t.chosen || '' } : {}) })}>Edit</Button></div>
       <p className="text-xs text-muted-foreground">
         {projects.find((p) => p.id === t.project)?.label || t.project}{parent && <> · in <button type="button" className="underline" onClick={() => onOpen(parent.id)}>{typeOf(board, parent).name} #{parent.n}</button></>}
@@ -332,7 +332,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       {t.text ? <Markdown text={t.text}/> : <p className="text-sm text-muted-foreground">No description.</p>}
     </div>}
     <Problem>{error || t.error}</Problem>
-    {t.qa?.length > 0 && <details className="rounded bg-muted/40 px-2 py-1"><summary className="cursor-pointer text-xs">What you decided ({t.qa.length})</summary>
+    {t.qa?.length > 0 && <details className="rounded-lg bg-muted/40 px-3 py-2"><summary className="cursor-pointer text-xs">What you decided ({t.qa.length})</summary>
       <dl className="flex flex-col gap-1 py-1 text-sm">{t.qa.map((x, i) => <div key={i}><dt className="text-muted-foreground">{x.q}</dt><dd>{x.a}</dd></div>)}</dl></details>}
     {t.work?.notes && <section className="flex flex-col gap-1"><div className="flex items-center gap-2"><h4 className="flex-1 text-xs font-semibold text-muted-foreground">What was built</h4>{t.work.session && <Button size="sm" variant="ghost" onClick={() => onSession(t.work.session)}>Open chat</Button>}</div><Markdown text={t.work.notes}/></section>}
 
@@ -341,17 +341,17 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         {childTypes.length > 0 && <Button size="sm" variant="ghost" onClick={() => setAdding(!adding)}><Plus/>Add inside</Button>}</div>
       {adding && <div className="rounded border p-3"><TicketForm board={board} workflows={workflows} projects={projects} tickets={tickets} initial={{ project: t.project, type: childTypes[0].id, parent: t.id }}
         onDone={() => { setAdding(false); load(); onChanged('add'); }} onCancel={() => setAdding(false)}/></div>}
-      <ul className="ticket-inside flex flex-col divide-y rounded border empty:hidden">{t.inside.map((k) => { const chat = k.work?.session || (k.steps && Object.values(k.steps).findLast((s) => s.session)?.session); return <li key={k.id} className="flex items-center pr-1 hover:bg-accent" style={{ paddingLeft: `${k.depth}rem` }}>
-        <button type="button" className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-left" onClick={() => onOpen(k.id)}>
-          <StatusDot state={k.column === done ? 'finished' : DOT[k.work?.state || k.state]}/><TypeTag board={board} t={k}/><span className="min-w-0 flex-1 truncate text-[13px]">{k.title}</span>
-          <span className="text-[11px] text-muted-foreground">{k.column === done ? 'Done' : { running: 'Building', failed: 'Failed', stopped: 'Stopped' }[k.work?.state] || (k.steps ? k.line || k.state : '')}</span></button>
+      <ul className="ticket-inside flex flex-col divide-y rounded-xl border empty:hidden">{t.inside.map((k) => { const chat = k.work?.session || (k.steps && Object.values(k.steps).findLast((s) => s.session)?.session); return <li key={k.id} className="flex items-center pr-1 hover:bg-accent" style={{ paddingLeft: `${k.depth}rem` }}>
+        <button type="button" className="flex min-h-[var(--row)] min-w-0 flex-1 items-center gap-2 px-3 py-1 text-left" onClick={() => onOpen(k.id)}>
+          <StatusDot state={k.column === done ? 'finished' : DOT[k.work?.state || k.state]}/><TypeTag board={board} t={k}/><span className="min-w-0 flex-1 truncate text-sm">{k.title}</span>
+          <span className="text-xs text-muted-foreground">{k.column === done ? 'Done' : { running: 'Building', failed: 'Failed', stopped: 'Stopped' }[k.work?.state] || (k.steps ? k.line || k.state : '')}</span></button>
         {chat && <Button size="xs" variant="ghost" onClick={() => onSession(chat)}>Open chat</Button>}</li>; })}</ul>
     </section>}
 
     {t.steps && <section className="flex flex-col gap-2">
       <h4 className="text-xs font-semibold text-muted-foreground">Workflow · {t.workflow.name}</h4>
       <ReactFlowProvider><Graph wf={t.workflow} board={board} states={t.steps} onSelect={(sid) => t.steps[sid]?.session && onSession(t.steps[sid].session)}/></ReactFlowProvider>
-      <ol className="flex flex-col divide-y rounded border">{t.workflow.nodes.map((n) => { const s = t.steps[n.id] || {}; return <li key={n.id} className="flex flex-col gap-1 px-3 py-2">
+      <ol className="flex flex-col divide-y rounded-xl border">{t.workflow.nodes.map((n) => { const s = t.steps[n.id] || {}; return <li key={n.id} className="flex flex-col gap-1 px-3 py-2">
         <div className="flex items-center gap-2">
           <StatusDot state={DOT[s.live?.state === 'needs' ? 'needs' : s.state] || ''}/>
           <div className="min-w-0 flex-1"><div className="text-sm font-medium">{n.name}</div>
@@ -379,11 +379,11 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
   const busy = (c) => tickets.filter((t) => t.steps && Object.entries(t.steps).some(([id, s]) => s.state === 'running' && t.workflow.nodes.find((n) => n.id === id)?.column === c.id)).length;
   const sort = (list) => [...list].sort((a, b) => ['urgent', 'high', 'medium', 'low'].indexOf(a.priority) - ['urgent', 'high', 'medium', 'low'].indexOf(b.priority) || b.updated - a.updated);
   const column = (c) => { const list = sort(visible.filter((t) => t.column === c.id)); return <section key={c.id} aria-label={c.name}
-    className={`board-column flex min-h-0 flex-col gap-1.5 rounded bg-muted/40 p-1.5 ${narrow ? '' : 'w-64 shrink-0'} ${over === c.id ? 'ring-2 ring-ring' : ''}`}
+    className={`board-column flex min-h-0 flex-col gap-2 rounded-xl bg-muted/40 p-2 ${narrow ? '' : 'w-72 shrink-0'} ${over === c.id ? 'ring-2 ring-ring' : ''}`}
     onDragOver={(e) => { e.preventDefault(); setOver(c.id); }} onDragLeave={() => setOver('')} onDrop={(e) => { e.preventDefault(); setOver(''); onMove(e.dataTransfer.getData('text/plain'), c.id); }}>
-    {!narrow && <h3 className="flex items-center gap-1 px-1 text-[11px] font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>
-      <span className="tabular-nums" title={c.wip ? 'Working here / limit' : 'Cards'}>{c.wip ? `${busy(c)}/${c.wip}` : list.length}</span></h3>}
-    <div className="flex min-h-12 flex-col gap-1.5 overflow-y-auto">{list.map((t) => <Card key={t.id} board={board} t={t} all={tickets} onOpen={onOpen}/>)}</div>
+    {!narrow && <h3 className="flex items-center gap-2 px-1 py-1 text-xs font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>
+      <span className="rounded-full bg-muted px-2 tabular-nums" title={c.wip ? 'Working here / limit' : 'Cards'}>{c.wip ? `${busy(c)}/${c.wip}` : list.length}</span></h3>}
+    <div className="flex min-h-12 flex-col gap-2 overflow-y-auto">{list.map((t) => <Card key={t.id} board={board} t={t} all={tickets} onOpen={onOpen}/>)}</div>
   </section>; };
   if (narrow) {
     const c = board.columns.find((x) => x.id === col) || board.columns[0];
@@ -392,7 +392,7 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
       {column(c)}
     </div>;
   }
-  return <div className="flex h-full min-h-0 gap-2 overflow-x-auto pb-1">{board.columns.map(column)}</div>;
+  return <div className="flex h-full min-h-0 gap-3 overflow-x-auto pb-1">{board.columns.map(column)}</div>;
 }
 
 // ticket: the open one's id ('' for the board), kept in the address so Back from a step's chat returns to it
