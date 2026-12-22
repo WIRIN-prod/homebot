@@ -216,3 +216,15 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
   *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   .phone-pager { scroll-behavior: auto; }
 }
+
+/* glass: translucent popover with blur; "glass-lg" is for desktop only, a phone keeps the solid popover colour (no blur cost) */
+@utility glass {
+  @supports (backdrop-filter: blur(1px)) { background-color: color-mix(in oklab, var(--popover) 80%, transparent); backdrop-filter: blur(24px) saturate(1.4); }
+}
+@utility glass-lg {
+  @media (min-width: 1000px) { @supports (backdrop-filter: blur(1px)) { background-color: color-mix(in oklab, var(--popover) 80%, transparent); backdrop-filter: blur(24px) saturate(1.4); } }
+}
+/* skeleton shimmer; the reduce-motion rule above stops it */
+.skeleton-shimmer { background: linear-gradient(90deg, var(--muted) 25%, color-mix(in oklab, var(--muted), var(--foreground) 8%) 50%, var(--muted) 75%) 0 0 / 200% 100%; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton-shimmer { animation: none; } }
