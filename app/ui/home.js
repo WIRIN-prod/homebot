@@ -74,7 +74,7 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
     <Button variant="ghost" size="icon-xs" className="mt-0.5" onClick={() => onArrange(project.id, 'fav')} aria-pressed={!!project.fav} aria-label={project.fav ? `Remove ${project.label} from favourites` : `Favourite ${project.label}`}><Star className={cn(project.fav && 'fill-current')}/></Button>
     <ProjectMenu project={project} onArrange={onArrange}/>
     </div>
-    {latest && <button type="button" className="last-said flex cursor-pointer items-baseline gap-3 rounded-md pr-3.5 pl-9.5 text-left hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onOpen(latest)} title={`Open “${latest.title}”`}>
+    {latest && <button type="button" className="last-said flex cursor-pointer items-baseline gap-3 rounded-md pr-3.5 pl-9.5 text-left hover:bg-sidebar-accent focus-visible:shadow-(--glow)" onClick={() => onOpen(latest)} title={`Open “${latest.title}”`}>
       <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">{said || latest.title}</span><span className="shrink-0 text-xs text-muted-foreground">{ago(latest.updated, now)}</span>
     </button>}
     <div className="flex flex-wrap items-center gap-1 pr-3.5 pl-9.5">
@@ -94,7 +94,7 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
       {!past.length && <li className="py-1 text-sm text-muted-foreground">No past chats.</li>}
       {past.slice(0, 20).map((c) => { const Icon = AGENT_ICON[c.provider]; return <li key={c.id} className="past-chat flex items-center gap-2 py-0.5">
         <Icon className="shrink-0 opacity-60" aria-label={PROVIDERS[c.provider]}/>
-        <button type="button" className="min-w-0 flex-1 cursor-pointer truncate rounded-md text-left text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onReopen(c.id, true)} title="View it">{c.title}</button>
+        <button type="button" className="min-w-0 flex-1 cursor-pointer truncate rounded-md text-left text-sm hover:underline focus-visible:shadow-(--glow)" onClick={() => onReopen(c.id, true)} title="View it">{c.title}</button>
         <span className="shrink-0 text-xs text-muted-foreground">{ago(c.updated, now)}</span>
         <Button variant="outline" size="xs" disabled={!!c.archived} onClick={() => onReopen(c.id, false)} aria-label={`Restart ${c.title}`} title={c.archived ? 'It was deleted, so it can only be read' : 'Open it as a session again'}>Restart</Button>
       </li>; })}

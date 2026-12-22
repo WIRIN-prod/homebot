@@ -50,7 +50,7 @@ function Scatter({ runs, seconds, onOpen }) {
       <div className="relative h-44 flex-1 border-b border-l">
         {[1, 2, 3].map((i) => <span key={i} aria-hidden="true" className="absolute inset-x-0 border-t border-dashed border-border/70" style={{ top: `${i * 25}%` }}/>)}
         {runs.map((r) => <button key={r.id} type="button" onClick={() => onOpen(runView(r.id))} aria-label={`${r.flowName} / ${r.run}: ${title(r.state)}, ${stamp(r.at)}, ${sec(r.seconds || 0)}`} title={`${r.flowName} / ${r.run} · ${sec(r.seconds || 0)}`}
-          className={cn('run-dot absolute size-3 -translate-x-1/2 translate-y-1/2 rounded-full opacity-75 ring-background transition-transform hover:scale-150 hover:opacity-100 focus-visible:scale-150 focus-visible:opacity-100 focus-visible:ring-2', look(r.state)[1])}
+          className={cn('run-dot absolute size-3 -translate-x-1/2 translate-y-1/2 rounded-full opacity-75 ring-background transition-transform hover:scale-150 hover:opacity-100 focus-visible:scale-150 focus-visible:opacity-100 focus-visible:shadow-(--glow)', look(r.state)[1])}
           style={{ left: x(r.at), bottom: `${((r.seconds || 0) / top) * 100}%` }}/>)}
       </div>
     </div>

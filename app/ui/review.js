@@ -27,7 +27,7 @@ function FileDiff({ file, open, comments, onComment }) {
         const here = comments.filter((c) => c.file === file.name && c.line === (l.k === 'del' ? l.o : l.n) && c.k === l.k);
         return <div key={i}>
           {l.k === 'hunk' ? <div className={cn('px-3 py-0.5', TONE.hunk)}>{l.text}</div>
-            : <button type="button" className={cn('review-line flex w-full cursor-pointer gap-2 px-3 text-left whitespace-pre hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring', TONE[l.k])}
+            : <button type="button" className={cn('review-line flex w-full cursor-pointer gap-2 px-3 text-left whitespace-pre hover:bg-muted focus-visible:shadow-(--glow)', TONE[l.k])}
               aria-label={`Comment on ${file.name} line ${mark(l)}`} onClick={() => { setEditing(i); setText(''); }}>
               <span className="w-8 shrink-0 text-right text-muted-foreground select-none">{mark(l)}</span><span>{l.text || ' '}</span></button>}
           {here.map((c, j) => <p key={j} className="review-comment border-l-2 border-warning bg-warning/10 px-3 py-1 font-sans text-sm whitespace-pre-wrap">{c.text}</p>)}
