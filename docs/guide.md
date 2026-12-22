@@ -211,6 +211,7 @@ The **Board** (its own button in the rail, its own tab on the phone) is a softwa
 - **Everything is a setting.** **Board settings** changes the columns (name, kind, order, a limit on how many sessions work there at once, and whether the AI picks up what lands in a To-do or Backlog column), the ticket types (name, colour, which types they go inside, their workflow, whether they have points), the point scale and **Sessions at once**. **Workflows** opens the editor: each step has its own agent, model, effort, permissions, skills and instructions, picked from what its agent offers here (a value no longer offered is shown as such and kept), the column its card sits in, which earlier step it **sends work back to**, and whether it waits for your OK, may ask you questions, and gets a fresh chat for each ticket inside. Drag from a step's right edge to another step to make it wait for the first; steps with nothing between them run at the same time.
 - **Pipelines** (beside Workflows) sets up what happens once a ticket's pull request is merged, for each project: **Build and test** steps, run by themselves in a clean copy of merged `main`, and **Deploy** steps, run in the project's own folder on `main` after your OK. Every command runs on this machine with your rights. Nothing counts until **Save**; **Run now** starts a run by hand, and the last runs are listed below.
 - **A run** shows in the merged ticket (its card in Done says where it is) and under Pipelines' last runs, as connected steps: Merged, each check, **Your OK**, each deploy step, with the time each took. Choose a step to read its log; a failed step shows the end of its log at once. **Deploy…** names the project, the commit, the pull requests since the last deploy, the commands, and warns about uncommitted work in other worktrees. **Stop** ends a running one (stopping a deploy asks first) and **Run again** starts a failed or stopped one from the newest `main`. The Merge dialog says when merging will start a pipeline.
+- **A step that restarts Homebot:** mark it **This restarts Homebot**. The **Deploy…** dialog then names the chats and ticket steps working now, which the restart would stop, and offers **Deploy when they are quiet** and **Deploy now**. Quiet means no chat is working, waiting for an answer or busy in the background. While it waits, the run says for which chats, takes no place in Prefect, and can still be switched to **Deploy now** or stopped. Homebot looks again right before the restarting step, as a chat may have started since. Commands run outside the agent service, so the restart does not cut off its own deploy: the run carries on, and you are told **Deployed**. After any deploy the run says whether the project's folder is on the deployed commit. Terminals and the agents in them are not waited for.
 - **A step is a whole agent.** **Advanced** in a step's form sets it up like a chat of its own: **extra instructions** added to its system prompt, **tools it may use without asking** and **tools it may not use** (Claude's tools, an MCP server's tools, or a narrowed one such as `Bash(npm test:*)`; Homebot's own tools, which it reports with, always stay), **only the MCP servers you pick** (by name, from those set up under Settings; off means all of yours), a **turn limit**, whether **your own settings and hooks** load (the project's always do), and **subagents** it may hand work to (name, when to use it, instructions, tools, model). Codex steps show only the extra instructions, which is what Codex takes; OpenCode steps show the extra instructions and the two tool lists, in OpenCode's names (such as `shell(npm test *)`). A step without these runs as before. An MCP server picked by name is the one set up for the ticket's folder; one that is not set up there is left out.
 - **OpenCode steps** start in **Auto**, unless the step only reads: every command runs with your full rights and [nothing checks it](#opencode-your-own-key-or-model). Only your OpenCode deny rules and the step's blocked tools hold it back. What would need a person, such as `sudo`, is refused. A refused key, a spending limit or a provider error shows as the ticket's problem, never as a finished step.
 - **Merge from Homebot.** An open pull request has **Merge** beside it: on a ticket next to its **Pull request** link, and in a chat's git bar next to **PR #n**. It shows the pull request, the branch it goes into, its checks, its review, whether GitHub says it can merge (and why not), and only the ways the repository allows; **Squash and merge** is chosen when allowed. **Delete the branch afterwards** deletes it on GitHub only; your folder keeps its branch. Nothing happens until you press the button that names the action, such as **Squash and merge into main**. When GitHub refuses (failing checks, a required review, a straight-line history), its own words are shown. A ticket whose pull request was merged, here or on GitHub, says **Merged** and goes to Done: Homebot checks when you open the ticket, and every few minutes for tickets with an open pull request.
@@ -224,6 +225,33 @@ ASK_KEY=…             # 16 or more random characters
 ```
 
 In Prefect, each step of a run is a task run named after the step, and while a step builds the tickets inside one, after what it is building (`Implement · #12 Add login`, or `Implement · #12, #13`). When a step is over, its report is on its task run as a markdown artifact (**Artifacts**). Why Prefect and not agents calling each other: [orchestration](superpowers/specs/2026-12-21-orchestration.md).
+
+### A pipeline for Homebot itself
+
+Enter these under **Pipelines** for the project whose folder Homebot runs from (the one `homebot-agents` and Compose start in). Keep that folder clean and on `main`.
+
+**Build and test:**
+
+| Step | Command |
+|---|---|
+| Web app tests | `npm ci && npm test` |
+| Agent tests | `cd agents && npm ci && npm test` |
+| Web image | `docker build -t homebot-check . && docker image rm homebot-check` |
+
+**Deploy (after your OK)**, in this order:
+
+| Step | Command | This restarts Homebot |
+|---|---|---|
+| Web app and Caddy | `docker compose up -d --build --remove-orphans` | off |
+| Agent packages | `cd agents && { [ node_modules/.package-lock.json -nt package-lock.json ] \|\| npm ci; }` (installs only when the lock file changed) | off |
+| Agent service | `systemctl --user restart homebot-agents` | **on**, and always the last step |
+
+Optional, as their own steps before the agent service:
+
+- **Android app:** `android/build.sh`. It puts the new APK in `dist/`, where Homebot offers it.
+- **Terminal server:** `cd tmuxlab && { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci; } && systemctl --user restart tmuxlab`. Open terminals lose their connection for a moment and reconnect by themselves. tmux sessions and what runs in them keep going, as long as the unit has `KillMode=process`.
+
+The Prefect stack (`prefect/docker-compose.yml`) is not in these steps: restarting it would end the run that is deploying. After a change to it, restart it yourself.
 
 ## Android
 

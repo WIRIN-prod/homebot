@@ -100,6 +100,7 @@ test('fire and forget: plan asks once, every sub-ticket gets its own session, an
   assert.equal((await tasks.status(s.id, 'plan')).state, 'waiting', 'the turn that asked ending does not finish the step');
   assert.deepEqual([card(tasks, s.id).column, card(tasks, s.id).needs, card(tasks, s.id).line], ['needs', true, 'Has questions for you']);
   assert.match(told[0].text, /2 questions/);
+  assert.deepEqual([tasks.nameOf(plan), tasks.nameOf('claude:someone-else')], ['#1 Add dark mode · Plan', ''], 'what the deploy dialog calls this chat');
   await assert.rejects(tasks.answer(s.id, 'plan', ['Black']), /every question/);
   await tasks.answer(s.id, 'plan', ['Black', 'In the header']);
   assert.equal(card(tasks, s.id).column, 'planning');

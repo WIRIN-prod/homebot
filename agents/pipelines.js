@@ -2,7 +2,7 @@
 // and its deploy steps run in the project's own folder at exactly the tested commit. Prefect walks each half with the task flow
 // (a run answers order, start and status like a ticket); the commands run on their own (pipeline-run.js), so a restart keeps them.
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { STEP_ID } from './tasks.js';
 
 const RUNS = 30; // kept per project
 const SEEN = 500; // pull requests that have had their start
-const ACTIVE = ['queued', 'preparing', 'checking', 'waiting', 'deploying'];
+const ACTIVE = ['queued', 'preparing', 'checking', 'waiting', 'quiet', 'deploying'];
 const NO_PREFECT = 'Waiting for a free place in Prefect.';
 
 const git = (cwd, ...args) => new Promise((resolve, reject) => {
@@ -34,7 +34,8 @@ export function checkSteps(steps) {
   return [...clean.filter((s) => s.group === 'check'), ...clean.filter((s) => s.group === 'deploy')];
 }
 
-export function createPipelines({ projects, apps, notify = null, notices = null, now = Date.now, detached,
+// busy: the names of what a restart of Homebot would stop now
+export function createPipelines({ projects, apps, busy: working = () => [], notify = null, notices = null, now = Date.now, detached,
   file = path.join(os.homedir(), '.config', 'homebot', 'pipelines.json'), homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
   let state;
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
@@ -50,7 +51,7 @@ export function createPipelines({ projects, apps, notify = null, notices = null,
   const get = (id) => { const r = find(String(id)); if (!r) throw fail(404, 'No such run.'); return r; };
   const project = (id) => projects().find((p) => p.id === id && p.cwd);
   const of = (projectId) => state.runs.filter((r) => r.project === projectId); // newest first
-  const newer = (run) => of(run.project).slice(0, of(run.project).indexOf(run)).some((r) => ['checking', 'waiting', 'built'].includes(r.state));
+  const newer = (run) => of(run.project).slice(0, of(run.project).indexOf(run)).some((r) => ['checking', 'waiting', 'quiet', 'built'].includes(r.state));
   const busy = new Set(); // projects whose clean copy is in use by this process
   const beginning = new Set(); // run/step being started: it has no files yet
 
@@ -162,6 +163,26 @@ export function createPipelines({ projects, apps, notify = null, notices = null,
     return run;
   }
 
+  const restartLeft = (run) => run.steps.some((s) => s.restarts && s.group === 'deploy' && s.state !== 'done');
+  const quietLine = (names) => `Waiting for quiet: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}.`;
+  const holding = new Set(); // runs on their way from quiet to deploying
+  // your OK is given, but a restart now would stop work: no Prefect run is held until there is none
+  function hold(run, names) {
+    const line = quietLine(names);
+    if (run.state === 'quiet' && run.line === line) return;
+    Object.assign(run, { state: 'quiet', line, prefect: '' });
+    save();
+  }
+
+  // the tested commit is what the folder is on now, or the run says what it is on instead
+  function landed(run) {
+    try {
+      const head = execFileSync('git', ['-C', project(run.project).cwd, '-c', 'core.fsmonitor=false', 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim();
+      return head === run.sha ? `The project’s folder is on the deployed commit ${run.sha.slice(0, 7)}.`
+        : `The project’s folder is on ${head.slice(0, 7)}, not the deployed commit ${run.sha.slice(0, 7)}.`;
+    } catch { return 'The project’s folder could not be checked after the deploy.'; }
+  }
+
   const phase = { check: 'checking', deploy: 'deploying' };
 
   // a running command that has ended: the step, and perhaps the run, is over
@@ -178,8 +199,9 @@ export function createPipelines({ projects, apps, notify = null, notices = null,
     save();
     if (run.steps.some((s) => s.group === step.group && s.state !== 'done')) return;
     if (step.group === 'check') return tested(run);
-    end(run, 'deployed');
-    tell('board', run, 'Deployed', 'Deployed.');
+    const where = landed(run);
+    end(run, 'deployed', where);
+    tell('board', run, 'Deployed', where);
   }
 
   async function begin(run, step) {
@@ -201,6 +223,25 @@ export function createPipelines({ projects, apps, notify = null, notices = null,
     } catch (e) {
       if (run.state === phase[step.group]) { step.line = `${step.name}: ${e.message}`; failed(run, step.line); }
     } finally { beginning.delete(at); }
+  }
+
+  // your OK, or the quiet it was waiting for: bring the folder to the tested commit and ask Prefect
+  async function deploy(run) {
+    Object.assign(run, { state: 'deploying', line: NO_PREFECT, prefect: '' }); // before any wait: a second OK finds it taken
+    save();
+    const begun = run.steps.some((s) => s.group === 'deploy' && s.state === 'done'); // the folder is already there, and a step may have written in it
+    const back = (why) => {
+      if (run.state !== 'deploying') return;
+      Object.assign(run, { state: 'waiting', line: why, ok: 0 });
+      if (newer(run)) end(run, 'replaced', `${why} A newer run contains this.`);
+      save();
+      throw fail(409, why);
+    };
+    const why = begun ? '' : await bring(run);
+    if (why) back(why);
+    if (run.state !== 'deploying') return;
+    const unreached = await launch(run);
+    if (unreached) back(`${unreached} ${begun ? 'The rest was not deployed.' : 'Nothing was deployed.'}`);
   }
 
   // why the project's folder cannot be deployed from; otherwise it is brought to the tested commit
@@ -254,6 +295,12 @@ export function createPipelines({ projects, apps, notify = null, notices = null,
     else if (r.state === 'deploying' && !r.prefect) Object.assign(r, { state: 'waiting', ok: 0, line: 'Homebot restarted before the deploy began. Give the OK again.' });
   }
   for (const id of new Set(state.runs.map((r) => r.project))) setImmediate(advance, id);
+  // a restarting deploy can finish just before the old service goes, and its notices go with it: say it again
+  for (const r of state.runs) {
+    if (r.state === 'deployed' && now() - r.finished < 120_000 && r.steps.some((s) => s.restarts)) {
+      notices?.add({ kind: 'board', title: `Deployed: ${titled(r)}`, text: r.line, url: `/?s=${r.ticket || r.id}` });
+    }
+  }
 
   const api = {
     view: (projectId = '') => (projectId
@@ -280,32 +327,36 @@ export function createPipelines({ projects, apps, notify = null, notices = null,
     again(id) {
       needKey();
       const old = get(id);
-      if (['queued', 'preparing', 'checking', 'deploying'].includes(old.state)) throw fail(409, 'This run is not over yet.');
+      if (['queued', 'preparing', 'checking', 'quiet', 'deploying'].includes(old.state)) throw fail(409, 'This run is not over yet.');
       if (!state.pipelines[old.project] || !project(old.project)) throw fail(404, 'That project has no pipeline.');
       if (old.state === 'waiting') end(old, 'replaced', 'Run again.');
       return slim(create(old.project, { ticket: old.ticket, n: old.n, title: old.title, pr: old.pr, by: 'you' }));
     },
-    // your OK: nothing else starts a deploy
-    async ok(id) {
+    // your OK: nothing else starts a deploy. when: 'now' does not wait before a step that restarts Homebot
+    async ok(id, { when = 'quiet' } = {}) {
       needKey();
       const run = get(id);
-      if (run.state !== 'waiting') throw fail(409, 'This run is not waiting for your OK.');
-      if (of(run.project).some((r) => r.state === 'deploying')) throw fail(409, 'A deploy of this project is already running.');
-      Object.assign(run, { state: 'deploying', line: NO_PREFECT, ok: now(), prefect: '' }); // before any wait: a second OK finds it taken
-      save();
-      const back = (why) => {
-        if (run.state !== 'deploying') return;
-        Object.assign(run, { state: 'waiting', line: why, ok: 0 });
-        if (newer(run)) end(run, 'replaced', `${why} A newer run contains this.`);
-        save();
-        throw fail(409, why);
-      };
-      const why = await bring(run);
-      if (why) back(why);
-      if (run.state !== 'deploying') return slim(run);
-      const unreached = await launch(run);
-      if (unreached) back(`${unreached} Nothing was deployed.`);
+      if (run.state !== 'waiting' && !(run.state === 'quiet' && when === 'now')) throw fail(409, 'This run is not waiting for your OK.');
+      const list = of(run.project), others = list.filter((r) => r !== run && ['quiet', 'deploying'].includes(r.state));
+      if (others.some((r) => r.state === 'deploying' || list.indexOf(r) < list.indexOf(run))) throw fail(409, 'A deploy of this project is already running.');
+      for (const r of others) end(r, 'replaced', 'A newer run was given the OK.');
+      Object.assign(run, { ok: now(), quiet: when !== 'now' && restartLeft(run) });
+      const names = run.quiet ? working() : [];
+      if (names.length) hold(run, names);
+      else await deploy(run);
       return slim(run);
+    },
+    // every few seconds: start what was waiting for quiet
+    async quiet() {
+      for (const run of state.runs.filter((r) => r.state === 'quiet')) {
+        if (holding.has(run.id) || run.state !== 'quiet') continue;
+        const names = working();
+        if (names.length) { hold(run, names); continue; }
+        holding.add(run.id);
+        try { await deploy(run); }
+        catch (e) { if (run.state === 'waiting') tell('blocked', run, 'Needs you', e.message); }
+        finally { holding.delete(run.id); }
+      }
     },
     async stop(id) {
       const run = get(id);
@@ -328,7 +379,7 @@ export function createPipelines({ projects, apps, notify = null, notices = null,
         next: next && { id: next.id, ticket: next.ticket, n: next.n, title: next.title },
         // shortcut: the end of a log only (200,000 characters); the whole file is in the run's folder
         steps: run.steps.map(({ command, ...s }) => ({ ...s, log: tail(run, s, s.id === step ? 200_000 : 4000) })),
-        ...(ok && run.state === 'waiting' ? { warnings: await warnings(run), prs: contained(run), deploy: run.steps.filter((s) => s.group === 'deploy').map(({ name, command }) => ({ name, command })) } : { warnings: [] }) };
+        ...(ok && run.state === 'waiting' ? { restarts: restartLeft(run), working: restartLeft(run) ? working() : [], warnings: await warnings(run), prs: contained(run), deploy: run.steps.filter((s) => s.group === 'deploy').map(({ name, command }) => ({ name, command })) } : { warnings: [] }) };
     },
     // the newest run of each ticket, for its card
     byTicket: () => Object.fromEntries([...state.runs].reverse().filter((r) => r.ticket).map((r) => [r.ticket, { id: r.id, state: r.state }])),
@@ -351,7 +402,12 @@ export function createPipelines({ projects, apps, notify = null, notices = null,
       if (!step) throw fail(404, 'No such step.');
       settle(run, step);
       const mine = run.steps.filter((s) => s.group === step.group);
-      if (step.state === 'waiting' && run.state === phase[step.group] && mine.slice(0, mine.indexOf(step)).every((s) => s.state === 'done')) await begin(run, step);
+      if (step.state === 'waiting' && run.state === phase[step.group] && mine.slice(0, mine.indexOf(step)).every((s) => s.state === 'done')) {
+        const names = run.quiet && step.restarts ? working() : []; // a chat may have started since
+        if (names.length) hold(run, names); else await begin(run, step);
+      }
+      // 'later' ends this Prefect run without failing it; another is started once it is quiet
+      if (step.group === 'deploy' && run.state === 'quiet' && step.state !== 'done') return { state: 'later', line: run.line, name: step.name };
       const over = step.state === 'done' || step.state === 'failed' || run.state !== phase[step.group];
       const said = step.state === 'done' ? 'done' : over ? 'failed' : step.state;
       return { state: said, line: step.line || (said === 'failed' ? run.line : ''), name: step.name };

@@ -328,7 +328,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (get && !action) return send(res, 200, await pipelines.detail(id, { step: url.searchParams.get('step') || '', ok: url.searchParams.has('ok') }));
       if (post && !id) { const b = await body(req); return send(res, 200, { steps: pipelines.savePipeline(String(b.project || ''), b.steps) }); }
       if (post && id === 'start' && !action) return send(res, 200, { run: pipelines.startByHand(String((await body(req)).project || '')) });
-      if (post && action === 'ok') return send(res, 200, { run: await pipelines.ok(id) });
+      if (post && action === 'ok') return send(res, 200, { run: await pipelines.ok(id, await body(req)) });
       if (post && action === 'stop') return send(res, 200, { run: await pipelines.stop(id) });
       if (post && action === 'again') return send(res, 200, { run: pipelines.again(id) });
     }
@@ -441,8 +441,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
-  const pipelines = createPipelines({ projects: () => workspace.view().projects, apps, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(state, 'pipelines.json') });
+  const working = () => hub.active().map(({ chat, title }) => tasks.nameOf(chat) || workspace.view().sessions.find((s) => s.chat === chat)?.name || title);
+  const pipelines = createPipelines({ projects: () => workspace.view().projects, busy: working, apps, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(state, 'pipelines.json') });
   setInterval(() => pipelines.sweep(), 60_000).unref();
+  setInterval(() => pipelines.quiet().catch((e) => console.error(e.message)), 5000).unref();
   const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, merged: pipelines.merged, checkBranch, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
   setInterval(() => tasks.sweep(), 60_000).unref(); // each ticket's pull request is asked about every few minutes at most
   // stand-ins have Claude, whatever this machine has

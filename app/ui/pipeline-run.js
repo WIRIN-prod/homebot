@@ -12,7 +12,7 @@ import { agentApi } from '../../lib/chat';
 import { RUN_STATES, runGraph, took } from '../../lib/pipeline';
 
 const LOOK = { waiting: [Clock, 'text-muted-foreground'], working: [LoaderCircle, 'text-primary'], needs: [CircleAlert, 'text-warning'], done: [Check, 'text-success'], failed: [X, 'text-destructive'] };
-const ACTIVE = ['queued', 'preparing', 'checking', 'deploying']; // something runs, and can be stopped
+const ACTIVE = ['queued', 'preparing', 'checking', 'quiet', 'deploying']; // something runs, and can be stopped
 const tall = 'max-md:min-h-11';
 
 export function RunState({ state }) {
@@ -39,9 +39,9 @@ function DeployDialog({ id, open, onOpenChange, onDone }) {
     setD(null); setProblem('');
     agentApi(`pipelines/${id}?ok=1`).then(setD, (e) => setProblem(e.message));
   }, [open, id]);
-  const give = async () => {
+  const give = async (when) => {
     setBusy(true); setProblem('');
-    try { await agentApi(`pipelines/${id}/ok`, {}); onOpenChange(false); }
+    try { await agentApi(`pipelines/${id}/ok`, { when }); onOpenChange(false); }
     catch (e) { setProblem(e.message); }
     setBusy(false); onDone();
   };
@@ -60,12 +60,15 @@ function DeployDialog({ id, open, onOpenChange, onDone }) {
         <div><h4 className="text-xs font-semibold text-muted-foreground">It runs, in the project’s folder</h4>
           <ol className="flex flex-col gap-1">{d.deploy.map((s, i) => <li key={i}>{s.name}<pre className="max-h-24 overflow-auto rounded bg-muted/40 p-1 font-mono text-xs break-words whitespace-pre-wrap">{s.command}</pre></li>)}</ol></div>
         {d.warnings.map((w) => <p key={w} className="flex gap-1 wrap-anywhere text-warning"><CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true"/>{w}</p>)}
+        {d.restarts && <div><h4 className="text-xs font-semibold text-muted-foreground">This restarts Homebot</h4>
+          {d.working.length ? <><p>Working now, and stopped by a restart:</p><ul className="list-disc pl-4">{d.working.map((w, i) => <li key={i} className="wrap-anywhere">{w}</li>)}</ul></> : <p>Nothing is working now. It still waits if something starts before the restart.</p>}</div>}
         {d.line && <p className="wrap-anywhere text-warning">{d.line}</p>}
       </div>}
       <Problem>{problem}</Problem>
       <AlertDialogFooter>
         <AlertDialogCancel>{live ? 'Cancel' : 'Close'}</AlertDialogCancel>
-        {live && <Button onClick={give} disabled={busy} className="h-auto min-h-8 whitespace-normal">{busy && <Spinner data-icon="inline-start"/>}Deploy {d.label}</Button>}
+        {live && d.working.length > 0 && <Button variant="outline" onClick={() => give('now')} disabled={busy} className="h-auto min-h-8 whitespace-normal">Deploy now</Button>}
+        {live && <Button onClick={() => give('quiet')} disabled={busy} className="h-auto min-h-8 whitespace-normal">{busy && <Spinner data-icon="inline-start"/>}{d.working.length ? 'Deploy when they are quiet' : `Deploy ${d.label}`}</Button>}
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
@@ -89,7 +92,7 @@ export default function RunView({ id, onOpen, onChanged }) {
   const act = async (what) => {
     setBusy(true); setError('');
     try {
-      const { run: after } = await agentApi(`pipelines/${run.id}/${what}`, {});
+      const { run: after } = await agentApi(`pipelines/${run.id}/${what === 'now' ? 'ok' : what}`, what === 'now' ? { when: 'now' } : {});
       if (what === 'again') { setShown(after.id); setChosen(''); } else await load();
       onChanged?.();
     } catch (e) { setError(e.message); }
@@ -101,7 +104,8 @@ export default function RunView({ id, onOpen, onChanged }) {
   const step = run.steps.find((s) => s.id === chosen);
   const failed = run.steps.filter((s) => s.state === 'failed' && s.id !== chosen);
   const total = run.steps.reduce((ms, s) => ms + (s.started ? (s.ended || Math.max(now, s.started)) - s.started : 0), 0);
-  const deploying = run.state === 'deploying';
+  // a deploy that waits for quiet before its restart has already changed things
+  const deploying = run.state === 'deploying' || (run.state === 'quiet' && run.steps.some((s) => s.group === 'deploy' && s.state === 'done'));
 
   return <div className="run-view flex min-w-0 flex-col gap-2">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -110,6 +114,7 @@ export default function RunView({ id, onOpen, onChanged }) {
       {run.pr && <a className="text-xs text-primary underline" href={run.pr} target="_blank" rel="noopener noreferrer">Pull request of this run</a>}
       <span className="flex-1"/>
       {run.state === 'waiting' && <Button size="sm" className={tall} onClick={() => setAsking('ok')}>Deploy…</Button>}
+      {run.state === 'quiet' && <Button size="sm" className={tall} disabled={busy} onClick={() => act('now')}>Deploy now</Button>}
       {ACTIVE.includes(run.state) && <Button size="sm" variant="outline" className={tall} disabled={busy} onClick={() => (deploying ? setAsking('stop') : act('stop'))}>Stop</Button>}
       {['failed', 'stopped'].includes(run.state) && <Button size="sm" variant="outline" className={tall} disabled={busy} onClick={() => act('again')}>Run again</Button>}
     </div>

@@ -841,6 +841,11 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       return { ...brief(t), steps: t.steps && Object.fromEntries(Object.entries(brief(t).steps).map(([k, s]) => [k, { ...s, notes: t.steps[k].notes || '', rounds: t.steps[k].rounds || [] }])), work: t.work, inside: under(t).map((k) => ({ ...brief(k.t), depth: k.depth })) };
     },
     stateOf,
+    // what a chat of a ticket is called to someone about to stop it, or ''
+    nameOf(chat) {
+      const t = ticketOfChat(chat), at = t && stepChat(t, chat), sub = at?.[1].sub && find(at[1].sub);
+      return t ? `#${sub?.n || t.n} ${sub?.title || t.title}${at ? ` · ${actor(t, at[0]).name}` : ''}` : '';
+    },
     // a ticket the chat beside the New ticket form proposes, checked as Add will check it; nothing is created
     checkTicket: (f) => fieldsOf(f),
     // what that chat can choose from on a project

@@ -23,7 +23,7 @@ const STEPS = [
 ];
 
 // an origin, the project's folder cloned from it, and another clone that stands for merges on GitHub
-function world({ steps = STEPS, runTask } = {}) {
+function world({ steps = STEPS, runTask, busy } = {}) {
   const at = path.join(root, `w${++n}`), origin = path.join(at, 'origin.git'), cwd = path.join(at, 'project'), other = path.join(at, 'other');
   fs.mkdirSync(at, { recursive: true });
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
@@ -35,7 +35,7 @@ function world({ steps = STEPS, runTask } = {}) {
   const merge = (file) => { fs.writeFileSync(path.join(other, file), file); git(other, 'add', file); git(other, 'commit', '-qm', file); git(other, 'push', '-q', 'origin', 'HEAD:main'); return git(other, 'rev-parse', 'HEAD'); };
   const runs = [], told = [], notices = createNotices();
   const make = () => createPipelines({ projects: () => [{ id: 'p', label: 'P', cwd }], apps: { runTask: runTask || (async (a) => { runs.push(a.task); return { run: `flow${runs.length}` }; }) },
-    notices, notify: (x) => told.push(x), detached: true, file: path.join(at, 'pipelines.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
+    notices, notify: (x) => told.push(x), detached: true, busy, file: path.join(at, 'pipelines.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
   const p = make();
   if (steps) p.savePipeline('p', steps);
   const shipped = () => { try { return fs.readFileSync(path.join(at, 'shipped'), 'utf8').trim().split('\n').length; } catch { return 0; } };
@@ -247,4 +247,107 @@ test('the page gets the newer run, what the OK would send out, and each ticket i
   const third = await check(w.p);
   await state(w.p, 'waiting');
   assert.deepEqual((await w.p.detail(third)).prs.map((x) => x.n), [9]);
+});
+
+// deploy steps that stand in for Homebot's own: one before, then the one that "restarts"
+const RESTARTING = [STEPS[0], STEPS[1], { id: 'restart', name: 'Restart', command: 'echo restarted >> ../restarted', group: 'deploy', restarts: true }];
+const restarted = (w) => fs.existsSync(path.join(w.at, 'restarted'));
+async function approved(steps = RESTARTING) {
+  const working = [];
+  const w = world({ steps, busy: () => working });
+  w.merge('one');
+  w.p.merged(info());
+  const id = await check(w.p);
+  await state(w.p, 'waiting');
+  return { ...w, id, working };
+}
+
+test('a restarting deploy waits for quiet, holds no Prefect run, and then starts by itself', async () => {
+  const w = await approved();
+  w.working.push('Chat about lunch', '#8 Search · Implement');
+  const shown = await w.p.detail(w.id);
+  assert.deepEqual([shown.restarts, shown.working], [true, ['Chat about lunch', '#8 Search · Implement']]);
+  await w.p.ok(w.id); // no choice made: the safe one
+  await w.p.quiet();
+  assert.equal(runOf(w.p).state, 'quiet');
+  assert.match(runOf(w.p).line, /Chat about lunch, #8 Search · Implement/);
+  assert.equal(w.runs.length, 1, 'Prefect was not asked');
+  assert.throws(() => w.p.again(w.id), /not over/);
+  w.working.length = 0;
+  await w.p.quiet();
+  assert.equal(runOf(w.p).state, 'deploying');
+  assert.equal(w.runs.length, 2);
+  await walk(w.p, w.id);
+  const done = await state(w.p, 'deployed');
+  assert.ok(restarted(w));
+  assert.match(done.line, new RegExp(`folder is on the deployed commit ${done.sha.slice(0, 7)}`));
+});
+
+test('a chat that starts in between stops the restart until it is quiet again', async () => {
+  const w = await approved();
+  await w.p.ok(w.id, { when: 'quiet' });
+  assert.equal(runOf(w.p).state, 'deploying', 'nothing was working');
+  await w.p.start(w.id, 'ship');
+  await until(async () => (await w.p.status(w.id, 'ship')).state === 'done');
+  w.working.push('New chat');
+  assert.equal((await w.p.start(w.id, 'restart')).state, 'later');
+  assert.equal(runOf(w.p).state, 'quiet');
+  assert.ok(!restarted(w));
+  w.working.length = 0;
+  await w.p.quiet();
+  assert.equal(w.runs.length, 3, 'a new Prefect run for the rest');
+  await walk(w.p, w.id);
+  await state(w.p, 'deployed');
+  assert.equal(w.shipped(), 1, 'the step before was not run again');
+});
+
+test('Deploy now does not wait, also for a run that was waiting for quiet', async () => {
+  const w = await approved();
+  w.working.push('Busy');
+  await w.p.ok(w.id);
+  await w.p.ok(w.id, { when: 'now' });
+  await walk(w.p, w.id);
+  await state(w.p, 'deployed');
+  assert.ok(restarted(w));
+});
+
+test('stop while waiting for quiet deploys nothing', async () => {
+  const w = await approved();
+  w.working.push('Busy');
+  await w.p.ok(w.id);
+  await w.p.stop(w.id);
+  w.working.length = 0;
+  await w.p.quiet();
+  assert.equal(runOf(w.p).state, 'stopped');
+  assert.deepEqual([w.runs.length, w.shipped()], [1, 0]);
+});
+
+test('a newer run given the OK takes over from one waiting for quiet', async () => {
+  const w = await approved();
+  w.working.push('Busy');
+  await w.p.ok(w.id);
+  w.merge('two');
+  w.p.merged(info(2));
+  const second = await check(w.p);
+  await state(w.p, 'waiting');
+  assert.equal(runOf(w.p, 1).state, 'quiet', 'a merge alone does not take your OK away');
+  await w.p.ok(second);
+  assert.deepEqual(w.p.view('p').runs.map((r) => r.state), ['quiet', 'replaced']);
+});
+
+test('the service restarts during the restarting step: the command goes on and Deployed is told', async () => {
+  const w = await approved([STEPS[0], { id: 'restart', name: 'Restart', command: 'sleep 0.5; echo restarted >> ../restarted', group: 'deploy', restarts: true }]);
+  await w.p.ok(w.id);
+  await w.p.start(w.id, 'restart');
+  w.notices.list().length = 0;
+  const after = w.make(); // the new service
+  await walk(after, w.id);
+  await state(after, 'deployed');
+  assert.ok(restarted(w));
+  assert.equal(w.titles().at(-1), 'Deployed: #7 Dark mode');
+  // told by the old service just before it went: its list went with it, so the new one says it again
+  const count = () => w.titles().filter((t) => t.startsWith('Deployed')).length;
+  const before = count();
+  w.make();
+  assert.equal(count(), before + 1);
 });

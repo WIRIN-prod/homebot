@@ -24,7 +24,10 @@ class Homebot(BaseHTTPRequestHandler):
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers["content-length"])))
         assert self.headers["authorization"] == "Bearer k"
-        if self.path == "/task/order":
+        if b["task"] == "p_1" and self.path != "/task/order":  # a deploy that has to wait for Homebot to be quiet
+            polls["started"] = polls.get("started", []) + [b["step"]]
+            out = {"state": "later", "line": "Waiting for quiet: a chat.", "name": b["step"]}
+        elif self.path == "/task/order":
             out = {"steps": [{"id": "plan", "name": "Plan", "after": []}, {"id": "build", "name": "Build", "after": ["plan"]}]}
         elif b["step"] == "plan":
             out = {"state": "done", "line": "", "name": "Plan", "report": "The **plan**."}
@@ -70,4 +73,7 @@ def boom(*a, **k):
 tf.create_markdown_artifact = boom
 tf.get_client = boom
 assert tf.run(task="t_2", homebot=base, return_state=True).is_completed()
+# 'later' ends the run without failing it, step by step, and nothing is waited for
+tf.rename = lambda shown, wanted: shown
+assert tf.run(task="p_1", homebot=base, return_state=True).is_completed() and polls["started"] == ["plan", "build"]
 print("task-flow check: ok")
