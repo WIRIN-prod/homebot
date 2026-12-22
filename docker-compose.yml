@@ -48,6 +48,7 @@ services:
     network_mode: host # so a connection by LAN or Tailscale address gets that address's certificate
     environment:
       HOMEBOT_SITES: ${HOMEBOT_SITES:-https://homebot.local:18443}
+      HOMEBOT_APP_SITES: ${HOMEBOT_APP_SITES:-https://*.homebot.local:18443}
       READER_PORT: ${READER_PORT:-13000}
       TMUXLAB_UPSTREAM: ${TMUXLAB_UPSTREAM:-127.0.0.1:7681}
       TMUXLAB_KEY: ${TMUXLAB_KEY:?Add TMUXLAB_KEY to .env}

@@ -187,6 +187,23 @@ An app can also have its own page: ask for one ("…and give it a page where I t
 - **Limits:** a page may call its app 30 times a minute. An app runs one run at a time, so a call made while another run is going fails with "cancelled".
 - **Setup:** Caddy sends `/apps/*` to the agent service, as it already does for `/agents/*`. Nothing else is needed.
 
+### App addresses (being built)
+
+Apps of the new platform (containers of their own, not yet made from a chat or the Apps screen) each have two addresses:
+
+- `https://<app>.<your Homebot name>`, for example `https://todo.homebot.local:18443`. It needs one wildcard DNS entry on your network (`*.homebot.local` pointing where `homebot.local` does).
+- a plain link: your usual Homebot address with a port of the app's own, which also works by IP address and over Tailscale. The ports are 18500 to 18539; `HOMEBOT_APP_PORTS` changes them.
+
+Caddy has to be told every address. In the project folder, after setting `HOMEBOT_SITES`:
+
+```sh
+sed -i '/^HOMEBOT_APP_SITES=/d' .env && node --env-file=.env scripts/app-sites.mjs >> .env && docker compose up -d caddy
+```
+
+Do it again when `HOMEBOT_SITES` or the ports change; adding an app needs nothing. The agent service reads `HOMEBOT_SITES` and `HOMEBOT_APP_PORTS` too, so put the same values in `~/.config/homebot/agents.env`.
+
+An app opens only for someone signed in to Homebot. It gets a cookie of its own for that; it never sees Homebot's, and signing out of Homebot ends it too.
+
 ## Board
 
 The **Board** (its own button in the rail, its own tab on the phone) is a software factory on a kanban board. Start a ticket, answer what its plan step asks, and come back for its pull request.

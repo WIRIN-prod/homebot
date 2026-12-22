@@ -221,7 +221,8 @@ export default function Shell({ hostRoot, home }) {
     window.addEventListener('homebot-share', takeShare);
     return () => window.removeEventListener('homebot-share', takeShare);
   }, [takeShare]);
-  async function logout() { await fetch('/api/auth/logout',{method:'POST'}); native()?.watch?.(false, ''); router.refresh(); }
+  // the agent service ends the app cookies made from this sign-in; signing out goes on if it cannot be reached
+  async function logout() { await fetch('/agents/api/signout',{method:'POST',signal:AbortSignal.timeout(5000)}).catch(()=>{}); await fetch('/api/auth/logout',{method:'POST'}); native()?.watch?.(false, ''); router.refresh(); }
   function choose(result) { setSearchOpen(false);setSearch('');setResults([]);navigate(result.kind==='folder'?{path:result.path}:{file:result.path}); }
   function opened(filePath) {
     setRecent((old) => { const next = [filePath, ...old.filter((item)=>item!==filePath)].slice(0,5); try { localStorage.setItem('homebot-recent', JSON.stringify(next)); } catch {} return next; });

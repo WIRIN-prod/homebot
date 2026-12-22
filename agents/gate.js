@@ -1,0 +1,115 @@
+// Who may open an app at its own address. Caddy asks here before it passes anything to an app's container.
+// An app has no sign-in of Homebot's: it gets a cookie for that one app, made from a one-use token.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { COOKIE_NAME } from '../lib/auth.js';
+
+const TOKEN_MS = 60_000;
+const LONGEST = 14 * 86400; // as long as a Homebot sign-in
+const APP_COOKIE = (id) => `__Host-homebot_app_${id}`;
+
+const cookieOf = (headers, name) => (headers.cookie || '').split(';').map((s) => s.trim()).find((s) => s.startsWith(`${name}=`))?.slice(name.length + 1) || '';
+const local = (path) => (/^\/(?![/\\])[\x21-\x7e]*$/.test(path || '') ? path : '/'); // a path here, never another host
+
+// Another port or sub-name of this host counts as the same site, so SameSite cookies do not protect: only the
+// address's own page, and a plain page visit from elsewhere, get through. The Caddyfile holds Homebot to the same rule.
+export function foreign(headers, method) {
+  const { origin, 'sec-fetch-site': site, 'sec-fetch-mode': mode, 'sec-fetch-dest': dest } = headers;
+  if (origin && origin !== `https://${headers['x-forwarded-host']}`) return true;
+  return (site === 'same-site' || site === 'cross-site') && !(['GET', 'HEAD'].includes(method) && mode === 'navigate' && dest === 'document');
+}
+
+const page = (status, title, text) => ({ status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'" },
+  body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><h1>${title}</h1><p>${text}</p>` });
+const to = (location, more = {}) => ({ status: 302, headers: { location, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', ...more } });
+const noApp = () => page(404, 'No such app', 'There is no app at this address.');
+
+export function createGate({ box, key, file, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', now = Date.now }) {
+  const secret = crypto.createHmac('sha256', key || '').update('app cookies').digest();
+  const sign = (...parts) => crypto.createHmac('sha256', secret).update(parts.join('\n')).digest('base64url');
+  const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  const seconds = () => Math.floor(now() / 1000);
+  const tokens = new Map(); // token -> { app, sid, exp, until }; kept in memory, they live a minute
+
+  let ended = {}; // signed-out sessions: sid -> when the sign-in would have run out anyway
+  try { ended = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; } // unreadable must not mean "none"
+
+  // Homebot's own sign-in, which Caddy has had the reader check before the request gets here
+  function session(headers) {
+    const value = cookieOf(headers, COOKIE_NAME);
+    const exp = Math.min(Number(value.split('.')[0]), seconds() + LONGEST);
+    return value && exp > seconds() ? { sid: crypto.createHash('sha256').update(value).digest('base64url').slice(0, 22), exp } : null;
+  }
+
+  // Homebot's port on this host name, for links that go by port
+  const homePort = (hostname) => {
+    const all = sites.split(/[\s,]+/).filter(Boolean).map((s) => new URL(s));
+    return (all.find((u) => u.hostname === hostname) || all[0]).port;
+  };
+  const origin = (hostname, port) => `https://${hostname}${port && String(port) !== '443' ? `:${port}` : ''}`;
+
+  // the app an address belongs to: a port of the app's own, or <app>.<Homebot name>
+  function appAt(host) {
+    let at; try { at = new URL(`https://${host}`); } catch { return null; }
+    const byPort = box.find({ port: Number(at.port || 443) });
+    if (byPort) return { app: byPort, by: 'port', home: origin(at.hostname, homePort(at.hostname)) };
+    const dot = at.hostname.indexOf('.');
+    const app = dot > 0 ? box.find({ id: at.hostname.slice(0, dot) }) : null;
+    return app && { app, by: 'name', home: origin(at.hostname.slice(dot + 1), at.port) };
+  }
+
+  function signedIn(headers, id) {
+    const [exp, sid, signature = ''] = cookieOf(headers, APP_COOKIE(id)).split('.');
+    return Number(exp) > seconds() && same(signature, sign(id, exp, sid)) && !ended[sid];
+  }
+
+  function enter(id, query) {
+    const token = query.get('token') || '', entry = tokens.get(token);
+    tokens.delete(token); // one use, right or wrong
+    if (!entry || entry.app !== id || entry.until < now() || ended[entry.sid]) return page(403, 'This link no longer works', 'Open the app again.');
+    const cookie = `${entry.exp}.${entry.sid}.${sign(id, entry.exp, entry.sid)}`;
+    return to(local(query.get('to')), { 'set-cookie': `${APP_COOKIE(id)}=${cookie}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${entry.exp - seconds()}` });
+  }
+
+  return {
+    // Caddy's forward_auth: 200 names the container to pass the request to; anything else is the visitor's answer
+    async check(headers) {
+      const method = headers['x-forwarded-method'] || 'GET';
+      const found = appAt(headers['x-forwarded-host']);
+      if (!found) return noApp();
+      if (foreign(headers, method)) return page(403, 'Refused', 'That request did not come from this app.');
+      const { id } = found.app;
+      let url; try { url = new URL(`https://app${headers['x-forwarded-uri'] || '/'}`); } catch { return noApp(); }
+      if (url.pathname === '/_homebot/enter') return enter(id, url.searchParams);
+      if (!signedIn(headers, id)) {
+        const visit = method === 'GET' && [undefined, 'document'].includes(headers['sec-fetch-dest']);
+        if (!visit) return page(401, 'Sign in required', 'Open the app again.');
+        return to(`${found.home}/open-app?${new URLSearchParams({ app: id, by: found.by, to: url.pathname + url.search })}`);
+      }
+      const address = await box.address(id);
+      if (!address) return page(503, 'This app is not running', 'Open Apps in Homebot to see why.');
+      return { status: 200, headers: { 'x-homebot-upstream': address } };
+    },
+
+    // on Homebot's address, signed in: back to the app with a token. Where "back" is comes from the app and
+    // Homebot's own name, never from the query, so a token cannot be sent anywhere else.
+    open(query, headers) {
+      const app = box.find({ id: query.get('app') || '' }), who = session(headers);
+      if (!app) return noApp();
+      if (!who || ended[who.sid]) return page(401, 'Sign in required', 'Sign in to Homebot, then open the app again.');
+      const home = new URL(`https://${headers['x-forwarded-host']}`);
+      const back = query.get('by') === 'port' ? origin(home.hostname, app.port) : origin(`${app.id}.${home.hostname}`, home.port);
+      for (const [t, e] of tokens) if (e.until < now()) tokens.delete(t);
+      const token = crypto.randomBytes(32).toString('base64url');
+      tokens.set(token, { app: app.id, ...who, until: now() + TOKEN_MS });
+      return to(`${back}/_homebot/enter?${new URLSearchParams({ token, to: local(query.get('to')) })}`);
+    },
+
+    signOut(headers) {
+      const who = session(headers);
+      if (!who) return;
+      ended = Object.fromEntries(Object.entries({ ...ended, [who.sid]: who.exp }).filter(([, exp]) => exp > seconds()));
+      fs.writeFileSync(file, JSON.stringify(ended), { mode: 0o600 });
+    },
+  };
+}

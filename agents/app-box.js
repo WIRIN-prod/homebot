@@ -15,10 +15,18 @@ const PORT = 8000; // inside the container; each app has an address of its own, 
 const FILES = 100, FILE = 2_000_000, TOTAL = 10_000_000;
 const CALLS = 20, ANSWER = 100_000, DEVICES = 20;
 
+// the ports that plain links use, one per app; Caddy lists the same ones (scripts/app-sites.mjs)
+export function appPorts(env = process.env) {
+  const range = env.HOMEBOT_APP_PORTS || '18500-18539';
+  const [, from, to] = range.match(/^(\d+)-(\d+)$/) || [];
+  if (!from || +from > +to || +to > 65535 || +to - +from > 199) throw new Error(`HOMEBOT_APP_PORTS must be a range like 18500-18539, not ${range}.`);
+  return Array.from({ length: to - from + 1 }, (_, i) => +from + i);
+}
+
 // the ports Homebot itself answers on, on this machine: reader, agents, database, ask, terminals, Prefect, Caddy
 function homebotPorts(env = process.env) {
   const port = (value, or) => Number(new URL(value.includes('://') ? value : `http://${value}`).port) || or;
-  return new Set([80, 443, 2019, 4200, Number(env.READER_PORT) || 13000, Number(env.AGENTS_PORT) || 7690, Number(env.DB_PORT) || 15433,
+  return new Set([...appPorts(env), 80, 443, 2019, 4200, Number(env.READER_PORT) || 13000, Number(env.AGENTS_PORT) || 7690, Number(env.DB_PORT) || 15433,
     Number(env.ASK_PORT) || 7692, port(env.TMUXLAB_UPSTREAM || '127.0.0.1:7681', 7681),
     ...(env.HOMEBOT_SITES || 'https://homebot.local:18443').split(/[\s,]+/).filter(Boolean).map((site) => port(site, 443))]);
 }
@@ -49,7 +57,7 @@ export function createAppBox({
   net = process.env.HOMEBOT_APP_NET || '10.213', // the first half of a /16; every app takes a /28 of it
   image = process.env.HOMEBOT_APP_IMAGE || 'homebot-app:latest',
   memory = '512m', cpus = '1', pids = 256, dataLimit = 1e9, wait = 40_000, poll = 500,
-  ask = askUrl(), interfaces = os.networkInterfaces,
+  ask = askUrl(), interfaces = os.networkInterfaces, ports = appPorts(),
   exec = run, fetcher = globalThis.fetch,
 } = {}) {
   dir = path.resolve(dir);
@@ -59,6 +67,7 @@ export function createAppBox({
   const manifest = (id) => readJson(path.join(appDir(id), 'app.json'));
   const mustHave = (id) => { const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`); return m; };
   const nameOf = (id) => `${prefix}-${id}`;
+  const known = new Map(); // app id: its container's address, kept briefly since every request for a page asks
 
   const queue = new Map(); // app id: its last change, so two changes to one app never run into each other
   const locked = (id, fn) => { const next = (queue.get(id) || Promise.resolve()).catch(() => {}).then(fn); queue.set(id, next); return next; };
@@ -238,6 +247,7 @@ export function createAppBox({
 
   // starts the app's current version beside the one that runs, and takes its place only once it is healthy
   async function swap(id, version) {
+    known.delete(id);
     const target = appDir(id), next = `${prefix}.next.${id}`;
     try {
       await launch(id, next, { code: path.join(target, 'versions', String(version)), config: target, data: path.join(target, 'data'), restart: true });
@@ -248,6 +258,7 @@ export function createAppBox({
     }
     await docker(['rm', '-f', nameOf(id)]);
     await must(['rename', next, nameOf(id)], 'Putting the new version in place failed');
+    known.delete(id); // asked for again while the two were changing places
   }
 
   // keeps a version that passed test() (the very folder that was tested) and runs it
@@ -270,6 +281,14 @@ export function createAppBox({
       const m = { settings: {}, created: Date.now(), ...before, id, name: String(name || old?.name || id).slice(0, 60), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now() };
       fs.renameSync(path.join(box, 'app'), path.join(versions, String(version)));
       if (!fs.existsSync(path.join(target, 'secrets.json'))) writeJson(path.join(target, 'secrets.json'), {});
+      // no await between reading the other apps' ports and writing this one's, so no two apps get the same
+      const taken = new Set(ids().filter((other) => other !== id).map((other) => manifest(other).port));
+      if (!ports.includes(m.port)) m.port = ports.find((p) => !taken.has(p));
+      if (!m.port) {
+        fs.renameSync(path.join(versions, String(version)), path.join(box, 'app'));
+        if (!old) fs.rmSync(target, { recursive: true, force: true });
+        throw fail(409, `All ${ports.length} ports for apps are taken. Delete an app, or widen HOMEBOT_APP_PORTS.`);
+      }
       writeJson(path.join(target, 'app.json'), m);
       try { await swap(id, version); }
       catch (e) {
@@ -297,6 +316,7 @@ export function createAppBox({
 
   const stop = (id, why) => locked(id, async () => {
     const m = mustHave(id);
+    known.delete(id);
     await docker(['stop', nameOf(id)]);
     if (why) writeJson(path.join(appDir(id), 'app.json'), { ...m, stopped: why });
   });
@@ -316,6 +336,7 @@ export function createAppBox({
   }
 
   return {
+    dir,
     test,
     create: (args) => keep(args),
     update: (args) => keep(args, { update: true }),
@@ -323,6 +344,7 @@ export function createAppBox({
     stop: (id) => stop(id),
     remove: (id) => locked(id, async () => {
       mustHave(id);
+      known.delete(id);
       await docker(['rm', '-f', nameOf(id), `${prefix}.next.${id}`]);
       await docker(['network', 'rm', nameOf(id)]);
       const trash = path.join(dir, '.trash');
@@ -353,6 +375,16 @@ export function createAppBox({
       return { ...m, running: s.running && !s.restarts, address: s.ip ? `http://${s.ip}:${PORT}` : '' };
     },
     list: () => ids().sort().map(manifest),
+    // for the gate: which app a port or a name belongs to, and where its container answers ('' while it does not run)
+    find: ({ id, port }) => (id !== undefined ? ID_RE.test(id) && manifest(id) : ids().map(manifest).find((m) => m.port === port)) || null,
+    async address(id) {
+      const kept = known.get(id);
+      if (kept && Date.now() < kept.until) return kept.address;
+      const s = await state(nameOf(id));
+      const address = s.running && !s.restarts && s.ip ? `${s.ip}:${PORT}` : '';
+      if (address) known.set(id, { address, until: Date.now() + 3000 });
+      return address;
+    },
     logs: async (id) => { mustHave(id); return logs(nameOf(id)); },
     checkData,
     watch(onStopped, every = 60_000) {

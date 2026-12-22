@@ -6,89 +6,151 @@
 {$HOMEBOT_SITES:https://homebot.local:18443} {
 	tls internal
 
-	# the terminal server on the host: only signed-in requests get through, and Caddy adds its key
-	handle_path /tmux/* {
-		@engine path /api/* /ws
-		handle @engine {
-			route {
-				forward_auth 127.0.0.1:{$READER_PORT:13000} {
-					uri /api/tmux-auth
-					# this is a plain question, even about a WebSocket: Next.js drops requests that ask to upgrade
-					header_up -Connection
-					header_up -Upgrade
-				}
-				request_header Authorization "Bearer {$TMUXLAB_KEY}"
-				reverse_proxy {$TMUXLAB_UPSTREAM:127.0.0.1:7681} {
-					# a 401 here means our key is wrong, not that you are signed out: passing it on would reload the page forever
-					@refused status 401
-					handle_response @refused {
-						header Content-Type application/json
-						respond `{"error":"The terminal server refused Homebot’s key. Check TMUXLAB_KEY."}` 403
-					}
-				}
-			}
-		}
-		respond 404
+	# Apps have addresses under this host, which browsers count as the same site, so SameSite cookies do not protect:
+	# only Homebot's own pages, and a plain page visit from elsewhere, get through. Webhooks are open to anyone anyway.
+	@foreign {
+		not path /hooks/*
+		expression `({header.Origin} != null && {header.Origin} != "" && {header.Origin} != "https://" + {hostport}) || (({header.Sec-Fetch-Site} == "same-site" || {header.Sec-Fetch-Site} == "cross-site") && !(({method} == "GET" || {method} == "HEAD") && {header.Sec-Fetch-Mode} == "navigate" && {header.Sec-Fetch-Dest} == "document"))`
+	}
+	header {
+		>Cross-Origin-Opener-Policy same-origin
+		>Cross-Origin-Resource-Policy same-origin
 	}
 
-	# the agent service on the host (chats with Claude and Codex): same rule, its own key
-	handle_path /agents/* {
-		@chats path /api/*
-		handle @chats {
+	# in a route, so the refusal comes before every handle below
+	route {
+		respond @foreign "That request did not come from Homebot." 403
+
+		# an app sends a browser without its cookie here: signed in, it goes back with a one-use token. Signed out,
+		# the sign-in page is shown at this address, and it reloads itself once you are in.
+		handle /open-app {
 			route {
 				forward_auth 127.0.0.1:{$READER_PORT:13000} {
 					uri /api/tmux-auth
+					@out status 401
+					handle_response @out {
+						rewrite * /
+						reverse_proxy 127.0.0.1:{$READER_PORT:13000}
+					}
 				}
 				request_header Authorization "Bearer {$AGENTS_KEY}"
-				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690} {
-					@refused status 401
-					handle_response @refused {
-						header Content-Type application/json
-						respond `{"error":"The agent service refused Homebot’s key. Check AGENTS_KEY."}` 403
+				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
+			}
+		}
+
+		# the terminal server on the host: only signed-in requests get through, and Caddy adds its key
+		handle_path /tmux/* {
+			@engine path /api/* /ws
+			handle @engine {
+				route {
+					forward_auth 127.0.0.1:{$READER_PORT:13000} {
+						uri /api/tmux-auth
+						# this is a plain question, even about a WebSocket: Next.js drops requests that ask to upgrade
+						header_up -Connection
+						header_up -Upgrade
+					}
+					request_header Authorization "Bearer {$TMUXLAB_KEY}"
+					reverse_proxy {$TMUXLAB_UPSTREAM:127.0.0.1:7681} {
+						# a 401 here means our key is wrong, not that you are signed out: passing it on would reload the page forever
+						@refused status 401
+						handle_response @refused {
+							header Content-Type application/json
+							respond `{"error":"The terminal server refused Homebot’s key. Check TMUXLAB_KEY."}` 403
+						}
 					}
 				}
 			}
+			respond 404
 		}
-		respond 404
-	}
 
-	# an app's own page (its ui folder, read by the agent service, which sets a strict policy): signed-in users only, the same check
-	handle /apps/* {
-		route {
-			forward_auth 127.0.0.1:{$READER_PORT:13000} {
-				uri /api/tmux-auth
+		# the agent service on the host (chats with Claude and Codex): same rule, its own key
+		handle_path /agents/* {
+			@chats path /api/*
+			handle @chats {
+				route {
+					forward_auth 127.0.0.1:{$READER_PORT:13000} {
+						uri /api/tmux-auth
+					}
+					request_header Authorization "Bearer {$AGENTS_KEY}"
+					reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690} {
+						@refused status 401
+						handle_response @refused {
+							header Content-Type application/json
+							respond `{"error":"The agent service refused Homebot’s key. Check AGENTS_KEY."}` 403
+						}
+					}
+				}
 			}
-			rewrite * /ui{uri}
+			respond 404
+		}
+
+		# an app's own page (its ui folder, read by the agent service, which sets a strict policy): signed-in users only, the same check
+		handle /apps/* {
+			route {
+				forward_auth 127.0.0.1:{$READER_PORT:13000} {
+					uri /api/tmux-auth
+				}
+				rewrite * /ui{uri}
+				request_header Authorization "Bearer {$AGENTS_KEY}"
+				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
+			}
+		}
+
+		# an app's webhook: the only way in without signing in. The address holds a long random token the agent service checks, and only
+		# an address of exactly this form gets through, rebuilt from its two matched parts, so it can reach nothing else there.
+		@hook {
+			method POST
+			path_regexp hook ^/hooks/([a-z][a-z0-9-]{1,40})/([A-Za-z0-9_-]{43})$
+		}
+		handle @hook {
+			rewrite * /hook/{re.hook.1}/{re.hook.2}
 			request_header Authorization "Bearer {$AGENTS_KEY}"
 			reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
 		}
-	}
 
-	# an app's webhook: the only way in without signing in. The address holds a long random token the agent service checks, and only
-	# an address of exactly this form gets through, rebuilt from its two matched parts, so it can reach nothing else there.
-	@hook {
-		method POST
-		path_regexp hook ^/hooks/([a-z][a-z0-9-]{1,40})/([A-Za-z0-9_-]{43})$
-	}
-	handle @hook {
-		rewrite * /hook/{re.hook.1}/{re.hook.2}
-		request_header Authorization "Bearer {$AGENTS_KEY}"
-		reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
-	}
-
-	# Prefect's own screens (runs, flow graphs, logs), for signed-in users only. It is served under /prefect, so the path is kept.
-	handle /prefect/* {
-		route {
-			forward_auth 127.0.0.1:{$READER_PORT:13000} {
-				uri /api/tmux-auth
-				header_up -Connection
-				header_up -Upgrade
+		# Prefect's own screens (runs, flow graphs, logs), for signed-in users only. It is served under /prefect, so the path is kept.
+		handle /prefect/* {
+			route {
+				forward_auth 127.0.0.1:{$READER_PORT:13000} {
+					uri /api/tmux-auth
+					header_up -Connection
+					header_up -Upgrade
+				}
+				reverse_proxy {$PREFECT_UPSTREAM:127.0.0.1:4200}
 			}
-			reverse_proxy {$PREFECT_UPSTREAM:127.0.0.1:4200}
+		}
+
+		handle {
+			reverse_proxy 127.0.0.1:{$READER_PORT:13000}
 		}
 	}
+}
 
-	handle {
-		reverse_proxy 127.0.0.1:{$READER_PORT:13000}
+# Apps at their own addresses: a port each, and <app>.<name>. scripts/app-sites.mjs writes the list for .env.
+{$HOMEBOT_APP_SITES:https://*.homebot.local:18443} {
+	tls internal
+
+	route {
+		request_header -X-Homebot-Upstream
+		# the agent service says who this is and which container the app is; its refusals and redirects go to the visitor
+		forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+			uri /gate
+			header_up Authorization "Bearer {$AGENTS_KEY}"
+			header_up -Connection
+			header_up -Upgrade
+			copy_headers X-Homebot-Upstream
+		}
+		# an app never sees a cookie, and cannot set or clear one
+		request_header -Cookie
+		header {
+			>Cross-Origin-Opener-Policy same-origin
+			>Cross-Origin-Resource-Policy same-origin
+		}
+		reverse_proxy {http.request.header.X-Homebot-Upstream} {
+			header_up -X-Homebot-Upstream
+			header_down -Set-Cookie
+			header_down -Clear-Site-Data
+			header_down -Strict-Transport-Security
+		}
 	}
 }

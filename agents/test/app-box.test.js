@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createAppBox } from '../app-box.js';
+import { appPorts, createAppBox } from '../app-box.js';
+import { appSites } from '../../scripts/app-sites.mjs';
 
 const files = { 'main.py': 'from homebot import app\n', 'requirements.txt': 'httpx\n', 'ui/index.html': '<p>hi</p>' };
 
@@ -193,4 +194,32 @@ test('Homebot, this machine’s own ports and Docker’s networks cannot be allo
   const before = ran.length;
   await assert.rejects(box.start('todo'), (e) => e.status === 400);
   assert.ok(!ran.slice(before).some((a) => a[0] === 'run'));
+});
+
+test('every app gets a port of its own from the pool, keeps it, and frees it when deleted', async () => {
+  const { box, broken } = setup({ ports: [18500, 18501] });
+  assert.equal((await make(box, 'one')).port, 18500);
+  assert.equal((await make(box, 'two')).port, 18501);
+  const next = { ...files, 'main.py': '# changed' };
+  await box.test({ id: 'one', files: next });
+  assert.equal((await box.update({ id: 'one', files: next })).port, 18500);
+  await assert.rejects(make(box, 'three'), /ports for apps are taken/);
+  await box.remove('two');
+  assert.equal((await box.create({ id: 'three', files })).port, 18501);
+  assert.equal(box.find({ port: 18501 }).id, 'three');
+  assert.equal(box.find({ id: '../x' }), null);
+  assert.equal(await box.address('one'), '10.0.0.2:8000');
+  broken.missing = true;
+  assert.equal(await box.address('one'), '10.0.0.2:8000', 'kept briefly');
+  broken.missing = false;
+  await box.stop('one');
+  assert.equal(await box.address('one'), '');
+});
+
+test('the port range is checked, and Caddy is given every address', async () => {
+  assert.deepEqual(appPorts({ HOMEBOT_APP_PORTS: '18500-18502' }), [18500, 18501, 18502]);
+  assert.equal(appPorts({}).length, 40);
+  for (const bad of ['18502-18500', 'x', '1-90000']) assert.throws(() => appPorts({ HOMEBOT_APP_PORTS: bad }), /range/);
+  assert.equal(appSites('https://home.test:18443, https://192.0.2.10:18443', [18500, 18501]),
+    'https://*.home.test:18443, https://home.test:18500, https://home.test:18501, https://192.0.2.10:18500, https://192.0.2.10:18501');
 });

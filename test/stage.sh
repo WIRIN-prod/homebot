@@ -2,17 +2,20 @@
 # A throwaway copy of the whole stack on https://localhost:18444: its own docs folder and its own tmux socket.
 # The live Homebot, the live tmuxlab and your tmux sessions are never touched.
 #   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits, the fence)
+#   | gate (apps at their own addresses, in a browser; needs `up` first)
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
 TMUXLAB_DIR="${TMUXLAB_DIR:-/home/w1/tmuxlab}"
 export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PORT=13001 \
-  HOMEBOT_SITES=https://localhost:18444 TMUXLAB_UPSTREAM=127.0.0.1:7682 TMUXLAB_KEY=stage-token-1234 \
+  HOMEBOT_SITES='https://localhost:18444, https://127.0.0.1:18444' TMUXLAB_UPSTREAM=127.0.0.1:7682 TMUXLAB_KEY=stage-token-1234 \
   DOCS_PASSWORD=stage-passphrase-0123 AUTH_SECRET=stage-secret-0123456789 DOCS_DIR="${STAGE_DOCS:-$STAGE/docs}" \
   AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123 \
   DB_NAME=homebot-stage-db DB_PORT=15434 DB_PASSWORD=stage-db-password \
   APK_DIR="${APK_DIR:-$STAGE/apk}" \
-  HOMEBOT_WEBAPPS="$STAGE/webapps" HOMEBOT_APP_PREFIX=homebot-stage-app HOMEBOT_APP_NET=10.214 HOMEBOT_APP_IMAGE=homebot-stage-app:latest
+  HOMEBOT_WEBAPPS="$STAGE/webapps" HOMEBOT_APP_PREFIX=homebot-stage-app HOMEBOT_APP_NET=10.214 HOMEBOT_APP_IMAGE=homebot-stage-app:latest \
+  HOMEBOT_APP_PORTS=18600-18607
+HOMEBOT_APP_SITES="$(node scripts/app-sites.mjs | cut -d= -f2-)"; export HOMEBOT_APP_SITES
 compose() { docker compose -p homebot-webos --env-file /dev/null "$@"; }
 engine_start() {
   (cd "$TMUXLAB_DIR" && TMUXLAB_SOCKET=tlstage TMUXLAB_HOME="$STAGE/conf" TMUXLAB_TOKEN="${STAGE_ENGINE_TOKEN:-stage-token-1234}" PORT=7682 HOST=127.0.0.1 \
@@ -80,5 +83,6 @@ AGENT
   engine-stop) engine_stop ;;
   engine-start) engine_start ;;
   apps) node test/app-box-real.mjs ;;
-  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps" >&2; exit 2 ;;
+  gate) node test/gate-e2e.mjs ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate" >&2; exit 2 ;;
 esac

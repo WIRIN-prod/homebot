@@ -34,6 +34,8 @@ import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { checkBranch } from './branch-check.js';
 import { createNotices } from './notices.js';
+import { createAppBox } from './app-box.js';
+import { createGate } from './gate.js';
 import { forApp } from '../lib/notify.js';
 import { usageHistory } from './usage-history.js';
 import { addWorktree, commitAll, createPullRequest, diffOf, mergePullRequest, prDetail, pullBranch, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
@@ -81,7 +83,7 @@ function servePage(req, res, apps, rest) {
 
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
   const providers = opencode && createProviders({ oc: opencode, config: opencodeConfig, tasks });
@@ -158,6 +160,12 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     // the OpenCode plugin's key opens the tool routes and nothing else
     if (!crypto.timingSafeEqual(given, expected) && !(TOOL_ROUTES.test(url.pathname) && crypto.timingSafeEqual(given, tools))) throw fail(401, 'Wrong key.');
     const get = req.method === 'GET', post = req.method === 'POST';
+    if (gate) { // apps' own addresses: Caddy asks /gate about every request, and sends a sign-in by way of /open-app
+      const reply = ({ status, headers, body: text }) => { res.writeHead(status, headers); res.end(text); };
+      if (url.pathname === '/gate') return reply(await gate.check(req.headers));
+      if (url.pathname === '/open-app' && get) return reply(gate.open(url.searchParams, req.headers));
+      if (url.pathname === '/api/signout' && post) { gate.signOut(req.headers); return send(res, 200, {}); }
+    }
     if (url.pathname.startsWith('/ui/apps/') && get && apps) return servePage(req, res, apps, url.pathname.slice('/ui/apps/'.length)); // Caddy's /apps/*
     const hook = post && apps && url.pathname.match(/^\/hook\/([^/]+)\/([^/]+)$/); // Caddy's /hooks/*, the one way in without signing in
     if (hook) return send(res, 202, await apps.hooked(hook[1], hook[2], (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8')));
@@ -424,7 +432,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text: run.message, url: `/?app=${encodeURIComponent(app)}` });
     if (!fake) notify({ kind: 'failed', title: app, text: run.message }).catch(() => {}); // ntfy out of reach must not stop the service
   }, fake ? 1000 : undefined);
-  createServer({ hub, workspace, opencode, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  // the app platform's gate: who may open which app. The stage sets HOMEBOT_WEBAPPS, so it never reads the live apps.
+  const box = createAppBox();
+  const gate = createGate({ box, key: process.env.AGENTS_KEY, file: path.join(box.dir, '.signed-out.json') });
+  createServer({ hub, workspace, opencode, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, apps, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }
