@@ -19,8 +19,8 @@ Orca is a desktop app for running many coding agents in git worktrees, with phon
 ## How this was checked
 
 - **Orca:** its documentation at commit [`7043fcbe`](https://github.com/stablyai/orca/tree/7043fcbeec6a43df7b297fafc7e538639f02758a/docs/site/content/docs), read 2026-12-22. Orca was not run, so judgements about its interface come from its docs and style guide, not from use.
-- **Homebot:** [the guide](../../guide.md) and the code on `main` at `72df5fe`.
-- **Not on `main`:** #25 (OpenCode as a third agent) and #26 (Apps platform) are **on a branch**; #59 (faster, more visual board) is **in progress**: uncommitted work in its worktree, branch `homebot/59-faster-more-visual-board-pa-09zb`. Everything else described as Homebot's is **in main**.
+- **Homebot:** [the guide](../../guide.md) and the code on `main` at `72df5fe`. File and code references are to that commit; #25 landed after it, on `origin/main` at `5b77ba5`.
+- **Status of other work:** #25 (OpenCode as a third agent) is **in main** (`origin/main` at `5b77ba5`); #26 (Apps platform) is **on a branch**; #59 (faster, more visual board) is **in progress**: uncommitted work in its worktree, branch `homebot/59-faster-more-visual-board-pa-09zb`. Everything else described as Homebot's is **in main**.
 - **Orca's own labels:** orchestration, the Activity inbox, agent hibernation and Cloud VMs are experimental; the phone app and Remote Orca Servers are beta.
 
 ## Comparison
@@ -31,11 +31,11 @@ Verdicts: **adopt** (take the idea as it is), **adapt** (take it, changed to fit
 
 | Orca | Homebot today | Gap | Verdict |
 |---|---|---|---|
-| Many agent CLIs, mostly as terminals; [Chat UI][docs:agents/native-chat] for many | Claude and Codex chats and terminals (guide, Chats); OpenCode on a branch (#25) | Fewer agents | **skip**: three is enough |
+| Many agent CLIs, mostly as terminals; [Chat UI][docs:agents/native-chat] for many | Claude and Codex chats and terminals (guide, Chats); OpenCode (#25, in main) | Fewer agents | **skip**: three is enough |
 | [Line comments on a diff][docs:review/annotate-ai-diff], sent to an agent in one batch | Same, from a chat's git bar, into the message box (`app/ui/review.js`) | Not on tickets | **adapt** (item 2) |
 | [Fix broken checks][docs:review/github] hands failing check names and links to an agent | Merge shows check counts and review state (`app/ui/merge-pr.js`); nothing goes back to an agent | Whole step missing | **adopt** (item 1) |
 | [Design Mode][docs:browser/design-mode]: click an element in a built-in browser to send it to the agent | Attachments and screenshots by hand | No element picker | **skip**: needs a built-in browser |
-| [Agents run with permission prompts off][docs:model/agents-sessions] by default | Ask or Auto; no bypass mode (guide, Chats) | None wanted | **skip** |
+| [Agents run with permission prompts off][docs:model/agents-sessions] by default | Ask or Auto (guide, Chats). OpenCode's Auto runs commands unchecked, except what its settings deny (guide at `5b77ba5`, OpenCode) | None wanted | **skip** |
 | [Fork from a reply][docs:agents/native-chat], side chat, queued follow-ups | Fork, side chat, queue, send into a running reply (guide, Chats) | None | **have** |
 | [Usage and limits][docs:agents/usage-tracking], auto-switch between accounts | Usage card, history, carries on after a reset (guide, Chats) | No account switching | **have**; skip accounts |
 
