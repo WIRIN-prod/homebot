@@ -10,6 +10,7 @@ import { createConfig } from './config.js';
 import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
 import { createOpencode } from './opencode-server.js';
+import { createOpencodeConfig } from './opencode-config.js';
 import { opencodeProvider } from './opencode.js';
 import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
@@ -77,7 +78,7 @@ function servePage(req, res, apps, rest) {
 
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, ready = () => [], home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), ready = () => [], home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
@@ -107,12 +108,15 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
   const folders = () => { const w = workspace.view(); return [...new Set([...w.projects, ...w.sessions].map((x) => x.cwd).filter((c) => c && isFolder(c)))]; };
   async function settings(req, res, url, name) {
     if (req.method === 'GET') {
+      if (name === 'opencode') return send(res, 200, { ...opencodeConfig.read(url.searchParams.get('project') || '', folders()), folders: folders() });
       if (name === 'mcp') return send(res, 200, { ...await config.mcpList(folders()), folders: folders() });
       if (name === 'skills') return send(res, 200, { skills: config.skills(folders()) });
       if (name === 'plugins') return send(res, 200, await config.plugins());
       if (name === 'plugins/search') return send(res, 200, { plugins: await config.pluginSearch((url.searchParams.get('q') || '').slice(0, 100)) });
     } else if (req.method === 'POST') {
       const b = await body(req);
+      if (name === 'opencode') return send(res, 200, opencodeConfig.save(b.project || '', b.text, b.revision, folders()));
+      if (name === 'opencode/edit') return send(res, 200, opencodeConfig.edit(b.project || '', b.path, b.value, folders()));
       if (name === 'mcp') { await config.mcpAdd(b); return send(res, 200, {}); }
       if (name === 'mcp/remove') { await config.mcpRemove(b); return send(res, 200, {}); }
       if (name === 'mcp/check') return send(res, 200, { servers: await config.mcpCheck(String(b.cwd || '')) });
@@ -375,7 +379,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text: run.message, url: `/?app=${encodeURIComponent(app)}` });
     if (!fake) notify({ kind: 'failed', title: app, text: run.message }).catch(() => {}); // ntfy out of reach must not stop the service
   }, fake ? 1000 : undefined);
-  createServer({ hub, workspace, opencode, ready: fake ? () => ['claude', 'codex', 'opencode'] : () => readyAgents({ opencode }), apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  createServer({ hub, workspace, opencode, ready: fake ? () => ['claude', 'codex', 'opencode'] : () => readyAgents({ opencode }), apps, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, apps });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }
