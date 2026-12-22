@@ -3,10 +3,11 @@
 // The board, a software factory: start a ticket, answer what its plan step asks, and come back for its pull request. Its card follows
 // the step that is running. Everything about the ticket is in it: the questions, the plan, the tickets inside it, and every step's chat.
 // Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone one column shows at a time.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Bot, ChevronLeft, MessageSquarePlus, MessagesSquare, Plus, Settings2, SquareKanban, Trash2, Workflow } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, MessageSquarePlus, MessagesSquare, Plus, Settings2, SquareKanban, Trash2, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
@@ -310,20 +311,42 @@ function Questions({ questions, onSend }) {
   const set = (i, v) => setAnswers((old) => old.map((a, j) => (j === i ? v : a)));
   return <form className="ticket-questions flex flex-col gap-3 rounded-xl border border-l-2 border-l-warning p-3" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await onSend(answers); setBusy(false); }}>
     <h4 className="font-semibold">{questions.length > 1 ? `${questions.length} questions before it goes on` : 'One question before it goes on'}</h4>
-    {questions.map((q, i) => <div key={i} className="flex flex-col gap-1.5">
+    <div className={`grid gap-3 ${questions.length > 1 ? 'lg:grid-cols-2' : ''}`}>{questions.map((q, i) => <div key={i} className="flex min-w-0 flex-col gap-1.5">
       <Label htmlFor={`q-${i}`} className="text-sm whitespace-pre-wrap">{q.question}</Label>
       {q.options.length > 0 && <div className="flex flex-wrap gap-1.5" role="group" aria-label="Suggested answers">{q.options.map((o) => <Button key={o} type="button" size="sm" variant={answers[i] === o ? 'default' : 'outline'} className="h-auto min-h-7 max-w-full whitespace-normal text-left" aria-pressed={answers[i] === o} onClick={() => set(i, o)}>{o}</Button>)}</div>}
-      <Textarea id={`q-${i}`} rows={q.options.length ? 1 : 2} maxLength={4000} value={answers[i]} placeholder={q.options.length ? 'Pick one, or write your own answer' : 'Your answer'} onChange={(e) => set(i, e.target.value)}/>
-    </div>)}
+      <Textarea id={`q-${i}`} rows={q.options.length ? 1 : 2} className={q.options.length ? 'min-h-9' : ''} maxLength={4000} value={answers[i]} placeholder={q.options.length ? 'Pick one, or write your own answer' : 'Your answer'} onChange={(e) => set(i, e.target.value)}/>
+    </div>)}</div>
     <div><Button type="submit" disabled={busy || !answers.every((a) => a.trim())}>Send answers</Button></div>
   </form>;
 }
 
+// closed until you press it; the button says what it holds. It stays open through the refreshes.
+function Part({ label, className = '', children }) {
+  return <Collapsible className={`rounded-lg bg-muted/40 ${className}`}>
+    <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="h-auto min-h-7 w-full justify-start whitespace-normal text-left max-md:min-h-11 [&[data-panel-open]>svg]:rotate-90"/>}>
+      <ChevronRight className="transition-transform motion-reduce:transition-none" aria-hidden="true"/>{label}</CollapsibleTrigger>
+    <CollapsibleContent className="px-2 pb-2">{children}</CollapsibleContent>
+  </Collapsible>;
+}
+
+// a long description of a ticket under way shows its first lines
+function Description({ text, started }) {
+  const [all, setAll] = useState(false);
+  const long = started && (text.length > 300 || text.split('\n').length > 5);
+  if (!text) return <p className="text-sm text-muted-foreground">No description.</p>;
+  return <div className="ticket-text flex flex-col items-start gap-1">
+    <div className={`w-full ${long && !all ? 'max-h-24 overflow-hidden' : ''}`}><Markdown text={text}/></div>
+    {long && <Button size="sm" variant="ghost" className="max-md:min-h-11" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show less of the description' : 'Show the whole description'}</Button>}
+  </div>;
+}
+
 // it stopped: carry on where it was, with a word of advice if you like
 function Resume({ t, onSend }) {
+  const why = (t.workflow?.nodes || []).filter((n) => t.steps?.[n.id]?.state === 'failed' && t.steps[n.id].line).map((n) => `${n.name}: ${t.steps[n.id].line}`);
   const [note, setNote] = useState('');
   return <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3">
     <p className="text-sm">{t.line}</p>
+    {why.map((w) => <p key={w} className="text-sm break-words text-destructive">{w}</p>)}
     <Field id="tk-note" label="Anything it should know? (optional)"><Textarea id="tk-note" rows={2} maxLength={4000} value={note} onChange={(e) => setNote(e.target.value)}/></Field>
     <div><Button size="sm" onClick={() => onSend(note)}>Continue</Button></div>
   </div>;
@@ -343,14 +366,21 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const firstWork = board.columns.find((c) => c.role === 'work');
   const runnable = !!(t.steps || t.workflowId);
   const asking = t.workflow?.nodes.map((n) => ({ id: n.id, at: sessionsOf(t.steps[n.id]).find((r) => r.state === 'asking') })).find((x) => x.at);
-  const permit = t.steps && Object.values(t.steps).flatMap(sessionsOf).find((s) => s.live?.ask?.kind === 'permission');
+  // a session that waits for you: the one asking for permission first, as that can be answered here
+  const sessions = t.steps ? Object.values(t.steps).flatMap(sessionsOf) : [];
+  const needy = sessions.find((s) => s.live?.ask?.kind === 'permission') || sessions.find((s) => s.live?.state === 'needs');
+  const permit = needy?.live.ask?.kind === 'permission' && needy;
+  const gated = t.workflow?.nodes.filter((n) => t.steps?.[n.id]?.state === 'gated') || [];
   const done = board.columns.find((c) => c.role === 'done')?.id;
   const parent = t.parent && tickets.find((x) => x.id === t.parent);
   const childTypes = board.types.filter((x) => x.parents.includes(t.type));
   const set = (k) => (v) => setEdit({ ...edit, [k]: v });
+  // tickets this run gave up on while it carries on with the others
+  const lost = t.state === 'running' ? t.inside.filter((k) => k.work?.state === 'failed' && k.column !== done) : [];
+  const reported = t.steps ? t.workflow.nodes.filter((n) => t.steps[n.id]?.notes || t.steps[n.id]?.rounds?.length) : [];
   const graph = t.steps && ticketGraph(t, done);
   const live = graph?.nodes.map(({ session, ticket, ...n }) => ({ ...n, onOpen: session ? () => onSession(session) : ticket ? () => onOpen(ticket) : undefined }));
-  return <div className="flex flex-col gap-6">
+  return <div className="flex flex-col gap-4">
     <div className="flex flex-wrap items-center gap-2">
       <TypeTag board={board} t={t}/>
       {t.author === 'ai' && <Badge variant="outline"><Bot/>Added by the AI</Badge>}
@@ -364,12 +394,6 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         : <div className="w-44"><Pick label="Move to" value={t.column} onChange={(column) => act('move', { column })} items={board.columns.map((c) => [c.id, c.id === t.column ? `In ${c.name}` : `Move to ${c.name}`])}/></div>}
       {t.state !== 'running' && <Button size="sm" variant="ghost" onClick={() => { if (t.children && !sure) return setSure(true); act('remove').then((ok) => ok && onOpen(parent ? parent.id : '')); }}><Trash2/>{sure ? `Forget it and the ${t.inside.length} inside?` : 'Forget'}</Button>}
     </div>
-    {asking && <Questions key={asking.at.questions.map((q) => q.question).join()} questions={asking.at.questions} onSend={(answers) => act('answer', { step: asking.id, answers })}/>}
-    {permit && <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="text-sm font-semibold">{permit.live.ask.title}</p>
-      {permit.live.ask.detail && <pre className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{permit.live.ask.detail}</pre>}
-      <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
-        <Button size="sm" variant="ghost" onClick={() => onSession(permit.session)}>Open chat</Button></div></div>}
-    {(t.state === 'failed' || t.state === 'stopped') && <Resume t={t} onSend={(note) => act('continue', { note })}/>}
     {edit ? <div className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2">
       <Field id="ed-title" label="Title" className="sm:col-span-2"><Input id="ed-title" value={edit.title} maxLength={100} onChange={(e) => set('title')(e.target.value)}/></Field>
       <Field id="ed-text" label="Description (Markdown)" className="sm:col-span-2"><Textarea id="ed-text" rows={8} value={edit.text} onChange={(e) => set('text')(e.target.value)}/></Field>
@@ -390,17 +414,41 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         {t.branch && <> · branch <code>{t.branch}</code></>}
       </p>
       {t.after.length > 0 && <p className="ticket-waits text-xs text-muted-foreground"><Waits ids={t.after} tickets={tickets} onOpen={onOpen}/></p>}
-      {t.text ? <Markdown text={t.text}/> : <p className="text-sm text-muted-foreground">No description.</p>}
+      {!t.started && <Description text={t.text}/>}
     </div>}
+    {asking && <Questions key={asking.at.questions.map((q) => q.question).join()} questions={asking.at.questions} onSend={(answers) => act('answer', { step: asking.id, answers })}/>}
+    {permit && <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="text-sm font-semibold">{permit.live.ask.title}</p>
+      {permit.live.ask.detail && <pre className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{permit.live.ask.detail}</pre>}
+      <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
+        <Button size="sm" variant="ghost" onClick={() => onSession(permit.session)}>Open chat</Button></div></div>}
+    {needy && !permit && <div className="ticket-needs flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm break-words">Needs you: {needy.live.line}</p><Button size="sm" onClick={() => onSession(needy.session)}>Open chat</Button></div>}
+    {gated.map((n) => <div key={n.id} className="ticket-gate flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm">{n.name} waits for your OK to start.</p><Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button></div>)}
+    {(t.state === 'failed' || t.state === 'stopped') && <Resume t={t} onSend={(note) => act('continue', { note })}/>}
+    {lost.length > 0 && <p className="ticket-lost rounded-xl border border-l-2 border-l-destructive p-3 text-sm">Could not be built: {lost.map((k, i) => <span key={k.id}>{i > 0 && ', '}<button type="button" className="underline max-md:min-h-11 max-md:px-1" onClick={() => onOpen(k.id)}>#{k.n} {k.title}</button></span>)}</p>}
     <Problem>{error || t.error}</Problem>
-    {t.qa?.length > 0 && <details className="rounded-lg bg-muted/40 px-3 py-2"><summary className="cursor-pointer text-xs">What you decided ({t.qa.length})</summary>
-      <dl className="flex flex-col gap-1 py-1 text-sm">{t.qa.map((x, i) => <div key={i}><dt className="text-muted-foreground">{x.q}</dt><dd>{x.a}</dd></div>)}</dl></details>}
-    {t.work?.notes && <section className="flex flex-col gap-1"><div className="flex items-center gap-2"><h4 className="flex-1 text-xs font-semibold text-muted-foreground">What was built</h4>{t.work.session && <Button size="sm" variant="ghost" onClick={() => onSession(t.work.session)}>Open chat</Button>}</div><Markdown text={t.work.notes}/></section>}
-
+    {(t.steps || t.children > 0) && <section className="ticket-run flex flex-col gap-2">
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-1">
+        {t.steps && <h4 className="text-xs font-semibold text-muted-foreground">Workflow · {t.workflow.name}</h4>}
+        {t.children > 0 && <div className="min-w-40 flex-1"><Inside progress={t.progress}/></div>}
+      </div>
+      {t.steps && <LiveView nodes={live} links={graph.links} label="Live view of the run"/>}
+    </section>}
+    {!edit && t.started && <Description text={t.text} started/>}
+    {(reported.length > 0 || t.work?.notes || t.qa?.length > 0) && <div className="ticket-parts flex flex-col gap-1">
+      {reported.map((n) => { const s = t.steps[n.id]; return <Fragment key={n.id}>
+        {s.notes && <Part label={`${n.name}’s report`}><Markdown text={s.notes}/></Part>}
+        {s.rounds?.map((r, i) => <Part key={i} className="ticket-round" label={`${n.name} sent it back (${i + 1}): ${r.fixed ? 'fixed' : s.fix && s.state === 'running' && i === s.rounds.length - 1 ? 'being fixed' : 'not fixed yet'}`}>
+          <div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {n.name} found</h5>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div><Markdown text={r.found}/>
+          {r.fixed && <><div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {t.workflow.nodes.find((x) => x.id === n.back)?.name} did about it</h5>{r.fixedBy && <Button size="xs" variant="ghost" onClick={() => onSession(r.fixedBy)}>Open chat</Button>}</div><Markdown text={r.fixed}/></>}
+        </Part>)}
+      </Fragment>; })}
+      {t.work?.notes && <Part label="What was built">{t.work.session && <Button size="sm" variant="ghost" onClick={() => onSession(t.work.session)}>Open chat</Button>}<Markdown text={t.work.notes}/></Part>}
+      {t.qa?.length > 0 && <Part label={`What you decided (${t.qa.length})`}>
+        <dl className="flex flex-col gap-1 py-1 text-sm">{t.qa.map((x, i) => <div key={i}><dt className="text-muted-foreground">{x.q}</dt><dd>{x.a}</dd></div>)}</dl></Part>}
+    </div>}
     {(t.inside.length > 0 || childTypes.length > 0) && <section className="flex flex-col gap-1">
       <div className="flex items-center gap-2"><h4 className="flex-1 text-xs font-semibold text-muted-foreground">Inside</h4>
         {childTypes.length > 0 && <Button size="sm" variant="ghost" onClick={() => setAdding(!adding)}><Plus/>Add inside</Button>}</div>
-      {t.children > 0 && <Inside progress={t.progress}/>}
       {adding && <div className="rounded border p-3"><TicketForm board={board} workflows={workflows} projects={projects} tickets={tickets} initial={{ project: t.project, type: childTypes[0].id, parent: t.id }}
         onDone={() => { setAdding(false); load(); onChanged('add'); }} onCancel={() => setAdding(false)}/></div>}
       <ul className="ticket-inside flex flex-col divide-y rounded-xl border empty:hidden">{t.inside.map((k) => { const chat = k.work?.session || (k.steps && Object.values(k.steps).findLast((s) => s.session)?.session); return <li key={k.id} className="flex flex-wrap items-center pr-1 hover:bg-accent" style={{ paddingLeft: `${k.depth}rem` }}>
@@ -411,25 +459,6 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         {k.after.length > 0 && <p className="basis-full px-3 pb-1 text-xs text-muted-foreground"><Waits ids={k.after} tickets={tickets} onOpen={onOpen}/></p>}</li>; })}</ul>
     </section>}
 
-    {t.steps && <section className="flex flex-col gap-2">
-      <h4 className="text-xs font-semibold text-muted-foreground">Workflow · {t.workflow.name}</h4>
-      <LiveView nodes={live} links={graph.links} label="Live view of the run"/>
-      <ol className="flex flex-col divide-y rounded-xl border">{t.workflow.nodes.map((n) => { const s = t.steps[n.id] || {}; return <li key={n.id} className="flex flex-col gap-1 px-3 py-2">
-        <div className="flex items-center gap-2">
-          <StatusDot state={DOT[sessionsOf(s).some((r) => r.live?.state === 'needs') ? 'needs' : s.state] || ''}/>
-          <div className="min-w-0 flex-1"><div className="text-sm font-medium">{n.name}</div>
-            <div className={`text-xs text-muted-foreground ${s.state === 'failed' ? 'break-words' : 'truncate'}`}>{s.state === 'gated' ? 'Waiting for your OK to start' : s.state === 'asking' ? 'Waiting for your answers' : s.state === 'running' && (s.sub || s.fix || s.open) ? t.line : s.live?.state === 'needs' ? `Needs you: ${s.live.line}` : s.live?.line || s.line || s.state}</div></div>
-          {s.state === 'gated' && <Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button>}
-          {s.open?.length > 1 ? s.open.filter((r) => r.session).map((r) => { const n = t.inside.find((k) => k.id === r.sub)?.n; return <Button key={r.sub} size="sm" variant="ghost" onClick={() => onSession(r.session)}>Open #{n}</Button>; })
-            : s.session && <Button size="sm" variant="ghost" onClick={() => onSession(s.session)}>Open chat</Button>}
-        </div>
-        {s.rounds?.map((r, i) => <details key={i} className="ticket-round rounded bg-muted/40 px-2 py-1"><summary className="cursor-pointer text-xs">Sent back {i + 1}: {r.fixed ? 'fixed' : s.fix && s.state === 'running' && i === s.rounds.length - 1 ? 'being fixed' : 'not fixed yet'}</summary>
-          <div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {n.name} found</h5>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div><Markdown text={r.found}/>
-          {r.fixed && <><div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {t.workflow.nodes.find((x) => x.id === n.back)?.name} did about it</h5>{r.fixedBy && <Button size="xs" variant="ghost" onClick={() => onSession(r.fixedBy)}>Open chat</Button>}</div><Markdown text={r.fixed}/></>}
-        </details>)}
-        {s.notes && <details open={n.id === t.workflow.nodes[0].id} className="rounded bg-muted/40 px-2 py-1"><summary className="cursor-pointer text-xs">Report</summary><Markdown text={s.notes}/></details>}
-      </li>; })}</ol>
-    </section>}
     {!t.steps && runnable && !t.parent && <p className="text-xs text-muted-foreground">Not started. Press Start: it is planned, asks you what it needs to know, and runs “{workflows.find((w) => w.id === t.workflowId)?.name}” in its own worktree to a pull request.</p>}
   </div>;
 }

@@ -24,6 +24,8 @@ test('the building step opens out into the tickets inside, linked by what they w
     [sub(1, { work: { state: 'running', session: 's1' } }), sub(2, { work: { state: 'running', session: 's2' } }), sub(3, { after: ['k1', 'k2'] })]), 'done');
   assert.deepEqual(g.nodes.map((n) => [n.id, n.state]), [['plan', 'done'], ['t:k1', 'working'], ['t:k2', 'needs'], ['t:k3', 'waiting'], ['review', 'waiting']]);
   assert.equal(of(g, 't:k3').detail, 'Waits for #1, #2');
+  const live = ticketGraph(ticket({ state: 'running', open: [{ sub: 'k1', state: 'running', session: 'now' }] }, [sub(1, { work: { state: 'running' } })]), 'done');
+  assert.equal(of(live, 't:k1').session, 'now', 'a node opens the chat it is being built in');
   assert.deepEqual([of(g, 't:k1').session, of(g, 't:k1').agent, of(g, 't:k3').session, of(g, 't:k3').ticket], ['s1', 'codex', '', 'k3']);
   assert.deepEqual(g.links.map((l) => `${l.from}>${l.to}`).sort(), ['plan>t:k1', 'plan>t:k2', 't:k1>t:k3', 't:k2>t:k3', 't:k3>review']);
 });

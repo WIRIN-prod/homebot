@@ -128,8 +128,13 @@ await check('fire and forget: start it, answer its questions, and it goes on to 
   await page.getByRole('link', { name: 'Pull request' }).waitFor({ timeout: 40_000 });
   const inside = page.locator('.ticket-inside');
   assert.equal(await inside.getByText('Done', { exact: true }).count(), 2);
-  await page.getByText('What you decided (2)').waitFor();
-  await page.getByText('Sent back 1: fixed').click(); // review sent it back, and the builder fixed it
+  // details start closed; a press opens one, and it stays open through the refresh
+  const report = page.getByRole('button', { name: 'Plan’s report' });
+  assert.equal(await report.getAttribute('aria-expanded'), 'false');
+  await page.getByRole('button', { name: 'What you decided (2)' }).waitFor();
+  await page.getByRole('button', { name: 'Review sent it back (1): fixed' }).click(); // review sent it back, and the builder fixed it
+  await page.waitForTimeout(5500);
+  assert.equal(await page.getByRole('button', { name: 'Review sent it back (1): fixed' }).getAttribute('aria-expanded'), 'true');
   await page.locator('.ticket-round').getByText('the banner is blue, it should be green', { exact: false }).waitFor();
   assert.equal(await page.locator('.ticket-round').getByRole('button', { name: 'Open chat' }).count(), 2);
   await page.screenshot({ path: `${SHOTS}/board-ticket.png`, fullPage: true });
@@ -205,6 +210,33 @@ await check('the live view shows steps and the tickets inside as nodes; a node o
   await page.keyboard.press('Enter');
   await chat.getByText('Done with my part.').waitFor();
   await page.goBack();
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+});
+
+await check('a running epic with ten tickets inside shows what needs you and the live view without scrolling; a long description shows its first lines', async () => {
+  const text = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of what done looks like.`).join('\n\n');
+  const big = (await post('/agents/api/tasks', { project: 'board', type: 'epic', title: 'Ten at once', text })).task;
+  for (let i = 1; i <= 10; i++) await post('/agents/api/tasks', { project: 'board', type: 'story', parent: big.id, title: `Piece ${i}` });
+  await page.reload();
+  await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  await page.locator('.ticket-card', { hasText: 'Ten at once' }).click();
+  const whole = page.getByRole('button', { name: 'Show the whole description' });
+  assert.equal(await whole.count(), 0, 'not started: all of it shows');
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.locator('.ticket-questions').waitFor({ timeout: 15_000 });
+  const view = page.getByRole('group', { name: 'Live view of the run' });
+  await view.getByRole('button', { name: /Piece 10/ }).waitFor();
+  await page.screenshot({ path: `${SHOTS}/board-ten.png` });
+  const pane = await page.locator('.tasks-pane').boundingBox(); // above the status bar
+  for (const part of [page.locator('.ticket-questions'), view]) {
+    const box = await part.boundingBox();
+    assert.ok(box.y >= pane.y && box.y + box.height <= pane.y + pane.height, `on the first screen: ${Math.round(box.y)} to ${Math.round(box.y + box.height)}`);
+  }
+  await whole.click();
+  await page.getByRole('button', { name: 'Show less of the description' }).waitFor();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue' }).waitFor();
+  await post(`/agents/api/tasks/${big.id}/remove`, {});
   await page.getByRole('button', { name: 'Back to the board' }).click();
 });
 

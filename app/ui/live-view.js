@@ -43,7 +43,7 @@ function Flow({ nodes, links, width, label }) {
   const wide = width >= 700;
   const [w, h, gap, between] = wide ? [184, 72, 10, 40] : [Math.min(184, Math.floor((width - 2 * PAD - 10) / 2)), 72, 10, 28];
   // where each goes: `along` the way the work flows, `across` it
-  const columns = place(nodes.map((n) => n.id), links, wide ? 7 : 2);
+  const columns = place(nodes.map((n) => n.id), links, wide ? 5 : 2);
   const at = new Map();
   const most = Math.max(...columns.map((c) => c.ids.length));
   const size = wide ? h : w, step = wide ? w : h;
@@ -54,7 +54,8 @@ function Flow({ nodes, links, width, label }) {
   });
   const total = along + step, breadth = most * (size + gap) - gap;
   const [cw, ch] = wide ? [total, breadth] : [breadth, total];
-  const zoom = Math.min(1, (width - 2 * PAD) / cw);
+  // on a desktop it also stays short enough to share the first screen with what needs you
+  const zoom = Math.min(1, (width - 2 * PAD) / cw, wide ? 300 / ch : 1);
   const x = (width - cw * zoom) / 2, height = Math.ceil(ch * zoom) + PAD + FOOT;
 
   const [zoomed, setZoomed] = useState(false);
