@@ -48,33 +48,33 @@ export default function MemoryPane({ cwd, nav }) {
   };
 
   const row = (key, name, note, item) => <button key={key} type="button" aria-pressed={open?.key === key} onClick={() => { setOpen({ key, title: name, ...item }); setDraft(null); }}
-    className={`flex min-h-[22px] w-full items-baseline gap-2 rounded px-2 py-0.5 text-left hover:bg-accent ${open?.key === key ? 'bg-accent' : ''}`}>
+    className={`flex min-h-[var(--row)] w-full items-baseline gap-2 rounded-lg px-3 py-1.5 text-left transition-colors hover:bg-accent ${open?.key === key ? 'bg-accent' : ''}`}>
     <span className="shrink-0 font-medium">{name}</span><span className="min-w-0 truncate text-muted-foreground">{note}</span></button>;
-  const heading = (label, action) => <div className="flex items-center px-2 pb-0.5"><h3 className="flex-1 text-[11px] font-medium text-muted-foreground">{label}</h3>{action}</div>;
+  const heading = (label, action) => <div className="flex items-center px-3 pb-1 pt-2"><h3 className="flex-1 text-xs font-medium text-muted-foreground">{label}</h3>{action}</div>;
   const addButton = (kind, label) => <Button size="icon-xs" variant="ghost" onClick={() => setFresh({ kind, name: '' })} aria-label={label} title={label}><Plus/></Button>;
 
   return <section className="flex h-full min-h-0 flex-col" aria-label="Memory">
-    <header className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
+    <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
       {nav}<Brain className="size-4 text-muted-foreground"/>
       <h2 className="font-semibold">Memory and rules · {baseName(cwd)}</h2>
-      <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={cwd}>{cwd}</span>
+      <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={cwd}>{cwd}</span>
     </header>
-    <div className="min-h-0 flex-1 overflow-auto p-2">
+    <div className="min-h-0 flex-1 overflow-auto p-4">
       <Problem>{error}</Problem>
       {!data ? !error && <p className="p-2 text-muted-foreground">Reading…</p> : <>
-        {fresh && <form className="mb-2 flex items-center gap-2 rounded border p-2" onSubmit={(e) => { e.preventDefault(); create(); }}>
+        {fresh && <form className="mb-4 flex items-center gap-2 rounded-xl border bg-card p-3" onSubmit={(e) => { e.preventDefault(); create(); }}>
           <span className="shrink-0 text-xs text-muted-foreground">{fresh.kind === 'memory' ? 'New memory file' : `New ${fresh.kind === 'global' ? 'global' : 'project'} rule file`}</span>
-          <Input autoFocus aria-label="File name" className="h-7" placeholder="name.md" value={fresh.name} onChange={(e) => setFresh({ ...fresh, name: e.target.value })}/>
+          <Input autoFocus aria-label="File name" className="h-8" placeholder="name.md" value={fresh.name} onChange={(e) => setFresh({ ...fresh, name: e.target.value })}/>
           <Button size="sm" type="submit" disabled={busy || !fresh.name.trim()}>Create</Button><Button size="sm" type="button" variant="ghost" onClick={() => setFresh(null)}>Cancel</Button>
         </form>}
-        {['Global', 'Project'].map((scope) => <div key={scope} className="mb-2">
+        {['Global', 'Project'].map((scope) => <div key={scope} className="mb-4 rounded-xl border bg-card p-1 shadow-xs">
           {heading(`${scope === 'Global' ? 'Your rules (every project)' : 'Project rules'}`, addButton(scope.toLowerCase(), `New ${scope.toLowerCase()} rule file`))}
           {data.instructions.filter((i) => i.scope === scope).map((i) => row(i.id, i.label, i.exists ? i.path : 'not created yet', { body: i.body, target: { rule: i.id }, removable: i.id.startsWith('rule:'), exists: i.exists }))}
         </div>)}
         {heading('Claude’s memory for this project', addButton('memory', 'New memory file'))}
         {data.memories.length === 0 && <p className="px-2 text-muted-foreground">Claude hasn't saved anything for this project yet.</p>}
         {GROUPS.map(([type, label]) => { const list = data.memories.filter((m) => (m.type || '') === type); return list.length > 0 && <div key={label} className="mb-2 pl-2">
-          <h4 className="px-2 text-[11px] text-muted-foreground">{label}</h4>
+          <h4 className="px-2 text-xs text-muted-foreground">{label}</h4>
           {list.map((m) => row(m.file, m.name || m.file, m.description, { body: m.body, text: m.text, target: { file: m.file }, removable: true, exists: true, cut: m.cut }))}
         </div>; })}
         {open && <div className="mt-2 flex flex-col gap-2 border-t pt-2">
@@ -83,10 +83,10 @@ export default function MemoryPane({ cwd, nav }) {
             {draft == null && !open.cut && <Button size="sm" variant="ghost" onClick={() => setDraft(open.text ?? open.body)}><Pencil/>{open.exists ? 'Edit' : 'Create'}</Button>}
             {open.removable && draft == null && <Button size="sm" variant="ghost" onClick={remove} disabled={busy}><Trash2/>Remove</Button>}
           </div>
-          {open.cut && <p className="text-[11px] text-muted-foreground">Over 256 KB: shown cut, so it can’t be edited here.</p>}
+          {open.cut && <p className="text-xs text-muted-foreground">Over 256 KB: shown cut, so it can’t be edited here.</p>}
           {draft != null ? <>
             <Textarea aria-label={`Edit ${open.title}`} className="min-h-80 font-mono text-xs" value={draft} onChange={(e) => setDraft(e.target.value)}/>
-            <p className="text-[11px] text-muted-foreground">Agents read this at the start of each chat; running chats keep what they read.</p>
+            <p className="text-xs text-muted-foreground">Agents read this at the start of each chat; running chats keep what they read.</p>
             <div className="flex gap-2"><Button size="sm" onClick={save} disabled={busy}>Save</Button><Button size="sm" variant="ghost" onClick={() => setDraft(null)}>Cancel</Button></div>
           </> : open.exists ? <Preview file={{ path: '', content: open.body }} onOpenFile={() => {}} theme={theme}/> : <p className="text-muted-foreground">This file doesn’t exist yet. Create it to give the agents rules.</p>}
         </div>}

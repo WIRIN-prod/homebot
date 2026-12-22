@@ -25,7 +25,7 @@ export default function UsageHistory() {
   }, [open, days]);
   const top = Math.max(1, ...(got?.days || []).map((d) => d.claude + d.codex));
   return <>
-    <Button variant="outline" size="sm" className="usage-history-open mx-3.5 w-fit" onClick={() => setOpen(true)}>Token history</Button>
+    <Button variant="outline" size="sm" className="usage-history-open mx-4 w-fit" onClick={() => setOpen(true)}>Token history</Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-lg">
         <DialogHeader><DialogTitle>Token history</DialogTitle><DialogDescription>Tokens written and cached-written, per day, from the agents’ own records.</DialogDescription></DialogHeader>
@@ -41,7 +41,7 @@ export default function UsageHistory() {
             <span className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
               <span className="bg-sidebar-primary" style={{ width: `${(d.claude / top) * 100}%` }}/><span className="bg-success" style={{ width: `${(d.codex / top) * 100}%` }}/>
             </span>
-            <span className="tabular-nums">Claude {fmt(d.claude)}{d.codex > 0 && `, Codex ${fmt(d.codex)}`}</span>
+            <span className="tabular-nums text-right">Claude {fmt(d.claude)}{d.codex > 0 && `, Codex ${fmt(d.codex)}`}</span>
           </li>)}
         </ul>
       </DialogContent>

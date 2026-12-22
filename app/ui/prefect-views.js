@@ -28,7 +28,7 @@ const stamp = (t) => (t ? new Date(t).toLocaleString([], { year: 'numeric', mont
 
 export function StateBadge({ state, name, className }) {
   const [text, , Icon] = look(state);
-  return <span className={cn('state-badge inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-1.5 text-xs font-medium', text, className)} style={{ background: 'color-mix(in oklab, currentColor 14%, transparent)' }}>
+  return <span className={cn('state-badge inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-xs tabular-nums font-medium', text, className)} style={{ background: 'color-mix(in oklab, currentColor 14%, transparent)' }}>
     <Icon aria-hidden="true" className={cn('size-3', state === 'RUNNING' && 'animate-spin motion-reduce:animate-none')}/>{name || title(state)}</span>;
 }
 
@@ -44,9 +44,9 @@ function Scatter({ runs, seconds, onOpen }) {
   const top = Math.max(4, ...runs.map((r) => r.seconds || 0)) * 1.1;
   const ticks = Array.from({ length: 6 }, (_, i) => start + ((i + 0.5) * seconds * 1000) / 6);
   const x = (t) => `${Math.min(100, Math.max(0, ((t - start) / (end - start)) * 100))}%`;
-  return <div className="runs-chart rounded-lg border bg-card p-3">
+  return <div className="runs-chart rounded-xl border bg-card p-4 shadow-xs">
     <div className="flex gap-2">
-      <div aria-hidden="true" className="flex h-44 w-8 shrink-0 flex-col justify-between text-right text-[11px] text-muted-foreground">{[4, 3, 2, 1, 0].map((i) => <span key={i}>{sec(Math.round((top * i) / 4))}</span>)}</div>
+      <div aria-hidden="true" className="flex h-44 w-8 shrink-0 flex-col justify-between text-right text-xs text-muted-foreground">{[4, 3, 2, 1, 0].map((i) => <span key={i}>{sec(Math.round((top * i) / 4))}</span>)}</div>
       <div className="relative h-44 flex-1 border-b border-l">
         {[1, 2, 3].map((i) => <span key={i} aria-hidden="true" className="absolute inset-x-0 border-t border-dashed border-border/70" style={{ top: `${i * 25}%` }}/>)}
         {runs.map((r) => <button key={r.id} type="button" onClick={() => onOpen(runView(r.id))} aria-label={`${r.flowName} / ${r.run}: ${title(r.state)}, ${stamp(r.at)}, ${sec(r.seconds || 0)}`} title={`${r.flowName} / ${r.run} · ${sec(r.seconds || 0)}`}
@@ -54,13 +54,13 @@ function Scatter({ runs, seconds, onOpen }) {
           style={{ left: x(r.at), bottom: `${((r.seconds || 0) / top) * 100}%` }}/>)}
       </div>
     </div>
-    <div aria-hidden="true" className="relative ml-10 h-5 text-[11px] text-muted-foreground">{ticks.map((t) => <span key={t} className="absolute -translate-x-1/2 pt-1 whitespace-nowrap" style={{ left: x(t) }}>
+    <div aria-hidden="true" className="relative ml-10 h-5 text-xs text-muted-foreground">{ticks.map((t) => <span key={t} className="absolute -translate-x-1/2 pt-1 whitespace-nowrap" style={{ left: x(t) }}>
       {seconds > 86400 ? new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' }) : new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>)}</div>
   </div>;
 }
 
 function RunCard({ run, onOpen }) {
-  return <li className={cn('run-card relative overflow-hidden rounded-lg border bg-card py-2.5 pr-3 pl-4')}>
+  return <li className={cn('run-card relative overflow-hidden rounded-xl border bg-card py-3 pr-4 pl-5 shadow-xs')}>
     <span aria-hidden="true" className={cn('absolute inset-y-0 left-0 w-1', look(run.state)[1])}/>
     <p className="flex min-w-0 items-baseline gap-1.5 text-sm"><span className="truncate text-muted-foreground">{run.flowName}</span><span aria-hidden="true" className="text-muted-foreground">/</span>
       <button type="button" className="run-name truncate font-semibold text-link hover:underline" onClick={() => onOpen(runView(run.id))}>{run.run}</button>
@@ -175,12 +175,12 @@ export function RunView({ id, onOpen, nav }) {
             <TabsContent value="logs" className="flex flex-col gap-2 pt-2">
               <ToggleGroup variant="outline" size="sm" className="self-end" value={[level]} onValueChange={([v]) => v && setLevel(v)} aria-label="Log level">
                 {[['0', 'Level: All'], ['30', 'Warnings'], ['40', 'Errors']].map(([v, l]) => <ToggleGroupItem key={v} value={v}>{l}</ToggleGroupItem>)}</ToggleGroup>
-              <ol className="run-logs rounded-lg border bg-card p-3">
+              <ol className="run-logs rounded-xl border bg-card p-4 shadow-xs">
                 {!logs.length && <li className="py-4 text-center text-sm text-muted-foreground">No logs{level !== '0' ? ' at this level' : ''}.</li>}
                 {logs.map((l, i) => <li key={i} className="grid grid-cols-[5rem_minmax(0,1fr)_auto] gap-3 py-1.5 max-sm:grid-cols-[4.5rem_minmax(0,1fr)]">
-                  <span className={cn('h-fit w-fit rounded-sm px-1.5 py-0.5 font-mono text-[11px] font-semibold', (LEVELS[l.level] || LEVELS[20])[1])}>{(LEVELS[l.level] || [String(l.level)])[0]}</span>
+                  <span className={cn('h-fit w-fit rounded-md px-1.5 py-0.5 font-mono text-xs font-semibold', (LEVELS[l.level] || LEVELS[20])[1])}>{(LEVELS[l.level] || [String(l.level)])[0]}</span>
                   <pre className="font-mono text-xs leading-5 whitespace-pre-wrap break-words">{l.message}</pre>
-                  <span className="text-right font-mono text-[11px] leading-5 text-muted-foreground max-sm:hidden">{new Date(l.at).toLocaleTimeString()}<br/>{l.logger}</span></li>)}
+                  <span className="text-right font-mono text-xs leading-5 text-muted-foreground max-sm:hidden">{new Date(l.at).toLocaleTimeString()}<br/>{l.logger}</span></li>)}
               </ol>
             </TabsContent>
             <TabsContent value="tasks" className="pt-2">
