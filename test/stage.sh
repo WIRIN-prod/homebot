@@ -2,7 +2,7 @@
 # A throwaway copy of the whole stack on https://localhost:18444: its own docs folder and its own tmux socket.
 # The live Homebot, the live tmuxlab and your tmux sessions are never touched.
 #   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits, the fence)
-#   | gate (apps at their own addresses, in a browser; needs `up` first)
+#   | gate (apps at their own addresses, in a browser; needs `up` first) | move (an old app moved over, on a throwaway Prefect)
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
@@ -84,5 +84,6 @@ AGENT
   engine-start) engine_start ;;
   apps) node test/app-box-real.mjs ;;
   gate) node test/gate-e2e.mjs ;;
-  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate" >&2; exit 2 ;;
+  move) node test/move-apps-real.mjs ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate|move" >&2; exit 2 ;;
 esac

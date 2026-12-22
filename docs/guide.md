@@ -234,11 +234,51 @@ curl -X POST https://homebot.local:18443/hooks/my-app/THE_TOKEN -H 'content-type
 
 ### Apps made before (not moved yet)
 
-Older apps, which all run in one shared Prefect worker (`~/.config/homebot/apps`), are listed as **Not moved yet**. They keep running as before, including their webhooks, notifications and their page at `/apps/<id>/`. You can run, pause and delete them, but not change them until they are moved. The same Prefect stack runs the Board's flow, so keep it running:
+Older apps, which all run in one shared Prefect worker (`~/.config/homebot/apps`), are listed as **Not moved yet**. They keep running as before, including their webhooks, notifications and their page at `/apps/<id>/`. You can run, pause and delete them, but not change them until they are moved (below). The same Prefect stack runs the Board's flow, so keep it running, also after every app is moved:
 
 ```sh
 docker compose -f prefect/docker-compose.yml up -d
 ```
+
+### Going live, and moving old apps
+
+Do this once, when updating from a Homebot with the old Apps. Restarting the agent service stops running chats and Board steps, so pick a quiet moment.
+
+1. **Get the code:** in the project folder, `git pull`, then `(cd agents && npm install)`.
+2. **Settings:** have `HOMEBOT_SITES` in `.env` and `~/.config/homebot/agents.env` list every address you use, and have `ASK_BIND` and `ASK_KEY` in `agents.env` (see [Board](#board)). Give Caddy the apps' addresses (see [App addresses](#app-addresses)):
+   ```sh
+   sed -i '/^HOMEBOT_APP_SITES=/d' .env && node --env-file=.env scripts/app-sites.mjs >> .env
+   ```
+3. **DNS:** add the wildcard entry, `*.homebot.local` pointing where `homebot.local` does. The plain links work without it.
+4. **Restart:**
+   ```sh
+   docker compose up -d --build && docker compose up -d --force-recreate caddy
+   systemctl --user restart homebot-agents
+   ```
+   Then sign in once more on each device.
+5. **Move each old app**, as the user the agent service runs as, with Prefect running. First see what would happen; `--check` changes nothing:
+   ```sh
+   node --env-file="$HOME/.config/homebot/agents.env" agents/move-apps.js my-app --check
+   node --env-file="$HOME/.config/homebot/agents.env" agents/move-apps.js my-app
+   ```
+   The command pauses the old app, waits for a running run to end, copies its code, settings, schedule, time zone, webhook (the address stays the same), muted state and its own secrets, tests it in a container without running its flow, starts it, and only then removes the old deployment. A paused app stays paused. A schedule that falls due meanwhile runs once. The master key `homebot-ask-key` is not copied: the app gets a key of its own and **Use Claude** is switched on for it. If a step fails, the old app is put back as it was; if the command is interrupted, run it again.
+   - It does not move an app whose page calls `homebot.call`: have an agent make that one again under a new name.
+   - A moved app reaches no device on your home network until you allow it under [Access](#access).
+6. **Look at the app** on the Apps screen. Renew an expired sign-in or key there, then turn it on if it was paused.
+7. **Remove the old secrets** from the shared Prefect once you will not go back. The move command prints the commands. Never remove `homebot-task-key`: it is the Board's.
+8. **Android:** build the app again (`android/build.sh`) and install it.
+
+**Going back**, for one moved app:
+
+1. Delete it on the Apps screen. What it saved since the move goes to `~/.config/homebot/webapps/.trash`.
+2. Put the old folder back and deploy it:
+   ```sh
+   mv ~/.config/homebot/apps/.trash/my-app-* ~/.config/homebot/apps/my-app   # one folder; pick the newest if there are more
+   docker exec -w /apps/my-app homebot-apps-worker prefect --no-prompt deploy --all
+   ```
+3. Deploying turns its schedule on. If it should be off, press **Pause** on its page at once.
+
+The old app gets the settings it was created with, so check any you changed later. Its secrets are still in the shared Prefect unless you removed them, but one the new app renewed itself has to be renewed again.
 
 ## Board
 

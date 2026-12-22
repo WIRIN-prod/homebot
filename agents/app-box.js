@@ -123,7 +123,12 @@ export function createAppBox({
   const appFile = (id, name) => path.join(appDir(id), name);
   const graphFile = (id, version) => path.join(appDir(id), 'graphs', `${Number(version)}.json`);
   // where the app reaches Homebot, and the key that opens only its own notifications and questions
-  const writeAsk = (id) => writeJson(appFile(id, 'ask.json'), ask && askKey ? { url: ask, app: id, key: notifyKey(askKey, id) } : {});
+  const writeAsk = (id) => {
+    writeJson(appFile(id, 'ask.json'), ask && askKey ? { url: ask, app: id, key: notifyKey(askKey, id) } : {});
+    // an app moved from the old ones asks with that key under a secret's name (move-apps.js), so a new ASK_KEY reaches it too
+    const name = readJson(appFile(id, 'app.json'))?.askSecret, secrets = name && askKey && readJson(appFile(id, 'secrets.json'));
+    if (secrets) writeJson(appFile(id, 'secrets.json'), { ...secrets, [name]: notifyKey(askKey, id) });
+  };
   const known = new Map(); // app id: its container's address, kept briefly since every request for a page asks
 
   const queue = new Map(); // app id: its last change, so two changes to one app never run into each other
@@ -492,7 +497,7 @@ export function createAppBox({
   }
 
   // keeps a version that passed test() (the very folder that was tested) and runs it
-  async function keep({ id, name, description, files, secrets = manifest(id)?.secrets || [], schedules, webhook, settings = {}, reason, chat }, { update = false } = {}) {
+  async function keep({ id, name, description, files, secrets = manifest(id)?.secrets || [], schedules, webhook, settings = {}, reason, chat }, { update = false, seed = {} } = {}) {
     const target = appDir(id);
     check({ files, schedules, webhook });
     checkSettings(settings);
@@ -509,7 +514,7 @@ export function createAppBox({
       fs.mkdirSync(versions, { recursive: true });
       const version = Math.max(0, ...fs.readdirSync(versions).map(Number).filter(Number.isInteger)) + 1;
       const { dropped, ...before } = roused(old || {});
-      const m = { created: Date.now(), ...before, settings: withSaved(settings, old?.settings), flowNames: readJson(path.join(box, 'passed')) || [], id, name: String(name || old?.name || id).slice(0, 60), description: String(description ?? old?.description ?? '').slice(0, 500), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now(), flows: hasFlows(files) };
+      const m = { created: Date.now(), ...before, settings: withSaved(settings, old?.settings), flowNames: readJson(path.join(box, 'passed')) || [], id, name: String(name || old?.name || id).slice(0, 60), description: String(description ?? old?.description ?? '').slice(0, 500), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now(), flows: hasFlows(files), ...seed.fields };
       if (schedules) m.schedules = Object.fromEntries(Object.entries(schedules).map(([flow, s]) => [flow, checkSchedule(flow, s)]));
       if (webhook) m.webhook = webhook;
       // what the new code no longer has is dropped; the app's screen names what was saved
@@ -519,7 +524,7 @@ export function createAppBox({
       // beside the versions, not in them: the graph belongs to the code and the app cannot write it
       fs.mkdirSync(path.join(target, 'graphs'), { recursive: true });
       if (fs.existsSync(path.join(box, 'graph.json'))) fs.copyFileSync(path.join(box, 'graph.json'), graphFile(id, version));
-      if (!fs.existsSync(path.join(target, 'secrets.json'))) writeJson(path.join(target, 'secrets.json'), {});
+      if (!fs.existsSync(path.join(target, 'secrets.json'))) writeJson(path.join(target, 'secrets.json'), seed.values || {});
       // no await between reading the other apps' ports and writing this one's, so no two apps get the same
       const taken = new Set(ids().filter((other) => other !== id).map((other) => manifest(other).port));
       if (!ports.includes(m.port)) m.port = ports.find((p) => !taken.has(p));
@@ -775,7 +780,8 @@ export function createAppBox({
       return history(id).map(({ version, at, reason, chat }) => ({ version, at, reason, ...(chat ? { chat } : {}), running: version === m.version, copy: kept.find((c) => c.from === version)?.at || 0 }));
     },
     setAwake: async (id, on) => { await edit(id, (m) => { m.awake = on === true; }); if (on === true && manifest(id).asleep) await wake(id); },
-    create: (args) => keep(args),
+    // `seed` is move-apps.js's alone (never an agent's): what app.json and the secrets hold before the first start
+    create: (args, seed) => keep(args, { seed }),
     update: (args) => keep(args, { update: true }),
     start,
     stop: (id) => stop(id),
@@ -788,6 +794,14 @@ export function createAppBox({
       const trash = path.join(dir, '.trash');
       fs.mkdirSync(trash, { recursive: true });
       fs.renameSync(appDir(id), path.join(trash, `${id}-${Date.now()}`));
+    }),
+    // for an app that was never in use (half made by a move): nothing of it is kept, its copy of the secrets least of all
+    discard: (id) => locked(id, async () => {
+      known.delete(id);
+      await docker(['rm', '-f', nameOf(id), `${prefix}.next.${id}`, `${prefix}.test.${id}`, `${prefix}.install.${id}`]);
+      await docker(['network', 'rm', nameOf(id)]);
+      used.delete(id); failed.delete(id);
+      fs.rmSync(appDir(id), { recursive: true, force: true });
     }),
     // opens without signing in to whoever reaches the address; the gate reads it at every request
     setAnyone: (id, on) => edit(id, (m) => { m.anyone = on === true; }),

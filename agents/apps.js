@@ -21,6 +21,20 @@ const RESULT = 'HOMEBOT_RESULT ';
 const FINAL = ['COMPLETED', 'FAILED', 'CRASHED', 'CANCELLED'];
 const clip = (s, n = 6000) => (s.length > n ? `… (cut)\n${s.slice(-n)}` : s);
 
+// one call to Prefect's API
+export const prefectClient = (api, fetcher = globalThis.fetch) => async function pf(p, body, method = body === undefined ? 'GET' : 'POST') {
+  for (let attempt = 1; ; attempt++) {
+    let r;
+    try { r = await fetcher(`${api}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) }); }
+    catch { throw fail(503, 'Prefect is not running. Start it with: docker compose -f prefect/docker-compose.yml up -d'); }
+    if (r.status === 503 && attempt < 4) { await new Promise((ok) => setTimeout(ok, 1000 * attempt)); continue; } // its SQLite file is briefly busy
+    if (r.status === 204) return null;
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw fail(r.status === 404 ? 404 : 502, `Prefect: ${typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data).slice(0, 300)}`);
+    return data;
+  }
+};
+
 // what an app may send to the user's phone and Homebot; the app platform holds its apps to the same
 export function appNotifier(notices, now = Date.now) {
   const sent = new Map(); // app id: when it sent its notifications of the last hour
@@ -66,18 +80,7 @@ export function createApps({
   exec = (cmd, args, opts) => new Promise((resolve) => execFile(cmd, args, { maxBuffer: 4_000_000, ...opts }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, out: `${stdout}${stderr}` }))),
 } = {}) {
   fs.mkdirSync(dir, { recursive: true });
-  async function pf(p, body, method = body === undefined ? 'GET' : 'POST') {
-    for (let attempt = 1; ; attempt++) {
-      let r;
-      try { r = await fetcher(`${api}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) }); }
-      catch { throw fail(503, 'Prefect is not running. Start it with: docker compose -f prefect/docker-compose.yml up -d'); }
-      if (r.status === 503 && attempt < 4) { await new Promise((ok) => setTimeout(ok, 1000 * attempt)); continue; } // its SQLite file is briefly busy
-      if (r.status === 204) return null;
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw fail(r.status === 404 ? 404 : 502, `Prefect: ${typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data).slice(0, 300)}`);
-      return data;
-    }
-  }
+  const pf = prefectClient(api, fetcher);
 
   const appDir = (id) => { if (!ID_RE.test(id || '')) throw fail(400, 'An app id is lowercase letters, digits and dashes, starting with a letter (2 to 41 characters).'); return path.join(dir, id); };
   const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };

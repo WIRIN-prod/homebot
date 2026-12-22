@@ -272,6 +272,18 @@ container.
 - Homebot restarting counts every running app as just used.
 - Time to wake, measured on the stage: page only 2.8 s (about 8 s the first time after a restart), with flows 11.4 s. Prefect adds about 290 MB.
 
+## Moving old apps (built: `agents/move-apps.js`)
+
+- `node agents/move-apps.js <app> [--check]`, run by the owner; steps and going back are in the guide.
+- Progress is in `webapps/.moving/<app>.json`: `paused` (old one stopped, new one being made), `created`, `switched`
+  (old deployment deleted). Before `switched` a failure puts the old app back; after it a rerun only finishes.
+- The due time of the next scheduled run is read before pausing, since pausing drops it. It is run once on the new
+  side unless the old worker had already taken it.
+- The new app starts paused and is unpaused only after the old deployment is gone, so the two never both run.
+- `box.create(args, seed)` and `box.discard(id)` are for this command only; no tool or route reaches them. `askSecret`
+  in `app.json` names the secret that holds the app's own key, rewritten when `ASK_KEY` changes.
+- A real run on a throwaway Prefect: `test/stage.sh move`.
+
 ## Run history
 
 Kept by Homebot, so it shows while an app sleeps or is broken (built, above).
