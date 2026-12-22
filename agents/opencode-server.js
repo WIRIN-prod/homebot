@@ -117,7 +117,8 @@ export function createOpencode({ env = process.env, home = env.HOME || os.homedi
     return installing;
   }
 
-  // OpenCode writes what a provider rejected, keys included, into its log
+  // OpenCode writes what a provider rejected, keys included, into its log as errors (it is started logging only fatal ones);
+  // the log an OpenCode in a terminal writes is kept from others too
   function lockFolders() {
     const data = path.join(env.XDG_DATA_HOME || path.join(home, '.local/share'), 'opencode');
     for (const folder of [data, path.join(data, 'log')]) { fs.mkdirSync(folder, { recursive: true, mode: 0o700 }); fs.chmodSync(folder, 0o700); }
@@ -147,7 +148,7 @@ export function createOpencode({ env = process.env, home = env.HOME || os.homedi
     const mask = process.umask(0o077);
     let proc;
     // output is dropped, never copied into Homebot's log: it can repeat a key
-    try { proc = spawn(binary, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], { cwd: home, env: childEnv(env, password, bridge), stdio: 'ignore' }); }
+    try { proc = spawn(binary, ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--log-level', 'fatal'], { cwd: home, env: childEnv(env, password, bridge), stdio: 'ignore' }); }
     finally { process.umask(mask); }
     child = proc;
     let gone = '', since = 0;

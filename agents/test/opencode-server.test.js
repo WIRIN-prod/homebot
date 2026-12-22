@@ -95,6 +95,7 @@ test('the server gets none of Homebot’s secrets, listens on 127.0.0.1, and wri
   await s.opencode.client();
   const { args, env, umask } = s.seen();
   assert.deepEqual(args.slice(0, 3), ['serve', '--hostname', '127.0.0.1']);
+  assert.deepEqual(args.slice(-2), ['--log-level', 'fatal']); // error lines can repeat a saved key
   for (const key of ['AGENTS_KEY', 'ASK_KEY', 'DATABASE_URL', 'ANTHROPIC_API_KEY']) assert.equal(env[key], undefined, key);
   assert.deepEqual([env.LANG, env.https_proxy, env.OPENCODE_DISABLE_FREE_MODELS, env.OPENCODE_DISABLE_AUTOUPDATE], ['C', 'http://proxy', '1', '1']);
   assert.ok(env.OPENCODE_PASSWORD.length >= 32);
