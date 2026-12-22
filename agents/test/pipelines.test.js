@@ -214,3 +214,37 @@ test('the flow reaches a pipeline run through the ask endpoint', async (t) => {
   assert.equal((await call('start', { step: 'test' })).state, 'running');
   await until(async () => (await call('status', { step: 'test' })).state === 'done');
 });
+
+test('the page gets the newer run, what the OK would send out, and each ticket its newest run', async () => {
+  const w = world();
+  w.merge('one');
+  w.p.merged(info(1));
+  const first = await check(w.p);
+  await state(w.p, 'waiting');
+  w.merge('two');
+  w.p.merged(info(2, { ticket: 't_2', n: 8, title: 'Search' }));
+  const second = await check(w.p);
+  await state(w.p, 'waiting');
+  const old = await w.p.detail(first);
+  assert.equal(old.state, 'replaced');
+  assert.deepEqual(old.next, { id: second, ticket: 't_2', n: 8, title: 'Search' });
+  const d = await w.p.detail(second);
+  assert.equal(d.label, 'P');
+  assert.deepEqual(d.prs.map((x) => x.n), [8, 7], 'both are in what would be deployed');
+  assert.deepEqual(d.deploy, [{ name: 'Ship', command: STEPS[1].command }]);
+  assert.ok(d.steps.every((s) => !('command' in s)));
+  assert.equal((await w.p.detail(second, { ok: false })).prs, undefined);
+  assert.deepEqual(w.p.byTicket(), { t_1: { id: first, state: 'replaced' }, t_2: { id: second, state: 'waiting' } });
+  assert.equal(w.p.startsOn('p'), 'P');
+  assert.equal(w.p.startsOn('other'), '');
+
+  // once deployed, the next OK lists only what came after
+  await w.p.ok(second);
+  await walk(w.p, second);
+  await state(w.p, 'deployed');
+  w.merge('three');
+  w.p.merged(info(3, { ticket: 't_3', n: 9 }));
+  const third = await check(w.p);
+  await state(w.p, 'waiting');
+  assert.deepEqual((await w.p.detail(third)).prs.map((x) => x.n), [9]);
+});

@@ -239,7 +239,13 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd)) }); }
     if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode));
     if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
-    if (url.pathname === '/api/git/pr/detail' && get) return send(res, 200, await prDetail(folder(url.searchParams.get('cwd')), url.searchParams.get('pr') || ''));
+    if (url.pathname === '/api/git/pr/detail' && get) {
+      const cwd = folder(url.searchParams.get('cwd'));
+      const found = await prDetail(cwd, url.searchParams.get('pr') || '');
+      // a ticket's pull request into main: merging it starts its project's pipeline
+      const project = tasks?.projectOfPr(found.url), starts = project && pipelines?.startsOn(project);
+      return send(res, 200, { ...found, pipeline: starts && (await repo(cwd)).main === found.base ? starts : '' });
+    }
     if (url.pathname === '/api/git/pr/merge' && post) { // on GitHub only: this folder's branch stays as it is
       const b = await body(req);
       const done = await mergePullRequest(folder(b.cwd), { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || '') });
@@ -319,7 +325,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname.startsWith('/api/pipelines') && pipelines) {
       const [id = '', action = ''] = url.pathname.split('/').slice(3).map(decodeURIComponent);
       if (get && !id) return send(res, 200, pipelines.view(url.searchParams.get('project') || ''));
-      if (get && !action) return send(res, 200, await pipelines.detail(id));
+      if (get && !action) return send(res, 200, await pipelines.detail(id, { step: url.searchParams.get('step') || '', ok: url.searchParams.has('ok') }));
       if (post && !id) { const b = await body(req); return send(res, 200, { steps: pipelines.savePipeline(String(b.project || ''), b.steps) }); }
       if (post && id === 'start' && !action) return send(res, 200, { run: pipelines.startByHand(String((await body(req)).project || '')) });
       if (post && action === 'ok') return send(res, 200, { run: await pipelines.ok(id) });
@@ -328,8 +334,10 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if (url.pathname.startsWith('/api/tasks') && tasks) { // the Tasks screen
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | ['workflows'] | [id, 'stop'] ...
-      if (get && !parts.length) return send(res, 200, tasks.view());
-      if (get && parts.length === 1) return send(res, 200, tasks.detail(parts[0]));
+      // each ticket carries the state of its pipeline run
+      const runs = pipelines?.byTicket() || {};
+      if (get && !parts.length) { const v = tasks.view(); return send(res, 200, { ...v, tasks: v.tasks.map((t) => ({ ...t, run: runs[t.id] })) }); }
+      if (get && parts.length === 1) return send(res, 200, { ...tasks.detail(parts[0]), run: runs[parts[0]] });
       if (post && !parts.length) return send(res, 200, { task: await tasks.add(await body(req)) });
       if (post && parts[0] === 'workflows') { const b = await body(req); if (b.remove) { tasks.removeWorkflow(String(b.remove)); drafts?.forget(String(b.remove)); } else drafts?.drop(tasks.saveWorkflow(b.workflow).id); return send(res, 200, tasks.view()); }
       if (post && parts[0] === 'board') { tasks.saveBoard((await body(req)).board); return send(res, 200, tasks.view()); }

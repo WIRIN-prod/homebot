@@ -848,6 +848,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       workflows: state.workflows.map(({ id, name }) => ({ id, name })), tickets: state.tasks.filter((t) => t.project === project).slice(0, 200).map((t) => ({ n: t.n, type: t.type, title: t.title })) }),
     // every minute or so, from the service: tickets whose pull request may have been merged on GitHub
     sweep: () => state.tasks.forEach((t) => checkMerged(t, SWEEP)),
+    projectOfPr: (url) => state.tasks.find((t) => t.pr === url && !t.merged)?.project || '',
     // merged from Homebot: the ticket knows at once
     merged: (url, base) => state.tasks.filter((t) => t.pr === url).forEach((t) => markMerged(t, base)),
     // a chat of some ticket's run: it is reached from the ticket and left out of the chat lists

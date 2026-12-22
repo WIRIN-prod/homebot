@@ -20,20 +20,21 @@ engine_start() {
 agents_stop() { [ -f "$STAGE/agents.pid" ] && kill "$(cat "$STAGE/agents.pid")" 2>/dev/null || true; rm -f "$STAGE/agents.pid"; }
 agents_start() { # stand-in agents: no model, no cost
   agents_stop
-  rm -f "$STAGE/workspace.json" "$STAGE/gh.log" "$STAGE/gh-merged"
+  rm -f "$STAGE/workspace.json" "$STAGE/gh.log" "$STAGE/gh-merged" "$STAGE/gh-number"
   stand_in_gh
   PATH="$STAGE/bin:$PATH" AGENTS_FAKE=1 DATABASE_URL="postgres://homebot:$DB_PASSWORD@127.0.0.1:$DB_PORT/homebot" AGENTS_STATE="$STAGE/workspace.json" AGENTS_SEED=/nonexistent AGENTS_UPLOADS="$STAGE/uploads" nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
   echo $! > "$STAGE/agents.pid"
 }
-# a stand-in gh for the stage's agents only: one pull request, #12, that can be merged once; GitHub is never asked
+# a stand-in gh for the stage's agents only: one pull request, #12 (or the number in gh-number), that can be merged once; GitHub is never asked
 stand_in_gh() {
   mkdir -p "$STAGE/bin"
   cat > "$STAGE/bin/gh" <<GH
 #!/bin/sh
 echo "\$*" >> "$STAGE/gh.log"
+n=\$(cat "$STAGE/gh-number" 2>/dev/null || echo 12)
 state=OPEN; [ -f "$STAGE/gh-merged" ] && state=MERGED
 case "\$1 \$2" in
-  "pr view") printf '{"number":12,"title":"A coloured banner","url":"https://github.com/example/board-repo/pull/12","state":"%s","isDraft":false,"baseRefName":"main","headRefName":"homebot/banner","headRefOid":"%s","isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"","statusCheckRollup":[{"conclusion":"SUCCESS"},{"conclusion":"SUCCESS"}]}\n' "\$state" 0123456789abcdef0123456789abcdef01234567 ;;
+  "pr view") printf '{"number":%s,"title":"A coloured banner","url":"https://github.com/example/board-repo/pull/%s","state":"%s","isDraft":false,"baseRefName":"main","headRefName":"homebot/banner","headRefOid":"%s","isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"","statusCheckRollup":[{"conclusion":"SUCCESS"},{"conclusion":"SUCCESS"}]}\n' "\$n" "\$n" "\$state" 0123456789abcdef0123456789abcdef01234567 ;;
   "repo view") echo '{"squashMergeAllowed":true,"rebaseMergeAllowed":true,"mergeCommitAllowed":false,"deleteBranchOnMerge":false}' ;;
   "pr merge") [ "\$state" = OPEN ] || { echo 'Pull request is already merged' >&2; exit 1; }; touch "$STAGE/gh-merged" ;;
   "api -X") ;;

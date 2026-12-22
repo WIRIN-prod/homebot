@@ -8,9 +8,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Muted, Problem, Rows } from './forms';
-import StatusDot from './status-dot';
 import { when } from './apps';
 import { Field, Pick, Toggle } from './workflow-editor';
+import RunView, { RunState } from './pipeline-run';
 import { agentApi } from '../../lib/chat';
 import { mayLeave, unsaved } from '../../lib/unsaved';
 import { addStep, moveStep, setStep, switchGroup } from '../../lib/pipeline';
@@ -19,12 +19,12 @@ const GROUPS = [
   ['check', 'Build and test', 'Runs by itself after a merge, in a clean copy of main. Your project’s folder is not touched.'],
   ['deploy', 'Deploy (after your OK)', 'Runs in the project’s own folder, on main, at exactly the tested commit.'],
 ];
-const RUN = { queued: ['', 'Queued'], preparing: ['running', 'Preparing'], checking: ['running', 'Testing'], waiting: ['asking', 'Waiting for your OK'], deploying: ['running', 'Deploying'], deployed: ['finished', 'Deployed'], built: ['finished', 'Built'], failed: ['failed', 'Failed'], stopped: ['failed', 'Stopped'], replaced: ['', 'Replaced'] };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const tall = 'max-md:min-h-11';
 const icon = 'max-md:size-11';
 
-function Editor({ project }) {
+function Editor({ project, onOpen }) {
+  const [shown, setShown] = useState('');
   const [s, setS] = useState(null); // { saved, draft, runs }; nothing can be saved over a pipeline that was not read
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
@@ -101,27 +101,29 @@ function Editor({ project }) {
       <h3 className="font-semibold">Last runs</h3>
       {loadError && <Problem onRetry={load}>{loadError}</Problem>}
       {!runs.length && <Muted>None yet.</Muted>}
-      <ul className="flex flex-col gap-1">{runs.map((r) => {
-        const [dot, state] = RUN[r.state] || ['', r.state];
-        return <li key={r.id} className="pipeline-run flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/40 px-3 py-2 text-sm">
-          <StatusDot state={dot} aria-hidden="true"/><span className="font-medium">{state}</span>
+      <ul className="flex flex-col gap-1">{runs.map((r) => <li key={r.id} className="pipeline-run rounded-lg bg-muted/40 text-sm">
+        <button type="button" aria-expanded={shown === r.id} onClick={() => setShown(shown === r.id ? '' : r.id)} className="flex min-h-[var(--row)] w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-3 py-2 text-left hover:bg-accent max-md:min-h-11">
+          <RunState state={r.state}/>
           <span className="min-w-0 flex-1 truncate max-md:order-last max-md:basis-full">{r.n ? `#${r.n} ` : ''}{r.title}</span>
           {r.sha && <code className="text-xs">{r.sha.slice(0, 7)}</code>}
           <time className="text-xs text-muted-foreground max-md:ml-auto" dateTime={new Date(r.created).toISOString()}>{when(r.created)}</time>
           {r.line && <span className="basis-full break-words text-xs text-muted-foreground">{r.line}</span>}
-        </li>;
-      })}</ul>
+        </button>
+        {shown === r.id && <div className="p-2"><RunView id={r.id} onOpen={onOpen}/></div>}
+      </li>)}</ul>
     </section>
   </div>;
 }
 
-export default function Pipelines({ projects, initial }) {
+// run: the one a notice linked to
+export default function Pipelines({ projects, initial, run = '', onOpen }) {
   const all = projects.filter((p) => p.cwd);
   const [chosen, setChosen] = useState(initial);
   const project = all.find((p) => p.id === chosen) || all[0];
   if (!project) return <Muted>A pipeline belongs to a project with a folder. Add one first.</Muted>;
   return <div className="pipelines mx-auto flex max-w-3xl flex-col gap-4">
+    {run && <RunView key={run} id={run} onOpen={onOpen}/>}
     <Field id="pl-project" label="Project" className="max-w-xs"><Pick id="pl-project" value={project.id} onChange={(id) => mayLeave() && setChosen(id)} items={all.map((p) => [p.id, p.label])}/></Field>
-    <Editor key={project.id} project={project}/>
+    <Editor key={project.id} project={project} onOpen={onOpen}/>
   </div>;
 }

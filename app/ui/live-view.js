@@ -24,8 +24,8 @@ const PAD = 12, FOOT = 44; // room under the nodes for the zoom buttons
 function LiveNode({ data: { node, wide, focus } }) {
   const [word, Icon, tone, border] = STATES[node.state];
   const Agent = AGENT_ICON[node.agent];
-  return <button type="button" aria-disabled={!node.onOpen} aria-label={`${node.title}, ${word}, ${node.detail}. ${PROVIDERS[node.agent]}`} onClick={() => node.onOpen?.()} onFocus={focus} title={`${node.title}\n${node.detail}`}
-    className={`live-node flex size-full flex-col justify-center gap-0.5 rounded-lg border bg-card px-2 text-left text-card-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring ${border} ${node.onOpen ? 'cursor-pointer hover:bg-accent' : 'cursor-default'}`}>
+  return <button type="button" aria-disabled={!node.onOpen} aria-label={`${node.title}, ${word}, ${node.detail}.${node.agent ? ` ${PROVIDERS[node.agent]}` : ''}`} aria-pressed={node.selected} onClick={() => node.onOpen?.()} onFocus={focus} title={`${node.title}\n${node.detail}`}
+    className={`live-node ${node.selected ? 'bg-accent! ring-2 ring-ring' : ''} flex size-full flex-col justify-center gap-0.5 rounded-lg border bg-card px-2 text-left text-card-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring ${border} ${node.onOpen ? 'cursor-pointer hover:bg-accent' : 'cursor-default'}`}>
     <Handle type="target" position={wide ? Position.Left : Position.Top} isConnectable={false} className="opacity-0"/>
     <span className="flex w-full items-center gap-1">
       {Agent && <Agent className={`size-3.5 shrink-0 ${TINT[node.agent]}`} aria-hidden="true"/>}

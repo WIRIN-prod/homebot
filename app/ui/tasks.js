@@ -22,6 +22,7 @@ import MergeButton from './merge-pr';
 import { DOT, Field, NONE, Pick, themeNow, Toggle, WorkflowEditor } from './workflow-editor';
 import { AGENT_ICON } from './projects';
 import LiveView from './live-view';
+import RunView, { RunState } from './pipeline-run';
 import Pipelines from './pipelines';
 import { mayLeave } from '../../lib/unsaved';
 import { ticketGraph } from '../../lib/live';
@@ -192,6 +193,7 @@ function Card({ board, t, all, onOpen, onDrag }) {
     <span className="line-clamp-2 text-sm">{t.title}</span>
     {parent && <span className="truncate text-xs text-muted-foreground">in {typeOf(board, parent).name} #{parent.n}</span>}
     {t.children > 0 && <Inside progress={t.progress}/>}
+    {t.run && <span className="card-run flex items-center gap-1 text-xs"><RunState state={t.run.state}/></span>}
     {t.line && <span className={`truncate text-xs ${t.needs || t.state === 'failed' ? 'text-warning' : t.pr ? 'text-success' : 'text-muted-foreground'}`}>{t.line}</span>}
   </button>;
 }
@@ -435,6 +437,10 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       </div>
       {t.steps && <LiveView nodes={live} links={graph.links} label="Live view of the run"/>}
     </section>}
+    {t.run && <section className="ticket-pipeline flex flex-col gap-2" aria-label="Build and deploy">
+      <h4 className="text-xs font-semibold text-muted-foreground">Build and deploy</h4>
+      <RunView key={t.run.id} id={t.run.id} onOpen={onOpen} onChanged={load}/>
+    </section>}
     {!edit && t.started && <Description text={t.text} started/>}
     {(reported.length > 0 || t.work?.notes || t.qa?.length > 0) && <div className="ticket-parts flex flex-col gap-1">
       {reported.map((n) => { const s = t.steps[n.id]; return <Fragment key={n.id}>
@@ -499,7 +505,8 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
   const { data, error, load, setData } = useBoard();
   const narrow = useNarrow();
   const [screen, setScreen] = useState('board'); // board | new | workflows | pipelines | settings
-  const view = ticket ? 'ticket' : screen;
+  const run = ticket.startsWith('p_') ? ticket : ''; // a notice about a run no ticket started
+  const view = run ? 'pipelines' : ticket ? 'ticket' : screen;
   useEffect(() => { if (newTicket) { if (mayLeave()) setScreen('new'); onNewTicket?.(); } }, [newTicket, onNewTicket]); // the palette's New ticket
   const setView = (v) => { if (!mayLeave()) return; setScreen(v); if (ticket) onTicket(''); }; // a pipeline's unsaved steps ask first
   const openTicket = (id) => { setScreen('board'); onTicket(id); };
@@ -530,9 +537,9 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
         : <Empty className="tickets-empty border"><EmptyHeader><EmptyMedia variant="icon"><SquareKanban/></EmptyMedia><EmptyTitle>No tickets yet</EmptyTitle><EmptyDescription>Say what you want and start it. The AI plans it, asks what it needs to know, builds and reviews it, and opens a pull request.</EmptyDescription></EmptyHeader><EmptyContent><Button onClick={() => setView('new')}><Plus data-icon="inline-start"/>New ticket</Button></EmptyContent></Empty>)}
       {data && view === 'new' && <NewTicket board={data.board} workflows={data.workflows} projects={projects} tickets={data.tasks} initial={project ? { project } : {}} narrow={narrow} drawChat={drawChat} refresh={refresh} onDone={(t) => { load(); openTicket(t.id); }} onCancel={() => setView('board')}/>}
       {data && view === 'workflows' && <WorkflowEditor workflows={data.workflows} board={data.board} narrow={narrow} onSaved={setData} drawChat={drawChat} refresh={refresh}/>}
-      {data && view === 'pipelines' && <Pipelines projects={projects} initial={project}/>}
+      {data && view === 'pipelines' && <Pipelines projects={projects} initial={project} run={run} onOpen={openTicket}/>}
       {data && view === 'settings' && <Settings board={data.board} workflows={data.workflows} onSaved={(d) => { setData(d); setView('board'); }}/>}
-      {data && ticket && <TicketDetail key={ticket} id={ticket} board={data.board} workflows={data.workflows} projects={projects} tickets={data.tasks} onOpen={openTicket} onSession={onSession} onAnswer={onAnswer} onChanged={() => load()}/>}
+      {data && view === 'ticket' && <TicketDetail key={ticket} id={ticket} board={data.board} workflows={data.workflows} projects={projects} tickets={data.tasks} onOpen={openTicket} onSession={onSession} onAnswer={onAnswer} onChanged={() => load()}/>}
     </div>
   </section>;
 }

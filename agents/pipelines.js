@@ -233,6 +233,19 @@ export function createPipelines({ projects, apps, notify = null, notices = null,
   }
 
   const slim = ({ dir, ...r }) => ({ ...r, steps: r.steps.map(({ command, ...s }) => s) });
+  // a replaced run is contained in the next newer one that was not itself replaced
+  const nextOf = (run) => (run.state === 'replaced' ? of(run.project).slice(0, of(run.project).indexOf(run)).findLast((r) => r.state !== 'replaced') : undefined);
+  // the pull requests in this run that no earlier deploy had
+  function contained(run) {
+    const list = of(run.project), older = list.slice(list.indexOf(run) + 1);
+    const last = older.findIndex((r) => r.state === 'deployed');
+    const sent = new Set(older.slice(last < 0 ? older.length : last).map((r) => r.pr));
+    const found = [run, ...older.slice(0, last < 0 ? older.length : last)].filter((r) => r.pr && !sent.has(r.pr));
+    return [...new Map(found.map((r) => [r.pr, { pr: r.pr, n: r.n, title: r.title }])).values()];
+  }
+  const tail = (run, step, size) => {
+    try { return fs.readFileSync(path.join(commands.runDir(run.id), `${step.id}.log`), 'utf8').slice(-size); } catch { return ''; }
+  };
   const needKey = () => { if (!homebot || !key) throw fail(503, 'Pipelines run on Prefect, which reaches Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide).'); };
 
   // after a restart: a copy half made is made again; commands kept running and are read from their files
@@ -306,12 +319,21 @@ export function createPipelines({ projects, apps, notify = null, notices = null,
       advance(run.project);
       return slim(run);
     },
-    async detail(id) {
+    // step: the one whose log is open, sent long; the others send their end. ok: also what the OK dialog shows
+    async detail(id, { step = '', ok = true } = {}) {
       const run = get(id);
       for (const s of run.steps) settle(run, s);
-      const log = (s) => { try { return fs.readFileSync(path.join(commands.runDir(run.id), `${s.id}.log`), 'utf8'); } catch { return ''; } };
-      return { ...slim(run), steps: run.steps.map((s) => ({ ...s, log: log(s) })), warnings: run.state === 'waiting' ? await warnings(run) : [] };
+      const next = nextOf(run);
+      return { ...slim(run), label: project(run.project)?.label || run.project,
+        next: next && { id: next.id, ticket: next.ticket, n: next.n, title: next.title },
+        // shortcut: the end of a log only (200,000 characters); the whole file is in the run's folder
+        steps: run.steps.map(({ command, ...s }) => ({ ...s, log: tail(run, s, s.id === step ? 200_000 : 4000) })),
+        ...(ok && run.state === 'waiting' ? { warnings: await warnings(run), prs: contained(run), deploy: run.steps.filter((s) => s.group === 'deploy').map(({ name, command }) => ({ name, command })) } : { warnings: [] }) };
     },
+    // the newest run of each ticket, for its card
+    byTicket: () => Object.fromEntries([...state.runs].reverse().filter((r) => r.ticket).map((r) => [r.ticket, { id: r.id, state: r.state }])),
+    // what merging a pull request of this project starts, or ''
+    startsOn: (projectId) => (state.pipelines[projectId] && homebot && key ? project(projectId)?.label || projectId : ''),
     // runs waiting for your OK, for the board's count
     waiting: () => state.runs.filter((r) => r.state === 'waiting').map((r) => ({ id: r.ticket || r.id, name: titled(r), line: r.line || 'Waiting for your OK to deploy.', state: 'needs' })),
     // every minute or so: commands that ended while Prefect was not asking

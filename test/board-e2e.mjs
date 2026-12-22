@@ -583,6 +583,11 @@ await check('a pipeline is made, reordered by keyboard, saved, run by hand and k
   assert.match(await run.innerText(), /[0-9a-f]{7}[\s\S]*\d/);
   assert.equal(await page.getByRole('button', { name: 'Run now' }).isEnabled(), true);
   await page.screenshot({ path: `${SHOTS}/pipelines.png`, fullPage: true });
+  // the row opens the run; a notice about a run no ticket started links straight to it
+  await run.getByRole('button', { expanded: false }).click();
+  await run.getByRole('group', { name: 'Pipeline run' }).getByRole('button', { name: /^Started by you, Done/ }).waitFor();
+  await page.goto(`${BASE}/?s=${(await pipeline()).runs[0].id}`);
+  await page.locator('.run-view').getByRole('button', { name: 'Deploy…' }).waitFor();
 });
 
 await check('on the phone, by touch: a step is added, moved, saved and removed', async () => {
@@ -613,11 +618,88 @@ await check('on the phone, by touch: a step is added, moved, saved and removed',
   assert.deepEqual(await names(), []);
 });
 
+// a ticket of the pipe project, run to its pull request and merged from the ticket; each gets a pull request of its own
+let number = Math.floor(Date.now() / 1000) % 1_000_000; // the stage remembers which pull requests have had their run
+async function mergeTicket() {
+  writeFileSync(`${STAGE}/gh-number`, String(++number));
+  rmSync(`${STAGE}/gh-merged`, { force: true });
+  const column = (await post('/agents/api/tasks')).board.columns.find((c) => c.role === 'work').id;
+  const t = (await post('/agents/api/tasks', { project: 'pipe', type: 'story', title: 'A coloured banner', column })).task;
+  await page.goto(`${BASE}/?s=${t.id}`);
+  const form = page.locator('.ticket-questions');
+  await form.getByRole('button', { name: 'Green' }).click({ timeout: 20_000 });
+  await form.getByLabel('What should it say?').fill('Hello');
+  await form.getByRole('button', { name: 'Send answers' }).click();
+  await page.getByRole('button', { name: 'Merge', exact: true }).click({ timeout: 40_000 });
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByText('Merging starts the pipeline of Pipe repo', { exact: false }).waitFor({ timeout: 10_000 });
+  await dialog.getByRole('button', { name: 'Squash and merge into main' }).click();
+  return { t, run: page.locator('.ticket-pipeline') };
+}
+const ship = (command) => post('/agents/api/pipelines', { project: 'pipe', steps: [{ id: 'test', name: 'Tests', command, group: 'check' }, { id: 'ship', name: 'Ship', command: 'echo shipped', group: 'deploy' }] });
+const phonePage = async (scheme) => {
+  const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: scheme })).newPage();
+  phone.setDefaultTimeout(8000);
+  phone.on('pageerror', (e) => errors.push(e.message));
+  await phone.goto(BASE);
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  return phone;
+};
+
+await check('from Merge: built and tested, waiting for your OK, the OK by keyboard, deployed, with its logs', async () => {
+  await ship('echo tests ran');
+  const { t, run } = await mergeTicket();
+  await run.getByRole('status').getByText('Waiting for your OK').waitFor({ timeout: 30_000 });
+  await page.screenshot({ path: `${SHOTS}/run-waiting.png`, fullPage: true });
+  const phone = await phonePage('light');
+  await phone.goto(`${BASE}/?tab=board&ticket=${t.id}`);
+  await phone.locator('.ticket-pipeline').getByRole('button', { name: 'Deploy…' }).tap();
+  await phone.getByRole('alertdialog').getByRole('button', { name: 'Deploy Pipe repo' }).waitFor();
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the dialog does not spill sideways');
+  await phone.screenshot({ path: `${SHOTS}/deploy-dialog-phone.png` });
+  await phone.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).tap();
+  await phone.getByRole('alertdialog').waitFor({ state: 'detached' });
+  await phone.evaluate(() => { document.documentElement.classList.remove('dark'); document.documentElement.classList.add('light'); });
+  await phone.locator('.ticket-pipeline').evaluate((e) => e.scrollIntoView());
+  await phone.waitForTimeout(600); // the colours fade over
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the run does not spill sideways');
+  await phone.screenshot({ path: `${SHOTS}/run-phone-light.png` });
+  await run.getByRole('button', { name: /^Your OK, Needs you/ }).focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('heading', { name: 'Deploy Pipe repo?' }).waitFor();
+  await dialog.getByRole('link', { name: `#${t.n} A coloured banner` }).waitFor();
+  await dialog.getByText('echo shipped').waitFor();
+  await page.screenshot({ path: `${SHOTS}/deploy-dialog.png` });
+  await dialog.getByRole('button', { name: 'Deploy Pipe repo' }).click();
+  await run.getByRole('status').getByText('Deployed').waitFor({ timeout: 30_000 });
+  assert.equal(await run.getByRole('log').count(), 0, 'logs start closed');
+  await run.getByRole('button', { name: /^Ship, Done/ }).click();
+  await run.getByRole('log', { name: 'Log of Ship' }).getByText('shipped').waitFor();
+  await page.screenshot({ path: `${SHOTS}/run-deployed.png`, fullPage: true });
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+  await board.locator('.ticket-card', { has: page.getByText(`#${t.n}`) }).locator('.card-run').getByText('Deployed').waitFor({ timeout: 8000 });
+});
+
+await check('a failing test: the end of its log shows at once, nothing is deployed, and it can be run again', async () => {
+  await ship('echo the banner is broken; exit 1');
+  const { run } = await mergeTicket();
+  await run.getByRole('status').getByText('Failed').waitFor({ timeout: 30_000 });
+  await run.getByRole('log', { name: 'Log of Tests' }).getByText('the banner is broken').waitFor();
+  assert.equal(await run.getByRole('button', { name: 'Deploy…' }).count(), 0);
+  await page.screenshot({ path: `${SHOTS}/run-failed.png`, fullPage: true });
+  await ship('echo fixed');
+  await run.getByRole('button', { name: 'Run again' }).click();
+  await run.getByRole('status').getByText('Waiting for your OK').waitFor({ timeout: 30_000 });
+});
+rmSync(`${STAGE}/gh-number`, { force: true });
+await post('/agents/api/pipelines', { project: 'pipe', steps: [] });
+
 for (const t of (await post('/agents/api/tasks')).tasks) { if (t.state === 'running') await post(`/agents/api/tasks/${t.id}/stop`, {}); if (!t.nested) await post(`/agents/api/tasks/${t.id}/remove`, {}); }
 await post('/agents/api/tasks/workflows', { workflow: original });
 rmSync(`${REPO}-worktrees`, { recursive: true, force: true });
 await stopRuns();
-rmSync(PIPE, { recursive: true, force: true }); rmSync(`${PIPE}.git`, { recursive: true, force: true });
+rmSync(PIPE, { recursive: true, force: true }); rmSync(`${PIPE}.git`, { recursive: true, force: true }); rmSync(`${PIPE}-worktrees`, { recursive: true, force: true });
 await browser.close();
 if (errors.length) { console.log('page errors:', errors); failed.push('page errors'); }
 console.log(failed.length ? `${failed.length} failed` : 'all passed');
