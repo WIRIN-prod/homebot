@@ -70,7 +70,7 @@ export function ContextDialog({ chatId, open, onClose }) {
       {data && <div className="context-use flex flex-col gap-3 text-sm">
         <div className="flex justify-between gap-2"><span>{tokens(data.used)} of {tokens(data.max)} tokens</span><b>{data.percent}%</b></div>
         <Progress value={data.percent} aria-label="Context used"/>
-        {data.parts.map((p) => <div key={p.name} className="flex justify-between gap-2 text-muted-foreground"><span>{p.name}</span><span>{tokens(p.tokens)}</span></div>)}
+        {data.parts.map((p) => <div key={p.id || p.name} className="flex justify-between gap-2 text-muted-foreground"><span>{p.name}</span><span>{tokens(p.tokens)}</span></div>)}
       </div>}
       <DialogFooter><Button variant="outline" onClick={reload}><RefreshCw data-icon="inline-start"/>Refresh</Button><Button onClick={compact} disabled={busy}>Compact now</Button></DialogFooter>
     </DialogContent>

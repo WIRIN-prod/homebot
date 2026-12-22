@@ -285,7 +285,12 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     const result = await act(`chats/${id}/stop`, {});
     if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => splitAnswer(q.text).text) }); // back into the box
   };
-  const commands = useCommands({ provider, cwd, project, onCustomize, onDone: () => setCatalogRound((n) => n + 1) });
+  const commands = useCommands({ provider, cwd, project, onCustomize, onDone: () => setCatalogRound((n) => n + 1),
+    models: catalog?.models, model: current?.model || '', onSet: (fields) => change(fields),
+    onClear: async (name) => { // a new chat in this folder with the same settings; this one stays in the list
+      const made = await act('sessions', { provider, cwd, project: session.project, mode: current.mode, model: current.model || '', effort: current.effort || '', ...(name ? { name } : {}) });
+      if (made) await onOpenSession(made.session.id);
+    } });
   // answers: the act element this message answers (its words are never a command)
   async function send({ text, files, steer, decline, answers }) {
     const ours = !answers && commands.run(text, files);

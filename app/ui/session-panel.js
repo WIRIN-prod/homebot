@@ -44,7 +44,7 @@ export default function SessionPanel({ chatId, live, cwd, round, tasks, plan, dr
     {live && <Section title="Context" extra={context && <span className="text-xs">{context.percent}%</span>}>
       {context ? <>
         <Progress value={context.percent} aria-label="Context used"/>
-        {context.parts.map((p) => <div key={p.name} className="flex justify-between gap-2 text-xs text-muted-foreground"><span className="truncate">{p.name}</span><span>{p.tokens >= 1000 ? `${Math.round(p.tokens / 1000)}k` : p.tokens}</span></div>)}
+        {context.parts.map((p) => <div key={p.id || p.name} className="flex justify-between gap-2 text-xs text-muted-foreground"><span className="truncate">{p.name}</span><span>{p.tokens >= 1000 ? `${Math.round(p.tokens / 1000)}k` : p.tokens}</span></div>)}
         <Button variant="outline" size="xs" className="self-start" onClick={onCompact}>Compact now</Button>
       </> : <Muted>Known after the next reply.</Muted>}
     </Section>}

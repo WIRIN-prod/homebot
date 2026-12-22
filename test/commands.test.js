@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { homebotCommand, runHomebotCommand } from '../lib/chat.js';
+import { homebotCommand, runHomebotCommand, sessionCommand } from '../lib/chat.js';
 
 const run = (text, provider = 'claude') => homebotCommand(text, provider, '/work');
 
@@ -71,4 +71,26 @@ test('/ticket (New ticket) asks the agent for one ticket through ticket_create, 
   assert.ok(TICKET.test('/ticket') && TICKET.test('/ticket make it small') && !TICKET.test('/tickets') && !TICKET.test('a /ticket'));
   assert.match(ticketAsk(''), /one well-formed ticket for this project's board.*ticket_create.*Create or No\.$/s);
   assert.match(ticketAsk('make it small'), /\n\nAlso: make it small$/);
+});
+
+test('/clear, /model, /effort and /rename are Homebot\'s own in a Claude chat', () => {
+  const models = [{ value: '', label: 'Opus 5.6 (default)', short: 'Opus 5.6', efforts: ['low', 'high'] }, { value: 'haiku', label: 'Haiku 5.5', short: 'Haiku 5.5', efforts: [] }];
+  const own = (text, model = '') => sessionCommand(text, 'claude', models, model);
+  assert.deepEqual(own('/clear'), { clear: '' });
+  assert.deepEqual(own('/new Fresh start'), { clear: 'Fresh start' });
+  assert.deepEqual(own('/reset'), { clear: '' });
+  assert.deepEqual(own('/model haiku'), { set: { model: 'haiku' } });
+  assert.deepEqual(own('/model Haiku 5.5'), { set: { model: 'haiku' } }, 'by the name the picker shows');
+  assert.deepEqual(own('/model default'), { set: { model: '' } });
+  assert.equal(own('/model opusplan'), null, 'one the picker does not list goes to Claude');
+  assert.equal(own('/model'), null, 'no argument: Claude says what is set');
+  assert.deepEqual(own('/effort HIGH'), { set: { effort: 'high' } });
+  assert.deepEqual(own('/effort default'), { set: { effort: '' } });
+  assert.match(own('/effort max').error, /low, high/);
+  assert.match(own('/effort low', 'haiku').error, /no effort levels/);
+  assert.deepEqual(own('/rename  Login fix '), { set: { name: 'Login fix' } });
+  assert.deepEqual(own('/name x'), { set: { name: 'x' } });
+  assert.equal(own('/clearly not'), null);
+  assert.equal(own('please /clear'), null);
+  assert.equal(sessionCommand('/clear', 'codex', models), null, 'Codex keeps its own');
 });

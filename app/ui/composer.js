@@ -47,6 +47,7 @@ const HOMEBOT = [
   { insert: '/plugin ', name: '/plugin', description: 'Plugins: open the list, or install, enable, remove', only: 'claude' },
   { insert: '/mcp ', name: '/mcp', description: 'MCP servers: open the list, or add and remove' },
   { insert: '/ticket ', name: '/ticket', description: 'New ticket: turn this chat into a ticket on the project’s board' },
+  { insert: '/clear ', name: '/clear', hint: '[name]', aliases: ['new', 'reset'], description: 'New chat in this folder with the same settings; this one stays in the list', only: 'claude' },
 ];
 const withOurs = (commands, provider) => {
   const ours = HOMEBOT.filter((c) => !c.only || c.only === provider);
@@ -115,7 +116,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
   }, [tokenKey, cwd]);
   const suggestions = !token || dismissed === tokenKey ? []
     : token.kind === 'file' ? found.map((f) => ({ insert: `@${f} `, name: f }))
-    : withOurs(catalog?.commands || [], provider).filter((c) => c.name.slice(1).toLowerCase().includes(token.query.slice(1).toLowerCase()))
+    : withOurs(catalog?.commands || [], provider).filter((c) => [c.name.slice(1), ...(c.aliases || [])].some((n) => n.toLowerCase().includes(token.query.slice(1).toLowerCase())))
       .sort((a, b) => Number(!a.name.slice(1).startsWith(token.query.slice(1))) - Number(!b.name.slice(1).startsWith(token.query.slice(1)))).slice(0, 8);
 
   function accept(suggestion) {
@@ -165,7 +166,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     {suggestions.length > 0 && <div className="suggestions flex max-h-56 flex-col overflow-auto rounded-xl border bg-popover p-1 shadow-lg" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
       {suggestions.map((s, i) => <Button key={s.insert} variant="ghost" size="sm" role="option" aria-selected={i === picked} className={cn('h-auto shrink-0 justify-start gap-2 py-1.5 text-left', i === picked && 'bg-muted')}
         onMouseDown={(e) => e.preventDefault()} onClick={() => accept(s)}>
-        <span className="shrink-0 font-mono text-xs text-link">{s.name}</span>{s.description && <span className="truncate text-xs font-normal text-muted-foreground">{s.description}</span>}
+        <span className="shrink-0 font-mono text-xs text-link">{s.name}</span>{s.hint && <span className="max-w-32 shrink-0 truncate font-mono text-xs text-muted-foreground">{s.hint}</span>}{s.description && <span className="truncate text-xs font-normal text-muted-foreground">{s.description}</span>}
       </Button>)}
     </div>}
     {error && <p className="text-sm text-destructive" role="alert">{error}</p>}

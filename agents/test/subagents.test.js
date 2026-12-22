@@ -106,3 +106,14 @@ test('a screen gets the newest messages without what subagents did inside, and a
   assert.equal(reads, 1, 'opening a card does not read the transcript again');
   hub.close();
 });
+
+test('the / list leaves out commands that do nothing here, and keeps aliases and hints', async () => {
+  let end;
+  const sdk = { query: () => ({ supportedModels: async () => [], close() { end?.(); },
+    supportedCommands: async () => [{ name: 'usage', description: 'Show usage', argumentHint: '', aliases: ['cost', 'stats'] },
+      { name: 'model', description: 'Set the model', argumentHint: '<model>' }, { name: 'fast', description: 'Toggle fast mode' },
+      { name: 'focus', description: 'Focus view' }, { name: '__remote-workflow', description: 'server only' }] }) };
+  const { commands } = await claudeProvider(sdk).catalog('/tmp');
+  assert.deepEqual(commands, [{ insert: '/usage ', name: '/usage', description: 'Show usage', aliases: ['cost', 'stats'] },
+    { insert: '/model ', name: '/model', description: 'Set the model', hint: '<model>' }]);
+});

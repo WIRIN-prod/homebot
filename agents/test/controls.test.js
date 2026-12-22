@@ -262,7 +262,7 @@ test('Claude: options, attachments, controls and fork use the SDK as it expects'
   assert.equal(message.message.content[1].source.data, 'AQID');
   assert.equal(sent.find((e) => e.type === 'item').item.id, `u:${message.uuid}:0`, 'the id history will have, so it can be edited later');
 
-  assert.deepEqual(await session.control('context'), { used: 10, max: 100, percent: 10, parts: [{ name: 'Messages', tokens: 10 }] });
+  assert.deepEqual(await session.control('context'), { used: 10, max: 100, percent: 10, parts: [{ id: 'Messages', name: 'Messages', tokens: 10 }] });
   assert.deepEqual(await session.control('mcp'), [{ name: 'x', status: 'connected', tools: 2, error: '', canControl: true }]);
   await session.control('mcpToggle', { name: 'x', enabled: false });
   assert.deepEqual(calls.at(-1), ['toggleMcpServer', 'x', false]);

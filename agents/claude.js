@@ -196,6 +196,9 @@ export function memorySettings(home) {
   return { autoMemoryEnabled: true };
 }
 
+// commands that say they do not work through the SDK, were removed or renamed, are for server-launched sessions only, or change what only the terminal shows
+const HIDDEN_COMMANDS = new Set(['focus', 'fast', 'agents', 'extra-usage', '__remote-workflow', 'workflow-launch-exec', 'color', 'heapdump']);
+
 export function claudeProvider(sdk, { home = os.homedir() } = {}) {
   const load = async () => sdk || (sdk = await import('@anthropic-ai/claude-agent-sdk'));
   const base = (cwd) => ({ cwd, settingSources: ['user', 'project', 'local'], settings: memorySettings(home), systemPrompt: { type: 'preset', preset: 'claude_code' } });
@@ -267,7 +270,8 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
           // "Default" is a real model: name it, so the box says which one is answering
           models: models.map((m) => { const real = m.value === 'default' && models.find((x) => x.value !== 'default' && x.resolvedModel && x.resolvedModel === m.resolvedModel)?.displayName;
             return { value: m.value === 'default' ? '' : m.value, label: real ? `${real} (default)` : m.displayName, short: real || m.displayName, efforts: m.supportedEffortLevels || [] }; }),
-          commands: commands.map((c) => ({ insert: `/${c.name} `, name: `/${c.name}`, description: c.description || '' })),
+          commands: commands.filter((c) => !HIDDEN_COMMANDS.has(c.name)).map((c) => ({ insert: `/${c.name} `, name: `/${c.name}`, description: c.description || '',
+            ...(c.argumentHint ? { hint: c.argumentHint } : {}), ...(c.aliases?.length ? { aliases: c.aliases } : {}) })),
         };
       } finally { clearTimeout(timer); end?.(); q.close?.(); }
     },
@@ -347,7 +351,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         async control(action, args) {
           if (action === 'context') {
             const c = await q.getContextUsage();
-            return { used: c.totalTokens, max: c.maxTokens, percent: Math.round(c.percentage), parts: c.categories.filter((x) => x.kind === 'used').map((x) => ({ name: x.name, tokens: x.tokens })) };
+            return { used: c.totalTokens, max: c.maxTokens, percent: Math.round(c.percentage), parts: c.categories.filter((x) => x.kind === 'used').map((x) => ({ id: x.id || x.name, name: x.name, tokens: x.tokens })) };
           }
           if (action === 'mcp') return (await q.mcpServerStatus()).map((s) => ({ name: s.name, status: s.status, tools: s.tools?.length || 0, error: s.error || '', canControl: true }));
           if (action === 'mcpReconnect') return q.reconnectMcpServer(String(args.name));
