@@ -1,14 +1,15 @@
-"""Serves one app: its main.py's routes and its ui/ folder, on one port."""
+"""Starts one app: its main.py's routes and its ui/ folder, on one port. A server.js app is handed to runner.js."""
+import json
 import os
 import sys
 from pathlib import Path
 
-from fastapi.staticfiles import StaticFiles
-
-import homebot
-
 
 def build():
+    from fastapi.staticfiles import StaticFiles
+
+    import homebot
+
     folder = Path(os.environ.get("HOMEBOT_APP", "/app"))
     sys.path[1:1] = [str(folder / "packages"), str(folder)]  # after /opt/homebot, so an app cannot replace homebot.py
     import main  # noqa: F401  registers the app's routes, ahead of the page files
@@ -20,7 +21,20 @@ def build():
     return homebot.app
 
 
+def backend():
+    try:
+        config = Path(os.environ.get("HOMEBOT_CONFIG", "/homebot"))
+        return json.loads((config / "app.json").read_text()).get("backend", "main.py")
+    except FileNotFoundError:
+        return "main.py"
+
+
 if __name__ == "__main__":
+    chosen = backend()
+    if chosen == "server.js":  # same process id, so signals reach Node
+        os.execvp("node", ["node", "--disable-warning=ExperimentalWarning", str(Path(__file__).with_name("runner.js"))])
+    if chosen != "main.py":
+        sys.exit(f'app.json: "backend" must be "main.py" or "server.js", not {chosen!r}')
     import uvicorn
 
     uvicorn.run(build(), host="0.0.0.0", port=int(os.environ.get("HOMEBOT_PORT", "8000")))

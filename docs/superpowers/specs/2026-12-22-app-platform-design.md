@@ -35,7 +35,7 @@ Never inside `~/.config/homebot/apps`: the old shared worker has that folder mou
 
 `app.json` so far:
 
-    { "id": "todo", "name": "To-do", "settings": { "<step name>": { "<argument>": value } }, "secrets": ["name"] }
+    { "id": "todo", "name": "To-do", "backend": "main.py", "settings": { "<step name>": { "<argument>": value } }, "secrets": ["name"] }
 
 ## The image and the container (built: `apps-runtime/`)
 
@@ -93,6 +93,24 @@ One port, 8000:
 The old format (`run()` with `@flow`, `@task`, `Secret.load`, and `from homebot import notify, result`) keeps working,
 so `dhan-digest` moves without a code change. The image's `homebot.py` therefore has to provide `notify` and `result`
 too (not yet built).
+
+## An app in Node.js (built)
+
+Plain ES modules in `server.js`; no TypeScript, no build step, no web framework. `"backend": "server.js"` in
+`app.json` picks it (default `main.py`). Packages go in `node_modules/` in the version folder.
+
+    import { app, step, secret, dataDir, HttpError } from 'homebot';
+
+    const summarise = step('summarise', (rows, { limit }) => ..., { settings: { limit: 10 } });
+
+    app.get('/api/summary/{id}', ({ params, query, body, headers }) => summarise(load(params.id)));
+
+- A step is `fn(input, settings)`: one input, and the settings (saved, else default; a second argument to the call
+  wins). The first argument of `step` is its name and the key under `settings` in `app.json`.
+- What a route returns is the JSON answer. `throw new HttpError(403, '...')` answers with that status.
+- `body` is parsed JSON, or a `Buffer` for another content type. `node:sqlite` works in `dataDir`.
+- Sample: `apps-runtime/examples/todo-node/`. `apps-runtime/test/shared.test.mjs` holds both languages to the same
+  behaviour.
 
 ## Networks and the fence
 
