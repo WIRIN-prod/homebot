@@ -27,6 +27,9 @@ class Homebot(BaseHTTPRequestHandler):
         if b["task"] == "p_1" and self.path != "/task/order":  # a deploy that has to wait for Homebot to be quiet
             polls["started"] = polls.get("started", []) + [b["step"]]
             out = {"state": "later", "line": "Waiting for quiet: a chat.", "name": b["step"]}
+        elif b["task"] in ("p_2", "p_3") and self.path != "/task/order":  # a pipeline run: test then build; in p_3 the test fails
+            polls.setdefault(b["task"], []).append(b["step"])
+            out = {"state": "failed" if b["task"] == "p_3" else "done", "line": "Tests failed (exit 1).", "name": b["step"]}
         elif self.path == "/task/order":
             out = {"steps": [{"id": "plan", "name": "Plan", "after": []}, {"id": "build", "name": "Build", "after": ["plan"]}]}
         elif b["step"] == "plan":
@@ -76,4 +79,7 @@ assert tf.run(task="t_2", homebot=base, return_state=True).is_completed()
 # 'later' ends the run without failing it, step by step, and nothing is waited for
 tf.rename = lambda shown, wanted: shown
 assert tf.run(task="p_1", homebot=base, return_state=True).is_completed() and polls["started"] == ["plan", "build"]
+# a pipeline run is walked step by step, and a failed one stops it: what comes after is never asked for
+assert tf.run(task="p_2", homebot=base, return_state=True).is_completed() and polls["p_2"] == ["plan", "build"]
+assert tf.run(task="p_3", homebot=base, return_state=True).is_failed() and set(polls["p_3"]) == {"plan"}, polls["p_3"]  # asked again by its retries, never past it
 print("task-flow check: ok")

@@ -7,7 +7,7 @@ import { ControlButton, Controls, Handle, Position, ReactFlow, ReactFlowProvider
 import '@xyflow/react/dist/style.css';
 import { Check, CircleAlert, Clock, LoaderCircle, Maximize, X } from 'lucide-react';
 import { AGENT_ICON } from './projects';
-import { themeNow } from './workflow-editor';
+import { useTheme } from './workflow-editor';
 import { place } from '../../lib/live';
 import { PROVIDERS } from '../../lib/chat';
 
@@ -40,6 +40,7 @@ const TYPES = { live: LiveNode };
 
 function Flow({ nodes, links, width, label }) {
   const flow = useReactFlow();
+  const theme = useTheme();
   const wide = width >= 700;
   const [w, h, gap, between] = wide ? [184, 72, 10, 40] : [Math.min(184, Math.floor((width - 2 * PAD - 10) / 2)), 72, 10, 28];
   // where each goes: `along` the way the work flows, `across` it
@@ -77,7 +78,7 @@ function Flow({ nodes, links, width, label }) {
   const edges = links.map((l) => ({ id: `${l.from}>${l.to}`, source: l.from, target: l.to, type: 'smoothstep', animated: state.get(l.to) === 'working' && state.get(l.from) === 'done', domAttributes: { 'aria-hidden': true } }));
 
   return <div className={`live-view overflow-hidden rounded-xl border ${pan ? '' : 'still'}`} style={{ height }} role="group" aria-label={label}>
-    <ReactFlow key={wide ? 'wide' : 'tall'} nodes={drawn} edges={edges} nodeTypes={TYPES} colorMode={themeNow()} defaultViewport={{ x, y: PAD, zoom }} minZoom={Math.min(0.3, zoom)} maxZoom={1.75}
+    <ReactFlow key={wide ? 'wide' : 'tall'} nodes={drawn} edges={edges} nodeTypes={TYPES} colorMode={theme} defaultViewport={{ x, y: PAD, zoom }} minZoom={Math.min(0.3, zoom)} maxZoom={1.75}
       nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} elementsSelectable={false}
       preventScrolling={false} zoomOnScroll={false} zoomOnDoubleClick={false} panOnDrag={pan} proOptions={{ hideAttribution: true }}
       onMove={(event, view) => { setZoomed(view.zoom > zoom * 1.01); if (event) moved.current = true; }}>

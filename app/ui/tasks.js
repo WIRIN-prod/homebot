@@ -19,7 +19,7 @@ import StatusDot from './status-dot';
 import { when } from './apps';
 import { Preview } from './files';
 import MergeButton from './merge-pr';
-import { DOT, Field, NONE, Pick, themeNow, Toggle, WorkflowEditor } from './workflow-editor';
+import { DOT, Field, NONE, Pick, Toggle, useTheme, WorkflowEditor } from './workflow-editor';
 import { AGENT_ICON } from './projects';
 import LiveView from './live-view';
 import RunView, { RunState } from './pipeline-run';
@@ -49,7 +49,7 @@ function useBoard() {
   return { data, error, load, setData };
 }
 
-const Markdown = ({ text }) => <div className="text-sm"><Preview file={{ path: '', content: text }} onOpenFile={() => {}} theme={themeNow()}/></div>;
+const Markdown = ({ text }) => <div className="text-sm"><Preview file={{ path: '', content: text }} onOpenFile={() => {}} theme={useTheme()}/></div>;
 
 // ---------- board settings ----------
 

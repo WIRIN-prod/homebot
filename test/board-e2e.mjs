@@ -540,6 +540,7 @@ const PIPE = `${STAGE}/docs/pipe-repo`;
 rmSync(PIPE, { recursive: true, force: true }); rmSync(`${PIPE}.git`, { recursive: true, force: true });
 execFileSync('git', ['clone', '-q', '--bare', REPO, `${PIPE}.git`]);
 execFileSync('git', ['clone', '-q', `${PIPE}.git`, PIPE]);
+for (const [k, v] of [['user.name', 't'], ['user.email', 't@t']]) execFileSync('git', ['-C', PIPE, 'config', k, v]); // the parts commit and are joined as in a project of your own
 await post('/agents/api/projects', { projects: [{ id: 'board', label: 'Board repo', cwd: REPO }, { id: 'pipe', label: 'Pipe repo', cwd: PIPE, test: 'echo tests ran' }] });
 const pipeline = async () => (await post('/agents/api/pipelines?project=pipe'));
 const names = async () => (await pipeline()).steps.map((s) => `${s.group}:${s.name}`);
@@ -681,12 +682,73 @@ await check('from Merge: built and tested, waiting for your OK, the OK by keyboa
   await board.locator('.ticket-card', { has: page.getByText(`#${t.n}`) }).locator('.card-run').getByText('Deployed').waitFor({ timeout: 8000 });
 });
 
+const theme = async (p, name) => { await p.evaluate((n) => { document.documentElement.classList.remove('dark', 'light'); document.documentElement.classList.add(n); }, name); await p.waitForTimeout(600); }; // the colours fade over
+const fits = async (p) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing spills sideways');
+
+await check('end to end: two parts of an epic build at once, the third waits; one branch, merged, tested, your OK, deployed', async () => {
+  const parts = 'test -f part-one.txt && test -f part-two.txt && test -f part-three.txt';
+  await post('/agents/api/pipelines', { project: 'pipe', steps: [{ id: 'test', name: 'Tests', command: `${parts} && echo all parts there`, group: 'check' }, { id: 'ship', name: 'Ship', command: 'cat part-*.txt', group: 'deploy' }] });
+  writeFileSync(`${STAGE}/gh-number`, String(++number));
+  rmSync(`${STAGE}/gh-merged`, { force: true });
+  const column = (await post('/agents/api/tasks')).board.columns.find((c) => c.role === 'work').id;
+  const epic = (await post('/agents/api/tasks', { project: 'pipe', type: 'epic', title: 'Three parts built in parallel', column })).task;
+  const phone = await phonePage('dark');
+  await phone.goto(`${BASE}/?tab=board&ticket=${epic.id}`);
+  await page.goto(`${BASE}/?s=${epic.id}`);
+  const view = page.getByRole('group', { name: 'Live view of the run' });
+  const node = (name) => view.getByRole('button', { name });
+  // both at the same moment (the second may show one refresh after the first)
+  await page.waitForFunction(() => ['Part one, Working', 'Part two, Working'].every((x) => [...document.querySelectorAll('.live-node')].some((n) => n.getAttribute('aria-label').includes(x))), null, { timeout: 30_000 });
+  await node(/Part three, Waiting/).waitFor({ timeout: 3000 });
+  const progress = page.getByRole('progressbar', { name: 'Done inside' }).first();
+  assert.equal(await progress.getAttribute('aria-valuetext'), '0 of 13 points');
+  for (const scheme of ['light', 'dark']) {
+    await theme(page, scheme); await view.locator(`.react-flow.${scheme}`).waitFor(); await page.screenshot({ path: `${SHOTS}/parallel-${scheme}.png` });
+    await theme(phone, scheme); await fits(phone); await phone.screenshot({ path: `${SHOTS}/parallel-phone-${scheme}.png`, fullPage: true });
+  }
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+  const card = board.locator('.ticket-card', { hasText: 'Three parts built in parallel' });
+  await page.waitForFunction(() => [...document.querySelectorAll('.ticket-card')].some((c) => c.textContent.includes('Three parts built') && c.querySelectorAll('.card-agents svg').length === 2));
+  await page.waitForTimeout(600); // the pane fades in
+  await card.screenshot({ path: `${SHOTS}/parallel-card.png` });
+  await card.click();
+  await node(/Part one, Working/).click();
+  await page.getByRole('region', { name: 'Chat' }).waitFor();
+  await page.goBack();
+  await node(/Part three, Working/).waitFor({ timeout: 30_000 }); // only now that both are done
+  await page.waitForFunction(() => document.querySelector('[role=progressbar]')?.getAttribute('aria-valuetext') === '8 of 13 points');
+  await page.getByRole('button', { name: 'Merge', exact: true }).waitFor({ timeout: 60_000 });
+  assert.equal(await progress.getAttribute('aria-valuetext'), '13 of 13 points');
+  // every part is on the ticket's branch, the one its pull request is for, with no merge commit
+  const t = (await post('/agents/api/tasks')).tasks.find((x) => x.id === epic.id);
+  const git = (...args) => execFileSync('git', ['-C', t.cwd, ...args], { encoding: 'utf8' }).trim();
+  assert.deepEqual(git('log', '--format=%s', 'origin/main..HEAD').split('\n').sort(), ['part one', 'part three', 'part two']);
+  assert.equal(git('log', '--merges', '--format=%s', 'origin/main..HEAD'), '');
+  git('push', '-q', 'origin', 'HEAD:main'); // what GitHub does on merge; the stand-in gh only says it did
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Squash and merge into main' }).click();
+  const run = page.locator('.ticket-pipeline');
+  await run.getByRole('status').getByText('Waiting for your OK').waitFor({ timeout: 30_000 });
+  await phone.reload();
+  for (const scheme of ['light', 'dark']) {
+    await theme(page, scheme); await run.screenshot({ path: `${SHOTS}/pipeline-${scheme}.png` });
+    await theme(phone, scheme); await phone.locator('.ticket-pipeline').waitFor(); await fits(phone); await phone.locator('.ticket-pipeline').screenshot({ path: `${SHOTS}/pipeline-phone-${scheme}.png` });
+  }
+  await run.getByRole('button', { name: 'Deploy…' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Deploy Pipe repo' }).click();
+  await run.getByRole('status').getByText('Deployed').waitFor({ timeout: 30_000 });
+  await run.getByRole('button', { name: /^Ship, Done/ }).click();
+  await run.getByRole('log', { name: 'Log of Ship' }).getByText('part three').waitFor();
+  await page.screenshot({ path: `${SHOTS}/parallel-deployed.png`, fullPage: true });
+});
+
 await check('a failing test: the end of its log shows at once, nothing is deployed, and it can be run again', async () => {
   await ship('echo the banner is broken; exit 1');
   const { run } = await mergeTicket();
   await run.getByRole('status').getByText('Failed').waitFor({ timeout: 30_000 });
   await run.getByRole('log', { name: 'Log of Tests' }).getByText('the banner is broken').waitFor();
   assert.equal(await run.getByRole('button', { name: 'Deploy…' }).count(), 0);
+  assert.ok((await post('/agents/api/notices?after=0')).notices.some((n) => /^Build failed: #\d+ A coloured banner/.test(n.title)), 'you are told');
   await page.screenshot({ path: `${SHOTS}/run-failed.png`, fullPage: true });
   await ship('echo fixed');
   await run.getByRole('button', { name: 'Run again' }).click();
