@@ -66,7 +66,7 @@ export default function TerminalPane({ session, autoFocus = true, data, sessions
   const asking = askWindow?.panes.find(asks);
 
   return <section className="term-pane flex size-full min-h-0 min-w-0 flex-col bg-neutral-900" aria-label={`Terminal ${session}`}>
-    <header className="term-head flex h-12 shrink-0 items-center gap-2 border-b bg-background px-2">
+    <header className="term-head flex h-12 shrink-0 md:h-10 items-center gap-2 border-b bg-background px-2">
       {nav}
       {onShowFiles && <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>}
       {tabs && <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1">
@@ -94,9 +94,9 @@ export default function TerminalPane({ session, autoFocus = true, data, sessions
       {askWindow !== win ? <Button size="sm" onClick={() => viewName && show(`${askWindow.index}.${asking.index}`)}>Go</Button> : <small className="text-muted-foreground">answer below</small>}
     </div>}
     <div className="relative min-h-0 flex-1">
-      <div className="term-host absolute inset-2" ref={host}/>
-      {conn === '' && <div className="term-banner absolute top-3 left-1/2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded-lg border bg-popover py-1.5 pr-1.5 pl-3 text-xs shadow-md">{tries > 2 ? 'Can’t reach the terminal server. Retrying…' : 'Reconnecting…'}<Button variant="secondary" size="xs" onClick={() => engine.current?.reconnect()}>Retry now</Button></div>}
-      {history && <div className="term-history absolute bottom-3 left-1/2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded-lg border bg-popover py-1.5 pr-1.5 pl-3 text-xs shadow-md">History · scroll down to return<Button variant="secondary" size="xs" onClick={() => engine.current?.exitHistory()}>Exit</Button></div>}
+      <div className="term-host absolute inset-2 overflow-hidden rounded-lg" ref={host}/>
+      {conn === '' && <div className="term-banner absolute top-3 left-1/2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded-xl border bg-popover py-1.5 pr-1.5 pl-3 text-xs shadow-lg">{tries > 2 ? 'Can’t reach the terminal server. Retrying…' : 'Reconnecting…'}<Button variant="secondary" size="xs" onClick={() => engine.current?.reconnect()}>Retry now</Button></div>}
+      {history && <div className="term-history absolute bottom-3 left-1/2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded-xl border bg-popover py-1.5 pr-1.5 pl-3 text-xs shadow-lg">History · scroll down to return<Button variant="secondary" size="xs" onClick={() => engine.current?.exitHistory()}>Exit</Button></div>}
     </div>
     <KeyBar engine={engine} mods={mods}/>
   </section>;

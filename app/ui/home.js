@@ -16,10 +16,10 @@ import UsageHistory from './usage-history';
 import { useUsage, windowsOf } from './usage';
 import { agentApi, ago, isClutter, latestByProject, projectFor, PROVIDERS, relOf, resetsIn, shownProjects } from '../../lib/chat';
 
-// a plain headed list, as dense as the side bar
-const Section = ({ title, className, empty, children }) => <section className={cn('flex flex-col', className)} aria-label={title}>
-  <h2 className="flex h-[22px] items-center px-3.5 text-[11px] font-semibold text-muted-foreground">{title}</h2>
-  {empty ? <p className="px-3.5 py-0.5 text-muted-foreground">{empty}</p> : children}
+// a card with a title row
+const Section = ({ title, className, empty, children }) => <section className={cn('flex flex-col rounded-xl border bg-card pb-2 shadow-xs', className)} aria-label={title}>
+  <h2 className="flex h-10 items-center px-3.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{title}</h2>
+  {empty ? <p className="px-3.5 py-1 text-muted-foreground">{empty}</p> : children}
 </section>;
 
 // the newest thing said in a chat; asked again when the chat moves on
@@ -74,7 +74,7 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
     <Button variant="ghost" size="icon-xs" className="mt-0.5" onClick={() => onArrange(project.id, 'fav')} aria-pressed={!!project.fav} aria-label={project.fav ? `Remove ${project.label} from favourites` : `Favourite ${project.label}`}><Star className={cn(project.fav && 'fill-current')}/></Button>
     <ProjectMenu project={project} onArrange={onArrange}/>
     </div>
-    {latest && <button type="button" className="last-said flex cursor-pointer items-baseline gap-3 rounded-md pr-3.5 pl-9.5 text-left hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onOpen(latest)} title={`Open “${latest.title}”`}>
+    {latest && <button type="button" className="last-said flex cursor-pointer items-baseline gap-3 rounded-md pr-3.5 pl-9.5 text-left hover:bg-sidebar-accent focus-visible:shadow-(--glow)" onClick={() => onOpen(latest)} title={`Open “${latest.title}”`}>
       <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">{said || latest.title}</span><span className="shrink-0 text-xs text-muted-foreground">{ago(latest.updated, now)}</span>
     </button>}
     <div className="flex flex-wrap items-center gap-1 pr-3.5 pl-9.5">
@@ -94,7 +94,7 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
       {!past.length && <li className="py-1 text-sm text-muted-foreground">No past chats.</li>}
       {past.slice(0, 20).map((c) => { const Icon = AGENT_ICON[c.provider]; return <li key={c.id} className="past-chat flex items-center gap-2 py-0.5">
         <Icon className="shrink-0 opacity-60" aria-label={PROVIDERS[c.provider]}/>
-        <button type="button" className="min-w-0 flex-1 cursor-pointer truncate rounded-md text-left text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onReopen(c.id, true)} title="View it">{c.title}</button>
+        <button type="button" className="min-w-0 flex-1 cursor-pointer truncate rounded-md text-left text-sm hover:underline focus-visible:shadow-(--glow)" onClick={() => onReopen(c.id, true)} title="View it">{c.title}</button>
         <span className="shrink-0 text-xs text-muted-foreground">{ago(c.updated, now)}</span>
         <Button variant="outline" size="xs" disabled={!!c.archived} onClick={() => onReopen(c.id, false)} aria-label={`Restart ${c.title}`} title={c.archived ? 'It was deleted, so it can only be read' : 'Open it as a session again'}>Restart</Button>
       </li>; })}
@@ -145,16 +145,16 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   const openChatFor = (chat) => { const s = open.get(chat.id); return s ? onOpenChat(s.id) : onReopen(chat.id, chat.archived); };
   const nothing = loaded && !waiting.length && !asking.length && !running.length && !busy.length;
 
-  return <section className="home flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
-    <header className="flex min-h-12 shrink-0 items-center gap-2 border-b py-1.5 pr-2 pl-3">
+  return <section className="home pane-in flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
+    <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-2 pr-3 pl-3">
       {nav}
-      <h1 className="flex-1 text-base font-bold">Home</h1>
+      <h1 className="flex-1 text-lg font-semibold tracking-tight">Home</h1>
       <Button size="sm" onClick={() => onNewChat()}><Plus data-icon="inline-start"/>New chat</Button>
     </header>
     <div className="@container min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto grid w-full max-w-5xl gap-4 py-2 @3xl:grid-cols-[minmax(0,1fr)_16rem] @3xl:items-start">
-        <div className="flex min-w-0 flex-col gap-4">
-          <Problem>{workspace.error || failed}</Problem>
+      <div className="mx-auto grid w-full max-w-5xl gap-4 p-4 @3xl:grid-cols-[minmax(0,1fr)_16rem] @3xl:items-start">
+        <div className="stagger flex min-w-0 flex-col gap-4">
+          <Problem onRetry={workspace.refresh}>{workspace.error || failed}</Problem>
           <Section className="home-now" title="Now" empty={nothing && 'Nothing is waiting or running.'}>
             <SidebarMenu>
               {!loaded && <SidebarMenuSkeleton/>}

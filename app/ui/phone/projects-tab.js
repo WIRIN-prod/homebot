@@ -33,7 +33,7 @@ function Row({ id, label, fav, sessions, seen, now, onOpen }) {
   </button></li>;
 }
 
-const Label = ({ children, ...props }) => <h2 className="px-4 pt-3 pb-1 text-[11px] font-semibold text-muted-foreground" {...props}>{children}</h2>;
+const Label = ({ children, ...props }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground" {...props}>{children}</h2>;
 
 // workspace: useWorkspace(); terminals: tmux sessions; onOpen(projectId), 'none' for chats in no project
 export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, onAdd }) {
@@ -55,11 +55,11 @@ export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, on
     <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
       {error && <Alert variant="destructive" className="m-2 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
       {!loaded && !error && <div className="flex flex-col gap-2 p-4"><Skeleton className="h-8"/><Skeleton className="h-8"/><Skeleton className="h-8"/></div>}
-      {(top.length > 0 || other.length > 0) && <ul role="group" aria-label="Active">
+      {(top.length > 0 || other.length > 0) && <ul className="stagger" role="group" aria-label="Active">
         {top.map(row)}
         {other.length > 0 && <Row id="none" label="Other chats" sessions={other} seen={seen} now={now} onOpen={onOpen}/>}
       </ul>}
-      {recent.length > 0 && <><Label>Recent</Label><ul role="group" aria-label="Recent">{recent.map(row)}</ul></>}
+      {recent.length > 0 && <><Label>Recent</Label><ul className="stagger" role="group" aria-label="Recent">{recent.map(row)}</ul></>}
       {rest.length + hidden.length > 0 && <>
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-11 w-full items-center gap-2 px-4 text-left text-sm text-muted-foreground hover:bg-accent">
           <span className="flex-1">All projects ({rest.length + hidden.length})</span><ChevronRight className={cn('size-4', open && 'rotate-90')} aria-hidden/>

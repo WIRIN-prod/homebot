@@ -15,7 +15,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Problem, useLast } from './forms';
+import { Problem, Rows, useLast } from './forms';
 import { agentApi, pairs, PROVIDERS, shortened, splitCommand } from '../../lib/chat';
 
 // loads when shown, and again after a change; one thing at a time
@@ -47,7 +47,7 @@ function Confirm({ ask, onClose }) {
   </AlertDialog>;
 }
 
-const Row = ({ className = '', children }) => <div className={`flex items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm ${className}`}>{children}</div>;
+const Row = ({ className = '', children }) => <div className={`flex min-h-11 items-center gap-3 rounded-xl border bg-card px-4 py-2 text-sm shadow-xs ${className}`}>{children}</div>;
 const Muted = ({ children }) => <p className="text-sm text-muted-foreground">{children}</p>;
 const where = (server) => (server.scope === 'user' ? 'all projects' : `${shortened(server.cwd, '')}${server.scope === 'project' ? ' · .mcp.json' : ''}`);
 
@@ -62,7 +62,7 @@ function AddServer({ folders, busy, onAdd, onCancel }) {
     await onAdd({ name: form.name.trim(), type: form.type, ...(form.type === 'stdio' ? { command, args, env: pairs(form.env, '=') } : { url: form.url.trim(), headers: pairs(form.headers, ':') }),
       agents: ['claude', 'codex'].filter((a) => form[a]), scope: local ? 'local' : 'user', cwd: local ? form.cwd : '' });
   }
-  return <form onSubmit={submit} className="add-server rounded-md border bg-card p-3">
+  return <form onSubmit={submit} className="add-server rounded-xl border bg-card p-4 shadow-xs">
     <FieldGroup className="gap-3">
       <Field><FieldLabel htmlFor="mcp-name">Name</FieldLabel><Input id="mcp-name" value={form.name} onChange={set('name')} placeholder="github" required/></Field>
       <ToggleGroup variant="outline" value={[form.type]} onValueChange={(v) => v[0] && set('type')(v[0])} aria-label="Kind of server">
@@ -100,7 +100,7 @@ function Servers({ onAsk }) {
     </div>
     <Problem>{error || data?.error}</Problem>
     {adding && <AddServer folders={data?.folders || []} busy={busy} onCancel={() => setAdding(false)} onAdd={async (body) => { if (await act('add', 'config/mcp', body)) setAdding(false); }}/>}
-    {!data && !error && <Spinner/>}
+    {!data && !error && <Rows/>}
     {data?.servers.length === 0 && <Muted>No servers added yet.</Muted>}
     {data?.servers.map((s) => <Row key={`${s.agent}:${s.scope}:${s.cwd}:${s.name}`} className="config-server">
       <div className="min-w-0 flex-1">
@@ -123,7 +123,7 @@ function Skills() {
     <Button size="sm" variant="outline" className="self-start" disabled={!!busy} onClick={async () => { const r = await act('reload', 'config/reload', {}); if (r) setReloaded(r.chats); }}>{busy ? <Spinner data-icon="inline-start"/> : <RefreshCw data-icon="inline-start"/>}Reload in open chats</Button>
     <Problem>{error}</Problem>
     {reloaded !== null && <Muted>{reloaded ? `Reloaded in ${reloaded} running ${reloaded === 1 ? 'chat' : 'chats'}.` : 'No chat is running; the next one reads them fresh.'}</Muted>}
-    {!data && !error && <Spinner/>}
+    {!data && !error && <Rows/>}
     {data?.skills.length === 0 && <Muted>No skills of your own yet.</Muted>}
     {data?.skills.map((s) => <Row key={`${s.agent}:${s.where}:${s.name}`} className="config-skill">
       <div className="min-w-0 flex-1">
@@ -153,7 +153,7 @@ function Plugins({ onAsk }) {
   const have = new Set((data?.installed || []).map((p) => p.id));
   return <div className="flex flex-col gap-2">
     <Problem>{error || trouble}</Problem>
-    {!data && !error && <Spinner/>}
+    {!data && !error && <Rows/>}
     {data?.installed.map((p) => <Row key={`${p.id}:${p.scope}`} className="config-plugin">
       <div className="min-w-0 flex-1"><div className="truncate font-medium">{p.id}</div><div className="truncate text-xs text-muted-foreground">{p.version}{p.scope !== 'user' && ` · ${p.scope}: change it with claude plugin in that folder`}</div></div>
       {busy.endsWith(`:${p.id}`) && <Spinner/>}
@@ -170,7 +170,7 @@ function Plugins({ onAsk }) {
       {have.has(p.id) ? <Badge variant="secondary">installed</Badge> : <Button size="sm" variant="outline" disabled={!!busy} onClick={() => onAsk({ title: `Install ${p.id}?`, text: 'A plugin can run its own code on this server. Install only what you trust.', action: 'Install', run: () => run({ action: 'install', id: p.id }) })}>{busy === `install:${p.id}` && <Spinner data-icon="inline-start"/>}Install</Button>}
     </Row>)}
     {data && <>
-      <p className="mt-2 text-sm font-medium">Marketplaces</p>
+      <p className="mt-4 text-sm font-semibold">Marketplaces</p>
       {data.marketplaces.map((m) => <Row key={m.name}>
         <div className="min-w-0 flex-1"><div className="truncate">{m.name}</div><div className="truncate text-xs text-muted-foreground">{m.source}</div></div>
         <Button variant="ghost" size="icon-sm" disabled={!!busy} aria-label={`Remove marketplace ${m.name}`} title="Remove" onClick={() => onAsk({ title: `Remove ${m.name}?`, text: 'Plugins installed from it are removed too.', action: 'Remove', run: () => run({ action: 'marketplaceRemove', id: m.name }) })}><Trash2/></Button>

@@ -24,7 +24,7 @@ function Actions({ name, className, onRename, onClose, extra }) {
 // says: the state in words, for those who cannot see which group or dot it is
 export default function SessionRow({ name, title, active, state, says, icon: Icon, tone, time, className, pinned, extra, onOpen, onRename, onClose, children }) {
   return <SidebarMenuItem className={cn('session-row group/row relative', active && 'session-current', className)}>
-    <SidebarMenuButton className="session-open h-auto items-start gap-3 rounded-none border-l-2 border-transparent py-2 pr-3 pl-3.5 data-active:border-sidebar-primary" isActive={active} title={title} onClick={onOpen}>
+    <SidebarMenuButton className="session-open h-auto items-start gap-3 py-2 pr-3 pl-3.5" isActive={active} title={title} onClick={onOpen}>
       <Icon className={cn('mt-0.5 shrink-0', tone)} aria-hidden="true"/>
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-semibold">{name}</span>{pinned && <Pin className="pinned-mark size-3 shrink-0 text-muted-foreground" aria-label="Pinned"/>}<span className="shrink-0 text-xs font-normal text-muted-foreground">{time}</span></span>
@@ -42,15 +42,15 @@ export default function SessionRow({ name, title, active, state, says, icon: Ico
 // a session that is waiting for you, in two lines: who, then what it asks with the answers that can be given from the list
 export function WaitingRow({ name, title, icon: Icon, tone, says, command, className, onOpen, onRename, onClose, children }) {
   return <SidebarMenuItem className={cn('session-row waiting-card group/row flex flex-col py-0.5 pr-2 pl-3.5 hover:bg-sidebar-accent', className)}>
-    <div className="flex h-[22px] items-center gap-1.5">
+    <div className="flex h-(--row) items-center gap-1.5">
       <Icon className={cn('size-4 shrink-0', tone)} aria-hidden="true"/>
-      <SidebarMenuButton className="session-open h-[22px] w-auto min-w-0 shrink gap-0 p-0 hover:bg-transparent" title={title} onClick={onOpen}><span className="truncate">{name}</span></SidebarMenuButton>
+      <SidebarMenuButton className="session-open h-(--row) w-auto min-w-0 shrink gap-0 p-0 hover:bg-transparent" title={title} onClick={onOpen}><span className="truncate">{name}</span></SidebarMenuButton>
       <em className="blocked min-w-0 flex-1 truncate text-xs text-muted-foreground not-italic" title={typeof says === 'string' ? says : undefined}>{says}</em>
       {onRename && <Actions name={name} onRename={onRename} onClose={onClose}/>}
     </div>
     <div className="flex min-h-6 items-start gap-1 pl-5.5">
       {/* whole, never cut: the server lets the list answer only requests short enough to be read here */}
-      <code className="ask-detail max-h-24 min-w-0 flex-1 overflow-auto py-1 font-mono text-[12px] leading-4 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{command}</code>
+      <code className="ask-detail max-h-24 min-w-0 flex-1 overflow-auto py-1 font-mono text-xs leading-4 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{command}</code>
       {children}
       <Button variant="ghost" size="icon-xs" onClick={onOpen} aria-label={`Open ${name}`} title="Open"><ChevronRight/></Button>
     </div>

@@ -2,16 +2,17 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/cascadia-code";
+@import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
-    /* UI text is 13px, labels 11px */
-    --text-xs: 0.6875rem;
+    --font-sans: "Geist Variable", system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
+    /* UI text is 14px, labels 12px */
+    --text-xs: 0.75rem;
     --text-xs--line-height: 1rem;
-    --text-sm: 0.8125rem;
+    --text-sm: 0.875rem;
     --text-sm--line-height: 1.25rem;
     --color-bubble: var(--bubble);
     --color-rail: var(--rail);
@@ -53,19 +54,25 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
+    /* 8px buttons and inputs (md), 12px cards (lg), 16px dialogs (xl), pills (4xl) */
+    --radius-sm: 0.375rem;
+    --radius-md: 0.5rem;
     --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
-    --radius-4xl: calc(var(--radius) * 2.6);
+    --radius-xl: 1rem;
+    --radius-2xl: 1.25rem;
+    --radius-3xl: 1.5rem;
+    --radius-4xl: 2rem;
+    --shadow-xs: var(--elev-0);
+    --shadow-sm: var(--elev-1);
+    --shadow-md: var(--elev-2);
+    --shadow-lg: var(--elev-3);
+    --shadow-xl: var(--elev-3);
 }
 
 /* VS Code's Light Modern and Dark Modern, values from microsoft/vscode theme-defaults; syntax colours from Light+/Dark+ */
 :root {
     color-scheme: light;
-    --row: 22px; --tabs: 35px; --status: 22px;
+    --row: 32px; --tabs: 40px; --status: 28px;
     --background: #ffffff; --foreground: #3b3b3b;
     --card: #f8f8f8; --card-foreground: #3b3b3b;
     --popover: #ffffff; --popover-foreground: #3b3b3b;
@@ -81,24 +88,38 @@
     --chart-1: #005fb8; --chart-2: #0b7a68; --chart-3: #8f6200; --chart-4: #a64b2a; --chart-5: #7b3fb2;
     --syn-comment: #008000; --syn-keyword: #0000ff; --syn-control: #af00db; --syn-string: #a31515; --syn-number: #098658; --syn-function: #795e26; --syn-type: #267f99; --syn-variable: #001080;
     --bubble: #e3eef8; --rail: #eeeeee;
-    --radius: 0.25rem;
+    --radius: 0.75rem;
+    /* four surface layers: canvas (--background), sidebar (--sidebar), card (--card), overlay (--popover); a lift is a soft shadow */
+    --elev-0: 0 1px 2px rgb(0 0 0 / .05);
+    --elev-1: 0 1px 3px rgb(0 0 0 / .08), 0 1px 2px rgb(0 0 0 / .05);
+    --elev-2: 0 4px 12px rgb(0 0 0 / .08), 0 1px 3px rgb(0 0 0 / .06);
+    --elev-3: 0 12px 32px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+    --glow: 0 0 0 3px rgb(0 95 184 / .25);
+    --accent-gradient: linear-gradient(90deg, #005fb8, #0b7a68);
 }
 
 .dark {
     color-scheme: dark;
-    --background: #1e1e1e; --foreground: #d4d4d4;
-    --card: #252526; --card-foreground: #d4d4d4;
-    --popover: #303031; --popover-foreground: #cccccc;
-    --primary: #0e639c; --primary-foreground: #ffffff;
-    --secondary: #3c3c3c; --secondary-foreground: #cccccc;
-    --muted: #2d2d2d; --muted-foreground: #a6a6a6;
+    --background: #1f1f1f; --foreground: #cccccc;
+    --card: #242424; --card-foreground: #cccccc;
+    --popover: #252526; --popover-foreground: #cccccc;
+    --primary: #0078d4; --primary-foreground: #ffffff;
+    --secondary: #313131; --secondary-foreground: #cccccc;
+    --muted: #262626; --muted-foreground: #9d9d9d;
     --accent: #2a2d2e; --accent-foreground: #ffffff;
-    --destructive: #f48771; --border: #333333; --input: #3c3c3c; --ring: #007fd4;
-    --success: #89d185; --warning: #cca700; --link: #3794ff;
+    --destructive: #f48771; --border: #2b2b2b; --input: #3c3c3c; --ring: #0078d4;
+    --success: #89d185; --warning: #cca700; --link: #4daafc;
     --claude: #ce9178; --codex: #4ec9b0; --shell: #89d185;
-    --sidebar: #252526; --sidebar-foreground: #cccccc; --sidebar-primary: #007acc; --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: #37373d; --sidebar-accent-foreground: #ffffff; --sidebar-border: #333333; --sidebar-ring: #007fd4;
-    --bubble: #2d3a46; --rail: #333333;
+    --sidebar: #181818; --sidebar-foreground: #cccccc; --sidebar-primary: #0078d4; --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #2a2d2e; --sidebar-accent-foreground: #ffffff; --sidebar-border: #2b2b2b; --sidebar-ring: #0078d4;
+    --bubble: #263340; --rail: #181818;
+    /* deeper shadows, and a hairline of light on the top edge */
+    --elev-0: 0 1px 2px rgb(0 0 0 / .3);
+    --elev-1: 0 1px 3px rgb(0 0 0 / .4), inset 0 1px 0 rgb(255 255 255 / .04);
+    --elev-2: 0 4px 12px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .04);
+    --elev-3: 0 12px 32px rgb(0 0 0 / .6), 0 2px 6px rgb(0 0 0 / .4), inset 0 1px 0 rgb(255 255 255 / .05);
+    --glow: 0 0 0 3px rgb(0 120 212 / .35);
+    --accent-gradient: linear-gradient(90deg, #3794ff, #4ec9b0);
     --chart-1: #3794ff; --chart-2: #4ec9b0; --chart-3: #d7ba7d; --chart-4: #ce9178; --chart-5: #bd63c5;
     --syn-comment: #6a9955; --syn-keyword: #569cd6; --syn-control: #bd63c5; --syn-string: #ce9178; --syn-number: #b5cea8; --syn-function: #c8c8c8; --syn-type: #4ec9b0; --syn-variable: #9cdcfe;
 }
@@ -108,11 +129,12 @@
     @apply border-border outline-ring/50;
     }
   body {
-    @apply bg-background text-foreground text-[13px];
+    @apply bg-background text-foreground text-[14px] tabular-nums;
     }
   html {
     @apply font-sans;
     }
+  h1, h2, h3, h4, h5, h6 { @apply font-semibold tracking-[-0.01em]; }
 }
 
 /* What no component covers: rendered documents, the terminal canvas and the menu it draws itself. */
@@ -128,7 +150,7 @@ pre code.hljs { padding: 0; background: transparent; }
 .hljs-deletion { color: var(--destructive); }
 @layer components {
   .markdown-body { @apply w-full min-w-0 leading-6 wrap-anywhere; }
-  .chat-text { font-size: 14px; }
+  .chat-text { font-size: 15px; line-height: 1.65; }
   .markdown-body > *:first-child { @apply mt-0; }
   .markdown-body > *:last-child { @apply mb-0; }
   .markdown-body h1 { @apply mt-6 mb-3 text-2xl font-semibold tracking-tight; }
@@ -153,8 +175,9 @@ pre code.hljs { padding: 0; background: transparent; }
   .markdown-body :not(pre) > code { @apply rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.85em]; color: var(--syn-string); }
   .markdown-body li::marker { color: var(--primary); }
   .markdown-body strong { color: var(--accent-foreground); }
-  .markdown-body pre, .source-code { @apply my-3 max-w-full overflow-auto rounded-md border bg-sidebar p-4 font-mono text-xs leading-relaxed text-foreground; tab-size: 2; }
-  .code-block { @apply my-3 overflow-hidden rounded-md border bg-sidebar; }
+  .markdown-body pre, .source-code { @apply my-3 max-w-full overflow-auto rounded-xl border bg-sidebar p-4 font-mono text-xs leading-relaxed text-foreground; tab-size: 2; }
+  .code-block { @apply my-3 overflow-hidden rounded-xl border bg-sidebar; }
+  .code-block > div:first-child { @apply h-9 bg-muted/50; }
   .markdown-body .code-block pre { @apply m-0 rounded-none border-0; }
   .markdown-body pre code, .markdown-body pre code.hljs, .source-code code.hljs { @apply overflow-visible bg-transparent p-0; }
   .source-code { @apply m-0 min-h-60 whitespace-pre; }
@@ -167,8 +190,8 @@ pre code.hljs { padding: 0; background: transparent; }
 
   .term-root, .term-xt { @apply size-full; }
   .term-root { touch-action: none; }
-  .term-menu { @apply fixed z-60 grid min-w-36 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md; }
-  .term-menu button { @apply h-10 cursor-pointer rounded-md px-3 text-left text-sm; }
+  .term-menu { @apply fixed z-60 grid min-w-36 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg; }
+  .term-menu button { @apply h-10 cursor-pointer rounded-lg px-3 text-left text-sm; }
   .term-menu button:hover, .term-menu button:focus-visible { @apply bg-accent outline-none; }
 }
 /* extra keys for touch keyboards; a mouse and keyboard don't need them */
@@ -177,19 +200,42 @@ pre code.hljs { padding: 0; background: transparent; }
 /* on a phone the lists are a whole screen, not a drawer over part of one */
 [data-mobile="true"][data-sidebar="sidebar"] { width: 100% !important; max-width: none; }
 
-/* one motion style: 150ms ease-out, shared by popups and sheets; a phone's pushed screens slide in 220ms on the same curve */
-:root { --motion: 150ms; --ease: cubic-bezier(0.2, 0, 0, 1); }
+/* one motion style: 150ms ease-out, shared by popups and sheets; panels and a phone's pushed screens take 220ms on the same curve */
+:root { --motion: 150ms; --motion-panel: 220ms; --ease: cubic-bezier(0.2, 0, 0, 1); }
 @keyframes push-in { from { transform: translateX(100%); } }
 @keyframes pop-out { to { transform: translateX(100%); } }
-.push-in { animation: push-in 220ms var(--ease); }
-.pop-out { animation: pop-out 220ms var(--ease) forwards; }
+.push-in { animation: push-in var(--motion-panel) var(--ease); }
+.pop-out { animation: pop-out var(--motion-panel) var(--ease) forwards; }
 /* tabs: a tap scrolls smoothly; what scrolls sideways itself keeps its swipe, and the terminal keeps its touches */
 .phone-pager { scroll-behavior: smooth; }
 .phone-pager :is(pre, table, .term-keys, .overflow-x-auto) { overscroll-behavior-x: contain; }
 .phone-pager .xterm { touch-action: pan-y; }
 /* a sideways drag the pager holds back (pager.js) must not turn into the browser's swipe back */
 html:has(.phone-pager) { overscroll-behavior-x: none; }
+@media (max-width: 999px) { :root { --row: 44px; --tabs: 48px; } }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   .phone-pager { scroll-behavior: auto; }
+  .stagger > *, .pane-in, .panel-in { animation: none !important; }
 }
+
+/* motion: panes fade in, side panels slide, list items rise and fade (first 8 only, 20ms apart). Reduce-motion above shortens all of them to nothing. */
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(4px); } }
+.pane-in { animation: fade-in var(--motion) var(--ease); }
+.panel-in { animation: push-in var(--motion-panel) var(--ease); }
+.stagger > * { animation: rise-in var(--motion-panel) var(--ease) backwards; }
+.stagger > :nth-child(2) { animation-delay: 20ms; } .stagger > :nth-child(3) { animation-delay: 40ms; } .stagger > :nth-child(4) { animation-delay: 60ms; }
+.stagger > :nth-child(5) { animation-delay: 80ms; } .stagger > :nth-child(6) { animation-delay: 100ms; } .stagger > :nth-child(7) { animation-delay: 120ms; } .stagger > :nth-child(8) { animation-delay: 140ms; }
+
+/* glass: translucent popover with blur; "glass-lg" is for desktop only, a phone keeps the solid popover colour (no blur cost) */
+@utility glass {
+  @supports (backdrop-filter: blur(1px)) { background-color: color-mix(in oklab, var(--popover) 80%, transparent); backdrop-filter: blur(24px) saturate(1.4); }
+}
+@utility glass-lg {
+  @media (min-width: 1000px) { @supports (backdrop-filter: blur(1px)) { background-color: color-mix(in oklab, var(--popover) 80%, transparent); backdrop-filter: blur(24px) saturate(1.4); } }
+}
+/* skeleton shimmer; the reduce-motion rule above stops it */
+.skeleton-shimmer { background: linear-gradient(90deg, var(--muted) 25%, color-mix(in oklab, var(--muted), var(--foreground) 8%) 50%, var(--muted) 75%) 0 0 / 200% 100%; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton-shimmer { animation: none; } }

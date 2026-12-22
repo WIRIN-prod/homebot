@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { Asterisk, Blocks, Brain, ChevronRight, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban } from 'lucide-react';
+import { Asterisk, Blocks, Brain, ChevronRight, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban, Settings, Ticket } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -93,6 +93,8 @@ export default function Shell({ hostRoot, home }) {
   const [navExpanded, setNavExpanded] = useState({});
   const [navChildren, setNavChildren] = useState({});
   const [search, setSearch] = useState('');
+  const [boardTickets, setBoardTickets] = useState([]);
+  const [newTicket, setNewTicket] = useState(false); // the palette asked for the board's New ticket form
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -192,6 +194,8 @@ export default function Shell({ hostRoot, home }) {
   const projectHits = useMemo(() => shownProjects(workspace.projects).filter((p) => p.cwd && (!words || p.label.toLowerCase().includes(words))).slice(0, 6), [workspace.projects, words]);
   const go = (fn) => { setSearchOpen(false); setSearch(''); fn(); };
   const sessionHits = useMemo(()=>sessions.filter(s=>s.name.toLowerCase().includes(search.trim().toLowerCase())).slice(0,5),[sessions,search]);
+  const ticketHits = useMemo(() => boardTickets.filter((t) => !words || `#${t.n} ${t.title}`.toLowerCase().includes(words.replace(/^#/, '#'))).slice(0, 6), [boardTickets, words]);
+  useEffect(() => { if (searchOpen) agentApi('tasks').then((d) => setBoardTickets(d.tasks || []), () => {}); }, [searchOpen]); // fresh each time it opens
 
   const showToast = useCallback((message) => { sonner(message); }, []);
   // the Android app puts what was shared to Homebot in window.__share, as { text, files: [{ name, type, data (base64) }] }
@@ -343,10 +347,10 @@ export default function Shell({ hostRoot, home }) {
   }
 
   const section = (label, children, open = false) => <Collapsible defaultOpen={open} render={<SidebarGroup className="px-0 py-0.5"/>}>
-    <SidebarGroupLabel render={<CollapsibleTrigger/>} className="group/section h-[22px] cursor-pointer rounded-none px-3.5 text-[11px] font-semibold [&>svg]:size-3"><span className="flex-1 text-left">{label}</span><ChevronRight className="group-data-panel-open/section:rotate-90"/></SidebarGroupLabel>
+    <SidebarGroupLabel render={<CollapsibleTrigger/>} className="group/section h-(--row) cursor-pointer rounded-none px-4 text-xs font-medium text-muted-foreground [&>svg]:size-3"><span className="flex-1 text-left">{label}</span><ChevronRight className="group-data-panel-open/section:rotate-90"/></SidebarGroupLabel>
     <CollapsibleContent><SidebarGroupContent>{children}</SidebarGroupContent></CollapsibleContent>
   </Collapsible>;
-  const place = (key, label, Icon, active, onClick, title) => <SidebarMenuItem key={key}><SidebarMenuButton className="rounded-none border-l-2 border-transparent pl-3.5 data-active:border-sidebar-primary" isActive={active} onClick={onClick} title={title}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
+  const place = (key, label, Icon, active, onClick, title) => <SidebarMenuItem key={key}><SidebarMenuButton className="pl-3" isActive={active} onClick={onClick} title={title}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
   const filesList = <>
     <SidebarMenu>{place('all', 'All files', Home, showFiles && !path && !file, () => navigate({ path: '' }))}</SidebarMenu>
     {projects.length > 0 && section('Projects', <SidebarMenu>{shownProjects(projects).filter((p) => p.cwd).map((p) => place(p.id, p.label, Folder, showFiles && hereOnDisk === p.cwd, () => browse(p.cwd), p.cwd))}</SidebarMenu>, true)}
@@ -394,7 +398,7 @@ export default function Shell({ hostRoot, home }) {
     if (sessions[0]) setPanel(sessions[0].name); else setDialog({ type: 'new', ...newHere(), panel: true });
   };
   panelKey.current = togglePanel;
-  const commands = [['New chat', Plus, () => newChat()], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel]]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
+  const commands = [['New chat', Plus, () => newChat()], ['New ticket', Ticket, () => { navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS }); setNewTicket(true); }], ['Open board', SquareKanban, () => navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS })], ['Open settings', Settings, () => (narrow ? navigate({ ...HOME, tab: 'settings' }) : customize())], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel, 'Ctrl `']]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
     ['Show memory', Brain, showMemory], ['Customize', Blocks, () => customize()], ['Toggle theme', SunMoon, toggleTheme], ...(narrow ? [['All files', Folder, () => navigate({ path: '' })]] : [])].filter(([label]) => !words || label.toLowerCase().includes(words));
 
   const chatList = <ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
@@ -407,7 +411,7 @@ export default function Shell({ hostRoot, home }) {
   const filesPane = <Files path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
             nav={narrow ? paneNav : navFor} actions={here} onClose={side ? () => navigate({ path: null, file: '' }) : null}/>;
   const sideKey = fresh ? 'new' : term ? `term:${term}` : sid || past ? `chat:${sid || past}` : appId ? `app:${appId}` : `memory:${route?.memory}`;
-  const boardProps = { projects, onSession: openChat, onAnswer: answer, ticket: route.ticket, onTicket: (id) => navigate({ ticket: id }), refresh: workspace.refresh,
+  const boardProps = { newTicket, onNewTicket: () => setNewTicket(false), projects, onSession: openChat, onAnswer: answer, ticket: route.ticket, onTicket: (id) => navigate({ ticket: id }), refresh: workspace.refresh,
     drawChat: (id, hello = 'Say what this workflow should do or what to change. You see each change on the graph, and nothing counts until you save it.') => { const s = workspace.all.find((x) => x.id === id); return s && <ChatPane key={id} side session={s} hello={hello} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh}/>; } };
   const sidePane = <>
           {sid&&!chatSession&&(workspace.loaded
@@ -463,8 +467,8 @@ export default function Shell({ hostRoot, home }) {
       history={pastChats}/>
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
-      <div className="title-bar flex h-[35px] shrink-0 items-center justify-center border-b bg-sidebar px-2">
-        <Button variant="outline" size="sm" className="h-6 w-full max-w-md justify-start text-muted-foreground" onClick={openSearch}><Search data-icon="inline-start"/><span className="flex-1 truncate text-left">Search files, chats, commands</span><Kbd>Ctrl K</Kbd></Button>
+      <div className="title-bar flex h-(--tabs) shrink-0 items-center justify-center border-b bg-sidebar px-2">
+        <Button variant="outline" size="sm" className="h-8 w-full max-w-md justify-start rounded-lg text-muted-foreground" onClick={openSearch}><Search data-icon="inline-start"/><span className="flex-1 truncate text-left">Search files, chats, commands</span><Kbd>Ctrl K</Kbd></Button>
       </div>
       <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1"
         onLayoutChanged={(layout) => { if (layout.editor && layout.panel) try { localStorage.setItem('homebot-panel-size', layout.panel); } catch {} }}>
@@ -492,7 +496,7 @@ export default function Shell({ hostRoot, home }) {
           {/* one session in one place: a second view of the tab on show would fight it over the window size */}
           {panel === term ? <Empty className="h-full"><EmptyHeader><EmptyTitle>{panel} is open as a tab.</EmptyTitle></EmptyHeader></Empty>
             : <TerminalPane key={panel} session={panel} autoFocus={false} data={sessions.find((s) => s.name === panel) || null} refresh={refresh} sessions={sessions} tabs={null}
-              nav={<><span className="truncate text-[11px] font-semibold">Terminal · {panel}</span><Button variant="ghost" size="icon-xs" onClick={() => setPanel('')} aria-label="Close panel" title="Close panel (Ctrl+`)"><X/></Button></>}
+              nav={<><span className="truncate text-xs font-semibold">Terminal · {panel}</span><Button variant="ghost" size="icon-xs" onClick={() => setPanel('')} aria-label="Close panel" title="Close panel (Ctrl+`)"><X/></Button></>}
               onGone={() => { showToast(`Session ${panel} ended`); setPanel(''); }} onWent={() => {}} toast={showToast}/>}
         </div>
       </ResizablePanel>}
@@ -501,7 +505,7 @@ export default function Shell({ hostRoot, home }) {
     </SidebarInset>
     </>}
 
-    <CommandDialog open={searchOpen} onOpenChange={(open) => { setSearchOpen(open); if (!open) setSearch(''); }} title="Search" description="Jump to a chat, project, file or terminal session, or start a chat" className="sm:max-w-lg">
+    <CommandDialog open={searchOpen} onOpenChange={(open) => { setSearchOpen(open); if (!open) setSearch(''); }} title="Search" description="Jump to a chat, project, file or terminal session, or start a chat" className="overflow-hidden border-t-2 border-t-transparent [border-image:var(--accent-gradient)_1] max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none sm:max-w-lg">
       <Command shouldFilter={false}>
         <CommandInput value={search} onValueChange={setSearch} placeholder="Jump to a chat or project, or search files…" aria-label="Search your files"/>
         <CommandList>
@@ -509,8 +513,11 @@ export default function Shell({ hostRoot, home }) {
           {!words && <CommandGroup heading="Go to">
             <CommandItem value="go:home" onSelect={() => go(() => navigate(HOME))}><Home/>Home</CommandItem>
           </CommandGroup>}
-          {commands.length > 0 && <CommandGroup heading="Commands">
-            {commands.map(([label, Icon, run]) => <CommandItem key={label} value={'cmd:' + label} onSelect={() => go(run)}><Icon/>{label}</CommandItem>)}
+          {commands.length > 0 && <CommandGroup heading="Actions">
+            {commands.map(([label, Icon, run, hint]) => <CommandItem key={label} value={'cmd:' + label} onSelect={() => go(run)}><Icon/>{label}{hint && <Kbd className="ml-auto">{hint}</Kbd>}</CommandItem>)}
+          </CommandGroup>}
+          {ticketHits.length > 0 && <CommandGroup heading="Tickets">
+            {ticketHits.map((t) => <CommandItem key={t.id} value={'t:' + t.id} onSelect={() => go(() => openTicket(t.id))}><Ticket/><span className="truncate">{t.title}</span><Kbd className="ml-auto">#{t.n}</Kbd></CommandItem>)}
           </CommandGroup>}
           {chatHits.length > 0 && <CommandGroup heading="Chats">
             {chatHits.map((c) => <CommandItem key={'c:' + c.id} value={'c:' + c.id} onSelect={() => go(() => openChat(c.id))}><MessageSquare/><span className="truncate">{c.name}</span></CommandItem>)}
@@ -520,13 +527,14 @@ export default function Shell({ hostRoot, home }) {
               <CommandItem key={'p:' + p.id} value={'p:' + p.id} onSelect={() => go(() => browse(p.cwd))}><Folder/><span className="truncate">{p.label}</span></CommandItem>,
               <CommandItem key={'n:' + p.id} value={'n:' + p.id} onSelect={() => go(() => newChat(p.id))}><Plus/><span className="truncate">New chat in {p.label}</span></CommandItem>])}
           </CommandGroup>}
-          {search.trim().length > 1 && sessionHits.length > 0 && <CommandGroup heading="Terminal sessions">
+          {sessionHits.length > 0 && <CommandGroup heading="Terminal sessions">
             {sessionHits.map((s) => <CommandItem key={'s:' + s.name} value={'s:' + s.name} onSelect={() => { setSearchOpen(false); setSearch(''); openSession(s.name); }}><SquareTerminal/><span className="truncate">{s.name}</span></CommandItem>)}
           </CommandGroup>}
           {search.trim().length > 1 && results.length > 0 && <CommandGroup heading={`${results.length}${results.length === 120 ? '+' : ''} ${results.length === 1 ? 'match' : 'matches'}`}>
             {results.slice(0, 30).map((item) => { const Icon = item.kind === 'folder' ? Folder : (FILE_ICON[item.kind] || File); return <CommandItem key={item.path} value={item.path} onSelect={() => choose(item)}><Icon/><div className="min-w-0"><div className="truncate">{item.name}</div><div className="truncate text-xs text-muted-foreground">{item.path}</div></div></CommandItem>; })}
           </CommandGroup>}
         </CommandList>
+        <div className="flex gap-4 border-t px-3 py-2 text-xs text-muted-foreground max-sm:hidden"><span><Kbd>↑↓</Kbd> move</span><span><Kbd>↵</Kbd> open</span><span><Kbd>esc</Kbd> close</span></div>
       </Command>
     </CommandDialog>
     {customizing && <Customize open tab={customizing} onClose={() => setCustomizing('')}/>}

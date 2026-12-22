@@ -29,7 +29,7 @@ export function Pick({ id, value, onChange, items, label }) {
     <SelectContent><SelectGroup>{items.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectGroup></SelectContent>
   </Select>;
 }
-export const Field = ({ id, label, children, className = '' }) => <div className={`flex min-w-0 flex-col gap-1 ${className}`}><Label htmlFor={id} className="text-[11px] text-muted-foreground">{label}</Label>{children}</div>;
+export const Field = ({ id, label, children, className = '' }) => <div className={`flex min-w-0 flex-col gap-1 ${className}`}><Label htmlFor={id} className="text-xs text-muted-foreground">{label}</Label>{children}</div>;
 export const Toggle = ({ id, label, checked, onChange }) => <label htmlFor={id} className="flex items-center gap-2 text-xs"><Switch id={id} size="sm" checked={checked} onCheckedChange={onChange}/>{label}</label>;
 
 // ---------- the graph ----------
@@ -149,7 +149,7 @@ function Advanced({ node, options, onChange }) {
         <Field id="step-turns" label="Turn limit (empty: none)"><Input id="step-turns" type="number" min={1} max={500} value={node.turns ?? ''} onChange={(e) => set('turns')(e.target.value === '' ? undefined : Number(e.target.value))}/></Field>
         <div className="flex items-end"><Toggle id="step-own" label="Load my own settings and hooks" checked={node.ownSettings !== false} onChange={(v) => set('ownSettings')(v ? undefined : false)}/></div>
         <div className="flex flex-col gap-2 sm:col-span-2">
-          <span className="text-[11px] text-muted-foreground">Subagents it may hand work to</span>
+          <span className="text-xs text-muted-foreground">Subagents it may hand work to</span>
           {agents.map((a, i) => <Subagent key={i} i={i} agent={a} tools={tools} models={options?.subagentModels || ['inherit', 'opus', 'sonnet', 'haiku']}
             onChange={(next) => set('agents')(agents.map((x, j) => (j === i ? next : x)))} onRemove={() => set('agents')(agents.filter((_, j) => j !== i))}/>)}
           <Button size="sm" variant="outline" className="self-start" disabled={agents.length >= 8} onClick={() => set('agents')([...agents, { name: '', description: '', prompt: '', tools: [], model: '' }])}><Plus/>Add subagent</Button>

@@ -22,18 +22,18 @@ export const SETTINGS = [
   ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
 ];
 const GROUPS = [['Agents', 0, 4], ['This app', 4, 7]];
-const Label = ({ children }) => <h2 className="px-4 pt-3 pb-1 text-[11px] font-semibold text-muted-foreground">{children}</h2>;
-const rowClass = 'flex h-11 w-full items-center gap-3 px-4 text-left text-sm hover:bg-accent active:bg-accent [&>svg]:size-4 [&>svg]:shrink-0';
+const Label = ({ children }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{children}</h2>;
+const rowClass = 'flex h-11 w-full items-center gap-3 px-4 text-left text-sm transition-colors hover:bg-accent active:bg-accent [&>svg]:size-4 [&>svg]:shrink-0';
 
 // onOpen(id) pushes ?set=id; onLock signs out
 export default function SettingsTab({ onOpen, onLock }) {
   return <TabPage title="Settings">
-    {GROUPS.map(([label, from, to]) => <section key={label}><Label>{label}</Label><ul>
+    {GROUPS.map(([label, from, to]) => <section key={label}><Label>{label}</Label><ul className="mx-3 divide-y overflow-hidden rounded-xl border bg-card shadow-xs">
       {SETTINGS.slice(from, to).map(([id, title, Icon]) => <li key={id}><button type="button" className={`settings-row ${rowClass}`} onClick={() => onOpen(id)}>
         <Icon className="text-muted-foreground" aria-hidden/><span className="flex-1">{title}</span><ChevronRight className="text-muted-foreground" aria-hidden/>
       </button></li>)}
     </ul></section>)}
-    <div className="mt-3 border-t"><button type="button" className={rowClass} onClick={onLock}><LogOut className="text-muted-foreground" aria-hidden/><span>Lock</span></button></div>
+    <div className="mx-3 mt-4 overflow-hidden rounded-xl border bg-card shadow-xs"><button type="button" className={rowClass} onClick={onLock}><LogOut className="text-muted-foreground" aria-hidden/><span>Lock</span></button></div>
   </TabPage>;
 }
 
@@ -55,7 +55,7 @@ export function SettingsScreen({ id, onBack, history, secrets, onSecrets, notify
     connectors: <CustomizeTabs only={['mcp']}/>,
     plugins: <CustomizeTabs tab="plugins" only={['plugins', 'skills']}/>,
     credentials: <Credentials secrets={secrets} onChange={onSecrets}/>,
-    notifications: <div className="flex flex-col gap-3">
+    notifications: <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs">
       <label className="flex items-center gap-3 text-sm"><span className="flex-1">Notifications</span>
         <Switch checked={notify.on} onCheckedChange={notify.toggle} aria-label="Notifications"/></label>
       <div className="flex flex-col gap-3 border-t pt-3"><KindSwitches notify={notify}/></div>

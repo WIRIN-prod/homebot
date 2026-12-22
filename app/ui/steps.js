@@ -59,7 +59,7 @@ export function Thinking({ item }) {
 
 // a file the reply changed: read it here or take a copy
 function FileChip({ path, open, download }) {
-  return <div className="file-chip flex w-fit max-w-full items-center gap-3 rounded-md border bg-card px-3 py-1.5 text-sm">
+  return <div className="file-chip flex w-fit max-w-full items-center gap-3 rounded-lg border bg-muted/40 px-3 py-1.5 text-sm">
     <FileText className="size-4 shrink-0" aria-hidden="true"/>
     <b className="truncate font-semibold">{folderName(path)}</b>
     <button type="button" className="shrink-0 cursor-pointer text-link hover:underline" onClick={open}>Open</button>
@@ -92,7 +92,7 @@ export function AgentCard({ item, inside, draw, onStop, onLoad }) {
   useEffect(() => { if (open && missing) onLoad(item.id); }, [open, missing]); // eslint-disable-line react-hooks/exhaustive-deps
   const running = item.status === 'running';
   const answered = inside.some((i) => i.kind === 'assistant');
-  return <Trace className={`msg-agentcall ${item.status} rounded-md border border-l-2 border-l-claude bg-card`}>
+  return <Trace className={`msg-agentcall ${item.status} rounded-lg border border-l-2 border-l-claude bg-muted/40`}>
     <TraceCollapsible open={open} onOpenChange={setOpen}>
       <TraceCollapsibleTrigger className="w-full gap-2 px-2.5 py-2 text-left font-mono text-xs hover:bg-accent">
         <Bot className="size-4 shrink-0 text-claude" aria-hidden="true"/>

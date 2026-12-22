@@ -12,7 +12,7 @@ import { Progress } from '@/components/ui/progress';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
-import { Problem, useLast } from './forms';
+import { Problem, Rows, useLast } from './forms';
 import { agentApi } from '../../lib/chat';
 
 // extra: items put first (a phone puts the header's buttons here); live: false for a past chat, which has only those
@@ -65,7 +65,7 @@ export function ContextDialog({ chatId, open, onClose }) {
     <DialogContent>
       <DialogHeader><DialogTitle>Context</DialogTitle><DialogDescription>How much of the model’s memory this conversation fills.</DialogDescription></DialogHeader>
       <Problem>{error}</Problem>
-      {data === undefined && !error && <Spinner/>}
+      {data === undefined && !error && <Rows/>}
       {data === null && <p className="text-sm text-muted-foreground">Known after the next reply.</p>}
       {data && <div className="context-use flex flex-col gap-3 text-sm">
         <div className="flex justify-between gap-2"><span>{tokens(data.used)} of {tokens(data.max)} tokens</span><b>{data.percent}%</b></div>
@@ -91,7 +91,7 @@ export function McpDialog({ chatId, open, onClose, onRestart }) {
       <DialogHeader><DialogTitle>MCP servers</DialogTitle><DialogDescription>For this chat. Add or remove servers under Customize in the sidebar.</DialogDescription></DialogHeader>
       <Problem>{error}</Problem>
       <div className="flex min-h-0 flex-col gap-3 overflow-auto">
-        {data === undefined && !error && <Spinner/>}
+        {data === undefined && !error && <Rows/>}
         {data?.length === 0 && <p className="text-sm text-muted-foreground">No MCP servers.</p>}
         {data?.map((s) => <div key={s.name} className="mcp-server flex items-center gap-2 text-sm">
           <div className="min-w-0 flex-1">
@@ -125,7 +125,7 @@ export function ChangesSheet({ cwd, open, onClose }) {
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-4 pb-4">
         <Button variant="outline" size="sm" className="self-start" onClick={reload}><RefreshCw data-icon="inline-start"/>Refresh</Button>
         <Problem>{error}</Problem>
-        {data === undefined && !error && <Spinner/>}
+        {data === undefined && !error && <Rows/>}
         {data && !data.repo && <p className="text-sm text-muted-foreground">This folder is not a git repository. Each edit still shows its own changes in the chat.</p>}
         {data?.repo && !data.status && <p className="text-sm text-muted-foreground">Nothing has changed since the last commit.</p>}
         {data?.status && <pre className="shrink-0 overflow-auto font-mono text-xs">{data.status}</pre>}
@@ -154,7 +154,7 @@ export function RestoreDialog({ chatId, item, onClose }) {
     <DialogContent>
       <DialogHeader><DialogTitle>Restore files to before this message?</DialogTitle><DialogDescription>Only edits Claude made with its editing tools are undone, not what a command changed. The conversation stays as it is.</DialogDescription></DialogHeader>
       <Problem>{error || (data && !data.canRewind ? data.error || 'There is nothing to restore from here.' : '')}</Problem>
-      {data === undefined && !error && <Spinner/>}
+      {data === undefined && !error && <Rows/>}
       {data?.canRewind && (files.length ? <ul className="max-h-48 overflow-auto font-mono text-xs">{files.map((f) => <li key={f} className="wrap-anywhere">{f}</li>)}</ul> : <p className="text-sm text-muted-foreground">No files would change.</p>)}
       <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button variant="destructive" onClick={restore} disabled={busy || !data?.canRewind || !files.length}>Restore files</Button></DialogFooter>
     </DialogContent>

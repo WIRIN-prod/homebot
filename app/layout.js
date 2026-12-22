@@ -13,7 +13,7 @@ export const viewport = {
   initialScale: 1,
   viewportFit: 'cover', // so env(safe-area-inset-bottom) reports the phone's gesture bar
   interactiveWidget: 'resizes-content', // the phone keyboard shrinks the page, so the key bar stays above it
-  themeColor: [{ media: '(prefers-color-scheme: light)', color: '#ffffff' }, { media: '(prefers-color-scheme: dark)', color: '#1e1e1e' }],
+  themeColor: [{ media: '(prefers-color-scheme: light)', color: '#ffffff' }, { media: '(prefers-color-scheme: dark)', color: '#1f1f1f' }],
 };
 
 // before the first paint, so a dark theme never flashes white

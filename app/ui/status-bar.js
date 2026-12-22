@@ -5,10 +5,10 @@ import { Bell, BellOff, GitBranch, Moon, SquareTerminal, Sun } from 'lucide-reac
 import StatusDot from './status-dot';
 import UsageBar from './usage';
 
-const ICON = 'flex h-full items-center gap-1 px-1.5 hover:bg-accent';
+const ICON = 'flex h-full items-center gap-1 px-2 transition-colors hover:bg-accent hover:text-foreground';
 
 export default function StatusBar({ connected, branch, provider, theme, onTheme, notify, panel, onPanel }) {
-  return <footer aria-label="Status" className="status-bar flex h-[calc(22px+env(safe-area-inset-bottom))] shrink-0 pb-[env(safe-area-inset-bottom)] items-center gap-1 border-t bg-sidebar px-2 text-[11px] text-muted-foreground">
+  return <footer aria-label="Status" className="status-bar flex h-[calc(var(--status)+env(safe-area-inset-bottom))] shrink-0 pb-[env(safe-area-inset-bottom)] items-center gap-1 border-t bg-sidebar px-2 text-xs text-muted-foreground/90">
     <span className="flex items-center gap-1.5 px-1" role="status"><StatusDot state={connected ? 'finished' : 'failed'}/><span>{connected ? 'Connected' : 'Offline'}</span></span>
     {branch && <span className="flex items-center gap-1 px-1" title="Branch"><GitBranch className="size-3"/>{branch}</span>}
     <UsageBar compact provider={provider || 'claude'}/>

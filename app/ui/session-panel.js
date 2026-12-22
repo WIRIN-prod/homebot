@@ -8,7 +8,7 @@ import { Progress } from '@/components/ui/progress';
 import { agentApi, changeCounts } from '../../lib/chat';
 
 function Section({ title, extra, className = '', children }) {
-  return <section className={`flex flex-col gap-2 rounded-md border bg-card p-3 ${className}`} aria-label={title}>
+  return <section className={`flex flex-col gap-2 rounded-xl border bg-card p-4 shadow-sm ${className}`} aria-label={title}>
     <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">{title}</h3>{extra}</div>
     {children}
   </section>;
