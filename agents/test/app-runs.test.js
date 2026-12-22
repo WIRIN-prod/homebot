@@ -26,7 +26,7 @@ test('a report is kept once, and only a newer one replaces it', () => {
   assert.equal(s.list().length, 1);
   assert.equal(fs.readdirSync(s.dir).length, 1);
   assert.deepEqual(s.get('r1'), { ...report({ seq: T * 1000 + 2 }), heard: T });
-  assert.deepEqual(s.list()[0], { run: 'r1', trigger: 'page', name: 'GET /api/items', version: 2, status: 'ok', started: T - 10, ended: T });
+  assert.deepEqual(s.list()[0], { run: 'r1', trigger: 'page', name: 'GET /api/items', version: 2, status: 'ok', started: T - 10, ended: T, steps: 1, failedSteps: 0 });
   assert.equal(s.get('../app'), null);
 });
 

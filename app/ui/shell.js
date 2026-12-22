@@ -436,7 +436,7 @@ export default function Shell({ hostRoot, home }) {
           {appId===OVERVIEW&&<AppsDashboard apps={appsData.apps} onOpen={openApp} nav={paneNav}/>}
           {appId===TASKS&&<TasksPane nav={paneNav} {...boardProps}/>}
           {appId.startsWith('_')&&appId!==OVERVIEW&&appId!==TASKS&&<PrefectView id={appId} onOpen={openApp} nav={paneNav}/>}
-          {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={(text)=>{setShared({messages:[text]});newChat();}} secrets={appsData.secrets} onReload={appsData.reload} nav={paneNav} onClose={()=>navigate({app:''},{replace:true})}/>}
+          {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={(text)=>{setShared({messages:[text]});newChat();}} onReload={appsData.reload} nav={paneNav} onClose={()=>navigate({app:''},{replace:true})}/>}
           {route?.memory&&<MemoryPane key={route.memory} cwd={route.memory} nav={paneNav}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
             sessions={sessions} tabs={narrow?addTab(tabs||[],{kind:'term',id:term}).filter((t)=>t.kind==='term').map((t)=>t.id):null} onSwitch={openSession} onCloseTab={(id)=>shutTab({kind:'term',id})}
@@ -458,7 +458,7 @@ export default function Shell({ hostRoot, home }) {
     board: <div className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div>,
     settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,
   };
-  const settingsScreen = route.set && <SettingsScreen id={route.set} onBack={() => history.back()} history={pastChats} secrets={appsData.secrets} onSecrets={appsData.reload}
+  const settingsScreen = route.set && <SettingsScreen id={route.set} onBack={() => history.back()} history={pastChats}
     notify={agentList} theme={theme} onTheme={toggleTheme}/>;
 
   return <SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>

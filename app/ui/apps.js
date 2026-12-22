@@ -1,6 +1,6 @@
 'use client';
 
-// Apps: small programs the agents write. The list sits beside the chats; an app opens in the main pane.
+// Apps: small web apps the agents write. The list sits beside the chats; an app opens in the main pane.
 import { useCallback, useEffect, useState } from 'react';
 import { History, LayoutDashboard, Workflow } from 'lucide-react';
 import { cn } from 'cn';
@@ -27,7 +27,7 @@ export const sec = (s) => (s < 90 ? `${s}s` : `${Math.round(s / 60)}m`);
 
 // the list, kept fresh while the Apps tab is open
 export function useApps(active) {
-  const [data, setData] = useState({ apps: null, secrets: [] });
+  const [data, setData] = useState({ apps: null });
   const [error, setError] = useState('');
   const load = useCallback(() => agentApi('apps').then((d) => { setData(d); setError(''); }, (e) => { setError(e.message); setData((x) => ({ ...x, apps: x.apps || [] })); }), []);
   useEffect(() => {
@@ -50,8 +50,8 @@ export function AppList({ apps, error, active, onOpen }) {
       <EmptyDescription>Ask Claude, Codex or OpenCode in a chat to build one, for example “every morning, fetch the weather and message me”. It tests it first, then it shows up here.</EmptyDescription></EmptyHeader></Empty>}
     <SidebarMenu>{apps.map((a) => <SidebarMenuItem key={a.id}>
       <SidebarMenuButton className="app-row h-auto min-h-12 flex-col items-start gap-0 rounded-none px-3.5 py-2" isActive={active === a.id} onClick={() => onOpen(a.id)}>
-        <span className="flex w-full items-center gap-2"><StatusDot state={dot(a.last)}/><span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>{a.ui && <Badge variant="secondary" className="app-has-page" title="Has its own page">Page</Badge>}{!a.active && <Badge variant="outline">Paused</Badge>}</span>
-        <span className="w-full truncate pl-4 text-xs text-muted-foreground">{a.cron ? `${a.cron}${a.timezone ? ` ${a.timezone}` : ''}` : 'Manual'}{a.next ? `, next ${when(a.next)}` : ''}</span>
+        <span className="flex w-full items-center gap-2"><StatusDot state={dot(a.last)}/><span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>{a.ui && <Badge variant="secondary" className="app-has-page" title="Has its own page">Page</Badge>}{a.notMoved ? <Badge variant="outline" className="app-old">Not moved yet</Badge> : a.running === false && <Badge variant="outline">Not running</Badge>}{!a.active && <Badge variant="outline">Paused</Badge>}</span>
+        <span className="w-full truncate pl-4 text-xs text-muted-foreground">{a.cron ? `${a.cron}${a.timezone ? ` ${a.timezone}` : ''}` : a.ui && !a.notMoved ? 'Opens from its page' : 'Manual'}{a.next ? `, next ${when(a.next)}` : ''}</span>
       </SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu>
   </>;
 }

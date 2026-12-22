@@ -125,6 +125,9 @@ async function flows() {
 
   notices.length = 0;
   await box.setSchedule(id, 'run', { cron: '* * * * *', timezone: 'Asia/Kolkata' });
+  assert.deepEqual(box.find({ id }).flowNames, ['broken', 'run', 'slow']);
+  await until(async () => (await box.upcoming(id)).some((r) => r.flow === 'run'), 'the coming run', 30);
+  assert.equal(typeof (await box.runFlow(id, 'slow')).run, 'string');
   await until(() => titled('DELHI 16').length, 'the scheduled run', 100);
   await box.setSchedule(id, 'run', {});
   await new Promise((ok) => setTimeout(ok, 5000));

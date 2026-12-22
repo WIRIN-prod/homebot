@@ -1,10 +1,11 @@
-// The Apps screen against the staging stack (stand-in apps service, no Prefect needed).
+// The Apps screen against the staging stack (stand-in app platform: no docker or Prefect needed for the apps).
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
 const BASE = 'https://localhost:18444';
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
 const errors = [], failed = [];
+let port = 0; // the demo app's own
 const page = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 860 } })).newPage();
 page.setDefaultTimeout(5000);
 page.on('pageerror', (e) => errors.push(e.message));
@@ -25,8 +26,8 @@ await check('the Apps tab opens a dashboard: run bars, state counts, runs by app
   await dash.locator('.run-bar').first().waitFor();
   assert.match(await dash.locator('.state-tab[aria-label^="Completed"]').getAttribute('aria-label'), /Completed: [1-9]/);
   await dash.locator('.app-group', { hasText: 'Morning weather' }).waitFor();
-  assert.match(await dash.locator('.steps-card').innerText(), /6/);
-  await dash.locator('.worker-row', { hasText: 'Worker running' }).waitFor();
+  assert.match(await dash.locator('.steps-card').innerText(), /[1-9]/);
+  await dash.locator('.running-row', { hasText: '1 of 1 apps running' }).waitFor();
   await dash.locator('.app-group button').first().click();
   await dash.getByRole('button', { name: 'Open app' }).waitFor();
 });
@@ -38,7 +39,6 @@ await check('an app opens on its status, what it said last time, and what it sti
   assert.match(await page.locator('.app-need').innerText(), /weather-key/);
   assert.equal(await page.getByRole('button', { name: 'Run now' }).isDisabled(), true);
   assert.match(await page.locator('.app-output').innerText(), /forecast sent to you/);
-  assert.doesNotMatch(await page.locator('.app-output').innerText(), /Beginning flow run/);
 });
 await check('a missing secret is added in place, and then it can run', async () => {
   await page.getByLabel('Value for weather-key').fill('abc');
@@ -53,6 +53,16 @@ await check('Run now adds a run to the history', async () => {
   await page.waitForFunction((n) => document.querySelectorAll('.app-run').length > n, before, { timeout: 12000 });
   await page.locator('.app-run button').first().click();
   await page.locator('.app-steps').getByText('fetch').waitFor();
+});
+await check('an old app is listed as not moved yet: it can be run, but not changed', async () => {
+  await page.locator('.app-row', { hasText: 'Old digest' }).locator('.app-old').waitFor();
+  await page.locator('.app-row', { hasText: 'Old digest' }).click();
+  await page.locator('.app-not-moved').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Change with agent' }).count(), 0);
+  assert.equal(await page.getByRole('tab', { name: 'Settings' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Run now' }).isDisabled(), false);
+  await page.locator('.app-row', { hasText: 'Morning weather' }).click();
+  await page.waitForURL(/app=weather/);
 });
 await check('the schedule has presets and is shown in words; settings come as a form and are kept', async () => {
   await page.getByRole('tab', { name: 'Settings' }).click();
@@ -96,9 +106,13 @@ await check('Runs lists every Prefect flow run, Prefect-style, with a chart and 
   await page.locator('.app-runs-row').click();
   const view = page.locator('.runs-view');
   await view.locator('.run-card').first().waitFor();
+  await page.evaluate(() => fetch('/agents/api/apps/digest/run', { method: 'POST', body: '{}' }));
+  await page.locator('.app-overview-row').click();
+  await page.locator('.app-runs-row').click();
+  await view.locator('.run-card', { hasText: 'digest' }).first().waitFor();
   assert.ok(await view.locator('.run-dot').count() >= 2, 'one dot per run');
   assert.match(await view.innerText(), /quiet-lynx/, 'a run outside any app is listed too');
-  assert.match(await view.locator('.run-card', { hasText: 'weather' }).first().innerText(), /Parameter[\s\S]*Task run/);
+  assert.match(await view.locator('.run-card', { hasText: 'digest' }).first().innerText(), /Parameter[\s\S]*Task run/);
   await view.getByRole('radio', { name: 'Failed' }).or(view.getByRole('button', { name: 'Failed', exact: true })).first().click();
   assert.doesNotMatch(await view.innerText(), /quiet-lynx/);
   await view.getByRole('radio', { name: 'All' }).or(view.getByRole('button', { name: 'All', exact: true })).first().click();
@@ -117,49 +131,41 @@ await check('a run opens on its logs, task runs and parameters', async () => {
 });
 await check('Flows lists every flow with its last run, deployments and activity; a flow opens its runs', async () => {
   await page.locator('.app-flows-row').click();
-  const row = page.locator('.flow-row', { hasText: 'weather' });
-  assert.match(await row.innerText(), /weather/);
-  assert.equal(await page.locator('.flow-row').count(), 2, 'the app flow and the sandbox flow');
+  const row = page.locator('.flow-row', { hasText: 'digest' });
+  assert.match(await row.innerText(), /digest/);
+  assert.equal(await page.locator('.flow-row').count(), 2, 'the old app’s flow and one that is no app’s');
   assert.equal(await row.locator('.flow-activity span').count(), 20);
   await page.locator('.flows-table').getByRole('button', { name: 'run', exact: true }).click();
   await page.locator('.runs-view .run-card').first().waitFor();
   assert.equal(await page.locator('.runs-view .run-card').count(), 1, 'only that flow');
   await page.locator('.app-flows-row').click();
-  await row.getByRole('button', { name: 'weather', exact: true }).last().click();
+  await row.getByRole('button', { name: 'digest', exact: true }).last().click();
   await page.locator('.app-pane').waitFor();
 });
-await check('an app with its own page is marked in the list and has Open, which opens the page in a new tab', async () => {
+await check('an app with its own page is marked in the list and has Open, with both its addresses', async () => {
   await page.locator('.app-row', { hasText: 'Morning weather' }).click();
   await page.waitForURL(/app=weather/);
   await page.locator('.app-row', { hasText: 'Morning weather' }).locator('.app-has-page').waitFor();
   const open = page.locator('.app-pane .app-open');
-  assert.equal(await open.getAttribute('href'), '/apps/weather/');
+  port = Number(new URL(await open.getAttribute('href')).port);
   assert.equal(await open.getAttribute('target'), '_blank');
-  const [tab] = await Promise.all([page.context().waitForEvent('page'), open.click()]);
-  await tab.waitForLoadState();
-  assert.equal(new URL(tab.url()).pathname, '/apps/weather/');
-  await tab.close();
+  assert.deepEqual(await page.locator('.app-addresses a').allInnerTexts(), [`https://weather.localhost:18444/`, `https://localhost:${port}/`]);
 });
-// the app's page: loads under its strict policy, calls its backend and shows the answer, at both sizes
+// the app's page at its own address: signs in on the way, calls its backend and shows the answer, at both sizes
 async function tryPage(context, label) {
   const p = await context.newPage(); const problems = [];
   p.on('pageerror', (e) => problems.push(e.message));
-  p.on('console', (m) => { if (/Content Security Policy|Refused/.test(m.text())) problems.push(m.text()); });
-  const r = await p.goto(`${BASE}/apps/weather/`);
-  assert.equal(r.status(), 200);
-  assert.match(r.headers()['content-security-policy'], /default-src 'none'.*connect-src https:\/\/localhost:\d+\/agents\/api\/apps\/weather\//);
-  assert.equal(await p.locator('h1').innerText(), 'Morning weather');
+  await p.goto(`https://localhost:${port}/`);
+  await p.locator('h1', { hasText: 'Morning weather' }).waitFor({ timeout: 15000 });
   assert.match(await p.evaluate(() => getComputedStyle(document.body).fontFamily), /system-ui/, 'its own stylesheet loads');
   await p.getByLabel('City').fill(label);
   await p.getByRole('button', { name: 'Get forecast' }).click();
   await p.locator('#out', { hasText: `Forecast for ${label} is ready.` }).waitFor({ timeout: 15000 });
-  assert.equal((await p.request.get(`${BASE}/apps/weather/main.py`)).status(), 404, 'nothing outside its ui folder');
-  assert.equal((await p.request.get(`${BASE}/apps/weather/%2e%2e/app.json`)).status(), 404);
   assert.deepEqual(problems, []);
   await p.screenshot({ path: `${process.env.SHOTS || '/tmp'}/app-page-${label}.png` });
   await p.close();
 }
-await check('the app\'s page loads, calls its backend and shows the result (desktop)', () => tryPage(page.context(), 'Paris'));
+await check('the app\'s page opens at its address and calls its backend (desktop)', () => tryPage(page.context(), 'Paris'));
 await check('at phone size the app page has Open, and the app\'s page works', async () => {
   const phone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const p = await phone.newPage();
@@ -169,15 +175,16 @@ await check('at phone size the app page has Open, and the app\'s page works', as
   const open = p.locator('.app-pane .app-open');
   await open.waitFor({ timeout: 10000 });
   assert.ok(await open.isVisible());
-  assert.equal(await open.getAttribute('href'), '/apps/weather/');
   await p.screenshot({ path: `${process.env.SHOTS || '/tmp'}/apps-phone-open.png` });
   await tryPage(phone, 'Oslo');
   await phone.close();
 });
 await check('signed out, the app\'s page and its backend are refused', async () => {
   const out = await browser.newContext({ ignoreHTTPSErrors: true });
-  for (const u of ['/apps/weather/', '/apps/weather/index.html', '/apps/weather/homebot.js']) assert.equal((await out.request.get(BASE + u)).status(), 401, u);
-  assert.equal((await out.request.post(`${BASE}/agents/api/apps/weather/call`, { data: { parameters: {} } })).status(), 401);
+  const p = await out.newPage();
+  await p.goto(`https://localhost:${port}/`);
+  assert.equal(new URL(p.url()).origin, BASE, 'sent to sign in');
+  assert.equal((await out.request.get(`${BASE}/agents/api/apps/weather`)).status(), 401);
   await out.close();
 });
 await check('pausing shows as paused; the code tab shows the program; deleting returns to the list', async () => {
@@ -186,11 +193,11 @@ await check('pausing shows as paused; the code tab shows the program; deleting r
   await page.getByRole('switch', { name: 'Enabled' }).click();
   await page.waitForFunction(() => document.querySelector('.app-status-title')?.innerText.trim() === 'Paused', null, { timeout: 12000 });
   await page.getByRole('tab', { name: 'Code' }).click();
-  await page.locator('.app-code').getByText('def run').waitFor();
+  await page.locator('.app-code').getByText('def run').first().waitFor();
   await page.getByRole('button', { name: 'More' }).click();
   page.once('dialog', (d) => d.accept());
   await page.getByRole('menuitem', { name: 'Delete app' }).click();
-  await page.locator('.apps-empty').waitFor();
+  await page.locator('.app-row', { hasText: 'Morning weather' }).waitFor({ state: 'detached' });
 });
 await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/apps.png` });
 assert.deepEqual(errors, []);

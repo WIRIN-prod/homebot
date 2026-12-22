@@ -59,11 +59,13 @@ The environment can override the folders (`HOMEBOT_APP`, `HOMEBOT_DATA`, `HOMEBO
 
 ## Folders and containers (built: `agents/app-box.js`)
 
-The agent service uses it for the gate, webhooks, the ask endpoint and notices; no screen or agent tool creates apps yet.
+The agent service uses it for the gate, webhooks, the ask endpoint and notices. The screens and the agents' tools reach it
+through `agents/app-api.js`, which also lists the old apps (`agents/apps.js`) not moved yet: those run, pause, mute, open
+and delete as before, and cannot be changed. The stand-in (`agents/fake-apps.js`) is this platform with docker pretended.
 
 - `createAppBox()`: `test({id, files, calls, schedules, webhook})`, `create` / `update({id, name, files, secrets, schedules,
   webhook})`, `start` (also restart), `setDevices`, `stop`, `remove`, `get`, `list`, `logs`, `setSecret`, `pause`, `mute`,
-  `setHook`, `setSchedule`, `setClaude`, `checkData` / `checkFailed` / `watch`. `files` is a map of file name to text.
+  `setHook`, `setSchedule`, `setSettings`, `setClaude`, `runFlow`, `upcoming`, `files`, `checkData` / `checkFailed` / `watch`. `files` is a map of file name to text.
 - A test builds `.tests/<hash>/app` (files and packages) and starts it on empty data with the app's settings and
   secrets. `create` and `update` move that very folder to `versions/<n>/`, so what was tested is what runs.
 - An update starts beside the running container, on the same data, and takes its name only once healthy. A new version
@@ -134,7 +136,8 @@ An app has flows when `main.py` has a `@flow`, or it has a `flows.py` (Node). Ho
 
 - It runs Prefect's server and a runner on 127.0.0.1, with their database in `data/.homebot/`, and port 8001, which only
   Homebot and the app itself reach (Caddy passes visitors to 8000 only): `GET /health`, `POST /run/<flow>[?wait=s]`,
-  `GET /runs/<id>`, `GET /failed?since=`, `POST /hook`.
+  `GET /runs/<id>`, `GET /upcoming`, `GET /failed?since=`, `POST /hook`. `/health` also names the flows, which the test
+  keeps in `app.json` as `flowNames`.
 - A flow is known by its function's name. `app.json`: `"schedules": {"run": {"cron", "timezone"}}`, `"webhook": "<flow>"`
   (else `run`), `"hook": "<token>"` when on, `"paused"`, `"muted"`, `"claude"`, `"claudeLimit"`, and
   `settings.<flow>` for its arguments. Changes are applied within a second or two, without a restart.
@@ -152,7 +155,7 @@ An app has flows when `main.py` has a `@flow`, or it has a `flows.py` (Node). Ho
 
 ## The record of runs (built: `apps-runtime/python/record.py`, `node/record.js`, `agents/app-runs.js`)
 
-What the canvas and the run history read. No screen shows it yet.
+What the run history reads now, and the canvas later.
 
 - A run is one page request that runs a step or fails (other requests leave none), or one flow run. Its trigger is
   `page`, `schedule`, `webhook` or `hand`, and its name the route (`GET /api/items/{id}`) or the flow's function name.

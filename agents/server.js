@@ -25,6 +25,7 @@ import { readMemory, writeMemory } from './memory.js';
 import { latestBuild } from './build.js';
 import { shell } from './terminal.js';
 import { createApps, HOOK_BODY, ID_RE, PAGE_HELPER } from './apps.js';
+import { createAppApi } from './app-api.js';
 import { listenAsk } from './ask.js';
 import { createHelpers } from './helpers.js';
 import { createDrafts } from './workflow-drafts.js';
@@ -83,7 +84,7 @@ function servePage(req, res, apps, rest) {
 
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, box = null, gate = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
   const providers = opencode && createProviders({ oc: opencode, config: opencodeConfig, tasks });
@@ -166,9 +167,9 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (url.pathname === '/open-app' && get) return reply(gate.open(url.searchParams, req.headers));
       if (url.pathname === '/api/signout' && post) { gate.signOut(req.headers); return send(res, 200, {}); }
     }
-    if (url.pathname.startsWith('/ui/apps/') && get && apps) return servePage(req, res, apps, url.pathname.slice('/ui/apps/'.length)); // Caddy's /apps/*
+    if (url.pathname.startsWith('/ui/apps/') && get && apps) return servePage(req, res, apps.old, url.pathname.slice('/ui/apps/'.length)); // Caddy's /apps/*
     const hook = post && apps && url.pathname.match(/^\/hook\/([^/]+)\/([^/]+)$/); // Caddy's /hooks/*, the one way in without signing in
-    if (hook) return send(res, 202, await (box?.find({ id: hook[1] }) ? box : apps).hooked(hook[1], hook[2], (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8')));
+    if (hook) return send(res, 202, await apps.hooked(hook[1], hook[2], (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8')));
     if (url.pathname.startsWith('/api/opencode/') && opencode) {
       const action = url.pathname.slice('/api/opencode/'.length);
       if (get && action === 'status') return send(res, 200, opencode.status());
@@ -294,24 +295,30 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if (url.pathname.startsWith('/api/apps') && apps) { // the Apps screen
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | [id] | [id, 'run'] ...
-      if (!post && !parts.length) return send(res, 200, { apps: await apps.list(), secrets: await apps.secrets() });
-      if (!post && parts[0] === 'overview') return send(res, 200, await apps.overview(Number(url.searchParams.get('seconds')) || 86400));
-      if (!post && parts[0] === 'runs' && !parts[1]) return send(res, 200, await apps.runs(Number(url.searchParams.get('seconds')) || 604800, url.searchParams.get('flow') || ''));
-      if (!post && parts[0] === 'runs') return send(res, 200, await apps.runDetail(parts[1]));
-      if (!post && parts[0] === 'flows') return send(res, 200, { flows: await apps.flows() });
-      if (!post && parts.length === 3 && parts[1] === 'call') return send(res, 200, await apps.callStatus(parts[0], parts[2]));
-      if (!post && parts.length === 1) return send(res, 200, await apps.get(parts[0]));
-      if (post && parts[0] === 'secrets') { const b = await body(req); if (b.remove) await apps.removeSecret(String(b.name)); else await apps.setSecret(String(b.name), b.value); return send(res, 200, { secrets: await apps.secrets() }); }
+      const window = Number(url.searchParams.get('seconds'));
+      if (get && !parts.length) return send(res, 200, { apps: await apps.list() });
+      if (get && parts[0] === 'overview') return send(res, 200, await apps.overview(window || 86400));
+      // Prefect's own screens: the Board's flow and the apps not moved yet
+      if (get && parts[0] === 'runs') return send(res, 200, parts[1] ? await apps.old.runDetail(parts[1]) : await apps.old.runs(window || 604800, url.searchParams.get('flow') || ''));
+      if (get && parts[0] === 'flows') return send(res, 200, { flows: await apps.old.flows() });
+      if (get && parts.length === 3 && parts[1] === 'call') return send(res, 200, await apps.old.callStatus(parts[0], parts[2])); // an old app's page
+      if (get && parts.length === 3 && parts[1] === 'runs') return send(res, 200, apps.runOf(parts[0], parts[2]));
+      if (get && parts.length === 1) return send(res, 200, await apps.get(parts[0]));
       if (post && parts.length === 2) {
-        const b = await body(req);
-        if (parts[1] === 'run') return send(res, 200, await apps.run(parts[0], b.parameters));
-        if (parts[1] === 'call') return send(res, 200, await apps.call(parts[0], b.parameters ?? {})); // from the app's own page
-        if (parts[1] === 'settings') { await apps.settings(parts[0], b.parameters); return send(res, 200, {}); }
-        if (parts[1] === 'pause') { await apps.pause(parts[0], b.paused === true); return send(res, 200, {}); }
-        if (parts[1] === 'mute') { apps.mute(parts[0], b.muted === true); return send(res, 200, {}); }
-        if (parts[1] === 'hook') { apps.setHook(parts[0], b.on === true); return send(res, 200, {}); }
-        if (parts[1] === 'schedule') { await apps.schedule(parts[0], { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }); return send(res, 200, {}); }
-        if (parts[1] === 'delete') { await apps.remove(parts[0]); return send(res, 200, {}); }
+        const [id, action] = parts, b = await body(req);
+        if (action === 'run') return send(res, 200, await apps.run(id, b.parameters, b.flow && String(b.flow)));
+        if (action === 'call') return send(res, 200, await apps.old.call(id, b.parameters ?? {})); // from an old app's page
+        const change = {
+          secrets: () => apps.setSecret(id, String(b.name), b.remove ? '' : String(b.value || '') || null),
+          settings: () => apps.settings(id, b.settings),
+          pause: () => apps.pause(id, b.paused === true),
+          mute: () => apps.mute(id, b.muted === true),
+          hook: () => apps.hook(id, b.on === true),
+          schedule: () => apps.schedule(id, String(b.flow || 'run'), { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }),
+          start: () => apps.start(id),
+          delete: () => apps.remove(id),
+        };
+        if (Object.hasOwn(change, action)) { await change[action](); return send(res, 200, {}); }
       }
     }
     if (url.pathname.startsWith('/api/tasks') && tasks) { // the Tasks screen
@@ -406,7 +413,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.AGENTS_PORT) || 7690;
   // how an agent's terminal tools reach this service
   const notices = createNotices();
-  const apps = fake ? fakeApps({ demo: true, notices }) : createApps({ notices });
+  // an app is on the platform, or an old one until ticket 15 has moved it over. The stage sets HOMEBOT_WEBAPPS, so it never reads the live apps.
+  const real = createAppBox({ notices });
+  const apps = fake ? fakeApps({ demo: true, notices }) : createAppApi({ box: real, old: createApps({ notices }) });
   const bridge = fake ? null : { script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url: `http://127.0.0.1:${port}`, key: process.env.AGENTS_KEY };
   const state = path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'));
   // nothing is downloaded or started until it is asked for
@@ -421,25 +430,24 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
-  const tasks = createTasks({ workspace, hub, apps, addWorktree, pullRequest, checkBranch, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
+  const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree, pullRequest, checkBranch, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
   setInterval(() => tasks.sweep(), 60_000).unref(); // each ticket's pull request is asked about every few minutes at most
   // stand-ins have Claude, whatever this machine has
   const helpers = fake ? undefined : createHelpers({ opencode });
   const drafts = createDrafts({ workspace, hub, tasks, helpers, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'workflow-drafts.json') });
   const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, helpers, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'ticket-drafts.json') });
-  if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; apps.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
+  if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; apps.old.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
   const appFailed = (app, text) => {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text, url: `/?app=${encodeURIComponent(app)}` });
     if (!fake) notify({ kind: 'failed', title: app, text }).catch(() => {}); // ntfy out of reach must not stop the service
   };
-  apps.watch(({ app, run }) => appFailed(app, run.message), fake ? 1000 : undefined);
-  // the app platform's gate: who may open which app. The stage sets HOMEBOT_WEBAPPS, so it never reads the live apps.
-  const box = createAppBox({ notices });
-  box.watch({ onFailed: ({ app, message }) => appFailed(app, message), onStopped: ({ app, why }) => appFailed(app, why) });
-  const gate = createGate({ box, key: process.env.AGENTS_KEY, file: path.join(box.dir, '.signed-out.json') });
-  createServer({ hub, workspace, opencode, apps, box, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
-  // an app is on the platform or an old one until ticket 15 has moved them all over
-  const appNotify = (id, message) => (box.find({ id }) ? box : apps).notify(id, message);
-  const stopAsk = fake ? () => {} : listenAsk({ tasks, apps: { notify: appNotify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
+  apps.old.watch(({ app, run }) => appFailed(app, run.message), fake ? 1000 : undefined);
+  const box = fake ? apps.box : real;
+  box.watch({ onFailed: ({ app, message }) => appFailed(app, message), onStopped: ({ app, why }) => appFailed(app, why) }, fake ? 1000 : undefined);
+  // the gate: who may open which app. The stage's also knows the real containers that its gate test makes.
+  const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => (box.find({ id }) ? box.address(id) : real.address(id)) } : box;
+  const gate = createGate({ box: doors, key: process.env.AGENTS_KEY, file: path.join(real.dir, '.signed-out.json') });
+  createServer({ hub, workspace, opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const stopAsk = fake ? () => {} : listenAsk({ tasks, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }

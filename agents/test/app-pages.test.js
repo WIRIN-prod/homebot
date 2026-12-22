@@ -1,57 +1,22 @@
-// An app's own page: the files the agents write, how they are served, and how the page calls its backend.
+// An old app's own page (one not moved to the platform yet): how it is served, and how the page calls its backend.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fakeApps } from '../fake-apps.js';
+import { fakeApps, fakeOldApps } from '../fake-apps.js';
 import { createHub } from '../hub.js';
 import { createWorkspace } from '../workspace.js';
 import { createServer, pagePolicy } from '../server.js';
 import { createNotices } from '../notices.js';
 import { fakeProvider } from '../fake.js';
 
-const code = 'from prefect import flow\n@flow\ndef run(n: int = 1):\n    return n\n';
 const ui = { 'index.html': '<!doctype html><script src="homebot.js"></script><script src="js/app.js"></script>', 'js/app.js': 'homebot.call({})', 'style.css': 'body{}' };
-const app = { id: 'hello', name: 'Hello', code, ui };
-test('front end files are checked: index.html, names, types, limits', async () => {
-  const apps = fakeApps();
-  for (const [bad, why] of [
-    [{ 'app.js': 'x' }, /index.html/], [{ 'index.html': 'x', '../evil.html': 'x' }, /not an allowed/], [{ 'index.html': 'x', 'a/../b.html': 'x' }, /not an allowed/],
-    [{ 'index.html': 'x', '.env.txt': 'x' }, /not an allowed/], [{ 'index.html': 'x', '/abs.html': 'x' }, /not an allowed/], [{ 'index.html': 'x', 'run.sh': 'x' }, /types/],
-    [{ 'index.html': 'x', 'Makefile': 'x' }, /types/], [{ 'index.html': 'x', 'homebot.js': 'x' }, /Homebot/], [{ 'index.html': 1 }, /text/],
-    [{ 'index.html': 'x'.repeat(500_001) }, /500 kB/], [Object.fromEntries(Array.from({ length: 41 }, (_, i) => [`f${i}.css`, 'x'])), /40 files/],
-    [{ 'index.html': 'x', 'a/b/c/d/e.css': 'x' }, /not an allowed/], [['index.html'], /map/], [null, /map/],
-  ]) await assert.rejects(apps.test({ ...app, ui: bad }), why, JSON.stringify(bad).slice(0, 80));
-  const big = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`f${i}.css`, 'x'.repeat(450_000)]));
-  await assert.rejects(apps.test({ ...app, ui: { 'index.html': 'x', ...big } }), /2 MB/);
-  assert.match((await apps.test(app)).output, /Front end: 3 file/);
-});
-
-test('the front end is part of what was tested; update keeps it unless it is sent, {} removes it', async () => {
-  const apps = fakeApps();
-  await apps.test({ ...app, ui: undefined });
-  await assert.rejects(apps.create(app), /not passed app_test/, 'tested without the page, kept with it');
-  await apps.test(app); await apps.create(app);
-  assert.equal((await apps.list())[0].ui, true);
-  assert.deepEqual((await apps.get('hello')).uiFiles, ['index.html', 'js/app.js', 'style.css']);
-  assert.equal((await apps.get('hello')).uiCode, undefined, 'the screen polls get; it does not need the files');
-  assert.equal((await apps.get('hello', { withUi: true })).uiCode['js/app.js'], 'homebot.call({})');
-  const v2 = { ...app, code: `${code}# v2\n`, ui: undefined };
-  await apps.test(v2); await apps.update(v2);
-  assert.equal((await apps.list())[0].ui, true, 'left out: kept');
-  const changed = { ...app, ui: { 'index.html': 'new' } };
-  await apps.test(changed); await apps.update(changed);
-  assert.deepEqual((await apps.get('hello')).uiFiles, ['index.html'], 'sent: replaced whole');
-  const none = { ...app, ui: {} };
-  await apps.test(none); await apps.update(none);
-  assert.equal((await apps.list())[0].ui, false);
-  assert.equal(apps.uiFile('hello', 'index.html'), null);
-});
-
+const app = { id: 'hello', name: 'Hello', ui };
+const planted = (options = {}, ids = ['hello']) => { const apps = fakeOldApps(options); for (const id of ids) apps.plant({ ...app, id }); return apps; };
 test('only regular files inside the app\'s ui folder are read, never through a symlink', async () => {
-  const apps = fakeApps();
-  await apps.test(app); await apps.create(app);
+  const apps = planted();
+  assert.deepEqual((await apps.get('hello')).uiFiles, ['index.html', 'js/app.js', 'style.css']);
   assert.equal(apps.uiFile('hello', 'index.html').type, 'text/html; charset=utf-8');
   assert.equal(apps.uiFile('hello', 'js/app.js').type, 'text/javascript; charset=utf-8');
   assert.equal(apps.uiFile('hello', 'style.css').type, 'text/css; charset=utf-8');
@@ -70,8 +35,7 @@ test('only regular files inside the app\'s ui folder are read, never through a s
   assert.equal(apps.uiFile('hello', 'index.html'), null);
 });
 test('call runs the flow and gives back what run handed to result()', async () => {
-  let t = 0; const apps = fakeApps({ now: () => t });
-  await apps.test(app); await apps.create(app);
+  const apps = planted();
   assert.deepEqual((await apps.call('hello', { n: 5 })).result, { parameters: { n: 5 } });
   const failed = await apps.call('hello', { fail: true });
   assert.equal(failed.state, 'FAILED'); assert.match(failed.error, /boom/); assert.ok(failed.logs.length);
@@ -83,9 +47,7 @@ test('call runs the flow and gives back what run handed to result()', async () =
 });
 
 test('a long call returns its run to ask about again; another app cannot ask about it', async () => {
-  const apps = fakeApps();
-  await apps.test(app); await apps.create(app);
-  await apps.test({ ...app, id: 'other' }); await apps.create({ ...app, id: 'other' });
+  const apps = planted({}, ['hello', 'other']);
   const first = await apps.call('hello', { slow: 1500 }, { wait: 100 });
   assert.equal(first.pending, true); assert.match(first.run, /^[0-9a-f-]{36}$/);
   await assert.rejects(apps.callStatus('other', first.run), /not this app/);
@@ -95,9 +57,7 @@ test('a long call returns its run to ask about again; another app cannot ask abo
 });
 
 test('a page may call its app 30 times a minute', async () => {
-  let t = 0; const apps = fakeApps({ now: () => t });
-  await apps.test(app); await apps.create(app);
-  await apps.test({ ...app, id: 'other' }); await apps.create({ ...app, id: 'other' });
+  let t = 0; const apps = planted({ now: () => t }, ['hello', 'other']);
   for (let i = 0; i < 30; i++) await apps.call('hello', {});
   await assert.rejects(apps.call('hello', {}), (e) => e.status === 429);
   await apps.call('other', {}); // each app has its own count
@@ -110,7 +70,7 @@ test('the agent service serves the page with a strict policy, and the call route
   const notices = createNotices();
   const workspace = createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'srv-')), 'workspace.json'), notices });
   const apps = fakeApps();
-  await apps.test(app); await apps.create(app);
+  apps.old.plant(app);
   const KEY = 'test-key-0123456789';
   const server = createServer({ hub, workspace, notices, apps, key: KEY });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

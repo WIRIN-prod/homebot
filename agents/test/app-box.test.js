@@ -406,3 +406,16 @@ test('an app’s runs are kept beside it, out of its reach, with its secrets hid
   box.record('todo', report('b'));
   assert.throws(() => { for (let i = 0; i < 200; i++) box.record('todo', report('c', { junk: 'x'.repeat(300_000) })); }, (e) => e.status === 429);
 });
+
+test('Run now reaches a flow, and a page-only app has none; its files are read without the packages', async () => {
+  const { box, dir } = setup();
+  await make(box);
+  await assert.rejects(box.runFlow('todo'), /works from its page/);
+  fs.mkdirSync(path.join(dir, 'todo', 'versions', '1', 'packages'));
+  fs.writeFileSync(path.join(dir, 'todo', 'versions', '1', 'packages', 'big.py'), 'x');
+  assert.deepEqual(Object.keys(box.files('todo')).sort(), Object.keys(files).sort());
+  assert.equal(box.hasPage('todo'), true);
+  await assert.rejects(box.test({ id: 'todo', files, settings: { a: 1 } }), /settings/);
+  box.setSecret('todo', 'key', 'hunter22');
+  assert.doesNotMatch(await box.logs('todo'), /hunter22/);
+});

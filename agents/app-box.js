@@ -7,7 +7,7 @@ import { BlockList, isIPv4 } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRuns } from './app-runs.js';
+import { createRuns, hider } from './app-runs.js';
 import { appNotifier, CALL_MAX, HOOK_RE, ID_RE, SECRET_RE, UI_NAME } from './apps.js';
 import { askUrl, notifyKey } from './ask.js';
 import { fail } from './check.js';
@@ -18,6 +18,7 @@ const CLAUDE_CALLS = 20; // questions to Claude an app may ask a day, unless set
 const FLOW_RE = /^[A-Za-z_]\w{0,60}$/; // a flow is known by its function's name
 const FILES = 100, FILE = 2_000_000, TOTAL = 10_000_000;
 const CALLS = 20, ANSWER = 100_000, DEVICES = 20;
+const PARAMS = 20_000; // settings, and what a run is started with
 const REPORTS = 600, REPORTED = 20_000_000; // what one app may report about its runs in a minute: how often, and how much
 
 // the ports that plain links use, one per app; Caddy lists the same ones (scripts/app-sites.mjs)
@@ -54,6 +55,17 @@ function checkSchedule(flow, s) {
   }
   return { cron: cron.trim(), timezone };
 }
+
+// {"<step or flow>": {"<argument>": value}}
+function checkSettings(settings) {
+  const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!object(settings) || !Object.values(settings).every(object) || JSON.stringify(settings).length > PARAMS) {
+    throw fail(400, '"settings" maps a step’s or a flow’s name to its arguments and values, like {"summarise": {"limit": 10}}.');
+  }
+  return settings;
+}
+// what an update brings are defaults: a value already saved stays
+const withSaved = (defaults, saved = {}) => ({ ...saved, ...Object.fromEntries(Object.entries(defaults).map(([name, args]) => [name, { ...args, ...saved[name] }])) });
 
 // what the app's files take on disk; links are not followed, and a folder the app has shut counts as too much
 async function sizeOf(folder) {
@@ -182,7 +194,8 @@ export function createAppBox({
       await new Promise((ok) => setTimeout(ok, poll));
     }
   }
-  const logs = async (container) => clip((await docker(['logs', '--tail', '100', container])).out);
+  // the container's own log is not filtered, so secrets are hidden here, before anyone (an agent too) reads it
+  const logs = async (container, id) => clip(hider(Object.values(readJson(appFile(id, 'secrets.json')) || {}))((await docker(['logs', '--tail', '100', container])).out));
 
   function check({ files, calls = [], schedules = {}, webhook }) {
     const list = files && typeof files === 'object' && !Array.isArray(files) ? Object.entries(files) : [];
@@ -238,8 +251,9 @@ export function createAppBox({
   }
 
   // installs the packages and starts this version on empty data, in containers that are thrown away
-  async function test({ id, files, calls = [], schedules, webhook }) {
+  async function test({ id, files, calls = [], schedules, webhook, settings = {} }) {
     appDir(id);
+    checkSettings(settings);
     const backend = check({ files, calls, schedules, webhook });
     const flows = hasFlows(files);
     return locked(id, async () => {
@@ -255,18 +269,21 @@ export function createAppBox({
       try {
         for (const [name, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(code, name)), { recursive: true }); fs.writeFileSync(path.join(code, name), text); }
         fs.mkdirSync(data);
-        writeJson(path.join(box, 'app.json'), { id, name: old?.name || id, backend, flows, settings: old?.settings || {}, schedules: schedules || old?.schedules || {}, webhook: webhook || old?.webhook });
+        writeJson(path.join(box, 'app.json'), { id, name: old?.name || id, backend, flows, settings: withSaved(settings, old?.settings), schedules: schedules || old?.schedules || {}, webhook: webhook || old?.webhook });
         writeJson(path.join(box, 'secrets.json'), secrets);
         const broken = await install(id, code, files);
         if (broken) return { passed, output: hide(broken) };
         await launch(id, container, { code, config: box, data, flows, testing: true });
         const url = await healthy(container, flows);
-        if (!url) return { passed, output: hide(`The app did not become healthy. Its log:\n${await logs(container)}`) };
+        if (!url) return { passed, output: `The app did not become healthy. Its log:\n${await logs(container, id)}` };
+        // the names of its flows, for Run now and the schedules on its page
+        let flowNames = [];
+        if (flows) try { flowNames = (await (await fetcher(url.replace(`:${PORT}`, `:${FLOWS}`) + '/health', { redirect: 'manual', signal: AbortSignal.timeout(5000) })).json()).flows; } catch {}
         const results = [];
         for (const c of calls) results.push(await call(url, c));
         passed = results.every((r) => r.ok);
-        const output = ['The app started and is healthy.', ...results.map((r) => r.line), ...(passed ? [] : ['Its log:', await logs(container)])].join('\n');
-        if (passed) fs.writeFileSync(path.join(box, 'passed'), '');
+        const output = ['The app started and is healthy.', ...results.map((r) => r.line), ...(passed ? [] : ['Its log:', await logs(container, id)])].join('\n');
+        if (passed) fs.writeFileSync(path.join(box, 'passed'), JSON.stringify((Array.isArray(flowNames) ? flowNames : []).filter((f) => FLOW_RE.test(f))));
         return { passed, output: hide(output) };
       } finally {
         await docker(['rm', '-f', container]).catch(() => {});
@@ -284,7 +301,7 @@ export function createAppBox({
     const { flows } = mustHave(id);
     try {
       await launch(id, next, { code: path.join(target, 'versions', String(version)), config: target, data: path.join(target, 'data'), flows, version });
-      if (!await healthy(next, flows)) throw fail(502, `The new version did not become healthy, so nothing was changed. Its log:\n${await logs(next)}`);
+      if (!await healthy(next, flows)) throw fail(502, `The new version did not become healthy, so nothing was changed. Its log:\n${await logs(next, id)}`);
     } catch (e) {
       await docker(['rm', '-f', next]).catch(() => {});
       throw e;
@@ -295,9 +312,10 @@ export function createAppBox({
   }
 
   // keeps a version that passed test() (the very folder that was tested) and runs it
-  async function keep({ id, name, files, secrets = [], schedules, webhook }, { update = false } = {}) {
+  async function keep({ id, name, description, files, secrets = manifest(id)?.secrets || [], schedules, webhook, settings = {} }, { update = false } = {}) {
     const target = appDir(id);
     check({ files, schedules, webhook });
+    checkSettings(settings);
     if (!Array.isArray(secrets) || secrets.length > 20 || !secrets.every((s) => typeof s === 'string' && SECRET_RE.test(s))) throw fail(400, 'secrets lists names of lowercase letters, digits and dashes.');
     return locked(id, async () => {
       const old = manifest(id);
@@ -311,7 +329,7 @@ export function createAppBox({
       fs.mkdirSync(versions, { recursive: true });
       const version = Math.max(0, ...fs.readdirSync(versions).map(Number).filter(Number.isInteger)) + 1;
       const { stopped, ...before } = old || {};
-      const m = { settings: {}, created: Date.now(), ...before, id, name: String(name || old?.name || id).slice(0, 60), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now(), flows: hasFlows(files) };
+      const m = { created: Date.now(), ...before, settings: withSaved(settings, old?.settings), flowNames: readJson(path.join(box, 'passed')) || [], id, name: String(name || old?.name || id).slice(0, 60), description: String(description ?? old?.description ?? '').slice(0, 500), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now(), flows: hasFlows(files) };
       if (schedules) m.schedules = Object.fromEntries(Object.entries(schedules).map(([flow, s]) => [flow, checkSchedule(flow, s)]));
       if (webhook) m.webhook = webhook;
       fs.renameSync(path.join(box, 'app'), path.join(versions, String(version)));
@@ -383,6 +401,32 @@ export function createAppBox({
     if (r.status === 202) return { run: answer.run };
     if (r.status === 409 || r.status === 503) throw fail(409, String(answer.error || 'This app is busy. Try again in a moment.'));
     throw fail(502, `The app did not take the call: ${String(answer.error || r.status).slice(0, 300)}`);
+  }
+
+  // Run now: one of the app's flows, with its saved settings and whatever is given here
+  async function runFlow(id, flow, parameters = {}) {
+    const m = mustHave(id), name = flow || (m.flowNames?.includes('run') ? 'run' : m.flowNames?.[0] || 'run');
+    if (!m.flows) throw fail(409, 'This app has nothing to run by hand: it works from its page.');
+    if (!FLOW_RE.test(name) || !parameters || typeof parameters !== 'object' || Array.isArray(parameters) || JSON.stringify(parameters).length > PARAMS) throw fail(400, 'Give a flow’s name, and parameters as an object.');
+    const ip = await running(id);
+    if (!ip) throw fail(409, 'This app is not running.');
+    let r;
+    try { r = await fetcher(`http://${ip}:${FLOWS}/run/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(parameters), redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
+    catch { throw fail(409, 'This app is still starting. Try again in a moment.'); }
+    const answer = await r.json().catch(() => ({}));
+    if (!r.ok) throw fail(r.status === 503 ? 409 : 502, `The app did not start it: ${String(answer.error || r.status).slice(0, 300)}`);
+    return { run: String(answer.run) };
+  }
+
+  // the scheduled runs that are coming; none from an app that sleeps, is broken or has no schedule
+  async function upcoming(id) {
+    const m = mustHave(id);
+    if (!m.flows || m.paused || !Object.keys(m.schedules || {}).length) return [];
+    try {
+      const ip = await running(id);
+      const list = ip ? await (await fetcher(`http://${ip}:${FLOWS}/upcoming`, { redirect: 'manual', signal: AbortSignal.timeout(5000) })).json() : [];
+      return (Array.isArray(list) ? list : []).slice(0, 20).map((r) => ({ flow: String(r.flow).slice(0, 60), at: Date.parse(r.at) || 0 })).filter((r) => r.at);
+    } catch { return []; }
   }
 
   // counts one question to Claude against the app's daily limit; kept beside the app, where it cannot reach
@@ -492,13 +536,32 @@ export function createAppBox({
       if (address) known.set(id, { address, until: Date.now() + 3000 });
       return address;
     },
-    logs: async (id) => { mustHave(id); return logs(nameOf(id)); },
+    logs: async (id) => { mustHave(id); return logs(nameOf(id), id); },
+    runFlow,
+    upcoming,
+    // the current version's own files, without the installed packages
+    files(id) {
+      const root = appFile(id, path.join('versions', String(mustHave(id).version)));
+      const out = {};
+      const walk = (folder, prefix) => {
+        for (const e of fs.readdirSync(folder, { withFileTypes: true })) {
+          if (!prefix && (e.name === 'packages' || e.name === 'node_modules')) continue;
+          if (e.isDirectory()) walk(path.join(folder, e.name), `${prefix}${e.name}/`);
+          else if (e.isFile() && e.name !== 'package-lock.json') out[`${prefix}${e.name}`] = fs.readFileSync(path.join(folder, e.name), 'utf8');
+        }
+      };
+      walk(root, '');
+      return out;
+    },
+    hasPage: (id) => fs.existsSync(appFile(id, path.join('versions', String(mustHave(id).version), 'ui', 'index.html'))),
+    secretNames: (id) => { mustHave(id); return Object.keys(readJson(appFile(id, 'secrets.json')) || {}).sort(); },
+    setSettings: (id, settings) => { checkSettings(settings); return edit(id, (m) => { m.settings = settings; }); },
     checkData,
     checkFailed,
     hooked,
     useClaude,
     record,
-    runs: (id) => { mustHave(id); return runs.list(appFile(id, 'runs')); },
+    runs: (id, some) => { mustHave(id); return runs.list(appFile(id, 'runs'), some); },
     runOf(id, run) {
       mustHave(id);
       const found = runs.get(appFile(id, 'runs'), run);

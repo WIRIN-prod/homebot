@@ -14,7 +14,7 @@ const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 7)}… (cut)` : s);
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // secrets first, then the cut, so no half of one is left; also as they look inside JSON and in an address
-function hider(secrets) {
+export function hider(secrets) {
   const forms = [...new Set(secrets.filter((v) => typeof v === 'string' && v.length >= 4)
     .flatMap((v) => [v, JSON.stringify(v).slice(1, -1), encodeURIComponent(v.toWellFormed())]))].sort((a, b) => b.length - a.length);
   return (s) => forms.reduce((t, v) => t.replaceAll(v, '•••'), s);
@@ -88,10 +88,11 @@ export function createRuns({ now = Date.now } = {}) {
       fs.renameSync(path.join(dir, `${file}.new`), path.join(dir, file));
       if (!old) prune(dir);
     },
-    // newest first, without the steps
-    list: (dir) => filesIn(dir).sort((a, b) => startedOf(b).localeCompare(startedOf(a)))
+    // newest first, the steps only counted; `since` and `limit` are read off the file names, so older runs cost nothing
+    list: (dir, { since = 0, limit = KEPT_ALL } = {}) => filesIn(dir).filter((f) => Number(startedOf(f)) >= since).sort((a, b) => startedOf(b).localeCompare(startedOf(a))).slice(0, limit)
       .map((f) => readJson(path.join(dir, f))).filter(Boolean).map(closed)
-      .map(({ run, trigger, name, version, status, started, ended, error }) => ({ run, trigger, name, version, status, started, ...(ended ? { ended } : {}), ...(error ? { error } : {}) })),
+      .map(({ run, trigger, name, version, status, started, ended, error, steps }) => ({ run, trigger, name, version, status, started, ...(ended ? { ended } : {}), ...(error ? { error } : {}),
+        steps: steps.length, failedSteps: steps.filter((s) => s.status === 'failed' || s.status === 'cut').length })),
     get(dir, run) {
       const file = RUN.test(run || '') && filesIn(dir).find((f) => runOf(f) === `${run}.json`);
       const record = file && readJson(path.join(dir, file));

@@ -186,6 +186,13 @@ def failed(since):
     return [{"id": r["id"], "flow": names.get(r["deployment_id"], r["name"]), "message": brief(r)["message"]} for r in runs]
 
 
+def upcoming():
+    due = {"state": {"type": {"any_": ["SCHEDULED"]}}, "expected_start_time": {"after_": datetime.now(timezone.utc).isoformat()}}
+    runs = api("POST", "/flow_runs/filter", {"flow_runs": due, "sort": "EXPECTED_START_TIME_ASC", "limit": 20})
+    names = {v: k for k, v in ids.items()}
+    return [{"flow": names.get(r["deployment_id"], r["name"]), "at": r["expected_start_time"]} for r in runs]
+
+
 class Control(BaseHTTPRequestHandler):
     def answer(self, status, body):
         data = json.dumps(body).encode()
@@ -202,9 +209,11 @@ class Control(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("content-length") or 0))
         try:
             if method == "GET" and parts == ["health"]:
-                return self.answer(503 if state == "starting" else 200, {"state": state})
+                return self.answer(503 if state == "starting" else 200, {"state": state, "flows": sorted(flows)})
             if state != "ready":
                 return self.answer(503, {"error": "The app's flows are still starting. Try again in a moment."})
+            if method == "GET" and parts == ["upcoming"]:
+                return self.answer(200, upcoming())
             if method == "GET" and parts == ["failed"]:
                 return self.answer(200, failed(float(query.get("since", 0))))
             if method == "GET" and parts[0] == "runs" and len(parts) == 2:

@@ -325,7 +325,6 @@ await check('every Settings row opens its screen and Back returns', async () => 
       ['Plugins & skills', 'plugins', (s) => s.getByRole('tab', { name: 'Skills' })],
       ['OpenCode providers', 'providers', (s) => s.locator('.providers')],
       ['OpenCode settings', 'opencode', (s) => s.locator('.opencode-settings, .opencode-setup').or(s.getByRole('button', { name: 'Forms' }))],
-      ['Credentials', 'credentials', (s) => s.getByRole('textbox', { name: 'Secret name' })],
       ['History', 'history', (s) => s.getByRole('textbox', { name: 'Find a past chat' })],
       ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
       ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],
