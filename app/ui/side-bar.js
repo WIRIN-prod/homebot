@@ -33,7 +33,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
   const { isMobile } = useSidebar();
   const covered = (atHome || boardOpen) && !isMobile; // Home and the board are what you are on, not the list beside it
   const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="px-3" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
-  const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={tab === key && !covered} onClick={() => { setTab(key); if (key === 'chats' && covered) onNewChat(); if (key === 'apps') onApps(); }} {...extra}/>;
+  const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={tab === key && !covered} onClick={() => { setTab(key); if (key === 'chats' && atHome && !isMobile) onNewChat(); if (key === 'apps') onApps(); }} {...extra}/>;
   return <>
     <Drawer signal={moves}/>
     <Sidebar>
