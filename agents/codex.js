@@ -4,7 +4,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import { fingerprint } from './config.js';
 import { clip, imageFiles, terminalEnv } from './claude.js';
-import { UI_NAMES } from './ui-tools.js';
+import { appUi, UI_NAMES } from './ui-tools.js';
 
 const POLICY = { ask: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' }, edits: { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, read: { approvalPolicy: 'on-request', sandbox: 'read-only' } };
 const STATUS = { inProgress: 'running', completed: 'ok', failed: 'error', declined: 'error' };
@@ -20,7 +20,7 @@ export function codexItem(i) {
   if (i.type === 'mcpToolCall') {
     // the result is MCP content blocks; a call the service refused (isError) is a failed step, so the page draws no element for it
     const text = i.error?.message || (i.result?.content || []).map((c) => c?.text || '').join('\n');
-    return { ...tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], text, !!i.error || i.result?.isError === true), ...(i.server === 'homebot' && UI_NAMES.has(i.tool) ? { ui: { tool: i.tool, data: i.arguments ?? {} } } : {}) };
+    return { ...tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], text, !!i.error || i.result?.isError === true), ...(i.server === 'homebot' && UI_NAMES.has(i.tool) ? { ui: { tool: i.tool, data: i.arguments ?? {} } } : i.server === 'homebot' ? appUi(i.tool, i.arguments) : {}) };
   }
   if (i.type === 'webSearch') return tool('Web search', i.query || '');
   return null;

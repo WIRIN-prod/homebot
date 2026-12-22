@@ -188,16 +188,22 @@ export function fakeApps({ demo = false, notices = null, now = Date.now, ...opti
   if (demo) {
     old.plantRun();
     old.plant({ id: 'digest', name: 'Old digest', description: 'Made before the new platform', cron: '30 8 * * *' });
-    // the demo app's page and backend, served here in place of its container
-    const server = http.createServer((req, res) => {
-      const url = new URL(req.url, 'http://app');
-      if (url.pathname === '/api/forecast') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ text: `Forecast for ${url.searchParams.get('city')} is ready.` })); }
-      const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1), file = DEMO.files[`ui/${name}`];
-      res.writeHead(file === undefined ? 404 : 200, { 'content-type': { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/javascript' }[name.split('.').pop()] || 'text/plain' });
-      res.end(file);
-    }).listen(0, '127.0.0.1');
-    server.unref();
-    box.address = async (id) => (box.find({ id }) ? `127.0.0.1:${server.address().port}` : '');
+    // each app's own page, and the demo's backend, served here in place of its container
+    const servers = new Map(); // app id: its stand-in
+    const serve = (id) => new Promise((resolve) => {
+      const server = http.createServer((req, res) => {
+        const url = new URL(req.url, 'http://app');
+        if (url.pathname.startsWith('/api/')) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify(url.pathname === '/api/forecast' ? { text: `Forecast for ${url.searchParams.get('city')} is ready.` } : []));
+        }
+        const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1), file = box.find({ id }) && box.files(id)[`ui/${name}`];
+        res.writeHead(file ? 200 : 404, { 'content-type': { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/javascript' }[name.split('.').pop()] || 'text/plain' });
+        res.end(file || '');
+      }).listen(0, '127.0.0.1', () => resolve(`127.0.0.1:${server.address().port}`));
+      server.unref();
+    });
+    box.address = async (id) => { if (!box.find({ id })) return ''; if (!servers.has(id)) servers.set(id, serve(id)); return servers.get(id); };
     (async () => {
       for (const app of [DEMO, ...MORE]) { await api.test(app); await api.create(app); }
       // a second version of one, to go back from

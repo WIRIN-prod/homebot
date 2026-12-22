@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ASKED, check, imagePaths, unmarked } from './ui-tools.js';
+import { ASKED, check, imagePaths, unmarked, appUi } from './ui-tools.js';
 
 const DOT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 // a valid call for each UI tool, for the stand-in and the tests
@@ -50,7 +50,12 @@ export function fakeRun(home) {
   };
 }
 
-export const board = { tool: null, workflow: null, ticket: null, apps: null }; // the staging stack's ticket, workflow and New ticket draft tools, and apps, set by server.js
+export const board = { tool: null, workflow: null, ticket: null, apps: null, appTool: null };
+// what the stand-in builds for New app
+const NEW_APP = { id: 'shopping-list', name: 'Shopping list', description: 'A list you add to from any phone', secrets: ['shop-key'], files: {
+  'main.py': 'from homebot import app, step\n\n@step\ndef list_items():\n    return []\n\n@app.get("/api/items")\ndef items():\n    return list_items()\n',
+  'ui/index.html': '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Shopping list</title><h1>Shopping list</h1>\n',
+}, calls: [{ path: '/api/items' }] }; // the staging stack's ticket, workflow and New ticket draft tools, and apps, set by server.js
 // walks a ticket's workflow as task-flow.py does, one step after another
 export async function fakeFlow(tasks, id) {
   for (const { id: step } of tasks.order(id).steps) {
@@ -132,6 +137,21 @@ export function fakeProvider(name) {
           const use = (tool, args) => board.tool({ key: `${name}:${chatId}`, cwd: chat.cwd, mode, ask: (a) => ask(a, abort.signal) }, tool, args);
           try { say(await use('ticket_create', { title: 'Export the report as CSV', text: 'A button that downloads the report as a CSV file.', type: 'story', priority: 'medium', labels: ['report'] })); }
           catch (e) { say(`That did not work: ${e.message}`); }
+          emit({ type: 'state', state: 'idle' }); return;
+        }
+        if (board.appTool && text.startsWith('Build me a Homebot app')) { // New app: test, ask, create, as an agent does
+          const call = async (tool) => {
+            const made = { id: `t${++n}`, kind: 'tool', name: `mcp__homebot__app_${tool}`, summary: `app_${tool}`, files: [], status: 'running', output: '', ...appUi(`app_${tool}`, NEW_APP) };
+            item(made);
+            await new Promise((r) => setTimeout(r, 600));
+            const output = await board.appTool(`${name}:${chatId}`, tool, NEW_APP);
+            if (!stopped) item({ ...made, status: 'ok', output });
+            return output;
+          };
+          await call('test');
+          const made = await call('create');
+          if (stopped) return;
+          say(made.startsWith('{') ? 'It is ready: the card above has what is left.' : 'Okay, I did not create it.');
           emit({ type: 'state', state: 'idle' }); return;
         }
         if (/wait/.test(text)) return;

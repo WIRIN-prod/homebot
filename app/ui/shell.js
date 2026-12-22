@@ -29,7 +29,7 @@ import { useGit } from './git-bar';
 import ChatPane from './chat';
 import HomeScreen from './home';
 import OverviewTab from './phone/overview-tab';
-import { AppList, OVERVIEW, TASKS, useApps } from './apps';
+import { AppList, APPS, OVERVIEW, TASKS, useApps } from './apps';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
 import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
@@ -38,7 +38,7 @@ import SettingsTab, { SettingsScreen } from './phone/settings-tab';
 import ProjectsTab from './phone/projects-tab';
 import ProjectScreen from './phone/project-screen';
 import { markSeen } from '../../lib/seen';
-import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from '../../lib/chat';
+import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile, PROVIDERS } from '../../lib/chat';
 import { mayLeave, unsavedAt } from '../../lib/unsaved';
 
 // fetched when first opened: most visits need neither the terminal nor Customize
@@ -47,6 +47,7 @@ const MemoryPane = dynamic(() => import('./memory'), { ssr: false, loading: () =
 const AppPane = dynamic(() => import('./apps-screens').then((m) => m.AppPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const TasksPane = dynamic(() => import('./tasks').then((m) => m.TasksPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const PrefectView = dynamic(() => import('./prefect-views').then((m) => m.PrefectView), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
+const AppsHome = dynamic(() => import('./apps-home'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const Customize = dynamic(() => import('./customize'), { ssr: false });
 const readRoute = () => { const q = new URLSearchParams(location.search);
@@ -421,6 +422,17 @@ export default function Shell({ hostRoot, home }) {
   const sideKey = fresh ? 'new' : term ? `term:${term}` : sid || past ? `chat:${sid || past}` : appId ? `app:${appId}` : `memory:${route?.memory}`;
   const boardProps = { newTicket, onNewTicket: () => setNewTicket(false), projects, onSession: openChat, onAnswer: answer, ticket: route.ticket, onTicket: (id) => navigate({ ticket: id }), refresh: workspace.refresh,
     drawChat: (id, hello = 'Say what this workflow should do or what to change. You see each change on the graph, and nothing counts until you save it.') => { const s = workspace.all.find((x) => x.id === id); return s && <ChatPane key={id} side session={s} hello={hello} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh}/>; } };
+  const askAgent = (text) => { setShared({ messages: [text] }); newChat(); };
+  // New app: the chat is made and told at once, so the agent starts without another click
+  const buildApp = async (what) => {
+    const stored = localStorage.getItem('homebot-new-agent');
+    const { session } = await agentApi('sessions', { provider: PROVIDERS[stored] ? stored : 'claude', cwd: hostRoot, project: '', mode: 'ask', model: '', effort: '' });
+    try { await agentApi(`sessions/${session.id}/send`, { text: `Build me a Homebot app: ${what}\n\nAsk me only what you cannot decide yourself. Read app_guide, try it with app_test, then app_create: I approve it on a card.`, files: [] }); }
+    catch (e) { await agentApi(`sessions/${session.id}/close`, {}).catch(() => {}); throw e; }
+    await workspace.refresh();
+    openChat(session.id);
+  };
+  const appsHome = (props) => <AppsHome apps={appsData.apps} error={appsData.error} reload={appsData.reload} onOpen={openApp} onAsk={askAgent} onBuild={buildApp} {...props}/>;
   const sidePane = <>
           {sid&&!chatSession&&(workspace.loaded
             ? <Empty className="chat-pane h-full"><EmptyHeader><EmptyTitle>That session is closed.</EmptyTitle></EmptyHeader><EmptyContent><Button variant="outline" onClick={()=>navigate({s:'',path:''},{replace:true})}>Back to files</Button></EmptyContent></Empty>
@@ -433,10 +445,11 @@ export default function Shell({ hostRoot, home }) {
             onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
             onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
             onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}
+          {appId===APPS&&appsHome({ nav: paneNav })}
           {appId===OVERVIEW&&<AppsDashboard apps={appsData.apps} onOpen={openApp} nav={paneNav}/>}
           {appId===TASKS&&<TasksPane nav={paneNav} {...boardProps}/>}
-          {appId.startsWith('_')&&appId!==OVERVIEW&&appId!==TASKS&&<PrefectView id={appId} onOpen={openApp} nav={paneNav}/>}
-          {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={(text)=>{setShared({messages:[text]});newChat();}} onReload={appsData.reload} onOpenChat={openPast} nav={paneNav} onClose={()=>navigate({app:''},{replace:true})}/>}
+          {appId.startsWith('_')&&appId!==APPS&&appId!==OVERVIEW&&appId!==TASKS&&<PrefectView id={appId} onOpen={openApp} nav={paneNav}/>}
+          {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={askAgent} onReload={appsData.reload} onOpenChat={openPast} nav={paneNav} onClose={()=>navigate({app:''},{replace:true})}/>}
           {route?.memory&&<MemoryPane key={route.memory} cwd={route.memory} nav={paneNav}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
             sessions={sessions} tabs={narrow?addTab(tabs||[],{kind:'term',id:term}).filter((t)=>t.kind==='term').map((t)=>t.id):null} onSwitch={openSession} onCloseTab={(id)=>shutTab({kind:'term',id})}
@@ -453,8 +466,7 @@ export default function Shell({ hostRoot, home }) {
   const phoneTabs = {
     projects: <ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })}/>,
     overview: <OverviewTab workspace={workspace} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}/>,
-    // today's list, with 44px phone rows
-    apps: <TabPage title="Apps"><div className="[&_[data-slot=sidebar-group-label]]:px-4 [&_[data-slot=sidebar-menu-button]]:min-h-11 [&_[data-slot=sidebar-menu-button]]:px-4">{appList}</div></TabPage>,
+    apps: <TabPage title="Apps">{appsHome({ title: false })}</TabPage>,
     board: <div className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div>,
     settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,
   };
@@ -469,7 +481,7 @@ export default function Shell({ hostRoot, home }) {
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={chatList}
       files={filesList}
-      onApps={() => { if (!readRoute().app) openApp(OVERVIEW); }}
+      onApps={() => { if (!readRoute().app) openApp(APPS); }}
       onBoard={() => openApp(TASKS)} boardOpen={appId === TASKS}
       apps={appList}
       history={pastChats}/>

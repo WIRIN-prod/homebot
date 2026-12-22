@@ -815,6 +815,7 @@ export function createAppBox({
       return { ...m, running: s.running && !s.restarts, address: s.ip ? `http://${s.ip}:${PORT}` : '' };
     },
     list: () => ids().sort().map(manifest),
+    waking: (id) => waking.has(id),
     // for the gate: which app a port or a name belongs to, and where its container answers ('' while it does not run)
     find: ({ id, port }) => (id !== undefined ? ID_RE.test(id) && manifest(id) : ids().map(manifest).find((m) => m.port === port)) || null,
     // the gate asks for every request of a signed-in visitor, so this is also what counts as a visit

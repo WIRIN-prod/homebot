@@ -9,7 +9,6 @@ import { Badge } from '@/components/ui/badge';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -18,7 +17,7 @@ import { Problem } from './forms';
 import StatusDot from './status-dot';
 import AppCanvas from './app-canvas';
 import Versions from './app-versions';
-import { Access, addresses, Schedule, Secrets, SettingsForm, specOf, Webhook } from './app-forms';
+import { Access, addresses, MissingSecrets, Schedule, Secrets, SettingsForm, specOf, Webhook } from './app-forms';
 import { agentApi, ago } from '../../lib/chat';
 import { sayCron } from '../../lib/canvas';
 import { BAD, BAR, FAILED, OK, OVERVIEW, dot, runView, sec, when } from './apps';
@@ -151,7 +150,6 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
   const [last, setLast] = useState(null); // the newest finished run, in full
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const [sec_, setSec] = useState({});
   const [tab, setTab] = useState('canvas');
   const [chosen, setChosen] = useState(''); // the run on the canvas; '' is the newest
   const [nudge, setNudge] = useState(0);
@@ -229,12 +227,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
         {stopped && <Alert className="app-stopped"><AlertTitle>Not running</AlertTitle><AlertDescription className="whitespace-pre-wrap break-words">{app.stopped || app.wakeFailed || 'Its container is not running.'}</AlertDescription>
           <AlertAction><Button size="sm" variant="outline" disabled={busy === 'start'} onClick={() => act('start', () => agentApi(`apps/${id}/start`, {}))}>Start</Button></AlertAction></Alert>}
         {missing.length > 0 && <Alert className="app-need"><AlertTitle>Add {missing.length > 1 ? `${missing.length} secrets` : 'a secret'} before it can run</AlertTitle>
-          <AlertDescription className="flex flex-col gap-2">
-            <span>Keys and passwords belong to this app alone. The agents never see the values.</span>
-            {missing.map((name) => <form key={name} className="flex gap-2" onSubmit={(e) => { e.preventDefault(); act('sec', async () => { await agentApi(`apps/${id}/secrets`, { name, value: sec_[name] }); setSec({ ...sec_, [name]: '' }); }); }}>
-              <span className="flex w-40 shrink-0 items-center text-sm font-medium">{name}</span>
-              <Input aria-label={`Value for ${name}`} type="password" autoComplete="off" value={sec_[name] || ''} onChange={(e) => setSec({ ...sec_, [name]: e.target.value })}/>
-              <Button type="submit" variant="outline" disabled={!sec_[name]}>Save</Button></form>)}
+          <AlertDescription><MissingSecrets app={app} missing={missing} onSaved={async () => { await load(); onReload(); }}/>
           </AlertDescription></Alert>}
 
         {failed && <Alert variant="destructive" className="app-failed"><AlertTitle>The last run failed</AlertTitle>

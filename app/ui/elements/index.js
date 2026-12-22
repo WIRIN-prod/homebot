@@ -7,11 +7,12 @@ import Diagram from './diagram';
 import DataTable from './data-table';
 import Chart from './chart';
 import InfoCard from './info-card';
+import { AppBuild, AppReady } from './app';
 import ChoiceAsk from './choice-ask';
 import ConfirmAsk from './confirm-ask';
 import FormAsk from './form-ask';
 
-export const ELEMENTS = { show_image: ImageViewer, show_diagram: Diagram, show_table: DataTable, show_chart: Chart, show_card: InfoCard, ask_choice: ChoiceAsk, ask_confirm: ConfirmAsk, ask_form: FormAsk };
+export const ELEMENTS = { show_image: ImageViewer, show_diagram: Diagram, show_table: DataTable, show_chart: Chart, show_card: InfoCard, ask_choice: ChoiceAsk, ask_confirm: ConfirmAsk, ask_form: FormAsk, app_build: AppBuild, app_ready: AppReady };
 
 // what the chat lends its elements: where a picture loads from ({ url } | { link } | {}), opening a file, and its Markdown
 export const ElementContext = createContext({ image: () => ({}), open: () => null, markdown: (text) => text });

@@ -146,6 +146,12 @@ test('a chat creates an app only after the user’s yes, and gets a link back', 
   assert.match(await hub.appTool(tid, 'test', app), /"passed": true/);
   assert.equal(await hub.appTool(tid, 'create', app), 'The user said no.');
   assert.match(asked[0].title, /Create the app “todo” with its own page \(runs 0 9 \* \* \*\)\?/);
+  // the card lists what the yes is for
+  assert.equal(asked[0].yes, 'Create it');
+  assert.deepEqual([asked[0].app.page, asked[0].app.claude, asked[0].app.schedules.map((x) => x.cron)], [true, false, ['0 9 * * *']]);
+  answer = 'deny';
+  await hub.appTool(tid, 'create', { ...app, access: ['The printer'], files: { ...app.files, 'main.py': `from homebot import app, ask\n` } });
+  assert.deepEqual([asked[1].app.claude, asked[1].app.access], [true, ['The printer']]);
   answer = 'allow';
   assert.match(await hub.appTool(tid, 'create', app), /"link": "https:\/\/homebot\.local:\d+\/"/);
 });

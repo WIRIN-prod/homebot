@@ -22,7 +22,13 @@ await check('the Apps rail button lists the apps with their schedule', async () 
   await row.waitFor();
   assert.match(await row.innerText(), /0 7 \* \* \*/);
 });
-await check('the Apps tab opens a dashboard: run bars, state counts, runs by app, steps and the worker', async () => {
+await check('the Apps tab opens a card per app, saying its state and what starts it', async () => {
+  const card = page.getByRole('region', { name: 'Apps', exact: true }).getByRole('group', { name: 'Morning weather' });
+  await card.waitFor();
+  assert.match(await card.innerText(), /Running[\s\S]*Every day at 07:00 · Its page[\s\S]*Last ran/);
+});
+await check('the Dashboard row opens one: run bars, state counts, runs by app, steps and the worker', async () => {
+  await page.locator('.app-overview-row').click();
   const dash = page.getByRole('region', { name: 'Apps overview' });
   await dash.waitFor();
   await dash.locator('.run-bar').first().waitFor();
@@ -55,7 +61,7 @@ await check('Run adds a run to the history', async () => {
   await run().click();
   await page.waitForFunction((n) => document.querySelectorAll('.app-run').length > n, before, { timeout: 12000 });
   await page.locator('.app-run button').first().click();
-  await page.locator('.app-steps').getByText('fetch_forecast').waitFor();
+  await page.locator('.app-steps').getByText('fetch_forecast').first().waitFor();
 });
 await check('an old app is listed as not moved yet: it can be run, but not changed', async () => {
   await page.locator('.app-row', { hasText: 'Old digest' }).locator('.app-old').waitFor();

@@ -16,6 +16,7 @@ const appFields = { id: { type: 'string', description: 'lowercase letters, digit
   calls: { type: 'array', items: { type: 'object' }, description: 'app_test: what to try, like {"method", "path", "body", "status", "contains"} or {"flow", "parameters"}' },
   schedules: { type: 'object', description: 'flow name → {"cron", "timezone"}' }, webhook: { type: 'string', description: 'the flow a webhook call starts' },
   settings: { type: 'object', description: 'step or flow name → its arguments’ defaults' }, secrets: { type: 'array', items: { type: 'string' } },
+  access: { type: 'array', items: { type: 'string' }, description: 'app_create: what the user must still allow under Access for it to work, in words; shown on the approval card' },
   reason: { type: 'string', description: 'app_create and app_update: one line saying what this version does or changes' } };
 const APP_TOOLS = {
   app_guide: ['How to write an app for Homebot (read this before writing one).', obj({})],

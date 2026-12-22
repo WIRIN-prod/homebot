@@ -315,7 +315,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!chat) return { state: ended.get(key) || 'idle', line: '' };
       const asking = chat.asks.values().next().value?.ask;
       const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text && !i.parent);
-      const ask = asking && (({ id, kind, title, detail = '', yes, no }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }), ...(yes ? { yes, no } : {}) }))(asking);
+      const ask = asking && (({ id, kind, title, detail = '', yes, no, app }) => ({ id, kind, title, ...(app || detail.length > ASK_IN_LIST ? { long: true } : { detail }), ...(yes ? { yes, no } : {}) }))(asking);
       return { state: asking ? 'needs' : chat.working ? 'working' : ended.get(key) || 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
     },
     // the newest thing the agent said, for showing where a chat stands without opening it
@@ -514,7 +514,13 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (change) {
         if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
         if (chat.mode !== 'auto' || tool === 'delete') {
-          const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.reason || a.description || a.name || a.id || ''), ...(tool === 'delete' ? { stay: true } : {}) });
+          // for a new app the card lists what the person is saying yes to (lib/app-state.js words it)
+          const card = tool === 'create' ? { yes: 'Create it', no: 'Not yet', app: {
+            description: String(a.description || a.name || ''), page: !!page, webhook: !!a.webhook, secrets: [a.secrets].flat().filter(Boolean).map(String),
+            schedules: Object.values(a.schedules || {}).map((s) => ({ cron: String(s?.cron || ''), timezone: String(s?.timezone || '') })),
+            claude: Object.entries(a.files || {}).some(([name, text]) => /^(main\.py|server\.js|flows\.py)$/.test(name) && /(from homebot import[^\n]*\bask\b|\bask\b[^\n]*from ['"]homebot['"])/.test(text)),
+            access: [a.access].flat().filter(Boolean).map((x) => String(x).slice(0, 200)) } } : {};
+          const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.reason || a.description || a.name || a.id || ''), ...card, ...(tool === 'delete' ? { stay: true } : {}) });
           if (reply.decision === 'deny') return reply.message || 'The user said no.';
         }
       }

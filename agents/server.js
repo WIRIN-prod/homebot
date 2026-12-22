@@ -442,7 +442,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const helpers = fake ? undefined : createHelpers({ opencode });
   const drafts = createDrafts({ workspace, hub, tasks, helpers, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'workflow-drafts.json') });
   const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, helpers, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'ticket-drafts.json') });
-  if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; board.apps = apps; apps.old.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
+  if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; board.apps = apps; board.appTool = (key, tool, args) => hub.appTool(hub.terminalId(key), tool, args); apps.old.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
   const appFailed = (app, text) => {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text, url: `/?app=${encodeURIComponent(app)}` });
     if (!fake) notify({ kind: 'failed', title: app, text }).catch(() => {}); // ntfy out of reach must not stop the service

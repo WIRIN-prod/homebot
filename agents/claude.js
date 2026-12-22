@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { KEEPS } from './check.js';
 import { claudeMcp, fingerprint } from './config.js';
-import { UI_NAMES } from './ui-tools.js';
+import { appUi, UI_NAMES } from './ui-tools.js';
 
 export const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}\n… (cut)` : s);
 const textOf = (content) => (typeof content === 'string' ? content : (content || []).map((c) => c.text || '').join('\n'));
@@ -77,7 +77,7 @@ function extras(name, input = {}) {
   if (name === 'ExitPlanMode') return { plan: clip(String(input.plan || '')) };
   const ui = name.startsWith('mcp__homebot__') && name.slice(14);
   if (UI_NAMES.has(ui)) return { ui: { tool: ui, data: input } }; // the page draws it
-  return {};
+  return appUi(ui, input);
 }
 
 const COMPACTED = 'This session is being continued from a previous conversation';

@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Problem } from './forms';
 import { agentApi } from '../../lib/chat';
 import { sayCron } from '../../lib/canvas';
 
@@ -155,4 +156,25 @@ export function Secrets({ app, act }) {
       <Input aria-label="Secret name" placeholder="name" value={sec.name || ''} onChange={(e) => setSec({ ...sec, name: e.target.value })}/>
       <Input aria-label="Secret value" type="password" autoComplete="off" placeholder="value" value={sec.value || ''} onChange={(e) => setSec({ ...sec, value: e.target.value })}/>
       <Button type="submit" variant="outline" disabled={!sec.name || !sec.value}><Plus data-icon="inline-start"/>Add</Button></form></section>;
+}
+
+// the secrets an app still needs, typed in place: on its screen, and in the chat that made it
+export function MissingSecrets({ app, missing, onSaved }) {
+  const [values, setValues] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (e, name) => {
+    e.preventDefault(); setBusy(true); setError('');
+    try { await agentApi(`apps/${app.id}/secrets`, { name, value: values[name] }); setValues((v) => ({ ...v, [name]: '' })); await onSaved(); }
+    catch (err) { setError(err.message); }
+    setBusy(false);
+  };
+  return <div className="flex flex-col gap-2">
+    <span>Keys and passwords belong to this app alone. The agents never see the values.</span>
+    {missing.map((name) => <form key={name} className="flex flex-wrap gap-2" onSubmit={(e) => save(e, name)}>
+      <span className="flex w-40 shrink-0 items-center text-sm font-medium">{name}</span>
+      <Input className="min-w-40 flex-1" aria-label={`Value for ${name}`} type="password" autoComplete="off" value={values[name] || ''} onChange={(e) => setValues({ ...values, [name]: e.target.value })}/>
+      <Button type="submit" variant="outline" disabled={busy || !values[name]}>Save</Button></form>)}
+    <Problem>{error}</Problem>
+  </div>;
 }

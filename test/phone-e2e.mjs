@@ -422,11 +422,11 @@ await check('Apps tab opens an app as a pushed screen', async () => {
     await p.goto(`${BASE}/?tab=apps`);
     const tab = p.locator('.phone-pager section[aria-label=Apps]');
     assert.equal((await tab.locator('header h1').innerText()).trim(), 'Apps');
-    await tab.locator('.app-overview-row').waitFor();
+    await tab.locator('.apps-dash').waitFor();
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
     await p.waitForTimeout(300);
     await p.screenshot({ path: `${SHOTS}/phone-apps.png` });
-    await tab.locator('.app-overview-row').tap();
+    await tab.locator('.apps-dash').tap();
     await p.waitForFunction(() => /app=_overview/.test(location.search), null, { timeout: 5000 });
     await p.locator('.phone-stack .phone-screen').waitFor();
     assert.equal(await bar(p).isVisible(), false, 'the app covers the tab bar');

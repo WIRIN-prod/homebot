@@ -89,6 +89,9 @@ works, for example [{"method": "POST", "path": "/api/items", "body": {"text": "m
 2xx answer (or "status"), holding "contains" when given; a flow must complete. A secret that is not set yet is missing
 in the test too, so do not list a call that needs it. Fix what the output says, then app_create.
 
+The user reads name and description on the card that asks to create it: write both in plain words. Ask the user only
+what you cannot sensibly decide yourself. If it needs access they must allow (a device at home), say so in "access".
+
 To change an app: app_get gives its files; send all of them back, changed, to app_test and then app_update.
 With app_create and app_update give "reason", one line saying what this version does or changes; the user sees it in the
 app's list of versions and can go back to any of the last 10.
@@ -119,7 +122,8 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const [last] = box.runs(id, { limit: 1 });
     const [up, next] = await Promise.all([running(id), box.upcoming(id)]);
     return { id, name: m.name, description: m.description || '', cron: schedule?.cron || '', timezone: schedule?.timezone || '', flow: flow || '', active: !m.paused, paused: !!m.paused, asleep: !!m.asleep,
-      secrets: m.secrets || [], ui: box.hasPage(id), port: m.port, running: up, last: last && brief(last), next: next[0]?.at || 0 };
+      secrets: m.secrets || [], missing: (m.secrets || []).filter((s) => !box.secretNames(id).includes(s)), ui: box.hasPage(id), port: m.port, running: up,
+      starting: box.waking(id), stopped: m.stopped || '', wakeFailed: m.wakeFailed || '', hooked: !!m.hook, schedules: Object.values(m.schedules || {}).map((s) => s.cron).filter(Boolean), last: last && brief(last), next: next[0]?.at || 0 };
   }
 
   // the old apps, from Prefect; their folders alone when it does not answer, so they never hide the others
