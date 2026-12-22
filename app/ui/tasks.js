@@ -20,7 +20,8 @@ import { when } from './apps';
 import { Preview } from './files';
 import MergeButton from './merge-pr';
 import { DOT, Field, Graph, NONE, Pick, themeNow, Toggle, WorkflowEditor } from './workflow-editor';
-import { agentApi } from '../../lib/chat';
+import { AGENT_ICON } from './projects';
+import { agentApi, PROVIDERS } from '../../lib/chat';
 
 const ROLES = [['backlog', 'Backlog (new tickets land here)'], ['todo', 'To-do (waiting to start)'], ['work', 'Working (dropping a card here starts it)'], ['needs', 'Needs you'], ['done', 'Done']];
 const COLORS = ['gray', 'blue', 'green', 'amber', 'red', 'violet', 'teal'];
@@ -154,6 +155,23 @@ function Inside({ progress: { done, total, unit } }) {
 // a step's sessions: one for each ticket inside being built at once, else the step's own
 const sessionsOf = (s) => s?.open || (s ? [s] : []);
 
+const AGENT_TINT = { claude: 'text-claude', codex: 'text-codex', opencode: 'text-opencode' };
+
+// one mark for each agent at work, those that need you first; a "!" as well as the colour
+function Agents({ list }) {
+  if (!list?.length) return null;
+  const sorted = [...list].sort((a, b) => (b.state === 'needs') - (a.state === 'needs'));
+  const what = (a) => `${PROVIDERS[a.agent]}: ${a.sub ? `#${a.sub.n} ${a.sub.title}` : a.step}`;
+  const word = (a) => (a.state === 'needs' ? 'needs you' : 'working');
+  const more = sorted.slice(3);
+  return <span className="card-agents flex items-center gap-1">
+    {sorted.slice(0, 3).map((a) => { const Icon = AGENT_ICON[a.agent]; return <span key={a.session} className={`flex items-center ${AGENT_TINT[a.agent]}`} title={what(a)}>
+      <Icon className="size-3.5" aria-hidden="true"/>{a.state === 'needs' && <span className="text-xs font-bold text-warning" aria-hidden="true">!</span>}
+      <span className="sr-only">{what(a)}, {word(a)}. </span></span>; })}
+    {more.length > 0 && <span className="text-xs text-muted-foreground tabular-nums" title={more.map(what).join('\n')}><span aria-hidden="true">+{more.length}</span><span className="sr-only">{more.map((a) => `${what(a)}, ${word(a)}`).join('. ')}. </span></span>}
+  </span>;
+}
+
 function Card({ board, t, all, onOpen, onDrag }) {
   const parent = t.parent && all.find((x) => x.id === t.parent);
   return <button type="button" draggable={t.state !== 'running'} onDragStart={(e) => { e.dataTransfer.setData('text/plain', t.id); onDrag?.(t.id); }} onClick={() => onOpen(t.id)}
@@ -163,6 +181,7 @@ function Card({ board, t, all, onOpen, onDrag }) {
       {t.points != null && <span className="rounded-full bg-muted px-2 text-xs tabular-nums" title="Story points">{t.points}</span>}
       {t.priority === 'urgent' || t.priority === 'high' ? <span className="rounded-full bg-destructive/10 px-2 text-xs text-destructive" title={`${t.priority} priority`}>{t.priority === 'urgent' ? '!!' : '!'}</span> : null}
       <span className="flex-1"/>
+      <Agents list={t.agents}/>
       {t.author === 'ai' && <Bot className="size-3.5 text-muted-foreground" aria-label="Added by the AI"/>}
       {t.state !== 'idle' && <StatusDot state={DOT[t.needs ? 'needs' : t.state]}/>}
     </div>

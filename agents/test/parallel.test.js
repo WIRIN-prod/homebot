@@ -92,7 +92,7 @@ test('independent sub-tickets build at once, each in its own worktree; a depende
   const [text] = await said(hub, a.chat);
   assert.ok(text.includes(dirs[0]) && text.includes(`${branch}--2`) && /beside you/.test(text), text);
   assert.equal((await tasks.status(id, 'implement')).name, 'Implement · #2, #3');
-  assert.equal(card(tasks, id).line, 'Implement: #2, #3');
+  assert.equal(card(tasks, id).line, 'Implement: 2 working');
 
   await build(tasks, workspace, a, 'one');
   await until(() => card(tasks, made.one.id).column === 'done');
@@ -373,4 +373,48 @@ test('a sub-ticket its own session marks done is done only once its work is join
   await tasks.status(id, 'implement');
   assert.notEqual(card(tasks, made.a.id).column, 'done');
   assert.equal(impl(tasks, id).open.length, 1);
+});
+
+test('the card lists the agents at work and sums several up; a question or an error comes first', async (t) => {
+  const { tasks, workspace } = setup(t);
+  const { id, made } = await planned(tasks, ['a', 'b', 'c']);
+  const agents = () => card(tasks, id).agents;
+  assert.deepEqual(agents(), [], 'nothing runs yet');
+  await tasks.start(id, 'implement');
+  const [a, b, c] = await open(tasks, id, 3);
+  assert.deepEqual(agents()[0], { agent: 'claude', step: 'Implement', sub: { n: made.a.n, title: 'a' }, state: 'working', session: a.session });
+  assert.equal(agents().length, 3);
+  assert.equal(card(tasks, id).line, 'Implement: 3 working');
+
+  await until(() => turns.get(c.chat));
+  turns.delete(c.chat);
+  await workspace.send(c.session, { text: 'run it' });
+  await until(() => agents().some((x) => x.state === 'needs'));
+  assert.equal(card(tasks, id).line, 'Implement: 2 working, 1 needs you');
+
+  await report(tasks, a.chat, { failed: true, notes: 'cannot' });
+  await until(() => agents().length === 2);
+  assert.deepEqual(agents().map((x) => [x.session, x.state]), [[b.session, 'working'], [c.session, 'needs']]);
+  assert.equal(card(tasks, id).line, `#${made.a.n} could not be built · Implement: 1 working, 1 needs you`);
+
+  tasks.stop(id);
+  assert.deepEqual(agents(), []);
+});
+
+test('one session is listed without a sum, and none once its step is over', async (t) => {
+  const { tasks } = setup(t);
+  const s = await tasks.add({ project: 'p', title: 'Alone' });
+  await tasks.move(s.id, 'planning');
+  await tasks.start(s.id, 'plan');
+  const { chat, session } = await until(() => { const p = card(tasks, s.id).steps.plan; return p.chat && p; });
+  assert.deepEqual(card(tasks, s.id).agents, [{ agent: 'claude', step: 'Plan', state: 'working', session }]);
+  assert.equal(card(tasks, s.id).line, 'Plan');
+  await tool(tasks, chat, 'ticket_ask', { questions: [{ question: 'Which?' }] });
+  assert.equal(card(tasks, s.id).agents[0].state, 'needs');
+  assert.equal(card(tasks, s.id).line, 'Has questions for you');
+  await tasks.answer(s.id, 'plan', ['this one']);
+  await until(() => card(tasks, s.id).agents[0]?.state === 'working');
+  await report(tasks, chat, { notes: 'the plan' });
+  await until(() => card(tasks, s.id).steps.plan.state === 'done');
+  assert.deepEqual(card(tasks, s.id).agents, []);
 });

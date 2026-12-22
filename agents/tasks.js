@@ -542,6 +542,11 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const waitsOnYou = (s) => (s.state === 'asking' && !answeredInChat(s)) || (s.state === 'running' && !!s.chat && hub.state(s.chat)?.state === 'needs');
   const asksYou = (s) => s.state === 'gated' || records(s).some(waitsOnYou);
   const needsYou = (t) => Object.values(t.steps || {}).some(asksYou);
+  // the agents at work in a step, or waiting on you: what cards and the live view show
+  const agentsIn = (t, id) => (t.stopped ? [] : records(t.steps[id]).filter((r) => r.chat && ['running', 'asking'].includes(r.state)).map((r) => {
+    const node = actor(t, id), sub = r.sub && find(r.sub);
+    return { agent: node.provider, step: node.name, ...(sub ? { sub: { n: sub.n, title: sub.title } } : {}), state: waitsOnYou(r) ? 'needs' : 'working', session: r.session };
+  }));
   // where the card shows: a running ticket follows its step; a finished one goes to Done, a failed one to Needs you, unless you moved it since
   function columnOf(t) {
     const st = stateOf(t);
@@ -564,11 +569,17 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const name = actor(t, id).name;
     if (s.state === 'failed') return `${name} could not finish`;
     if (s.state === 'gated') return `${name} waits for your OK`;
+    if (records(s).some((x) => x.state === 'asking' && waitsOnYou(x))) return 'Has questions for you';
+    const here = agentsIn(t, id), lost = s.lost?.length ? `${numbers(s.lost)} could not be built · ` : '';
+    if (here.length > 1) {
+      const asks = here.filter((x) => x.state === 'needs').length, works = here.length - asks;
+      return `${lost}${name}: ${[works && `${works} working`, asks && `${asks} ${asks === 1 ? 'needs' : 'need'} you`].filter(Boolean).join(', ')}`;
+    }
     const r = records(s).find(waitsOnYou) || records(s).find((x) => x.state === 'asking');
-    if (r) return r.state !== 'asking' ? `${name} asks for permission` : waitsOnYou(r) ? 'Has questions for you' : name;
+    if (r) return r.state !== 'asking' ? `${name} asks for permission` : name;
     if (s.fix) return `${name}: fixing, round ${roundsNow(s)} of ${MAX_ROUNDS}`;
     const subs = records(s).map((x) => x.sub && find(x.sub)).filter(Boolean);
-    return subs.length > 1 ? `${name}: ${numbers(subs.map((x) => x.id))}` : subs[0] ? `${name}: #${subs[0].n} ${subs[0].title}` : name;
+    return `${lost}${subs.length > 1 ? `${name}: ${numbers(subs.map((x) => x.id))}` : subs[0] ? `${name}: #${subs[0].n} ${subs[0].title}` : name}`;
   }
   // the step sessions running now, in one column or on the whole board
   const busy = (columnId) => state.tasks.reduce((n, t) => n + Object.entries(t.steps || {}).reduce((m, [id, s]) => m + (!columnId || actor(t, id)?.column === columnId ? records(s).filter((r) => r.state === 'running').length : 0), 0), 0);
@@ -800,7 +811,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     return { ...t, chats: undefined, work: t.work && { ...t.work, notes: undefined },
       steps: t.steps && Object.fromEntries(Object.entries(t.steps).map(([id, s]) => [id, { ...slim(s), ...(s.rounds ? { rounds: s.rounds.map(({ found, fixed, ...r }) => r) } : {}), ...(s.open ? { open: s.open.map(slim) } : {}) }])),
       state: stateOf(t), column: columnOf(t), needs: needsYou(t), line: lineOf(t), nested: !!t.parent && !t.steps, workflowId: t.steps ? t.workflow.id : workflowFor(t),
-      after: t.after || [], started: started(t),
+      after: t.after || [], started: started(t), agents: Object.keys(t.steps || {}).flatMap((id) => agentsIn(t, id)),
       children: all.length, closed: all.filter(isDone).length, progress: progress(t) };
   };
   // the project an agent's ticket tools work on: its ticket's, or the project whose folder the chat is in
