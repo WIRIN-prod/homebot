@@ -28,3 +28,5 @@ Owner requests not yet built, in the order agreed. Each one gets its own design 
    - (owner's preferred idea) start a new session at each reset.
    The open problem is carrying over what the task was. Figure out later.
 8. **Messages sent while Claude is replying disappear after a reload** (found 2026-12-16, existing bug). Claude Code stores a message steered into a running turn as a `queued_command` attachment, not as a user message, and the history reader skips those. The model got the message; only the chat display loses it. Fix in the Claude history reader. Answers to chat questions already avoid this by waiting for the turn to end.
+
+Ideas from comparing Homebot with Orca (2026-12-22, ticket #58), not yet agreed or ordered: [assessment](specs/2026-12-22-orca-assessment.md).
