@@ -219,7 +219,8 @@ for (const backend of Object.keys(BACKENDS)) {
       assert.deepEqual((await s.call('/api/boom')).json, { error: 'The app failed, and its secrets file cannot be read.' });
 
       const refused = await s.call('/api/refused');
-      assert.deepEqual([refused.status, refused.json], [403, { error: 'Not for you' }]);
+      // a refusal keeps its status, and its words only when secrets can be hidden in them
+      assert.deepEqual([refused.status, refused.json], [403, { error: 'The app failed, and its secrets file cannot be read.' }]);
       const bad = await s.call('/api/keep', { method: 'POST', body: 'not json' });
       assert.equal(bad.status, 422);
       assert.equal(typeof bad.json.error, 'string');
@@ -296,7 +297,8 @@ test('a Node app reaches Homebot with its own key, and its flows beside the page
 app.get('/api/notify', async () => notify('hello', 'there', '/?app=made-up'));
 app.get('/api/ask', async () => ask('2+2?', { model: 'haiku' }));
 app.get('/api/start', async () => start('sync', { city: 'Pune' }));
-app.get('/api/state', async () => runState('r1'));`);
+app.get('/api/state', async () => runState('0b7e4c1a-1d2e-4f3a-9b8c-7d6e5f4a3b2c'));`);
+  writeFileSync(join(config, 'control.json'), JSON.stringify({ key: 'flows-key' }));
   writeFileSync(join(config, 'ask.json'), JSON.stringify({ url: `http://127.0.0.1:${ask.address().port}`, app: 'made-up', key: 'app-key' }));
   process.env.HOMEBOT_CONTROL_PORT = String(flows.address().port);
   const s = await start(app, tmp(), config);
@@ -309,8 +311,8 @@ app.get('/api/state', async () => runState('r1'));`);
   assert.deepEqual(seen.filter(([, url]) => !url.startsWith('/record/')), [
     ['POST', '/notify/made-up', 'Bearer app-key', { title: 'hello', text: 'there', link: '/?app=made-up' }],
     ['POST', '/ask/made-up', 'Bearer app-key', { prompt: '2+2?', model: 'haiku' }],
-    ['POST', '/run/sync?trigger=page', undefined, { city: 'Pune' }],
-    ['GET', '/runs/r1', undefined, ''],
+    ['POST', '/run/sync?trigger=page', 'Bearer flows-key', { city: 'Pune' }],
+    ['GET', '/runs/0b7e4c1a-1d2e-4f3a-9b8c-7d6e5f4a3b2c', 'Bearer flows-key', ''],
   ]);
   await s.stop();
 });

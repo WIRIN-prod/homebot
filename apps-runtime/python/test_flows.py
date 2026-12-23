@@ -478,20 +478,20 @@ class Record(unittest.TestCase):
         self.assertEqual(r["status"], "failed")
         self.assertIn("no •••", r["error"])
 
-        hooked = httpx.post(Flows.app.control + "/hook", content=b"{}", timeout=10).json()["run"]
+        hooked = httpx.post(Flows.app.control + "/hook", content=b"{}", headers=KEY, timeout=10).json()["run"]
         self.assertEqual((reported(hooked)["trigger"], reported(hooked)["name"]), ("webhook", "run"))
         self.assertEqual(reported(hooked)["steps"][0]["name"], "shout")
         clicked = httpx.post(Flows.app.page + "/api/start", timeout=10).json()["run"]
         self.assertEqual(reported(clicked)["trigger"], "page")
 
     def test_after_being_off_one_missed_run_is_made_up_and_being_busy_is_told(self):
-        busy = lambda: httpx.get(Flows.app.control + "/busy", timeout=10).json()["busy"]
+        busy = lambda: httpx.get(Flows.app.control + "/busy", headers=KEY, timeout=10).json()["busy"]
         until(lambda: busy() is False, 60)
         going = Flows.app.run("slow", {"seconds": 5}, wait=0)["run"]
         until(busy, 10)
         until(lambda: RUNS.get(going, {}).get("status") == "ok", 40)
         Flows.configure("app.json", Flows.manifest(schedules={"slow": {"cron": "* * * * *"}}, settings={"slow": {"seconds": 0}}))
-        until(lambda: httpx.get(Flows.app.control + "/upcoming", timeout=10).json(), 30)
+        until(lambda: httpx.get(Flows.app.control + "/upcoming", headers=KEY, timeout=10).json(), 30)
         Flows.app.stop()
         time.sleep(150)  # at least two runs are missed
         time.sleep((65 - time.time() % 60) % 60)  # started just after a minute, so no new one is due for a while
