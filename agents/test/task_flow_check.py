@@ -61,9 +61,10 @@ with get_client(sync_client=True) as c:
     print("task runs:", names, "renamed:", renamed)
     assert "Plan" in names and "Build" in names, names
     assert "Build · #2 Login" in renamed, renamed
-    md = {a.description: a.data for a in arts}
+    md = [a.data for a in arts]
     print("artifacts:", md)
-    assert md["Report of Plan"] == "# Plan\n\nThe **plan**." and md["Report of Build"] == "# Build\n\nBuilt #2.", md
+    # as text in a fence, so nothing in a report is live markup
+    assert sorted(md) == ["```text\nBuild\n\nBuilt #2.\n```", "```text\nPlan\n\nThe **plan**.\n```"], md
     by_id = {r.id: r.name for r in runs}
     assert all(by_id.get(a.task_run_id) for a in arts), "every report sits on a task run"
 

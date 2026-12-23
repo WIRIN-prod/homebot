@@ -131,6 +131,9 @@
 
 	route {
 		request_header -X-Homebot-Upstream
+		request_body {
+			max_size 10MB
+		}
 		# the agent service says who this is and which container the app is; its refusals and redirects go to the visitor
 		forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
 			uri /gate
@@ -147,6 +150,7 @@
 		}
 		reverse_proxy {http.request.header.X-Homebot-Upstream} {
 			header_up -X-Homebot-Upstream
+			stream_timeout 1h # a WebSocket opened before a sign-out or an expiry does not outlive it for long
 			header_down -Set-Cookie
 			header_down -Clear-Site-Data
 			header_down -Strict-Transport-Security

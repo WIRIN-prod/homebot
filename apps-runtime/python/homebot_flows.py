@@ -6,14 +6,17 @@ they change, so a new schedule, setting or secret needs no restart.
 import asyncio
 import fcntl
 import hashlib
+import hmac
 import importlib
 import inspect
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -249,6 +252,18 @@ def busy():
     return {"busy": bool(going or api("POST", "/flow_runs/filter", {"flow_runs": due, "limit": 1}))}
 
 
+def refused(headers, open_to_all):
+    """Why a request to port 8001 is not taken, or None. Homebot and the app's backend hold the app's key."""
+    # an address, never a name: a web page cannot point a name of its own at this container
+    if not re.fullmatch(r"(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?", headers.get("host", "")):
+        return "Refused."
+    if open_to_all:
+        return None
+    key = homebot._read("control.json").get("key")
+    given = headers.get("authorization", "").encode()
+    return None if key and hmac.compare_digest(given, f"Bearer {key}".encode()) else "Refused: this needs the app's key."
+
+
 class Control(BaseHTTPRequestHandler):
     def answer(self, status, body):
         data = json.dumps(body).encode()
@@ -262,8 +277,14 @@ class Control(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         parts = url.path.strip("/").split("/")
-        raw = self.rfile.read(int(self.headers.get("content-length") or 0))
         try:
+            why = refused(self.headers, method == "GET" and parts == ["health"])
+            if why:
+                return self.answer(403, {"error": why})
+            length = int(self.headers.get("content-length") or 0)
+            if not 0 <= length <= homebot.BODY:
+                return self.answer(413, {"error": "The request is larger than 10 MB."})
+            raw = self.rfile.read(length)
             if method == "GET" and parts == ["health"]:
                 return self.answer(503 if state == "starting" else 200, {"state": state, "flows": sorted(flows)})
             if state != "ready":
@@ -275,7 +296,7 @@ class Control(BaseHTTPRequestHandler):
             if method == "GET" and parts == ["failed"]:
                 return self.answer(200, failed(float(query.get("since", 0))))
             if method == "GET" and parts[0] == "runs" and len(parts) == 2:
-                return self.answer(200, brief(api("GET", f"/flow_runs/{parts[1]}")))
+                return self.answer(200, brief(api("GET", f"/flow_runs/{uuid.UUID(parts[1])}")))
             if method == "POST" and parts == ["hook"]:
                 return self.answer(*hook(raw.decode("utf-8", "replace")))
             if method == "POST" and parts[0] == "run" and len(parts) == 2:

@@ -274,8 +274,16 @@ curl -X POST https://homebot.local:18443/hooks/my-app/THE_TOKEN -H 'content-type
 
 Older apps, which all run in one shared Prefect worker (`~/.config/homebot/apps`), are listed as **Not moved yet**. They keep running as before, including their webhooks and notifications. Their own page is no longer served. You can run, pause and delete them, but not change them until they are moved (below). The same Prefect stack runs the Board's flow, so keep it running, also after every app is moved:
 
+Prefect's API has a password of its own. Before you start the stack, add it to `~/.config/homebot/agents.env` as `user:password` and restart the agent service:
+
 ```sh
-docker compose -f prefect/docker-compose.yml up -d
+echo "PREFECT_API_AUTH_STRING=homebot:$(openssl rand -hex 24)" >> ~/.config/homebot/agents.env
+```
+
+Prefect's own screens under `/prefect/` ask for that `user:password` once. The command below reads it from the same file:
+
+```sh
+docker compose --env-file ~/.config/homebot/agents.env -f prefect/docker-compose.yml up -d
 ```
 
 ### Going live, and moving old apps
@@ -370,7 +378,7 @@ Prefect runs each half of a run (before and after your OK) with the same `homebo
 
 ### Once, after updating to the version with pipelines
 
-1. Restart the Prefect stack, so it can run 8 flows at once (tickets, apps and pipelines share them) with 2 GB of memory: `docker compose -f prefect/docker-compose.yml up -d`. Do it when nothing is running there.
+1. Restart the Prefect stack, so it can run 8 flows at once (tickets, apps and pipelines share them) with 2 GB of memory: `docker compose --env-file ~/.config/homebot/agents.env -f prefect/docker-compose.yml up -d`. Do it when nothing is running there.
 2. Enter Homebot's own pipeline, below.
 
 ### A pipeline for Homebot itself

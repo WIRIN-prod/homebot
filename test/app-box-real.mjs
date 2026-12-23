@@ -98,7 +98,7 @@ async function flows() {
   await keep('create', id, files, []);
   box.setSecret(id, 'made-up-token', 'not-a-real-token');
   await new Promise((ok) => setTimeout(ok, 3000)); // the app reads a new secret within a second or two
-  const inside = (p, body) => box.get(id).then((m) => fetch(m.address.replace(':8000', ':8001') + p, { method: 'POST', body: JSON.stringify(body || {}), signal: AbortSignal.timeout(70_000) })).then((r) => r.json());
+  const inside = (p, body) => box.get(id).then((m) => fetch(m.address.replace(':8000', ':8001') + p, { method: 'POST', headers: { authorization: `Bearer ${JSON.parse(fs.readFileSync(path.join(dir, id, 'control.json'))).key}` }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(70_000) })).then((r) => r.json());
 
   await box.setHook(id, true);
   const hook = box.list().find((m) => m.id === id).hook;

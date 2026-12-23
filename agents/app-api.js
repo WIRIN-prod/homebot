@@ -19,7 +19,7 @@ Files
   libraries included (from a CDN, or written into ui/). No build step.
 - Packages: requirements.txt (Python; prefect, fastapi, uvicorn and httpx are there already) and package.json (Node.js),
   one name per line or the usual "dependencies".
-- At most 100 files, 2 MB each, 10 MB in all. Text only.
+- At most 100 files, 2 MB each, 10 MB in all. Text only. A request to the app may carry at most 10 MB.
 
 The page
 - Call your backend with relative addresses: fetch('api/items'). Keep your routes under /api/; /_homebot/ belongs to Homebot.
@@ -132,7 +132,9 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const ids = oldIds();
     if (!ids.length) return [];
     const listed = await old.list().catch(() => []);
-    return ids.map((id) => ({ ...(listed.find((a) => a.id === id) || { ...old.manifest(id), active: false }), id, notMoved: true }));
+    // an agent reads this list, and the webhook's token is not for its chat
+    const own = (id) => { const { hook, ...m } = old.manifest(id); return { ...m, active: false }; };
+    return ids.map((id) => ({ ...(listed.find((a) => a.id === id) || own(id)), id, notMoved: true }));
   }
 
   async function get(id, { agent = false } = {}) {

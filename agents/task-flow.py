@@ -2,6 +2,7 @@
 # start that step's chat, then waits for it to finish. Steps run as soon as the ones they wait for are done.
 # Homebot deploys this file as is; it reaches Homebot through the ask endpoint on the Docker network's gateway.
 # Each task run is named after its step (and the sub-ticket it builds), and the step's report is published on it as a markdown artifact.
+import re
 import time
 
 import httpx
@@ -58,8 +59,11 @@ def rename(shown, wanted):
 
 
 def publish(name, report):
+    # an agent wrote both: shown as text in a fence they cannot close, so no markup or link in them is live
+    text = f"{name}\n\n{report}"
+    fence = "`" * max([3] + [len(run) + 1 for run in re.findall("`+", text)])
     try:
-        create_markdown_artifact(markdown=f"# {name}\n\n{report}", description=f"Report of {name}")
+        create_markdown_artifact(markdown=f"{fence}text\n{text}\n{fence}", description="A step's report")
     except Exception as e:
         print(f"could not publish the report of {name}: {e}")
 

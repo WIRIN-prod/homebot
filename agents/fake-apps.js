@@ -62,7 +62,8 @@ function fakeDocker() {
       const name = args[args.indexOf('--name') + 1];
       containers.set(name, { code: args[args.indexOf('-v') + 1].split(':')[0], ip: `10.0.0.${++n}`, id: name.replace(/^hb-fake[.-](next\.)?/, '') });
     }
-    if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`true 0 ${c.ip}\n`) : { code: 1, out: 'No such object' }; }
+    if (verb === 'inspect' && args[2].startsWith('{{.Image}}')) return { code: 1, out: '' }; // nothing to renew
+    if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`true false 0 ${c.ip}\n`) : { code: 1, out: 'No such object' }; }
     if (verb === 'rm') for (const name of args.slice(2)) containers.delete(name);
     if (verb === 'rename') { containers.set(args[2], containers.get(args[1])); containers.delete(args[1]); }
     // the canvas's graph is read for real, with this machine's Python: it only parses (Node apps need the image's acorn)

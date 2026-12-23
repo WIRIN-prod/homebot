@@ -36,8 +36,10 @@ function setup(options = {}) {
       networks.add(last); return ok();
     }
     if (verb === 'run' && args.includes('--rm')) return broken.install ? no('No matching distribution') : ok();
-    if (verb === 'run') { const code = args[args.indexOf('-v') + 1].split(':')[0]; containers.set(args[args.indexOf('--name') + 1], { code, sick: !!broken.health, running: true }); return ok(); }
-    if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`${c.running && !c.sick} ${c.restarts || 0} 10.0.0.2 ${c.started || ''}\n`) : no('No such object'); }
+    if (verb === 'run') { const code = args[args.indexOf('-v') + 1].split(':')[0]; containers.set(args[args.indexOf('--name') + 1], { code, sick: !!broken.health, running: true, image: 'img-2', shut: args.find((a) => a.startsWith('HOMEBOT_SHUT='))?.slice(13) || '' }); return ok(); }
+    if (verb === 'image') return ok('img-2\n');
+    if (verb === 'inspect' && args[2].startsWith('{{.Image}}')) { const c = containers.get(last); return ok(`${c.image} ${JSON.stringify([`HOMEBOT_SHUT=${c.shut}`])}\n`); }
+    if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`${c.running && !c.sick} ${!!c.restarting} ${c.restarts || 0} 10.0.0.2 ${c.started || ''}\n`) : no('No such object'); }
     if (verb === 'rm') { for (const n of args.slice(2)) containers.delete(n); return ok(); }
     if (verb === 'rename') { containers.set(args[2], containers.get(args[1])); containers.delete(args[1]); return ok(); }
     if (verb === 'stop') { containers.get(last).running = false; return ok(); }
@@ -677,4 +679,64 @@ test('a test run gets placeholders for saved secrets, no devices and a network o
     assert.ok(!args.join(' ').includes('192.168.50.20'), 'no devices');
   }
   assert.ok(!inner.networks.has('t-todo.test'), 'the test network is removed');
+});
+
+test('a container that keeps restarting is still stopped, and still replaced when a device is taken away', async () => {
+  const { box, containers, ran } = setup({ dataLimit: 10 });
+  await make(box);
+  await box.setDevices('todo', [{ address: '192.168.50.9', port: 80 }]);
+  const loop = () => Object.assign(containers.get('t-todo'), { restarting: true, restarts: 3 });
+  loop();
+  await box.setDevices('todo', []);
+  assert.ok(!ran.findLast((a) => a[0] === 'run').join(' ').includes('192.168.50.9'));
+  loop();
+  fs.writeFileSync(path.join(box.dir, 'todo', 'data', 'big'), 'x'.repeat(100));
+  const stopped = [];
+  await box.checkData((s) => stopped.push(s.app));
+  assert.deepEqual(stopped, ['todo']);
+});
+
+test('an answer from an app is read only so far', async () => {
+  let big = false;
+  const { box, dir } = setup({ fetcher: async (url) => (big ? Response.json({ run: 'x'.repeat(2_000_000) }) : Response.json(url.endsWith('/health') ? { flows: ['run'] } : {})) });
+  await make(box, 'todo', { 'main.py': '@flow\ndef run(): pass\n' });
+  big = true;
+  assert.equal((await box.runFlow('todo', 'run')).run, 'undefined');
+  assert.ok(fs.existsSync(path.join(dir, 'todo', 'app.json')));
+});
+
+test('a removed app’s port is the last one given out again', async () => {
+  const { box } = setup({ ports: [1, 2, 3] });
+  const first = (await make(box, 'one')).port;
+  await box.remove('one');
+  assert.notEqual((await make(box, 'two')).port, first);
+  await make(box, 'three');
+  assert.equal((await make(box, 'four')).port, first);
+});
+
+test('a container is made anew for a new address of this machine, a new image, or an app closed to visitors', async () => {
+  const addresses = ['203.0.113.7'];
+  const { box, containers, ran } = setup({ interfaces: () => ({ eth0: addresses.map((address) => ({ family: 'IPv4', address, cidr: `${address}/24` })) }) });
+  await make(box);
+  const starts = async (change) => { const before = ran.filter((a) => a[0] === 'run').length; await change(); return ran.filter((a) => a[0] === 'run').length - before; };
+  assert.equal(await starts(() => box.renew()), 0);
+  addresses.push('10.213.0.1'); // another app's network, shut anyway
+  assert.equal(await starts(() => box.renew()), 0);
+  addresses.push('198.51.100.4');
+  assert.equal(await starts(() => box.renew()), 1);
+  containers.get('t-todo').image = 'img-1';
+  assert.equal(await starts(() => box.renew()), 1);
+  await box.setAnyone('todo', true);
+  assert.equal(await starts(() => box.setAnyone('todo', false)), 1);
+});
+
+test('the calls to an app’s flows carry the app’s own key, which its container reads from a file', async () => {
+  const sent = [];
+  const { box, dir, ran } = setup({ fetcher: async (url, o = {}) => { sent.push([new URL(url).pathname, o.headers?.authorization]); return Response.json({ run: 'r1', flows: ['run'] }); } });
+  await make(box, 'todo', { 'main.py': '@flow\ndef run(): pass\n' });
+  const { key } = JSON.parse(fs.readFileSync(path.join(dir, 'todo', 'control.json')));
+  assert.ok(key.length >= 32);
+  assert.ok(ran.findLast((a) => a[0] === 'run').join(' ').includes(`${dir}/todo/control.json:/homebot/control.json:ro`));
+  await box.runFlow('todo', 'run');
+  assert.deepEqual(sent.at(-1), ['/run/run', `Bearer ${key}`]);
 });

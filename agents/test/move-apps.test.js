@@ -69,7 +69,7 @@ function setup({ paused = false, due = -1000, code = main, ui = null, settings =
       const file = args.find((a) => a.endsWith(':/homebot/app.json:ro')).split(':')[0];
       containers.set(name, { sick: world.sick, app: JSON.parse(fs.readFileSync(file, 'utf8')) });
     }
-    if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`${!c.sick} 0 10.0.0.2\n`) : { code: 1, out: 'No such object' }; }
+    if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`${!c.sick} false 0 10.0.0.2\n`) : { code: 1, out: 'No such object' }; }
     if (verb === 'rm') for (const n of args.slice(2)) containers.delete(n);
     if (verb === 'rename') { containers.set(args[2], containers.get(args[1])); containers.delete(args[1]); }
     if (verb === 'exec') return ok(JSON.stringify({ graph: GRAPH }));

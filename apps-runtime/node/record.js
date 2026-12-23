@@ -22,32 +22,40 @@ export function read(name) {
   }
 }
 
-export function hide(text) {
+// reads the secrets once, for however many strings are then hidden
+function hiding() {
   const values = Object.values(read('secrets.json')).filter((v) => typeof v === 'string' && v.length >= 4);
   // also as they look inside JSON and in an address
   const forms = [...new Set(values.flatMap((v) => [v, JSON.stringify(v).slice(1, -1), encodeURIComponent(v.toWellFormed())]))];
-  return forms.sort((a, b) => b.length - a.length).reduce((t, form) => t.replaceAll(form, '•••'), text);
+  forms.sort((a, b) => b.length - a.length);
+  return (text) => forms.reduce((t, form) => t.replaceAll(form, '•••'), text);
 }
+export const hide = (text) => hiding()(text);
+// for what is cut as it is kept: hidden first, so no half of a secret is left at the cut
+const safe = (text) => { try { return hide(text); } catch { return ''; } };
 
 const cut = (s, n = TEXT) => (s.length > n ? `${s.slice(0, n - 7)}… (cut)` : s);
-const text = (s, n = TEXT) => cut(hide(s), n); // secrets first, so no half of one is left
+const NODES = 2000; // values looked at in one input or output: more than the record can hold
 
-function plain(value, depth = 0) {
-  if (typeof value === 'string') return text(value);
+// secrets first, then the cut, so no half of one is left
+function plain(value, hidden, left, depth = 0) {
+  if (--left.n < 0) return '…';
+  if (typeof value === 'string') return cut(hidden(value));
   if (typeof value === 'bigint') return String(value);
   if (value === null || typeof value !== 'object') return typeof value === 'function' ? '(a function)' : value;
   if (ArrayBuffer.isView(value)) return `(${value.byteLength} bytes)`;
   if (depth > 6) return '…';
-  if (typeof value.toJSON === 'function') return plain(value.toJSON(), depth + 1);
-  if (Array.isArray(value) || value instanceof Set) return [...value].slice(0, ITEMS).map((x) => plain(x, depth + 1));
+  const inner = (x) => plain(x, hidden, left, depth + 1);
+  if (typeof value.toJSON === 'function') return inner(value.toJSON());
+  if (Array.isArray(value) || value instanceof Set) return [...value].slice(0, ITEMS).map(inner);
   const entries = value instanceof Map ? [...value] : Object.entries(value);
-  return Object.fromEntries(entries.slice(0, ITEMS).map(([k, x]) => [text(String(k), 200), plain(x, depth + 1)]));
+  return Object.fromEntries(entries.slice(0, ITEMS).map(([k, x]) => [cut(hidden(String(k)), 200), inner(x)]));
 }
 
 // a value as the record keeps it: JSON, cut, without secrets
 function shown(value) {
   try {
-    const p = plain(value), s = JSON.stringify(p);
+    const p = plain(value, hiding(), { n: NODES }), s = JSON.stringify(p);
     return s?.length > VALUE ? cut(s, VALUE) : p;
   } catch {
     return '(cannot be shown)';
@@ -58,10 +66,10 @@ export const context = new AsyncLocalStorage(); // { run, step }
 const open = new Set();
 let beating;
 
-const finished = (part) => ({
+const finished = (part, hidden) => ({
   ...part,
-  ...(part.log === undefined ? {} : { log: text(part.log, LOG) }),
-  ...(part.error === undefined ? {} : { error: text(part.error) }),
+  ...(part.log === undefined ? {} : { log: cut(hidden(part.log), LOG) }),
+  ...(part.error === undefined ? {} : { error: cut(hidden(part.error)) }),
 });
 const waiting = () => readdirSync(outbox).filter((f) => f.endsWith('.json')).sort((a, b) => a.split('.')[1] - b.split('.')[1]);
 
@@ -101,7 +109,7 @@ export class Run {
 
   fail(error) {
     try {
-      if (this.open()) Object.assign(this.record, { status: 'failed', error: error.slice(0, 10 * TEXT) });
+      if (this.open()) Object.assign(this.record, { status: 'failed', error: safe(error).slice(0, 10 * TEXT) });
     } catch {} // the app's own failure is the one to report
   }
 
@@ -117,7 +125,8 @@ export class Run {
   save() {
     try {
       this.seq = Math.max(this.seq + 1, Date.now() * 1000);
-      const record = { ...finished(this.record), seq: this.seq, steps: this.record.steps.map(finished) };
+      const hidden = hiding();
+      const record = { ...finished(this.record, hidden), seq: this.seq, steps: this.record.steps.map((s) => finished(s, hidden)) };
       let body = JSON.stringify(record);
       if (body.length > 300_000) body = JSON.stringify({ ...record, steps: record.steps.map(({ input, output, log, ...s }) => s) }); // more than Homebot takes
       mkdirSync(outbox, { recursive: true });
@@ -146,7 +155,7 @@ export function stepping(name, input, call) {
     at.run.save();
   };
   const failed = (e) => {
-    done('failed', { error: `${e?.name ?? 'Error'}: ${e?.message ?? e}`.slice(0, 10 * TEXT) });
+    done('failed', { error: safe(`${e?.name ?? 'Error'}: ${e?.message ?? e}`).slice(0, 10 * TEXT) });
     throw e;
   };
   const ok = (output) => {
@@ -168,7 +177,7 @@ for (const name of ['log', 'info', 'warn', 'error', 'debug']) {
   console[name] = (...args) => {
     const step = context.getStore()?.step;
     // some room, so hiding comes before the cut
-    if (step && (step.log?.length ?? 0) < 2 * LOG) step.log = `${step.log ?? ''}${format(...args)}\n`.slice(0, 2 * LOG);
+    if (step && (step.log?.length ?? 0) < 2 * LOG) step.log = safe(`${step.log ?? ''}${format(...args)}\n`).slice(0, 2 * LOG);
     print(...args);
   };
 }

@@ -157,6 +157,58 @@ class Page(Base):
         self.assertEqual(self.client().get("/").status_code, 404)
 
 
+class Limits(Base):
+    def test_a_body_over_the_limit_is_refused(self):
+        c = self.client()
+        self.assertEqual(c.post("/api/keep", json={"a": "x" * 10_000_001}).status_code, 413)
+        chunks = (b"x" * 1_000_000 for _ in range(11))  # no length announced
+        self.assertEqual(c.post("/api/keep", content=chunks, headers={"content-type": "application/json"}).status_code, 413)
+        self.assertFalse((self.data / "kept.json").exists())
+
+    def test_the_secrets_are_read_once_for_a_value_and_only_so_much_is_looked_at(self):
+        self.client()
+        import record
+
+        reads, read = [], record._read
+        record._read = lambda name: reads.append(name) or read(name)
+        self.addCleanup(setattr, record, "_read", read)
+        deep = [[["x"] * 50] * 50] * 50
+        record.shown(deep)
+        self.assertEqual(reads, ["secrets.json"])
+
+    def test_secrets_are_hidden_before_anything_is_cut(self):
+        self.configure("secrets.json", {"token": "s3cr3t-value"})
+        self.configure("ask.json", {"url": "http://127.0.0.1:9", "app": "a", "key": "k"})
+        self.client()
+        import record
+
+        run = record.Run("hand", "x", prints=True)
+        run.open()
+        token = record.run_now.set(run)
+        self.addCleanup(record.run_now.reset, token)
+        record.printed("s3cr3t-value" * 600 + "." * 3000 + "s3cr3t-value")
+        run.fail("s3cr3t-value" * 2000)
+        self.assertNotIn("s3c", run.record["log"] + run.record["error"])
+
+    def test_only_a_run_id_goes_into_the_address(self):
+        self.client()
+        import homebot
+
+        with self.assertRaises(homebot.HTTPException):
+            homebot.run_state("../failed?since=0")
+
+    def test_a_refusal_hides_secrets(self):
+        self.configure("secrets.json", {"token": "s3cr3t-value"})
+        (self.app / "main.py").write_text(MAIN + """
+from fastapi import HTTPException
+
+@app.get("/api/upstream")
+def upstream():
+    raise HTTPException(502, "failed for " + secret("token"))
+""")
+        self.assertEqual(self.client().get("/api/upstream").json(), {"error": "failed for •••"})
+
+
 class Recording(Base):
     def test_a_broken_ask_file_costs_the_record_not_the_click(self):
         c = self.client()
@@ -169,7 +221,7 @@ class Recording(Base):
 
         self.addCleanup(record.learned.clear)
         record.learned.add("1234")
-        kept = record._finished({"name": "s", "output": {"n": 12345, "text": "pin 1234"}})
+        kept = record._finished({"name": "s", "output": {"n": 12345, "text": "pin 1234"}}, record.hiding())
         self.assertEqual(kept["output"], {"n": 12345, "text": "pin •••"})
 
 

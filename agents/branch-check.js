@@ -19,7 +19,7 @@ export const isEnv = (file) => /^\.env(\..+)?$/.test(path.basename(file)) && !/\
 const MAX_FOUND = 20;
 const TEST_MS = 15 * 60_000;
 const TAIL = 6000; // of the tests' output, for whoever fixes them
-export const OWN_ENV = /^(AGENTS_|ASK_|DATABASE_URL$)/; // this service's own keys are not for a project's tests
+export const OWN_ENV = /^(AGENTS_|ASK_|DATABASE_URL$|PREFECT_API_AUTH)/; // this service's own keys are not for a project's tests
 
 // one git command, line by line, so a branch of any size can be read; the repository's own settings run no program
 async function git(cwd, args, onLine = () => {}) {

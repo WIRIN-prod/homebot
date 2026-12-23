@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createAppBox } from './app-box.js';
 import { ID_RE, prefectClient, SECRET_RE } from './apps.js';
 import { askUrl, notifyKey } from './ask.js';
+import { readOwn, trashIn } from './safe-fs.js';
 
 const ASK_SECRET = 'homebot-ask-key'; // the master key: never copied, the app is given its own under this name
 const KEPT = 'homebot-task-key'; // the Board's: never read, copied or listed
@@ -40,8 +41,17 @@ export async function moveApp(id, {
   const at = (run) => Date.parse(run.expected_start_time) || 0;
 
   // the old app as it is now, and what would stop it from moving; changes nothing
+  // the old app's container writes its folder: a link there would copy a file of this machine into the new app
+  const own = (name) => {
+    try { return readOwn(folder, path.join(folder, name)); }
+    catch (e) {
+      if (e.code === 'ENOENT') return '';
+      throw new Error(`${id}’s ${name} is a link, or not a plain file, so the app is not moved. Replace it with a real file.`);
+    }
+  };
   async function look(d) {
-    const m = readJson(path.join(folder, 'app.json')), code = read(path.join(folder, 'main.py'));
+    const code = own('main.py');
+    let m = null; try { m = JSON.parse(own('app.json')); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
     if (!m || !code) throw new Error(`There is no old app called ${id} in ${apps}.`);
     if (!d) throw new Error(`Prefect has no deployment for ${id}, so its schedule and settings cannot be read.`);
     if ((d.schedules || []).length > 1) throw new Error(`${id} has more than one schedule; the new platform keeps one for each flow.`);
@@ -49,8 +59,8 @@ export async function moveApp(id, {
     if (schedule && !schedule.schedule?.cron) throw new Error(`${id}’s schedule is not a cron schedule, which is all the new platform has.`);
 
     const files = { 'main.py': code };
-    if (read(path.join(folder, 'requirements.txt')).trim()) files['requirements.txt'] = read(path.join(folder, 'requirements.txt'));
-    for (const name of listed(path.join(folder, 'ui'))) files[`ui/${name}`] = read(path.join(folder, 'ui', name));
+    if (own('requirements.txt').trim()) files['requirements.txt'] = own('requirements.txt');
+    for (const name of listed(path.join(folder, 'ui'))) files[`ui/${name}`] = own(`ui/${name}`);
     if (Object.entries(files).some(([name, text]) => name.startsWith('ui/') && /homebot\.(js|call)\b/.test(text))) {
       throw new Error(`${id}’s page uses homebot.call, which the new platform does not have, and Homebot no longer serves old apps’ pages. It stays an old app, without its page; have an agent make it again under a new name.`);
     }
@@ -169,8 +179,7 @@ export async function moveApp(id, {
     }
 
     if (fs.existsSync(folder)) {
-      fs.mkdirSync(path.join(apps, '.trash'), { recursive: true });
-      fs.renameSync(folder, path.join(apps, '.trash', `${id}-${now()}`));
+      fs.renameSync(folder, path.join(trashIn(apps), `${id}-${now()}`));
     }
     if (state.active && state.due > now() && state.due - now() <= SOON) await sleep(state.due - now()); // too close for the new scheduler
     if (state.active) await box.pause(id, false);

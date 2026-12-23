@@ -11,6 +11,7 @@ import { createRuns, hider, unfit } from './app-runs.js';
 import { appNotifier, hourly, CALL_MAX, HOOK_RE, ID_RE, SECRET_RE, UI_NAME } from './apps.js';
 import { askUrl, notifyKey } from './ask.js';
 import { fail } from './check.js';
+import { trashIn } from './safe-fs.js';
 
 const PORT = 8000; // inside the container; each app has an address of its own, so nothing is published on the host
 const FLOWS = 8001; // beside it, for Homebot only: the app's flows (homebot_flows.py)
@@ -24,6 +25,7 @@ const IDLE = 30 * 60_000; // unused this long, an app is stopped until it is wan
 const EARLY = 60_000; // and woken this long before its next schedule: Prefect needs up to 17 seconds to start
 const RETRY = 30_000; // a wake that failed is not tried again sooner
 const REPORTS = 600, REPORTED = 20_000_000; // what one app may report about its runs in a minute: how often, and how much
+const REPLY = 1_000_000; // the most that is read of one answer from an app's container
 
 // the ports that plain links use, one per app; Caddy lists the same ones (scripts/app-sites.mjs)
 export function appPorts(env = process.env) {
@@ -42,6 +44,21 @@ function homebotPorts(env = process.env) {
 }
 const clip = (s, n = 6000) => (s.length > n ? `… (cut)\n${s.slice(-n)}` : s);
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+async function reply(r) {
+  const parts = [];
+  let size = 0;
+  for await (const part of r.body || []) {
+    if ((size += part.length) > REPLY) throw new Error('The app’s answer is too long.');
+    parts.push(part);
+  }
+  return JSON.parse(Buffer.concat(parts).toString());
+}
+// the key to an app's flows (port 8001): one for each app, in a file only its container and Homebot read
+const controlKey = (config) => readJson(path.join(config, 'control.json'))?.key || '';
+const keyed = (config) => ({ authorization: `Bearer ${controlKey(config)}` });
+// what the fence of every container shuts anyway, so only other addresses of this machine have to be listed in it
+const AT_HOME = new BlockList();
+for (const [range, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]]) AT_HOME.addSubnet(range, bits);
 // in place, never by renaming over it: the container has this one file mounted
 const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2), { mode: 0o600 });
 const run = (cmd, args, opts) => new Promise((resolve) => execFile(cmd, args, { maxBuffer: 4_000_000, ...opts }, (error, stdout, stderr) =>
@@ -163,6 +180,8 @@ export function createAppBox({
 
   const local = () => Object.entries(interfaces()).flatMap(([name, list]) => (list || []).filter((a) => a.family === 'IPv4').map((a) => ({ ...a, name })));
 
+  const addresses = () => local().filter((a) => !a.address.startsWith('127.')).map((a) => a.address);
+
   // what app.json may open at home: one address and port each, never Homebot, Docker's networks or another app
   function allowed(devices = []) {
     if (!Array.isArray(devices) || devices.length > DEVICES) throw fail(400, `"devices" lists at most ${DEVICES} entries like {"address": "192.168.1.20", "port": 8123}.`);
@@ -182,7 +201,7 @@ export function createAppBox({
   function fence(id, testing) {
     const at = ask ? new URL(ask) : null;
     const open = [...(at && isIPv4(at.hostname) ? [`${at.hostname}:${at.port || 80}`] : []), ...(testing ? [] : allowed(manifest(id)?.devices))];
-    const shut = local().filter((a) => !a.address.startsWith('127.')).map((a) => a.address);
+    const shut = addresses();
     return ['--user', '0:0', '--cap-drop', 'ALL', ...['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP'].flatMap((cap) => ['--cap-add', cap]),
       '-e', `HOMEBOT_UID=${process.getuid()}`, '-e', `HOMEBOT_GID=${process.getgid()}`, '-e', `HOMEBOT_OPEN=${open.join(' ')}`, '-e', `HOMEBOT_SHUT=${shut.join(' ')}`];
   }
@@ -198,19 +217,22 @@ export function createAppBox({
   async function launch(id, container, { code, config, data, flows, testing, version = 0 }) {
     await docker(['rm', '-f', container]);
     if (!testing) writeAsk(id);
+    const control = path.join(config, 'control.json');
+    if (!controlKey(config)) writeJson(control, { key: crypto.randomBytes(32).toString('base64url') });
     await must(['run', '-d', '--name', container, ...await held(id, flows ? flowMemory : memory, testing),
       ...(testing ? ['-e', 'HOMEBOT_TEST=1'] : ['--restart', 'unless-stopped', '-e', `HOMEBOT_VERSION=${version}`]),
       '-v', `${code}:/app:ro`, '-v', `${path.join(config, 'app.json')}:/homebot/app.json:ro`, '-v', `${path.join(config, 'secrets.json')}:/homebot/secrets.json:ro`,
-      '-v', `${data}:/data`, ...(testing ? [] : ['-v', `${path.join(config, 'ask.json')}:/homebot/ask.json:ro`]), image], 'Starting the app failed');
+      '-v', `${control}:/homebot/control.json:ro`, '-v', `${data}:/data`, ...(testing ? [] : ['-v', `${path.join(config, 'ask.json')}:/homebot/ask.json:ro`]), image], 'Starting the app failed');
   }
 
-  // "serving": running, and after a crash up long enough that it is not restarting in a loop
+  // "live": Docker runs it, or will again (it is restarting after a crash). "serving": running, and after a crash up long
+  // enough that it is not restarting in a loop
   async function state(container) {
-    const r = await docker(['inspect', '-f', '{{and .State.Running (not .State.Restarting)}} {{.RestartCount}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}} {{.State.StartedAt}}', container]);
-    if (r.code) return { running: false, serving: false, restarts: 0, ip: '' };
-    const [running, restarts, ip = '', started] = r.out.trim().split(' ');
-    const up = running === 'true';
-    return { running: up, serving: up && (!Number(restarts) || Date.now() - Date.parse(started) >= SETTLED), restarts: Number(restarts), ip };
+    const r = await docker(['inspect', '-f', '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}} {{.State.StartedAt}}', container]);
+    if (r.code) return { live: false, running: false, serving: false, restarts: 0, ip: '' };
+    const [on, restarting, restarts, ip = '', started] = r.out.trim().split(' ');
+    const up = on === 'true' && restarting !== 'true';
+    return { live: on === 'true' || restarting === 'true', running: up, serving: up && (!Number(restarts) || Date.now() - Date.parse(started) >= SETTLED), restarts: Number(restarts), ip };
   }
 
   // waits for /_homebot/health, and for the flows when it has some (the first start of Prefect takes a while);
@@ -270,11 +292,11 @@ export function createAppBox({
   }
 
   // one request the agent listed, or one run of a flow; no redirects, so an app cannot send Homebot's request somewhere else
-  async function call(url, { method = 'GET', path: p, body, status, contains, flow, parameters }) {
+  async function call(url, { method = 'GET', path: p, body, status, contains, flow, parameters }, key) {
     if (flow !== undefined) [method, p, body] = ['POST', `/run/${flow}?wait=60`, parameters || {}];
     let answer = '', got = 0;
     try {
-      const r = await fetcher((flow === undefined ? url : url.replace(`:${PORT}`, `:${FLOWS}`)) + p, { method, redirect: 'manual', signal: AbortSignal.timeout(flow === undefined ? 15_000 : 70_000), ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+      const r = await fetcher((flow === undefined ? url : url.replace(`:${PORT}`, `:${FLOWS}`)) + p, { method, redirect: 'manual', signal: AbortSignal.timeout(flow === undefined ? 15_000 : 70_000), headers: { ...(flow === undefined ? {} : key), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       got = r.status;
       for await (const part of r.body || []) { answer += Buffer.from(part).toString(); if (answer.length > ANSWER) break; }
     } catch (e) { answer = e.message; }
@@ -321,9 +343,9 @@ export function createAppBox({
         if (!url) return { passed, output: `The app did not become healthy. Its log:\n${await logs(container, id)}` };
         // the names of its flows, for Run now and the schedules on its page
         let flowNames = [];
-        if (flows) try { flowNames = (await (await fetcher(url.replace(`:${PORT}`, `:${FLOWS}`) + '/health', { redirect: 'manual', signal: AbortSignal.timeout(5000) })).json()).flows; } catch {}
+        if (flows) try { flowNames = (await reply(await fetcher(url.replace(`:${PORT}`, `:${FLOWS}`) + '/health', { redirect: 'manual', signal: AbortSignal.timeout(5000) }))).flows; } catch {}
         const results = [];
-        for (const c of calls) results.push(await call(url, c));
+        for (const c of calls) results.push(await call(url, c, keyed(box)));
         const { graph, errors } = await readGraph(container);
         const called = results.every((r) => r.ok);
         passed = called && !!graph;
@@ -335,7 +357,7 @@ export function createAppBox({
       } finally {
         await docker(['rm', '-f', container]).catch(() => {});
         await docker(['network', 'rm', testNetwork(id)]).catch(() => {});
-        if (passed) for (const rest of ['data', 'app.json', 'secrets.json']) fs.rmSync(path.join(box, rest), { recursive: true, force: true });
+        if (passed) for (const rest of ['data', 'app.json', 'secrets.json', 'control.json']) fs.rmSync(path.join(box, rest), { recursive: true, force: true });
         else fs.rmSync(box, { recursive: true, force: true });
       }
     });
@@ -356,6 +378,35 @@ export function createAppBox({
     await docker(['rm', '-f', nameOf(id)]);
     await must(['rename', next, nameOf(id)], 'Putting the new version in place failed');
     known.delete(id); // asked for again while the two were changing places
+  }
+
+  // a new container in the old one's place, without waiting for it to be healthy: for what only a new one takes up (the
+  // fence, the image) and what only a stop ends (open connections), which must not wait on an app that will not come up
+  async function relaunch(id) {
+    const m = mustHave(id);
+    known.delete(id);
+    await ready();
+    await launch(id, nameOf(id), { code: appFile(id, path.join('versions', String(m.version))), config: appDir(id), data: appFile(id, 'data'), flows: m.flows, version: m.version });
+  }
+
+  // a container keeps the list of this machine's addresses its fence was made with, and the image it was made from
+  async function renew() {
+    for (const id of ids()) {
+      await locked(id, async () => {
+        const m = manifest(id);
+        const s = m && !m.asleep && !m.stopped && await state(nameOf(id));
+        if (!s?.live) return;
+        await ready();
+        const at = await docker(['inspect', '-f', '{{.Image}} {{json .Config.Env}}', nameOf(id)]);
+        const latest = await docker(['image', 'inspect', '-f', '{{.Id}}', image]);
+        if (at.code || latest.code) return;
+        const [, was, env] = at.out.trim().match(/^(\S*) (.*)$/) || [];
+        const shut = (JSON.parse(env || '[]') || []).find((e) => e.startsWith('HOMEBOT_SHUT='))?.slice(13).split(' ') || [];
+        const open = addresses().some((a) => !AT_HOME.check(a) && !shut.includes(a));
+        // an old runtime waits for a quiet moment, so no run is cut off; an address left open does not
+        if (open || (was !== latest.out.trim() && !(s.serving && await busy(id, m)))) await relaunch(id);
+      }).catch((e) => console.error(`apps: renewing ${id}: ${e.message}`));
+    }
   }
 
   // saved values the code of a version no longer has, or takes another kind of value for, are dropped; `saved` names those to report
@@ -400,7 +451,7 @@ export function createAppBox({
   // the app is held still while its data is copied, so a database is not caught halfway
   async function copyData(id, from) {
     const data = appFile(id, 'data'), to = appFile(id, path.join('copies', copyName(id, from))), part = `${to}.part`;
-    const up = (await state(nameOf(id))).running;
+    const up = (await state(nameOf(id))).live;
     const paused = up && !(await docker(['pause', nameOf(id)])).code;
     if (up && !paused) await must(['stop', nameOf(id)], 'Stopping the app to copy its data failed'); // one that keeps restarting cannot be paused
     try {
@@ -457,7 +508,7 @@ export function createAppBox({
   // whether something is going on that a stop would break off: a flow, or an open connection to the page
   async function busy(id, m) {
     if (m.flows) {
-      try { if ((await (await fetcher(`http://${await running(id)}:${FLOWS}/busy`, { redirect: 'manual', signal: AbortSignal.timeout(5000) })).json()).busy !== false) return true; }
+      try { if ((await reply(await fetcher(`http://${await running(id)}:${FLOWS}/busy`, { headers: keyed(appDir(id)), redirect: 'manual', signal: AbortSignal.timeout(5000) }))).busy !== false) return true; }
       catch { return true; }
     }
     const r = await docker(['exec', '--user', `${process.getuid()}:${process.getgid()}`, nameOf(id), 'sh', '-c', 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; true']);
@@ -501,6 +552,19 @@ export function createAppBox({
     }));
   }
 
+  // the ports of removed apps, the longest removed first, as their folders in .trash tell
+  function retired() {
+    let names = [];
+    try { names = fs.readdirSync(path.join(dir, '.trash')); } catch {}
+    const at = (name) => Number(name.slice(name.lastIndexOf('-') + 1));
+    const out = new Map();
+    for (const name of names.sort((a, b) => at(a) - at(b))) {
+      const port = readJson(path.join(dir, '.trash', name, 'app.json'))?.port;
+      if (port) { out.delete(port); out.set(port, at(name)); }
+    }
+    return out;
+  }
+
   // keeps a version that passed test() (the very folder that was tested) and runs it
   async function keep({ id, name, description, files, secrets = manifest(id)?.secrets || [], schedules, webhook, settings = {}, reason, chat }, { update = false, seed = {} } = {}) {
     const target = appDir(id);
@@ -532,7 +596,10 @@ export function createAppBox({
       if (!fs.existsSync(path.join(target, 'secrets.json'))) writeJson(path.join(target, 'secrets.json'), seed.values || {});
       // no await between reading the other apps' ports and writing this one's, so no two apps get the same
       const taken = new Set(ids().filter((other) => other !== id).map((other) => manifest(other).port));
-      if (!ports.includes(m.port)) m.port = ports.find((p) => !taken.has(p));
+      // a browser keeps a removed app's service worker and storage with its port, so a port never used is given out first,
+      // and after those the one retired longest ago
+      const gone = retired(), free = ports.filter((p) => !taken.has(p));
+      if (!ports.includes(m.port)) m.port = free.find((p) => !gone.has(p)) ?? [...gone.keys()].find((p) => free.includes(p));
       if (!m.port) {
         fs.renameSync(path.join(versions, String(version)), path.join(box, 'app'));
         if (!old) fs.rmSync(target, { recursive: true, force: true });
@@ -579,7 +646,7 @@ export function createAppBox({
 
     const data = appFile(id, 'data'), fresh = `${data}.new`, today = appFile(id, path.join('copies', copyName(id, old.version)));
     const own = (from, to) => { if (fs.existsSync(path.join(from, '.homebot'))) fs.renameSync(path.join(from, '.homebot'), path.join(to, '.homebot')); };
-    const wasUp = (await state(nameOf(id))).running;
+    const wasUp = (await state(nameOf(id))).live;
     known.delete(id);
     if (chosen) {
       fs.rmSync(fresh, { recursive: true, force: true });
@@ -654,11 +721,11 @@ export function createAppBox({
     const ip = m.flows ? await running(id) : '';
     if (!ip) throw fail(409, 'This app is not running.');
     let r;
-    try { r = await fetcher(`http://${ip}:${FLOWS}/hook`, { method: 'POST', body: raw, redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
+    try { r = await fetcher(`http://${ip}:${FLOWS}/hook`, { method: 'POST', headers: keyed(appDir(id)), body: raw, redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
     catch { throw fail(409, 'This app is still starting. Try again in a moment.'); }
-    const answer = await r.json().catch(() => ({}));
-    if (r.status === 202) return { run: answer.run };
-    if (r.status === 409 || r.status === 503) throw fail(409, String(answer.error || 'This app is busy. Try again in a moment.'));
+    const answer = await reply(r).catch(() => ({}));
+    if (r.status === 202) return { run: String(answer.run).slice(0, 64) };
+    if (r.status === 409 || r.status === 503) throw fail(409, String(answer.error || 'This app is busy. Try again in a moment.').slice(0, 300));
     throw fail(502, `The app did not take the call: ${String(answer.error || r.status).slice(0, 300)}`);
   }
 
@@ -672,11 +739,11 @@ export function createAppBox({
     const ip = await running(id);
     if (!ip) throw fail(409, 'This app is not running.');
     let r;
-    try { r = await fetcher(`http://${ip}:${FLOWS}/run/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(parameters), redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
+    try { r = await fetcher(`http://${ip}:${FLOWS}/run/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', ...keyed(appDir(id)) }, body: JSON.stringify(parameters), redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
     catch { throw fail(409, 'This app is still starting. Try again in a moment.'); }
-    const answer = await r.json().catch(() => ({}));
+    const answer = await reply(r).catch(() => ({}));
     if (!r.ok) throw fail(r.status === 503 ? 409 : 502, `The app did not start it: ${String(answer.error || r.status).slice(0, 300)}`);
-    return { run: String(answer.run) };
+    return { run: String(answer.run).slice(0, 64) };
   }
 
   // the scheduled runs that are coming; none from an app that sleeps, is broken or has no schedule
@@ -686,7 +753,7 @@ export function createAppBox({
     if (m.asleep) return (m.due || []).filter((r) => r.at > now());
     try {
       const ip = await running(id);
-      const list = ip ? await (await fetcher(`http://${ip}:${FLOWS}/upcoming`, { redirect: 'manual', signal: AbortSignal.timeout(5000) })).json() : [];
+      const list = ip ? await reply(await fetcher(`http://${ip}:${FLOWS}/upcoming`, { headers: keyed(appDir(id)), redirect: 'manual', signal: AbortSignal.timeout(5000) })) : [];
       return (Array.isArray(list) ? list : []).slice(0, 20).map((r) => ({ flow: String(r.flow).slice(0, 60), at: Date.parse(r.at) || 0 })).filter((r) => r.at);
     } catch { return []; }
   }
@@ -745,14 +812,15 @@ export function createAppBox({
         const ip = m?.flows ? await running(id) : '';
         if (!ip) continue;
         const at = now();
-        const r = await fetcher(`http://${ip}:${FLOWS}/failed?since=${Math.floor((since.get(id) ?? from) / 1000)}`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
-        const list = r.ok ? await r.json() : null;
+        const r = await fetcher(`http://${ip}:${FLOWS}/failed?since=${Math.floor((since.get(id) ?? from) / 1000)}`, { headers: keyed(appDir(id)), redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+        const list = r.ok ? await reply(r) : null;
         if (!Array.isArray(list)) continue;
         since.set(id, at);
         for (const run of list.slice(0, 50)) {
-          const key = `${id} ${run.id}`;
+          const key = `${id} ${String(run.id).slice(0, 64)}`;
           if (seen.has(key)) continue;
           seen.add(key);
+          if (seen.size > 10_000) seen.delete(seen.values().next().value); // the oldest: the app chooses the ids
           if (!m.muted && mayFail(id)) onFailed({ app: id, flow: String(run.flow).slice(0, 60), message: String(run.message).slice(0, 300) });
         }
       } catch {} // starting or busy; the same time is asked about again
@@ -764,7 +832,7 @@ export function createAppBox({
     for (const id of ids()) {
       try {
         const why = await tooBig(id);
-        if (!why || !(await state(nameOf(id))).running) continue;
+        if (!why || !(await state(nameOf(id))).live) continue;
         await stop(id, why);
         onStopped({ app: id, why });
       } catch (e) { console.error(`apps: checking ${id}: ${e.message}`); }
@@ -797,9 +865,7 @@ export function createAppBox({
       await docker(['network', 'rm', nameOf(id)]);
       await docker(['network', 'rm', testNetwork(id)]).catch(() => {});
       used.delete(id); failed.delete(id);
-      const trash = path.join(dir, '.trash');
-      fs.mkdirSync(trash, { recursive: true });
-      fs.renameSync(appDir(id), path.join(trash, `${id}-${Date.now()}`));
+      fs.renameSync(appDir(id), path.join(trashIn(dir), `${id}-${Date.now()}`));
     }),
     // for an app that was never in use (half made by a move): nothing of it is kept, its copy of the secrets least of all
     discard: (id) => locked(id, async () => {
@@ -811,14 +877,22 @@ export function createAppBox({
       fs.rmSync(appDir(id), { recursive: true, force: true });
     }),
     // opens without signing in to whoever reaches the address; the gate reads it at every request
-    setAnyone: (id, on) => edit(id, (m) => { m.anyone = on === true; }),
+    // turning it off restarts the app, which ends the streams that visitors opened while it was on
+    setAnyone: (id, on) => locked(id, async () => {
+      const m = mustHave(id);
+      writeJson(appFile(id, 'app.json'), { ...m, anyone: on === true });
+      if (m.anyone === true && on !== true && (await state(nameOf(id))).live) await relaunch(id);
+    }),
     // the devices at home the app may reach; a running app is restarted behind the new fence
     setDevices: (id, devices) => locked(id, async () => {
       const old = mustHave(id), file = path.join(appDir(id), 'app.json');
       allowed(devices);
       writeJson(file, { ...old, devices: devices.map(({ address, port }) => ({ address, port })) });
-      try { if ((await state(nameOf(id))).running) { await ready(); await swap(id, old.version); } }
-      catch (e) { writeJson(file, old); throw e; }
+      const s = await state(nameOf(id));
+      try {
+        if (s.serving) { await ready(); await swap(id, old.version); }
+        else if (s.live) await relaunch(id); // crash-looping: it would not pass as healthy, and must still lose the device
+      } catch (e) { writeJson(file, old); throw e; }
     }),
     // an empty value removes the secret; the app reads the file on every use, so it needs no restart
     setSecret(id, name, value) {
@@ -876,6 +950,7 @@ export function createAppBox({
       m.settings = settings;
       delete m.dropped;
     }); },
+    renew,
     checkData,
     checkFailed,
     hooked,
@@ -911,7 +986,9 @@ export function createAppBox({
     }),
     watch({ onStopped, onFailed } = {}, every = 60_000) {
       let busy = false;
-      const timer = setInterval(async () => { if (!busy) { busy = true; await checkData(onStopped); if (onFailed) await checkFailed(onFailed); busy = false; } }, every);
+      const look = async () => { if (!busy) { busy = true; await renew(); await checkData(onStopped); if (onFailed) await checkFailed(onFailed); busy = false; } };
+      look(); // at once: after an update or a restart of the machine, containers are as they were made before
+      const timer = setInterval(look, every);
       const sleeper = setInterval(() => tick(onFailed), Math.min(every, 10_000));
       timer.unref?.();
       sleeper.unref?.();

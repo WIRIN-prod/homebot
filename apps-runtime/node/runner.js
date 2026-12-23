@@ -54,9 +54,17 @@ function uiFile(req, res, path) {
   }
 }
 
+const BODY = 10_000_000; // the most a request may carry, as at Caddy
+
 async function body(req) {
   const parts = [];
-  for await (const part of req) parts.push(part);
+  let size = 0;
+  const tooLarge = () => new HttpError(413, 'The request is larger than 10 MB.');
+  if (Number(req.headers['content-length']) > BODY) throw tooLarge();
+  for await (const part of req) {
+    if ((size += part.length) > BODY) throw tooLarge();
+    parts.push(part);
+  }
   const raw = Buffer.concat(parts);
   if (!raw.length) return undefined;
   const type = req.headers['content-type'];
@@ -127,7 +135,7 @@ createServer((req, res) => {
   answer(req, res).catch((e) => {
     const status = e instanceof HttpError ? e.status : 500;
     if (status === 500) console.error(e);
-    const message = status === 500 ? hideSecrets(`${e?.name ?? 'Error'}: ${e?.message ?? e}`) : e.message;
+    const message = hideSecrets(status === 500 ? `${e?.name ?? 'Error'}: ${e?.message ?? e}` : String(e.message));
     if (res.headersSent) res.destroy();
     else send(res, status, { error: message.slice(0, 2000) });
   });
