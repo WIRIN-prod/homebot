@@ -139,6 +139,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       let s = sc.chat && state.sessions.find((x) => x.chat === sc.chat);
       if (sc.chat) s ||= await api.reopen(sc.chat);
       else s = api.createSession({ provider: sc.provider, cwd: sc.cwd, project: sc.project, mode: sc.mode, name: sc.text });
+      if (sc.by) api.own(s.id, sc.by);
       if (['working', 'needs'].includes(hub.state(s.chat).state)) { sc.at = now() + 600_000; save(); return; } // it is in the middle of something
       await api.send(s.id, { text: sc.text });
       sc.last = now(); sc.tries = 0; delete sc.error;
@@ -190,6 +191,34 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       }
       state.schedules.push(sc); save();
       return sc;
+    },
+    // whose an open chat or a scheduled message is: whoever last acted in it (#109 gives chats a lasting owner)
+    own(id, by) { get(id).by = by; save(); },
+    ownSchedule(id, by) { const sc = state.schedules.find((x) => x.id === id); if (sc) { sc.by = by; save(); } },
+    // a removed or suspended person: their replies and waits end, and their scheduled messages stay but do not run
+    stopFor(user) {
+      for (const sc of state.schedules) if (sc.by === user && !sc.failed) Object.assign(sc, { failed: true, off: true, error: 'Its owner was removed or suspended.' });
+      for (const s of state.sessions.filter((x) => x.by === user)) {
+        delete s.resume;
+        if (busy.has(s.id)) api.closeSession(s.id); // still starting: closing is what stops it from arriving
+        else if (s.chat && (['working', 'needs'].includes(hub.state(s.chat).state) || hub.background?.(s.chat))) hub.release(s.chat); // the agent's process ends
+      }
+      save();
+    },
+    resumeFor(user) {
+      for (const sc of state.schedules) if (sc.by === user && sc.off) { delete sc.failed; delete sc.off; delete sc.error; sc.tries = 0; }
+      save();
+    },
+    owned: (user) => [...state.sessions, ...state.schedules].filter((x) => x.by === user).length,
+    handOver(user, to) {
+      if (to) {
+        for (const x of [...state.sessions, ...state.schedules]) if (x.by === user) x.by = to;
+        api.resumeFor(to);
+        return;
+      }
+      state.schedules = state.schedules.filter((x) => x.by !== user);
+      for (const id of state.sessions.filter((x) => x.by === user).map((x) => x.id)) if (state.sessions.some((x) => x.id === id)) api.closeSession(id);
+      save();
     },
     removeSchedule(id) {
       if (!state.schedules.some((x) => x.id === id)) throw fail(404, 'That is not scheduled any more.');
@@ -267,7 +296,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (!s.chat) throw fail(400, 'There is nothing to fork yet.');
       const chat = await hub.fork(s.chat, before);
       if (side) for (const old of state.sessions.filter((x) => x.side === s.id)) this.closeSession(old.id); // a page reload can leave one behind
-      return add({ provider: s.provider, cwd: s.cwd, project: s.project, mode: s.mode, model: s.model, effort: s.effort, chat, ...(s.setup ? { setup: s.setup } : {}), // a step's blocked tools stay blocked
+      return add({ provider: s.provider, cwd: s.cwd, project: s.project, mode: s.mode, model: s.model, effort: s.effort, chat, ...(s.by ? { by: s.by } : {}),...(s.setup ? { setup: s.setup } : {}), // a step's blocked tools stay blocked
         name: title(`${s.name} (${side ? 'side chat' : 'fork'})`), named: true, ...(side ? { side: s.id } : {}) });
     },
     closeSession(id) {

@@ -13,13 +13,13 @@ export async function newAdminPassword(url, address, cost) {
   const client = new pg.Client({ connectionString: url });
   await client.connect();
   try {
-    const admins = (await client.query("select u.id, u.org_id, u.email from users u join memberships m on m.user_id = u.id where m.role = 'admin' order by u.created")).rows;
+    const admins = (await client.query("select u.id, u.org_id, u.email from users u join memberships m on m.user_id = u.id where m.role = 'admin' and (u.removed is null or u.suspended) order by u.created")).rows;
     const found = admins.find((u) => u.email.toLowerCase() === String(address || '').trim().toLowerCase());
     if (!found) throw new Error(admins.length ? `Name one of the administrators: ${admins.map((u) => u.email).join(', ')}` : 'There is no account yet. Open Homebot and make the first one.');
     const password = crypto.randomBytes(15).toString('base64url');
     const subject = email(found.email);
     await client.query('begin');
-    await client.query('update users set removed = null where id = $1', [found.id]);
+    await client.query('update users set removed = null, suspended = false where id = $1', [found.id]);
     await client.query(`insert into identities (org_id, user_id, provider, subject, secret) values ($1, $2, 'password', $3, $4)
       on conflict (provider, subject) do update set secret = $4`, [found.org_id, found.id, subject, await hashPassword(password, cost)]);
     await client.query('delete from auth_sessions where user_id = $1', [found.id]);

@@ -171,8 +171,9 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
   async function confirmed(session, body, from) {
     const clear = await codeLimit(session.user, from.address);
     const secret = await db.as(session, async (c) => (await c.query("select secret from identities where user_id = $1 and provider = 'password'", [session.user])).rows[0]?.secret);
-    if (!await passwordMethod.verify(body, secret)) throw fail(401, 'That password did not match.');
-    await db.as(session, async (c) => { if (!await useCode(c, session.user, body.code)) throw wrongCode(); });
+    // 403, not 401: these are asked by someone signed in, and the page takes a 401 for signed out
+    if (!await passwordMethod.verify(body, secret)) throw fail(403, 'That password did not match.');
+    await db.as(session, async (c) => { if (!await useCode(c, session.user, body.code)) throw fail(403, wrongCode().message); });
     await clear();
   }
 
@@ -289,7 +290,8 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       return asAdmin(session, async (c) => ({
         mail: !!mail,
         me: session.user,
-        people: (await c.query('select u.id, u.email, u.name, m.role, t.user_id is not null as "twoStep" from users u join memberships m on m.user_id = u.id left join two_step t on t.user_id = u.id and t.confirmed is not null where u.removed is null order by u.created')).rows,
+        people: (await c.query('select u.id, u.email, u.name, m.role, u.suspended, t.user_id is not null as "twoStep" from users u join memberships m on m.user_id = u.id left join two_step t on t.user_id = u.id and t.confirmed is not null where u.removed is null or u.suspended order by u.created')).rows,
+        removed: (await c.query('select id, email, name from users where removed is not null and not suspended order by removed')).rows,
         invitations: (await c.query('select id, email, role, expires from invitations where used is null and expires > now() order by created')).rows,
       }));
     },
@@ -298,7 +300,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       if (!ROLES.includes(body.role)) throw fail(400, 'Choose a role.');
       const token = newToken();
       await asAdmin(session, async (c) => {
-        if ((await c.query('select 1 from users where lower(email) = $1', [address])).rows.length) throw fail(409, 'That address already has an account.');
+        if ((await c.query('select 1 from users where lower(email) = $1 and (removed is null or suspended)', [address])).rows.length) throw fail(409, 'That address already has an account.');
         await c.query('delete from invitations where lower(email) = $1 and used is null', [address]); // the newest link is the one that works
         await c.query("insert into invitations (token_hash, org_id, email, role, invited_by, expires) values ($1, $2, $3, $4, $5, now() + interval '7 days')",
           [sha(token), session.org, address, body.role, session.user]);
@@ -320,6 +322,74 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       const token = newToken();
       await addReset({ org: session.org, user: id }, token);
       return deliver(...resetMail(found.subject, token));
+    },
+
+    // your own account: who you are here, and where you are signed in
+    async account(session) {
+      return db.as(session, async (c) => ({
+        ...(await c.query('select email, name from users where id = $1', [session.user])).rows[0],
+        sessions: (await c.query("select id, address, agent, created, seen, id = $2 as current from auth_sessions where user_id = $1 and not pending and expires > now() and seen > now() - interval '7 days' order by seen desc", [session.user, session.id])).rows,
+      }));
+    },
+    async setName(session, body) {
+      const name = String(body.name || '').trim().slice(0, 100);
+      await db.as(session, (c) => c.query('update users set name = $2 where id = $1', [session.user, name]));
+    },
+    async changePassword(session, body, from) {
+      const next = newPassword(body.next);
+      const clear = await attempt([[`password-from:${from.address}`, LIMITS.address], [`password:${session.user}`, LIMITS.address]]);
+      const secret = await db.as(session, async (c) => (await c.query("select secret from identities where user_id = $1 and provider = 'password'", [session.user])).rows[0]?.secret);
+      if (!await passwordMethod.verify(body, secret)) throw fail(403, 'That password did not match.');
+      await clear();
+      const hashed = await hashPassword(next, cost);
+      await db.as(session, async (c) => {
+        await c.query("update identities set secret = $2 where user_id = $1 and provider = 'password'", [session.user, hashed]);
+        await c.query('delete from resets where user_id = $1', [session.user]);
+        await endOthers(c, session);
+      });
+    },
+    async endSession(session, id) {
+      const none = fail(404, 'That session has already ended.');
+      if (!UUID.test(id) || id === session.id) throw none;
+      await db.as(session, async (c) => { if (!(await c.query('delete from auth_sessions where id = $1 and user_id = $2', [id, session.user])).rowCount) throw none; });
+    },
+    async endOtherSessions(session) { await db.as(session, (c) => endOthers(c, session)); },
+
+    // ends a person's access, for good or (suspend) until restored. What they started is stopped by removal.js.
+    async remove(session, id, { suspend = false } = {}) {
+      const none = fail(404, 'No such person.');
+      if (!UUID.test(id)) throw none;
+      await asAdmin(session, async (c) => {
+        // one at a time, or two administrators could remove each other and leave none
+        await c.query('lock table memberships in share row exclusive mode');
+        if (!(await c.query('select homebot_admin() as ok')).rows[0].ok) throw fail(403, 'Only an administrator can do that.');
+        const { rows: [it] } = await c.query('select m.role, u.removed, u.suspended from users u join memberships m on m.user_id = u.id where u.id = $1', [id]);
+        if (!it || (it.removed && !it.suspended)) throw none;
+        const { rows: [{ others }] } = await c.query("select count(*)::int as others from memberships m join users u on u.id = m.user_id where m.role = 'admin' and u.removed is null and u.id <> $1", [id]);
+        if (it.role === 'admin' && !others) throw fail(409, 'The last administrator cannot be removed or suspended.');
+        if (id === session.user) throw fail(409, 'Another administrator has to do that.');
+        await c.query('update users set removed = now(), suspended = $2 where id = $1', [id, suspend]);
+        for (const table of ['auth_sessions', 'resets', ...(suspend ? [] : ['identities', 'two_step', 'recovery_codes'])]) await c.query(`delete from ${table} where user_id = $1`, [id]);
+        // links they made or were handed must not be a way back in
+        await c.query('delete from invitations where invited_by = $1 and used is null', [id]);
+        if (it.role === 'admin') await c.query('delete from resets where used is null');
+      }, true);
+    },
+    async restore(session, id) {
+      const none = fail(404, 'No such person.');
+      if (!UUID.test(id)) throw none;
+      await asAdmin(session, async (c) => {
+        if (!(await c.query('update users set removed = null, suspended = false where id = $1 and suspended', [id])).rowCount) throw none;
+      }, true);
+    },
+    // throws unless this is someone in your organisation who is there, or (removed) who has been removed
+    async person(session, id, { removed = false } = {}) {
+      const none = fail(404, 'No such person.');
+      if (!UUID.test(id)) throw none;
+      await asAdmin(session, async (c) => {
+        const { rows: [it] } = await c.query('select removed, suspended from users where id = $1', [id]);
+        if (!it || (removed ? !it.removed || it.suspended : it.removed)) throw none;
+      });
     },
 
     // what a link does, for whoever holds it

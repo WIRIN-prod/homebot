@@ -16,7 +16,7 @@ const CustomizeTabs = dynamic(() => import('../customize').then((m) => m.Customi
 
 export const SETTINGS = [
   ['connectors', 'Connectors', Plug], ['plugins', 'Plugins & skills', Blocks], ['providers', 'OpenCode providers', Cpu], ['opencode', 'OpenCode settings', SlidersHorizontal], ['history', 'History', History],
-  ['people', 'People', Users], ['security', 'Two-step sign-in', ShieldCheck], ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
+  ['people', 'People', Users], ['security', 'Account', ShieldCheck], ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
 ];
 const GROUPS = [['Agents', 0, 5], ['This app', 5, 10]];
 const Label = ({ children }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{children}</h2>;

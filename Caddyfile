@@ -58,7 +58,23 @@
 
 		# the terminal server on the host: only signed-in requests get through, and Caddy adds its key
 		handle_path /tmux/* {
-			@engine path /api/* /ws
+			# a terminal's WebSocket goes by way of the agent service, which closes it when the person's session ends
+			@terminal path /ws
+			handle @terminal {
+				route {
+					forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+						uri /auth
+						header_up Authorization "Bearer {$AGENTS_KEY}"
+						header_up -Connection
+						header_up -Upgrade
+					}
+					request_header Authorization "Bearer {$TMUXLAB_KEY}"
+					request_header X-Homebot-Key "{$AGENTS_KEY}"
+					rewrite * /terminal/ws
+					reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
+				}
+			}
+			@engine path /api/*
 			handle @engine {
 				route {
 					forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {

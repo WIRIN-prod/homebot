@@ -43,6 +43,8 @@ import { createNotices } from './notices.js';
 import { createAppBox } from './app-box.js';
 import { createGate } from './gate.js';
 import { createAuth } from './auth.js';
+import { createLive, handOver, owned, stopPerson } from './removal.js';
+import { terminalProxy } from './terminal-proxy.js';
 import { createMail, siteAddress } from './mail.js';
 import { COOKIE_NAME, IDENTITY_HEADER, signIdentity } from '../lib/auth.js';
 import { sameOrigin, terminalAccess } from '../lib/guard.js';
@@ -78,10 +80,11 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 25_000, library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 25_000, terminals = '127.0.0.1:7681',library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
-  const providers = opencode && createProviders({ oc: opencode, config: opencodeConfig, tasks });
+  const live = createLive(auth, streamCheck);
+  const providers = opencode &&createProviders({ oc: opencode, config: opencodeConfig, tasks });
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
 
   // a tool call that waits for the person answers "still waiting" after `poll`, and the tool server asks again with the same askId,
@@ -183,7 +186,11 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
     if (req.method !== 'POST' || !['login', 'setup', 'logout', 'invitation', 'join', 'forgot', 'reset', 'two-step', 'two-step/start', 'two-step/confirm'].includes(action)) throw fail(404, 'Not found.');
     if (!sameOrigin(req.headers.origin, req.headers['x-forwarded-host'] ?? req.headers.host)) throw fail(403, 'That request did not come from Homebot.');
     const cookie = (value, age) => res.setHeader('set-cookie', `${COOKIE_NAME}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`);
-    if (action === 'logout') { await auth.signOut(req.headers); cookie('', 0); return send(res, 200, {}); }
+    if (action === 'logout') {
+      const ended = await auth.signOut(req.headers);
+      if (ended) live.cut((it) => it.session === ended.id);
+      cookie('', 0); return send(res, 200, {});
+    }
     // Caddy replaces any client-sent X-Forwarded-For, so the first entry is the real peer
     const from = { address: String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim(), agent: req.headers['user-agent'] || '' };
     const b = await body(req, 4096, fail(413, 'That request is too large.')) || {};
@@ -212,6 +219,34 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
     res.end();
   }
 
+  // your own account: name, password, and where you are signed in
+  async function account(req, res, action, who) {
+    if (req.method === 'GET' && !action) return send(res, 200, await auth.account(who));
+    if (req.method !== 'POST' || !['name', 'password', 'sessions/end', 'sessions/end-others'].includes(action)) throw fail(404, 'Not found.');
+    const b = await body(req, 4096, fail(413, 'That request is too large.'));
+    const others = () => live.cut((it) => it.user === who.user && it.session !== who.id);
+    if (action === 'name') await auth.setName(who, b);
+    if (action === 'password') { await auth.changePassword(who, b, { address: String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim() }); others(); }
+    if (action === 'sessions/end') { await auth.endSession(who, String(b.id)); live.cut((it) => it.session === b.id); }
+    if (action === 'sessions/end-others') { await auth.endOtherSessions(who); others(); }
+    send(res, 200, {});
+  }
+
+  // removing, suspending and restoring people, and what becomes of what they owned. auth.js refuses anyone but an administrator.
+  async function person(req, res, action, who) {
+    const b = await body(req), id = String(b.id), parts = { live, workspace, tasks };
+    if (action === 'restore') { await auth.restore(who, id); workspace.resumeFor?.(id); return send(res, 200, {}); }
+    const data = action === 'suspend' ? 'keep' : b.data;
+    if (!['keep', 'hand', 'delete'].includes(data) || (action === 'data' && data === 'keep')) throw fail(400, 'Say what happens to what they owned.');
+    // everything is checked before anything is done
+    const to = data === 'hand' ? String(b.to) : '';
+    if (to) await auth.person(who, to === id ? '' : to);
+    if (action === 'data') await auth.person(who, id, { removed: true });
+    else { await auth.remove(who, id, { suspend: action === 'suspend' }); stopPerson(id, parts); }
+    if (data !== 'keep') handOver(id, to, parts);
+    send(res, 200, {});
+  }
+
   async function route(req, res) {
     const url = new URL(req.url, 'http://agents'), given = digest(req.headers.authorization || '');
     // the OpenCode plugin's key opens the tool routes and nothing else
@@ -229,9 +264,15 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
     // the key says it came by way of Caddy; this says who sent it. Agents' tools come with the key alone.
     let who = null;
     if (auth && !TOOL_ROUTES.test(url.pathname) && !(who = await auth.who(req.headers))) throw fail(403, 'Sign in again.');
-    if (auth && url.pathname === '/api/people' && get) return send(res, 200, await auth.people(who));
+    if (auth && url.pathname === '/api/people' && get) {
+      const { removed, ...found } = await auth.people(who);
+      return send(res, 200, { ...found, left: removed.map((p) => ({ ...p, owns: owned(p.id, { workspace, tasks }) })).filter((p) => p.owns) });
+    }
+    const act = auth && post && url.pathname.match(/^\/api\/people\/(remove|suspend|restore|data)$/);
+    if (act) return person(req, res, act[1], who);
+    if (auth && (url.pathname === '/api/account' || url.pathname.startsWith('/api/account/'))) return account(req, res, url.pathname.slice('/api/account/'.length), who);
     if (auth && url.pathname === '/api/people/reset-link' && post) return send(res, 200, await auth.resetLink(who, String((await body(req)).id)));
-    if (auth && url.pathname === '/api/people/reset-two-step' && post) { await auth.resetTwoStep(who, String((await body(req)).id)); return send(res, 200, {}); }
+    if (auth && url.pathname === '/api/people/reset-two-step' && post) { const id = String((await body(req)).id); await auth.resetTwoStep(who, id); live.cut((it) => it.user === id); return send(res, 200, {}); }
     if (auth && url.pathname === '/api/two-step' && get) return send(res, 200, await auth.twoStep(who));
     if (auth && url.pathname === '/api/two-step/require' && post) { await auth.requireTwoStep(who, (await body(req)).on); return send(res, 200, {}); }
     if (auth && ['/api/two-step/off', '/api/two-step/codes'].includes(url.pathname) && post) {
@@ -423,11 +464,13 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
       const runs = pipelines?.byTicket() || {};
       if (get && !parts.length) { const v = tasks.view(); return send(res, 200, { ...v, tasks: v.tasks.map((t) => ({ ...t, run: runs[t.id] })) }); }
       if (get && parts.length === 1) return send(res, 200, { ...tasks.detail(parts[0]), run: runs[parts[0]] });
-      if (post && !parts.length) return send(res, 200, { task: await tasks.add(await body(req)) });
+      if (post && !parts.length) return send(res, 200, { task: await tasks.add(await body(req), 'you', who?.user) });
       if (post && parts[0] === 'workflows') { const b = await body(req); if (b.remove) { tasks.removeWorkflow(String(b.remove)); drafts?.forget(String(b.remove)); } else drafts?.drop(tasks.saveWorkflow(b.workflow).id); return send(res, 200, tasks.view()); }
       if (post && parts[0] === 'board') { tasks.saveBoard((await body(req)).board); return send(res, 200, tasks.view()); }
       if (post && parts.length === 2) {
         const b = await body(req);
+        // what sets a run going makes it theirs, so that removing them stops it
+        if (who && ['move', 'approve', 'answer', 'continue'].includes(parts[1])) tasks.startedBy(parts[0], who.user);
         if (parts[1] === 'edit') return send(res, 200, { task: tasks.edit(parts[0], b.fields && typeof b.fields === 'object' ? b.fields : {}) });
         if (parts[1] === 'move') return send(res, 200, { task: await tasks.move(parts[0], String(b.column || '')) });
         if (parts[1] === 'approve') return send(res, 200, await tasks.approve(parts[0], String(b.step || '')));
@@ -440,7 +483,9 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
     if (url.pathname === '/api/schedules' && post) {
       const b = await body(req);
       if (b.remove) { workspace.removeSchedule(String(b.remove)); return send(res, 200, {}); }
-      return send(res, 200, { schedule: await workspace.addSchedule({ project: String(b.project || ''), provider: String(b.provider || ''), chat: String(b.chat || ''), text: b.text, at: b.at, repeat: b.repeat, mode: b.mode }) });
+      const schedule = await workspace.addSchedule({ project: String(b.project || ''), provider: String(b.provider || ''), chat: String(b.chat || ''), text: b.text, at: b.at, repeat: b.repeat, mode: b.mode });
+      if (who) workspace.ownSchedule(schedule.id, who.user);
+      return send(res, 200, { schedule });
     }
     if (url.pathname === '/api/projects' && post) {
       const { projects } = await body(req);
@@ -453,12 +498,15 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
       if (b.chat && !CHAT_RE.test(b.chat)) throw fail(400, 'Bad request.');
       if (!b.chat) ownFolder(b.cwd);
       if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd), String(b.worktreeName || '')) }; // its own branch and folder
-      return send(res, 200, { session: b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null }) });
+      const made = b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null });
+      if (who && !made.by) workspace.own(made.id, who.user);
+      return send(res, 200, { session: made });
     }
     const session = url.pathname.match(/^\/api\/sessions\/(s_\w{1,40})(?:\/(send|close|fork|resume))?$/);
     if (session && post) {
       const [, id, action] = session;
       const b = await body(req);
+      if (who && (action === 'send' || (action === 'resume' && b.action === 'now'))) workspace.own(id, who.user);
       if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
       if (action === 'resume') {
         if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.');
@@ -477,14 +525,14 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
       let write = (e) => queued.push(e);
       const stop = await hub.subscribe(id, (e) => write(e));
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-      write = (e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
+      res.flushHeaders();
+      write =(e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
       queued.forEach(write);
-      // a stream does not outlive its sign-in by more than a ping
-      const ping = setInterval(async () => {
-        if (who && !await auth.alive(who.id).catch(() => false)) return res.end();
-        res.write(': ping\n\n');
-      }, streamCheck);
-      res.on('close', () => { clearInterval(ping); stop(); });
+      // a stream does not outlive its sign-in: closed at once when that is ended here, and otherwise within a ping
+      const ping = () => res.write(': ping\n\n');
+      const timer = !who && setInterval(ping, streamCheck);
+      const release = who ? live.hold(who, () => res.end(), ping) : () => clearInterval(timer);
+      res.on('close', () => { release(); stop(); });
       return;
     }
     if (action === 'last' && get) return send(res, 200, { text: await hub.last(id) });
@@ -507,11 +555,14 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
     send(res, 200, {});
   }
 
-  return http.createServer((req, res) => route(req, res).catch((e) => {
+  const server = http.createServer((req, res) => route(req, res).catch((e) => {
     if (!e.status) console.error(e);
     if (res.headersSent) return res.end();
     send(res, e.status || 500, { error: e.status ? e.message : `Something went wrong: ${e.message}` });
   }));
+  const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected) });
+  server.on('upgrade', (req, socket, head) => terminal(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
+  return server;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -575,7 +626,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
   const gate = createGate({ box: doors, key: AGENTS_KEY, auth });
-  createServer({ hub, workspace, auth, identityKey, opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  createServer({ hub, workspace, auth, identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681',opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }

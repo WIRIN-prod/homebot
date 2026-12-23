@@ -613,3 +613,19 @@ test('a step asked for early does not begin before the ones it waits for', async
   assert.deepEqual([r.state, r.line], ['waiting', 'Waiting for the steps before it.']);
   assert.equal(workspace.view().sessions.length, 0);
 });
+
+test('a removed person’s runs stop, and their tickets are handed over or deleted', async (t) => {
+  const { tasks } = setup(t);
+  const theirs = await tasks.add({ project: 'p', title: 'theirs' }, 'you', 'sam');
+  const ours = await tasks.add({ project: 'p', title: 'ours' }, 'you', 'kim');
+  await tasks.move(theirs.id, 'planning');
+  await tasks.move(ours.id, 'planning');
+  tasks.startedBy(ours.id, 'sam'); // somebody else's ticket that they set going
+  tasks.stopFor('sam');
+  assert.deepEqual([card(tasks, theirs.id).state, card(tasks, ours.id).state], ['stopped', 'stopped']);
+  assert.equal(tasks.owned('sam'), 1);
+  tasks.handOver('sam', 'kim');
+  assert.deepEqual([tasks.owned('sam'), tasks.owned('kim')], [0, 2]);
+  tasks.handOver('kim', '');
+  assert.deepEqual(tasks.view().tasks, []);
+});

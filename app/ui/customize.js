@@ -18,7 +18,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Muted, Problem, Row, Rows, useLast } from './forms';
 import OpencodeSettings from './opencode-settings';
 import People from './people';
-import TwoStep from './two-step';
+import Account from './account';
 import { mayLeave } from '../../lib/unsaved';
 import Providers from './providers';
 import SignIn from './signin';
@@ -236,7 +236,7 @@ function Plugins({ onAsk }) {
   </div>;
 }
 
-const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins], providers: ['Providers', Providers], opencode: ['OpenCode', OpencodeSettings], people: ['People', People], security: ['Two-step', TwoStep] };
+const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins], providers: ['Providers', Providers], opencode: ['OpenCode', OpencodeSettings], people: ['People', People], security: ['Account', Account] };
 
 // the tabs without the dialog, for a phone's Settings screens; one tab shows without the tab list
 export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {

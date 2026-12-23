@@ -24,7 +24,13 @@ export async function migrate(url, dir = MIGRATIONS) {
     await client.query(`do $$ begin create role ${APP} login; exception when duplicate_object or unique_violation then null; end $$`);
     const { rows: [role] } = await client.query(`select rolsuper or rolbypassrls or rolname = current_user as strong from pg_roles where rolname = '${APP}'`);
     if (role.strong) throw new Error(`the database user ${APP} must be an ordinary one, and not the one in DATABASE_URL`);
-    await client.query(`alter role ${APP} login password '${appPassword(password)}'`);
+    // the lock above is per database and the role is the server's: another database's service may be writing it now
+    for (let tries = 1; ; tries += 1) {
+      try { await client.query(`alter role ${APP} login password '${appPassword(password)}'`); break; } catch (e) {
+        if (tries === 10 || e.message !== 'tuple concurrently updated') throw e;
+        await new Promise((ok) => setTimeout(ok, 50 * tries));
+      }
+    }
     await client.query('create table if not exists schema_migrations (id int primary key, applied timestamptz not null default now())');
     const done = new Set((await client.query('select id from schema_migrations')).rows.map((r) => r.id));
     for (const name of fs.readdirSync(dir).filter((f) => /^\d+_.*\.sql$/.test(f)).sort((a, b) => parseInt(a) - parseInt(b))) {

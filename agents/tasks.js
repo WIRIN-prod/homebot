@@ -893,11 +893,11 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       return clean;
     },
     // a new ticket; yours starts its workflow at once if it lands in a column that starts work, the AI's always land in the inbox
-    async add(f, author = 'you') {
+    async add(f, author = 'you', by = '') {
       if (state.tasks.length >= 2000) throw fail(400, 'The board holds 2000 tickets. Forget some done ones first.');
       const clean = fieldsOf(f);
       const into = author === 'ai' ? inbox() : column(f.column) || inbox();
-      const t = { id: `t_${crypto.randomBytes(5).toString('hex')}`, n: state.next++, author, created: Date.now(), updated: Date.now(), ...clean, column: into.id };
+      const t = { id: `t_${crypto.randomBytes(5).toString('hex')}`, n: state.next++, author, created: Date.now(), updated: Date.now(), ...clean, column: into.id, ...(by ? { by, startedBy: by } : {}) };
       state.tasks.unshift(t);
       save();
       if (author === 'you' && (into.role === 'work' || into.start) && workflowFor(t)) await api.move(t.id, into.id).catch((e) => { t.error = e.message; save(); }); // the ticket is there either way, and says why it did not start
@@ -988,6 +988,21 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const name = `${nodeOf(t, stepId).name}${s.fix ? ` · fixes by ${actor(t, stepId).name}, round ${roundsNow(s)}` : ''}${subs.length > 1 ? ` · ${numbers(subs.map((x) => x.id))}` : subs[0] ? ` · #${subs[0].n} ${subs[0].title}` : ''}`.slice(0, 200);
       return { state, line, name, ...(['done', 'failed'].includes(state) && s.notes ? { report: s.notes } : {}) };
     },
+    // whose a ticket is (`by`, who made it) and whose its run is (`startedBy`, who last set it going)
+    startedBy(id, user) { get(id).startedBy = user; save(); },
+    stopFor(user) { for (const t of state.tasks) if (t.startedBy === user && stateOf(t) === 'running') api.stop(t.id); },
+    owned: (user) => state.tasks.filter((t) => t.by === user).length,
+    handOver(user, to) {
+      if (to) { for (const t of state.tasks) for (const key of ['by', 'startedBy']) if (t[key] === user) t[key] = to; return save(); }
+      // only what holds nothing of anybody else's: the rest stays with the organisation
+      const theirs = (t) => t.by === user && children(t).every(theirs);
+      for (const id of state.tasks.filter(theirs).map((t) => t.id)) if (find(id)) {
+        if (stateOf(find(id)) === 'running') api.stop(id);
+        try { api.remove(id); } catch (e) { if (e.status !== 409) throw e; } // somebody else's run is working through it
+      }
+      for (const t of state.tasks) if (t.by === user) delete t.by;
+      save();
+    },
     stop(id) {
       const t = get(id);
       if (stateOf(t) !== 'running') throw fail(409, 'This ticket is not running.');
@@ -1031,7 +1046,9 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         const kind = a.type || state.board.types.find((x) => parent && x.parents.includes(parent.type))?.id || 'story';
         if (own && !typeOf({ type: kind }).parents.includes(parent.type)) throw fail(400, `Inside a ${typeOf(parent).name} you can add: ${state.board.types.filter((x) => x.parents.includes(parent.type)).map((x) => x.id).join(', ') || 'nothing, so add it to the ticket around it'}.`);
         const f = { title: a.title, text: a.text, points: a.points, priority: a.priority, labels: a.labels, after: a.after, type: kind, project, parent: parent && typeOf({ type: kind }).parents.includes(parent.type) ? parent.id : '' };
-        if (own) return `Created ${line(find((await api.add(f, 'ai')).id))}`; // a step's ticket goes inside its own; nobody is asked
+        // it belongs to whoever the chat, or the ticket, it came from belongs to
+        const by = own?.startedBy || workspace.view().sessions.find((s) => s.chat === chat.key)?.by;
+        if (own) return `Created ${line(find((await api.add(f, 'ai', by)).id))}`; // a step's ticket goes inside its own; nobody is asked
         // anywhere else the person says yes first, unless the chat is in Auto mode; that yes is also their OK to start it
         if (a.workflow !== undefined) f.workflow = a.workflow;
         const start = a.start === true, clean = fieldsOf(f);
@@ -1040,7 +1057,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
           const reply = await chat.ask({ kind: 'permission', title: start ? 'Create and start this ticket?' : 'Create this ticket?', detail: spelled(clean, start), yes: 'Create', no: 'No' });
           if (reply.decision === 'deny') return reply.message ? `The user said no: ${reply.message}` : 'The user said no.';
         }
-        const t = await api.add(f, 'ai');
+        const t = await api.add(f, 'ai', by);
         if (!start) return `Created ${line(find(t.id))}`;
         const work = firstOf('work');
         try { await api.move(t.id, work?.id || ''); } catch (e) { return `Created ${line(find(t.id))}, but it did not start: ${e.message}`; }

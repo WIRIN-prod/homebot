@@ -1,0 +1,37 @@
+// What ends with a person's access or with one of their sessions. Later parts add what they start here
+// (workspaces, secrets), so that one call ends all of it.
+
+// The connections held open for someone: chat streams and terminals. Each is closed at once when it is cut, and
+// otherwise within a check of its session ending some other way (expiry, a password reset, the server command).
+export function createLive(auth, every = 25_000) {
+  const open = new Set();
+  return {
+    // `end` closes the connection; returns what to call when it has closed
+    hold(who, end, ping) {
+      const it = { user: who.user, session: who.id, end };
+      open.add(it);
+      const timer = setInterval(async () => {
+        if (!await auth.alive(it.session).catch(() => false)) return end();
+        ping?.();
+      }, every);
+      return () => { clearInterval(timer); open.delete(it); };
+    },
+    cut(test) { for (const it of [...open]) if (test(it)) it.end(); },
+  };
+}
+
+// Stops everything a person has running or waiting to run. What they made stays with the organisation.
+export function stopPerson(user, { live, workspace, tasks }) {
+  live.cut((it) => it.user === user);
+  tasks?.stopFor(user); // before the chats, so a ticket does not take a stopped chat for a failure
+  workspace.stopFor(user);
+}
+
+// what a removed person still owns
+export const owned = (user, { workspace, tasks }) => workspace.owned(user) + (tasks?.owned(user) || 0);
+
+// hands what a removed person owned to someone else, or with no `to` deletes it
+export function handOver(user, to, { workspace, tasks }) {
+  tasks?.handOver(user, to);
+  workspace.handOver(user, to);
+}

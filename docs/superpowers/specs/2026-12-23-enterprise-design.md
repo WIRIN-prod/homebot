@@ -418,10 +418,17 @@ What this note settles beyond the ticket titles, so no part is left between two 
   15 minutes) and migration 003. The agent service answers `/auth` and `/api/auth/*`; `lib/auth.js` signs and reads the
   identity header, which only the reader is sent: the agent service reads the cookie itself, and the terminal server
   and Prefect have no use for it. The service takes `AUTH_SECRET` and `DOCS_PASSWORD` from `.env`, and refuses to
-  start without the first. `agents/admin-password.js` is the way back in. Still to come: ending open terminals with
-  their session (#120; streams of chats end within 25 s).
+  start without the first. `agents/admin-password.js` is the way back in. Chat streams and terminal connections end with
+  their session (#107).
 - #106: `agents/totp.js`, migration 005. A sign-in that still owes a code, or the setup an organisation requires, is
   not a session to `homebot_session` or `homebot_session_alive`, so every way in refuses it. A **fresh sign-in** (made
   in the last 15 minutes) is needed to set two-step up, require it, reset another person's, invite an administrator or
   make a password reset link; turning on roles and budgets (#112, #126) uses the same check. TOTP secrets are stored
   as they are until #124 moves them into the secret store.
+- #107: the account page and `agents/removal.js`, migration 006. Removing or suspending a person goes through
+  `stopPerson` there; later parts add what they start (workspaces, secrets) to it. A suspended person is a removed one
+  with `users.suspended`, so every sign-in lookup refuses both. Until records have owners (#108 to #111), a chat, a
+  schedule and a ticket's run carry whoever last set them going (`by`, `startedBy` in the files); older ones have none.
+  A terminal's WebSocket already goes through the agent service (`agents/terminal-proxy.js`), which closes it with the
+  session; #120 changes where it leads. Still to come: an app's own open WebSocket is not closed at once (Caddy ends it
+  within an hour).

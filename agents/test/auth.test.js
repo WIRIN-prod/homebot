@@ -397,12 +397,12 @@ test('turning it off and new recovery codes take the password and a code', { ski
   const owner = await first();
   const { codes } = await turnOn(ask, owner);
   const act = async (what, body) => ask(`/api/two-step/${what}`, { cookie: owner, body, headers: elsewhere() });
-  assert.equal((await act('off', { password: 'wrong password!', code: codes[0] })).status, 401);
-  assert.equal((await act('off', { password: ME.password, code: '000000x' })).status, 401);
+  assert.equal((await act('off', { password: 'wrong password!', code: codes[0] })).status, 403);
+  assert.equal((await act('off', { password: ME.password, code: '000000x' })).status, 403);
   const made = await (await act('codes', { password: ME.password, code: codes[0] })).json();
   assert.equal(made.codes.length, 10);
   await sql('delete from auth_attempts');
-  assert.equal((await act('off', { password: ME.password, code: codes[1] })).status, 401, 'the old codes are gone');
+  assert.equal((await act('off', { password: ME.password, code: codes[1] })).status, 403, 'the old codes are gone');
   assert.equal((await act('off', { password: ME.password, code: made.codes[0] })).status, 200);
   assert.deepEqual(await sql('select 1 from two_step union all select 1 from recovery_codes'), []);
 });
