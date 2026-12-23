@@ -1,14 +1,16 @@
 // The settings forms for OpenCode. Config entries are read masked and written one field at a time through opencode-config.js,
 // so comments, unknown fields and secrets stay as they are. Markdown agents, commands and skills are files of their own.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'jsonc-parser';
-import { fail } from './check.js';
+import { fail, inside } from './check.js';
 import { shownCommand, shownUrl } from './config.js';
 import { hidden, MASK } from './opencode-config.js';
 import { loaded, scrubber } from './opencode.js';
 import { signinMethods } from './opencode-signin.js';
+import { untrusted } from './opencode-trust.js';
 
 const NAME = /^[A-Za-z0-9][\w-]{0,63}$/;
 const PATHLIKE = /^(?=.{1,200}$)[A-Za-z0-9_][\w.-]{0,63}(\/[A-Za-z0-9_][\w.-]{0,63}){0,5}$/; // no "..", no dot files
@@ -84,7 +86,8 @@ export function createSettings({ config, oc = null }) {
     }
     return found;
   }
-  const files = (base) => Object.entries(KINDS).flatMap(([kind, dirs]) => dirs.flatMap((dir) => walk(path.join(base, dir), kind === 'skills')
+  // root: the project, which a linked .opencode or kind folder must not lead out of; your own config may be linked anywhere
+  const files = (base, root) => Object.entries(KINDS).flatMap(([kind, dirs]) => dirs.filter((dir) => !root || inside(root, path.join(base, dir))).flatMap((dir) => walk(path.join(base, dir), kind === 'skills')
     .map((f) => ({ kind, name: f.name, id: [dir, ...f.rel].join('/'), file: path.join(base, dir, ...f.rel) }))).sort((a, b) => a.name.localeCompare(b.name)));
 
   function withText(f) {
@@ -95,10 +98,10 @@ export function createSettings({ config, oc = null }) {
     return { ...f, description: head.match(/^description:[ \t]*(.*)$/m)?.[1].trim().replace(/^["']|["']$/g, '').slice(0, 300) || '', text: shown };
   }
 
-  function writeFile(base, b) {
+  function writeFile(base, b, root) {
     const { kind, id, name } = b;
     if (!Object.hasOwn(KINDS, kind) || !['save', 'remove'].includes(b.op)) throw fail(400, 'Bad request.');
-    const there = files(base).filter((f) => f.kind === kind);
+    const there = files(base, root).filter((f) => f.kind === kind);
     let target = there.find((f) => f.id === id)?.file;
     if (id !== undefined && !target) throw fail(404, 'No such file.');
     if (b.op === 'remove') {
@@ -112,6 +115,7 @@ export function createSettings({ config, oc = null }) {
       if (!PATHLIKE.test(name || '') || (kind === 'skills' && name.includes('/'))) throw fail(400, 'Name it with letters, digits, dots, dashes and underscores.');
       const parts = kind === 'skills' ? [name, 'SKILL.md'] : `${name}.md`.split('/');
       let at = path.join(base, KINDS[kind][0]);
+      if (root && !inside(root, at)) throw fail(409, 'That folder is a link out of the project.');
       for (const part of parts) {
         at = path.join(at, part);
         let stat;
@@ -125,9 +129,12 @@ export function createSettings({ config, oc = null }) {
     try { current = fs.readFileSync(target, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     const next = restore(b.text, current);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(`${target}.tmp`, next, { flag: 'w' });
-    if (current) fs.chmodSync(`${target}.tmp`, fs.statSync(target).mode);
-    fs.renameSync(`${target}.tmp`, target);
+    const temp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(temp, next, { flag: 'wx' });
+      if (current) fs.chmodSync(temp, fs.statSync(target).mode);
+      fs.renameSync(temp, target);
+    } finally { fs.rmSync(temp, { force: true }); }
   }
 
   // ---- config entries: each answers with the [path, value] pairs to write ----
@@ -285,13 +292,14 @@ export function createSettings({ config, oc = null }) {
         try { at = spec.startsWith('file:') ? fileURLToPath(spec) : /^[./]/.test(spec) ? path.resolve(folder, spec) : ''; } catch { /* not an address of a file */ }
         return { spec: off ? spec.slice(1) : spec, off, options: !!p.options, ...(at ? { path: at } : {}) };
       }),
-      files: files(baseOf(scope, folders)).map(withText).map(({ file: full, ...f }) => ({ ...f, path: full })),
+      untrusted: scope ? untrusted(scope) : [],
+      files: files(baseOf(scope, folders), scope).map(withText).map(({ file: full, ...f }) => ({ ...f, path: full })),
     };
   }
 
   function save(b, folders = []) {
     const scope = String(b.project || '');
-    if (b.section === 'files') return writeFile(baseOf(scope, folders), b);
+    if (b.section === 'files') return writeFile(baseOf(scope, folders), b, scope);
     if (!Object.hasOwn(SECTIONS, b.section)) throw fail(400, 'Bad request.');
     const { values, problem, revision } = shownOf(scope, folders);
     if (problem) throw fail(409, `The config file has a mistake, so fix it in the config editor first. ${problem}`);

@@ -20,3 +20,17 @@ export function denied(rules, command) {
   const shell = rules.filter((r) => wild(r.action, 'shell'));
   return [command, ...command.split(/&&|\|\||[;|&\n()]/)].some((part) => shell.findLast((r) => wild(r.resource, part.trim()))?.effect === 'deny');
 }
+
+// whether a file, with every link on the way to it followed, is still under root; what does not exist yet cannot lead away
+export function inside(root, file) {
+  const real = (p) => {
+    try { return fs.realpathSync(p); } catch (e) {
+      if (e.code !== 'ENOENT') return '';
+      try { fs.lstatSync(p); return ''; } catch { /* not there at all */ }
+      const up = path.dirname(p);
+      return up === p ? p : path.join(real(up) || '/dev/null', path.basename(p));
+    }
+  };
+  const base = real(path.resolve(root)), at = real(path.resolve(file));
+  return !!base && (at === base || at.startsWith(base.replace(/\/?$/, path.sep)));
+}

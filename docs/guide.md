@@ -93,7 +93,7 @@ Then pick **Default model** on the same page, and choose **OpenCode** wherever y
 |---|---|
 | Keys and account sign-ins | OpenCode's own store, under `~/.local/share/opencode`. Homebot never sends a saved key back to the browser. |
 | Settings for all projects | `~/.config/opencode/opencode.jsonc` (or `.json`), with agents, commands, skills and `AGENTS.md` beside it |
-| Settings for one project | `opencode.jsonc` in the project or its `.opencode/` folder, which may be committed with the project |
+| Settings for one project | `opencode.jsonc` in the project or its `.opencode/` folder, which may be committed with the project. See [trusting a folder](#trusting-a-folder) |
 | The previous version of a file saved in the editor | `~/.local/share/homebot/opencode-config-backups` |
 
 OpenCode in a terminal on this server, run as the same user, uses the same files, keys and sign-ins. A key is readable by that user only, and so by anything that runs commands as that user, an agent included.
@@ -111,13 +111,19 @@ Open chats pick up changes at your next message. Where one may need more, the ed
 
 ### Chats
 
-Live replies, tool steps, file changes, **Allow**, **Deny** and **Allow for session** (for that chat only), questions, stop, images, model and effort, compact, fork, side chat, history, resuming after a restart, and Homebot's own tools. The permission modes are **Ask before acting**, **Allow edits**, **Read only / plan** and **Auto (no safety check)**. A command for the shared terminal is refused if it holds control characters, and `sudo`, `su` and `doas` are asked about in every mode. In Claude chats, your Bash deny rules and a board step's blocked Bash commands cover the shared terminal too. Testing an app is refused in a read-only chat, and a test never gets the app's real secrets or its devices. The `/` menu loads nothing from the folder that could run: its project commands and skills are listed from their files.
+Live replies, tool steps, file changes, **Allow**, **Deny** and **Allow for session** (for that chat only), questions, stop, images, model and effort, compact, fork, side chat, history, resuming after a restart, and Homebot's own tools. The permission modes are **Ask before acting**, **Allow edits**, **Read only / plan** and **Auto (no safety check)**. A command for the shared terminal is refused if it holds control characters, and `sudo`, `su` and `doas` are asked about in every mode. OpenCode's own shell refuses them in **Auto**, by patterns that a determined command can be written around. OpenCode's search leaves `.env` files out of what it finds. In Claude chats, your Bash deny rules and a board step's blocked Bash commands cover the shared terminal too. Testing an app is refused in a read-only chat, and a test never gets the app's real secrets or its devices. The `/` menu loads nothing from the folder that could run: its project commands and skills are listed from their files.
 
 Not in OpenCode chats: restoring files to before a message (Claude only), a plan limit bar, and **Restart** or **Reload** in the chat menu (OpenCode reads changed settings by itself). Deny rules apply to OpenCode's shell and to Homebot's terminal tool.
 
 ### Without Claude
 
 On a server where Claude is not set up, these use OpenCode: the chat beside the New ticket form, the chat beside the workflow editor, suggested commit messages, and the short AI answers apps ask for (your small model where one is set, else the default). Board workflows start with Claude steps: open the workflow under **Workflows**, press **Switch all to OpenCode**, then **Save workflow**.
+
+### Trusting a folder
+
+A folder's own OpenCode files can run code (plugins, MCP servers, command shells) and can send a provider's saved key to another address. So when a project, or a folder above it, has more than permission rules in them, OpenCode is off there until you read them and press **Trust this folder** under **Customize** → **OpenCode** with that project chosen. The trust is for the folder and its linked worktrees, and is kept in `~/.config/homebot/opencode-trusted.json`; remove a line there to take it back. It is not asked again when the files change, so look at what you pull.
+
+Whether trusted or not, a project's settings only add **ask** and **deny** rules: its **allow** rules are ignored. Outside **Auto**, a command (`/name`) is asked about before it runs, because its template can run shell commands, and it is not run in **Read only**.
 
 ### Moving to a newer OpenCode
 

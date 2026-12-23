@@ -206,6 +206,12 @@ export default function OpencodeSettings({ onAsk }) {
     {!data && !error && <Rows/>}
     {data && <div key={project} className="flex flex-col gap-2">
       <Muted>Written to <code className="font-mono break-all">{shortened(data.file, '')}</code>{project ? ', which may be committed with the project.' : '.'} Open chats pick up changes at your next message.</Muted>
+      {data.untrusted?.length > 0 && <div className="flex flex-col items-start gap-2">
+        <Problem>{`${data.untrusted.join(', ')} has its own OpenCode settings, plugins or commands. OpenCode is off here until you trust it.`}</Problem>
+        <Button variant="outline" disabled={busy} onClick={() => onAsk({ title: 'Trust this folder?', text: 'Its plugins and servers run code on this server, and its settings can send your provider keys elsewhere. Read them first.', action: 'Trust', run: async () => {
+          try { await agentApi('config/opencode/trust', { project }); await load(); } catch (e) { setError(e.message); }
+        } })}>Trust this folder</Button>
+      </div>}
       {data.problem ? <Problem>{`The config file has a mistake, so the forms are off. Fix it in the config editor, or in the file. ${data.problem}`}</Problem> : <>
         {data.old.length > 0 && <Muted>Written in an older way, so not shown here: {data.old.join(', ')}. Change these in the config editor, or in the file.</Muted>}
         <Models {...props}/>

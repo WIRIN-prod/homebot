@@ -1,7 +1,9 @@
 // Claude's auto memory for a folder (the markdown files Claude Code keeps in ~/.claude/projects/<folder>/memory) and the rule
 // files the agents read (CLAUDE.md, rules folders, AGENTS.md), yours and the project's. Read, and written only by name from this list.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { inside } from './check.js';
 
 const LIMIT = 256 * 1024;
 const NAME_RE = /^[\w][\w.-]{0,80}\.md$/;
@@ -89,11 +91,16 @@ export async function writeMemory(home, cwd, { file, rule, body, remove = false 
     const fresh = /^rule:(global|project):([\w][\w.-]{0,80}\.md)$/.exec(String(rule));
     if (!known && !fresh) throw refuse(404, 'No such rule file.');
     target = known ? known.path : path.join(fresh[1] === 'global' ? home : cwd, '.claude/rules', fresh[2]);
+    // a repository can commit a linked folder; your own files may be linked where you like
+    if ((known ? known.scope === 'Project' : fresh[1] === 'project') && !inside(cwd, path.dirname(target))) throw refuse(409, 'That folder is a link out of the project.');
   }
   try { if ((await fs.promises.lstat(target)).isSymbolicLink()) throw refuse(409, 'That file is a link; edit it where it points.'); }
   catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (remove) { await fs.promises.rm(target, { force: true }); return; }
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  await fs.promises.writeFile(`${target}.tmp`, body, { mode: file != null ? 0o600 : 0o644 }); // memory may hold secrets
-  await fs.promises.rename(`${target}.tmp`, target);
+  const temp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  try {
+    await fs.promises.writeFile(temp, body, { mode: file != null ? 0o600 : 0o644, flag: 'wx' }); // memory may hold secrets
+    await fs.promises.rename(temp, target);
+  } finally { await fs.promises.rm(temp, { force: true }); }
 }

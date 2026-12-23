@@ -1,0 +1,61 @@
+// OpenCode runs what a folder brings with it (plugins, MCP servers, command shells) and lets it move a provider to another
+// address, with your stored key. So a folder that brings more than permission rules is not loaded until you trust it.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parse } from 'jsonc-parser';
+import { fail } from './check.js';
+
+const NAMES = ['opencode.jsonc', 'opencode.json'];
+const HARMLESS = new Set(['$schema', 'permissions']);
+// in .opencode: what OpenCode itself leaves there, which runs nothing
+const IGNORED = new Set(['.gitignore', 'plan', 'plans']);
+const listFile = () => path.join(os.homedir(), '.config/homebot/opencode-trusted.json');
+const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+
+function harmless(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { return e.code === 'ENOENT'; }
+  const errors = [], value = parse(text, errors, { allowTrailingComma: true });
+  return !text.trim() || (!errors.length && !!value && Object.keys(value).every((k) => HARMLESS.has(k)));
+}
+function brings(dir) {
+  if (!NAMES.every((n) => harmless(path.join(dir, n)))) return true;
+  const own = path.join(dir, '.opencode');
+  let entries;
+  try { entries = fs.readdirSync(own); } catch (e) { return !['ENOENT', 'ENOTDIR'].includes(e.code); }
+  return entries.some((n) => (NAMES.includes(n) ? !harmless(path.join(own, n)) : !IGNORED.has(n)));
+}
+
+// a linked worktree is its repository's, checked both ways, so a stray .git file cannot borrow another folder's trust
+function mainOf(dir) {
+  try {
+    const link = path.join(dir, '.git'), at = fs.readFileSync(link, 'utf8').match(/^gitdir: (.+)/)[1].trim();
+    const back = fs.readFileSync(path.join(at, 'gitdir'), 'utf8').trim();
+    const repo = path.dirname(path.dirname(at));
+    return real(back) === real(link) && path.basename(repo) === '.git' ? path.dirname(repo) : '';
+  } catch { return ''; }
+}
+
+const trusted = () => { try { return new Set(JSON.parse(fs.readFileSync(listFile(), 'utf8'))); } catch { return new Set(); } };
+
+// the folders from here up whose OpenCode files have not been trusted; your own home and global config are yours
+export function untrusted(directory, home = os.homedir()) {
+  const mine = new Set([real(home), real(path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode'))]);
+  const known = trusted(), found = [];
+  for (let dir = real(directory); ; dir = path.dirname(dir)) {
+    if (!mine.has(dir) && !known.has(dir) && !known.has(mainOf(dir)) && brings(dir)) found.push(dir);
+    if (dir === path.dirname(dir)) return found;
+  }
+}
+
+export function guard(directory, home) {
+  const [at] = untrusted(directory, home);
+  if (at) throw fail(409, `${at} has its own OpenCode settings, plugins or commands, which can run code or see your keys. Check them, then trust the folder in Customize → OpenCode.`);
+}
+
+export function trust(directory) {
+  const file = listFile(), list = [...new Set([...trusted(), ...untrusted(directory)])];
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify(list, null, 2), { mode: 0o600 });
+}

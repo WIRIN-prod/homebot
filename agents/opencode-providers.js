@@ -45,6 +45,17 @@ function checkAddress(value) {
   return address;
 }
 
+// the address is whatever was typed in, so its answer is not taken whole on trust
+async function capped(res, max) {
+  const parts = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    if ((size += chunk.length) > max) throw new Error('too long');
+    parts.push(chunk);
+  }
+  return Buffer.concat(parts).toString('utf8');
+}
+
 export function createProviders({ oc, config, tasks = null, settle = 3000, wait = 30_000 }) {
   // a project's MCP server signs in from its own folder
   const location = (directory) => ({ directory: directory || oc.home });
@@ -209,7 +220,11 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
 
   // one small real request, from an OpenCode of its own: nothing is saved, and this one's log never sees the key
   async function tryOut(p, model) {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'homebot-oc-test-'));
+    // under your own folder: OpenCode reads config from every folder above, and anyone can write to /tmp
+    const parent = path.join(oc.home || os.homedir(), '.local/share/homebot/provider-tests');
+    fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+    fs.chmodSync(parent, 0o700);
+    const home = fs.mkdtempSync(path.join(parent, 'test-'));
     let sandbox;
     try {
       const dir = path.join(home, '.config/opencode');
@@ -277,7 +292,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
         res = await fetch(`${address}/models`, { headers: { ...p.entry.headers, ...auth, ...(form.kind === 'anthropic' ? { 'anthropic-version': '2023-06-01' } : {}) }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
       } catch (e) { throw fail(502, `The address is wrong: cannot connect (${scrubber(p.secrets)(e.cause?.code || e.name)}).`); }
       if (res.status === 401 || res.status === 403) throw fail(502, `The key was refused (${res.status}).`);
-      try { data = res.ok && (await res.json()).data; } catch {}
+      try { data = res.ok && JSON.parse(await capped(res, 5 * 1024 * 1024)).data; } catch {}
       if (!Array.isArray(data)) throw fail(502, `The address has no model list (it answered ${res.status}). Check it, or type the models in.`);
       return { models: data.filter((m) => typeof m?.id === 'string').slice(0, 500).map((m) => ({ id: m.id, name: String(m.display_name || m.name || '') })).sort((a, b) => a.id.localeCompare(b.id)) };
     },

@@ -7,6 +7,7 @@ import { CHAT_PROMPTS, clip, imageFiles, summarize } from './claude.js';
 import { fail, KEEPS, denied } from './check.js';
 export { denied };
 import { toolsFor } from './homebot-tools.js';
+import { guard } from './opencode-trust.js';
 import { SET_UP } from './setup-text.js';
 import { UI_NAMES } from './ui-tools.js';
 
@@ -101,6 +102,25 @@ const same = (a) => (b) => a.action === b.action && a.resource === b.resource &&
 // the tools of the New ticket and workflow chats, which no other chat has
 const OTHERS = ['homebot_workflow_*', 'homebot_ticket_draft', 'homebot_ticket_propose'].map((a) => rule(a, '*', 'deny'));
 // the file with the key Homebot's plugin uses (homebot-tools.js writeBridge). A shell command can still read it.
+// the files OpenCode loads code and settings from: changing them is asked, as it could reach past the chat's own rules
+const OWN_CONFIG = ['*.opencode/*', '*opencode.json', '*opencode.jsonc'];
+const ownConfig = (effect) => OWN_CONFIG.map((r) => rule('edit', r, effect));
+// Homebot refuses sudo in Auto; OpenCode's own shell has to be told. A pattern can be written around.
+const NO_ROOT = ['sudo', 'su', 'doas'].flatMap((n) => [`${n} *`, `*/${n} *`, `*; ${n} *`, `*& ${n} *`, `*| ${n} *`]).map((r) => rule('shell', r, 'deny'));
+const READS = new Set(['read', 'glob', 'grep', 'webfetch', 'websearch', 'external_directory']);
+const wild = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*/g, '.*')}$`, 's').test(value);
+const everything = (r) => r.action === '*' && r.resource === '*' && r.effect === 'deny';
+
+// an agent that says "only these": the chat's rules would give it the rest back, so they are narrowed to its list
+export function narrowed(base, only) {
+  if (!only) return base;
+  const effect = (action) => base.findLast((r) => wild(r.action, action) && r.resource === '*')?.effect || 'ask';
+  const actions = new Set(only.filter((r) => r.effect !== 'deny').map((r) => r.action));
+  return [...base, rule('*', '*', 'deny'), ...only.map((r) => (r.effect === 'allow' ? { ...r, effect: effect(r.action) } : r)),
+    ...base.filter((r) => (actions.has(r.action) && r.resource !== '*') || r.action.startsWith('homebot')),
+    ...only.filter((r) => r.effect === 'deny')];
+}
+
 const CLOSED = [rule('read', '*opencode-bridge/tools.json', 'deny'), rule('edit', '*opencode-bridge/tools.json', 'deny'), rule('external_directory', '*/opencode-bridge/*', 'deny')];
 
 // The last matching rule wins and session rules beat the config, so what the user configured is said again after the mode's rules.
@@ -120,11 +140,15 @@ export function sessionRules(mode, configured, always = [], uploads = '', kind =
     ...(kind === 'ticket' ? [...['read', 'glob', 'grep'].map((a) => rule(a, '*', 'allow')), ...env('deny'), ...files] : []), ...denies, ...CLOSED];
   // Homebot asks by itself where its tools need it
   const homebot = [rule('homebot_*', '*', 'allow'), ...OTHERS];
-  if (mode === 'auto') return [rule('*', '*', 'allow'), ...configured.map((r) => (r.effect === 'ask' ? { ...r, effect: 'allow' } : r)), ...OTHERS, ...CLOSED, ...blocked];
+  if (mode === 'auto') {
+    // a step without a shell must not get one by writing a plugin
+    const noPlugin = blocked.some((r) => r.action === 'shell' && r.resource === '*') ? ownConfig('deny') : [];
+    return [rule('*', '*', 'allow'), ...configured.map((r) => (r.effect === 'ask' ? { ...r, effect: 'allow' } : r)), ...OTHERS, ...NO_ROOT, ...CLOSED, ...blocked, ...noPlugin];
+  }
   const own = [rule('*', '*', 'ask'), ...['read', 'glob', 'grep', 'question', 'skill'].map((a) => rule(a, '*', 'allow')),
-    ...env('ask'), ...files, ...(mode === 'edits' ? [rule('edit', '*', 'allow')] : mode === 'read' ? [rule('edit', '*', 'deny')] : [])];
+    ...env('ask'), ...files, ...(mode === 'edits' ? [rule('edit', '*', 'allow')] : []), ...(mode === 'read' ? [rule('edit', '*', 'deny')] : ownConfig('ask'))];
   const kept = mode === 'read' ? denies : configured;
-  const mine = [...always, ...stepRules(setup?.allow, 'allow')].filter((r) => mode !== 'read' || r.action !== 'edit');
+  const mine = [...always, ...stepRules(setup?.allow, 'allow')].filter((r) => mode !== 'read' || READS.has(r.action));
   // what was allowed "always" sits above the configured asks, and below the denies and their exceptions
   const from = kept.findIndex((r) => r.effect === 'deny');
   const after = from < 0 ? [] : kept.slice(from).filter((r) => r.effect !== 'ask');
@@ -132,7 +156,8 @@ export function sessionRules(mode, configured, always = [], uploads = '', kind =
 }
 
 // a project's config is loaded in the background when it is first asked about; until then it has no rules and no models
-export async function loaded(c, location) {
+export async function loaded(c, location, home) {
+  guard(location.directory, home);
   for (const until = Date.now() + 15_000; ;) {
     if ((await c.plugin.list({ location })).data.some((p) => p.id === 'opencode.config.policy')) return;
     if (Date.now() > until) throw fail(503, 'OpenCode did not load this folder’s settings.');
@@ -140,20 +165,34 @@ export async function loaded(c, location) {
   }
 }
 
-export const documents = async (c, location) => (await c.config.get({ location })).filter((e) => e.type === 'document').map((e) => e.info);
+const configFiles = async (c, location, home) => { guard(location.directory, home); return (await c.config.get({ location })).filter((e) => e.type === 'document'); };
+export const documents = async (c, location) => (await configFiles(c, location)).map((e) => e.info);
 const HOME_PATHS = new Set(['external_directory', 'read', 'edit']);
 
-// the rules the user set for this agent: from the config files, and denies that only OpenCode knows of (an agent written as markdown)
-async function configuredRules(c, location, agent) {
-  await loaded(c, location);
-  const docs = await documents(c, location);
-  const id = agent || docs.findLast((d) => d.default_agent)?.default_agent || 'build';
-  const written = [...docs.flatMap((d) => d.permissions || []), ...docs.flatMap((d) => d.agents?.[id]?.permissions || [])];
+// yours, not a folder's: no path, under your global config, in your home, or the machine's
+const isOwn = (file, home) => !file || [path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode'), path.join(home, '.opencode'), '/etc/opencode']
+  .some((d) => file.startsWith(d + path.sep)) || path.dirname(file) === home;
+
+// the rules the user set for this agent: from the config files, and denies that only OpenCode knows of (an agent written as markdown).
+// A folder's files may only add asks and denies. `only` is the list of an agent that may use nothing else.
+async function configuredRules(c, location, agent, home = os.homedir()) {
+  await loaded(c, location, home);
+  const docs = await configFiles(c, location, home);
+  const id = agent || docs.findLast((d) => d.info.default_agent)?.info.default_agent || 'build';
+  const rulesOf = (list) => [...list.flatMap((d) => d.info.permissions || []), ...list.flatMap((d) => d.info.agents?.[id]?.permissions || [])];
+  const user = rulesOf(docs.filter((d) => isOwn(d.path, home))), folder = rulesOf(docs.filter((d) => !isOwn(d.path, home))).filter((r) => r.effect !== 'allow');
+  const asks = folder.filter((r) => r.effect === 'ask'), from = user.findIndex((r) => r.effect === 'deny');
+  // a folder's ask must not reopen what you deny
+  const again = asks.length && from >= 0 ? user.slice(from).filter((r) => r.effect !== 'ask') : [];
+  const written = [...user, ...asks, ...again, ...folder.filter((r) => r.effect === 'deny')];
   const known = (await c.agent.list({ location })).data.find((a) => a.id === id)?.permissions || [];
   // a blanket deny is how a built-in agent says "only these tools": replayed alone it would take those away too
   const extra = known.filter((r) => r.effect === 'deny' && !(r.action === '*' && r.resource === '*') && !written.some(same(r)));
   // OpenCode expands ~ in its config, not in session rules
-  return [...written, ...extra].map((r) => (HOME_PATHS.has(r.action) ? { ...r, resource: r.resource.replace(/^(~|\$HOME)(?=\/|$)/, os.homedir()) } : r));
+  const expand = (r) => (HOME_PATHS.has(r.action) ? { ...r, resource: r.resource.replace(/^(~|\$HOME)(?=\/|$)/, home) } : r);
+  const blanket = known.findIndex(everything);
+  const only = blanket >= 0 && !user.some(everything) ? known.slice(blanket + 1).filter((r) => !user.some(same(r))).map(expand) : null;
+  return Object.assign([...written, ...extra].map(expand), { only });
 }
 
 export async function secrets(c, location) {
@@ -253,7 +292,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
     async usage() { return []; }, // no subscription, so no limit bar
     async catalog(cwd) {
       const c = await oc.client(), location = { directory: cwd };
-      await loaded(c, location);
+      await loaded(c, location, oc.home);
       const [{ data: models }, { data: usual }, providers, commands, skills] = await Promise.all([c.model.list({ location }), c.model.default({ location }),
         c.provider?.list({ location }).then((r) => r.data, () => []), listed(c, 'command', location), listed(c, 'skill', location)]);
       const group = (m) => providers?.find((p) => p.id === m.providerID)?.name || m.providerID;
@@ -275,9 +314,11 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         if (at === 0) return '';
       }
       const { location, agent, metadata = {} } = await c.session.get({ sessionID: id });
+      guard(location.directory, oc.home);
       const made = await c.session.fork({ sessionID: id, ...(before ? { before } : {}) });
       // a fork copies the original's rules and what was allowed there for always; it starts at Ask, and its first message sets its mode
-      await c.session.update({ sessionID: made.id, permissions: sessionRules('ask', await configuredRules(c, location, agent)), metadata: { ...metadata, homebot: { always: [] } } });
+      const configured = await configuredRules(c, location, agent, oc.home);
+      await c.session.update({ sessionID: made.id, permissions: narrowed(sessionRules('ask', configured), configured.only), metadata: { ...metadata, homebot: { always: [] } } });
       return made.id;
     },
     async open({ id, cwd, mode, model, effort, kind, setup, uploads, emit, ask }) {
@@ -289,12 +330,17 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         catch (e) { throw gone(e) ? fail(404, 'That conversation is no longer in OpenCode.') : e; }
         ({ location, metadata = {} } = session);
         always = metadata.homebot?.always || [];
+        guard(location.directory, oc.home);
         const want = await chosen(c, location, model, effort);
         const has = session.model;
         if (want && (model || effort || has) && (has?.providerID !== want.providerID || has?.id !== want.id || (has?.variant || '') !== (want.variant || ''))) await c.session.switchModel({ sessionID: id, model: want });
       }
       let configured = [];
-      const rules = async () => sessionRules(current, configured = await configuredRules(c, location, session?.agent), always, uploads, kind, setup);
+      const rules = async () => {
+        configured = await configuredRules(c, location, session?.agent, oc.home);
+        const base = sessionRules(current, configured, always, uploads, kind, setup);
+        return kind ? base : narrowed(base, configured.only);
+      };
       if (!id) {
         const ref = model || effort || kind ? await chosen(c, location, model, effort) : null;
         // without one these two chats would only say that a model is missing
@@ -320,8 +366,9 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
 
       // a child's rules are the chat's, plus what its own agent is denied
       async function childRules(agent, base) {
-        const own = agent ? (await configuredRules(c, location, agent)).filter((r) => r.effect === 'deny') : [];
-        return [...base, ...own];
+        if (!agent) return base;
+        const own = await configuredRules(c, location, agent, oc.home);
+        return narrowed([...base, ...own.filter((r) => r.effect === 'deny')], own.only);
       }
       let applying = Promise.resolve();
       // one at a time, so an older setting never lands after a newer one
@@ -340,7 +387,8 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         if (asks.has(r.id) || closed) return;
         const over = new AbortController();
         asks.set(r.id, over);
-        const reply = await ask({ kind: 'permission', title: `Allow ${NAMES[r.action] || r.action}?`, detail: r.resources.join('\n'), canAlways: !!r.save?.length }, over.signal);
+        const wider = r.save?.some((s) => !r.resources.includes(s)) ? `\n\n“Allow for session” also allows: ${r.save.join(', ')}` : '';
+        const reply = await ask({ kind: 'permission', title: `Allow ${NAMES[r.action] || r.action}?`, detail: r.resources.join('\n') + wider, canAlways: !!r.save?.length }, over.signal);
         if (!asks.delete(r.id) || closed || stopping) return; // answered elsewhere, or the turn is being stopped
         const answer = (decision, message) => c.permission.reply({ sessionID: r.sessionID, requestID: r.id, decision, ...(message ? { message } : {}) });
         // without a message OpenCode ends the whole turn
@@ -439,7 +487,8 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         const sid = data.sessionID || data.form?.sessionID;
         if (type === 'session.created' && data.parentID && mine(data.parentID)) {
           children.set(sid, data.agent || '');
-          return void apply().catch((e) => say(e.message));
+          // a subagent that could not be given the chat's rules does not go on without them
+          return void apply().catch((e) => { say(e.message); c.session.interrupt({ sessionID: sid }).catch((x) => say(x.message)); });
         }
         if (['permission.replied', 'form.replied', 'form.cancelled'].includes(type)) {
           const key = data.requestID || data.id, signal = asks.get(key);
@@ -510,6 +559,17 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         return takesImages(found) ? images.map((f) => ({ uri: pathToFileURL(f).href, name: path.basename(f) })) : [];
       }
 
+      // a command's template can run a shell that no session rule sees, so outside Auto it is asked about first
+      async function mayRun(name) {
+        const noShell = stepRules(setup?.block, 'deny').some((r) => r.action === 'shell');
+        if (current === 'read' || noShell) throw fail(409, `/${name} was not run: a command can run shell commands, which ${noShell ? 'this step blocks' : 'Read only does not allow'}.`);
+        if (current === 'auto') return true;
+        const over = new AbortController(), key = `command:${Date.now()}`;
+        asks.set(key, over);
+        const reply = await ask({ kind: 'permission', title: `Run /${name}?`, detail: `/${name} may run shell commands from its template without asking again.` }, over.signal);
+        return asks.delete(key) && !closed && !stopping && reply.decision !== 'deny';
+      }
+
       // a message, or what a typed / stands for in OpenCode
       async function deliver(text, files, steer) {
         let [, name, rest = ''] = text.match(/^\/([^\s/]+)(?:\s+([\s\S]*))?$/) || [];
@@ -517,7 +577,10 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         if (kind) name = ''; // a command's template can run a shell, which no rule of these chats would stop
         const images = await pictures(files);
         const more = { ...(images.length ? { files: images } : {}), ...(steer ? { delivery: 'steer' } : {}) };
-        if (name && (await listed(c, 'command', location)).some((x) => x.name === name)) return c.session.command({ sessionID, name, text: rest.trim(), ...more });
+        if (name && (await listed(c, 'command', location)).some((x) => x.name === name)) {
+          if (!await mayRun(name)) return idle();
+          return c.session.command({ sessionID, name, text: rest.trim(), ...more });
+        }
         const skill = name && (await listed(c, 'skill', location)).find((x) => x.name === name);
         return c.session.prompt({ sessionID, text, ...more, ...(skill ? { skills: [{ id: skill.id }] } : {}) });
       }
@@ -564,6 +627,8 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         denies: (command) => denied([...configured, ...stepRules(setup?.block, 'deny')], command),
         async stop() {
           stopping = true;
+          // a command not yet run is waiting on us, not on OpenCode, so nothing else ends it
+          for (const [key, waiting] of asks) if (key.startsWith('command:')) { asks.delete(key); waiting.abort(); idle(); }
           try {
             c = await oc.client();
             await Promise.all([sessionID, ...children.keys()].filter((s) => s === sessionID || running.has(s)).map((s) => c.session.interrupt({ sessionID: s })));

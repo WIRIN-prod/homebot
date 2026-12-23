@@ -40,7 +40,7 @@ test('the plugin sends the main chat’s session id, waits for the person, and s
   assert.ok(!fs.readFileSync(file, 'utf8').includes(KEY), 'only the tools’ key is written');
 
   const tools = new Map(), parents = { ses_child: 'ses_mid', ses_mid: 'ses_main' };
-  await plugin.setup({ options: { file }, tool: { transform: async (fn) => fn({ add: (d) => tools.set(d.name, d) }) },
+  await plugin.setup({ options: { file }, tool: { hook: async () => {}, transform: async (fn) => fn({ add: (d) => tools.set(d.name, d) }) },
     session: { get: async ({ sessionID }) => ({ id: sessionID, parentID: parents[sessionID] }) } });
   assert.equal(tools.size, new Set(['', 'workflow', 'ticket'].flatMap(names)).size);
   assert.deepEqual(tools.get('terminal_run').options, { namespace: 'homebot', codemode: false });

@@ -14,6 +14,7 @@ import { codexProvider } from './codex.js';
 import { createOpencode } from './opencode-server.js';
 import { createOpencodeConfig } from './opencode-config.js';
 import { createSettings } from './opencode-settings.js';
+import { guard, trust } from './opencode-trust.js';
 import { TOOL_ROUTES, toolKey, writeBridge, mcpBridge } from './homebot-tools.js';
 import { opencodeProvider } from './opencode.js';
 import { createProviders } from './opencode-providers.js';
@@ -134,6 +135,11 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (name === 'opencode/undo') return send(res, 200, opencodeConfig.undo(b.project || '', b.revision, folders()));
       if (name === 'opencode/edit') return send(res, 200, opencodeConfig.edit(b.project || '', b.path, b.value, folders()));
       if (name === 'opencode/settings') { opencodeSettings.save(b, folders()); return send(res, 200, {}); }
+      if (name === 'opencode/trust') { // only from this button: nothing an agent sends trusts a folder
+        if (!folders().includes(b.project)) throw fail(404, 'No project or chat uses that folder.');
+        trust(b.project);
+        return send(res, 200, {});
+      }
       if (name === 'mcp') {
         if (!Array.isArray(b.agents) || !b.agents.includes('opencode')) { await config.mcpAdd(b); return send(res, 200, {}); }
         const others = b.agents.filter((a) => a !== 'opencode');
@@ -196,6 +202,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
         if (what === 'default') return send(res, 200, await providers.setDefault(b.model));
         const s = providers.signins; // a pasted code is in b: it goes nowhere but to these
         if (b.directory && !folders().includes(b.directory)) throw fail(404, 'No project or chat uses that folder.');
+        if (b.directory) guard(b.directory);
         if (['signin/start', 'signin/status', 'signin/complete', 'signin/cancel'].includes(what)) return send(res, 200, await s[what.slice('signin/'.length)](b));
         if (what === 'accounts/activate') return send(res, 200, await s.activate(String(b.id || '')));
         if (what === 'accounts/remove') return send(res, 200, await s.removeAccount(String(b.id || '')));
