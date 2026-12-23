@@ -23,6 +23,7 @@ export async function newAdminPassword(url, address, cost) {
     await client.query(`insert into identities (org_id, user_id, provider, subject, secret) values ($1, $2, 'password', $3, $4)
       on conflict (provider, subject) do update set secret = $4`, [found.org_id, found.id, subject, await hashPassword(password, cost)]);
     await client.query('delete from auth_sessions where user_id = $1', [found.id]);
+    await client.query('delete from resets where user_id = $1', [found.id]);
     await client.query('delete from auth_attempts where key = $1 or key like $2', [`account:${subject}`, 'address:%']);
     await client.query('commit');
     return password;

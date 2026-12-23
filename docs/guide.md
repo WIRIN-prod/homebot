@@ -447,6 +447,8 @@ Locked out? On the server, this prints a new password for an administrator and e
 node --env-file="$HOME/.config/homebot/agents.env" agents/admin-password.js you@example.com
 ```
 
+**Inviting people and resetting passwords:** an administrator opens **Customize** → **People** (on a phone, **Settings** → **People**), writes an email address, picks a role and presses **Invite**. The link works once, for 7 days, and can be cancelled. **Forgot your password?** on the sign-in page mails a link that works once, for an hour, and using it ends that person's sessions. Mail needs `SMTP_URL` (and `SMTP_FROM`) in `.env`, then a restart of the agent service; links start with the first address in `HOMEBOT_SITES`, or `HOMEBOT_URL`. Without mail, **Invite** and **Reset link** show a link to copy and pass on. Roles are not yet enforced outside this screen: anyone you invite can do everything you can.
+
 **Upgrading from the passphrase:** `AGENTS_KEY`, the database and `DATABASE_URL` in `agents.env` must be set up before you update. Then update all three parts together, and make your account as above:
 
 ```sh
