@@ -36,9 +36,26 @@ test('waiting for a ticket is waiting for all inside it', () => {
   assert.equal(of(g, 't:k1'), undefined);
 });
 
-test('a step sent back shows who fixes and the round; a gated building step stays one node', () => {
-  const g = ticketGraph(ticket({ state: 'done' }, [sub(1, { column: 'done' })], { state: 'running', fix: true, rounds: [{}, {}], since: 1, session: 'f' }), 'done');
-  assert.deepEqual([of(g, 'review').detail, of(g, 'review').agent, of(g, 'review').session], ['Sent back: Implement is fixing, round 1', 'codex', 'f']);
-  assert.equal(of(g, 't:k1').state, 'done');
+test('a fix shows the builder working and the checker waiting; after it, checking again', () => {
+  const rounds = [{}, {}, {}];
+  const fixing = { state: 'running', fix: true, rounds, since: 1, session: 'f', live: { state: 'working', line: 'Editing banner.js' } };
+  const inside = [sub(1, { column: 'done' }), sub(2, { column: 'done' })];
+  const at = (review) => ticketGraph(ticket({ state: 'done', session: 'b' }, inside, review), 'done');
+  const show = (g, id) => [of(g, id).state, of(g, id).detail, of(g, id).agent, of(g, id).session];
+  const g = at(fixing);
+  assert.deepEqual(g.nodes.map((n) => n.id), ['plan', 'build', 'review'], 'one node, though it had opened out');
+  assert.deepEqual(show(g, 'build'), ['working', 'Fixing, round 2 of 3 · Editing banner.js', 'codex', 'f']);
+  assert.deepEqual(show(g, 'review'), ['waiting', 'Waits for the fixes, round 2', 'claude', '']);
+  assert.equal(of(at({ ...fixing, live: { state: 'needs', line: 'Run it?' } }), 'build').state, 'needs');
+  const queued = at({ ...fixing, state: 'waiting', live: undefined });
+  assert.deepEqual(show(queued, 'build'), ['waiting', 'Waits for its turn to fix, round 2 of 3', 'codex', '']);
+  assert.equal(of(queued, 'review').detail, 'Waits for the fixes, round 2');
+  const again = at({ state: 'running', rounds, since: 1, session: 'c' });
+  assert.equal(of(again, 't:k1').state, 'done', 'opened out as before');
+  assert.deepEqual(show(again, 'review'), ['working', 'Checking the fixes, round 2', 'claude', 'c']);
+  assert.notEqual(of(at({ state: 'waiting', rounds }), 'review').detail, 'Checking the fixes, round 3');
+});
+
+test('a gated building step stays one node', () => {
   assert.equal(of(ticketGraph(ticket({ state: 'gated' }, [sub(1)]), 'done'), 'build').state, 'needs');
 });

@@ -25,7 +25,7 @@ import LiveView from './live-view';
 import RunView, { RunState } from './pipeline-run';
 import Pipelines from './pipelines';
 import { mayLeave } from '../../lib/unsaved';
-import { ticketGraph } from '../../lib/live';
+import { MAX_ROUNDS, roundsNow, ticketGraph } from '../../lib/live';
 import { agentApi, PROVIDERS } from '../../lib/chat';
 
 const ROLES = [['backlog', 'Backlog (new tickets land here)'], ['todo', 'To-do (waiting to start)'], ['work', 'Working (dropping a card here starts it)'], ['needs', 'Needs you'], ['done', 'Done']];
@@ -374,6 +374,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const sessions = t.steps ? Object.values(t.steps).flatMap(sessionsOf) : [];
   const needy = sessions.find((s) => s.live?.ask?.kind === 'permission') || sessions.find((s) => s.live?.state === 'needs');
   const permit = needy?.live.ask?.kind === 'permission' && needy;
+  // fixes at work now: the run keeps them on the record of the step that sent the work back
+  const fixes = t.workflow?.nodes.filter((n) => t.steps?.[n.id]?.fix && ['running', 'asking'].includes(t.steps[n.id].state) && t.steps[n.id].session) || [];
   const gated = t.workflow?.nodes.filter((n) => t.steps?.[n.id]?.state === 'gated') || [];
   const done = board.columns.find((c) => c.role === 'done')?.id;
   const parent = t.parent && tickets.find((x) => x.id === t.parent);
@@ -426,6 +428,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
         <Button size="sm" variant="ghost" onClick={() => onSession(permit.session)}>Open chat</Button></div></div>}
     {needy && !permit && <div className="ticket-needs flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm break-words">Needs you: {needy.live.line}</p><Button size="sm" onClick={() => onSession(needy.session)}>Open chat</Button></div>}
+    {fixes.map((n) => { const s = t.steps[n.id]; return <div key={n.id} className="ticket-fix flex flex-wrap items-center gap-2 rounded-xl border p-3"><p className="min-w-0 flex-1 text-sm break-words">{t.workflow.nodes.find((x) => x.id === n.back)?.name} is fixing what {n.name} found, round {roundsNow(s)} of {MAX_ROUNDS}{s.live?.line ? ` · ${s.live.line}` : ''}</p><Button size="sm" onClick={() => onSession(s.session)}>Open chat</Button></div>; })}
     {gated.map((n) => <div key={n.id} className="ticket-gate flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm">{n.name} waits for your OK to start.</p><Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button></div>)}
     {(t.state === 'failed' || t.state === 'stopped') && <Resume t={t} onSend={(note) => act('continue', { note })}/>}
     {lost.length > 0 && <p className="ticket-lost rounded-xl border border-l-2 border-l-destructive p-3 text-sm">Could not be built: {lost.map((k, i) => <span key={k.id}>{i > 0 && ', '}<button type="button" className="underline max-md:min-h-11 max-md:px-1" onClick={() => onOpen(k.id)}>#{k.n} {k.title}</button></span>)}</p>}
@@ -445,10 +448,11 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
     {(reported.length > 0 || t.work?.notes || t.qa?.length > 0) && <div className="ticket-parts flex flex-col gap-1">
       {reported.map((n) => { const s = t.steps[n.id]; return <Fragment key={n.id}>
         {s.notes && <Part label={`${n.name}’s report`}><Markdown text={s.notes}/></Part>}
-        {s.rounds?.map((r, i) => <Part key={i} className="ticket-round" label={`${n.name} sent it back (${i + 1}): ${r.fixed ? 'fixed' : s.fix && s.state === 'running' && i === s.rounds.length - 1 ? 'being fixed' : 'not fixed yet'}`}>
+        {s.rounds?.map((r, i) => { const now = fixes.includes(n) && i === s.rounds.length - 1; return <Part key={i} className="ticket-round" label={`${n.name} sent it back (${i + 1}): ${r.fixed ? 'fixed' : now ? 'being fixed' : 'not fixed yet'}`}>
+          {now && <Button size="sm" variant="ghost" onClick={() => onSession(s.session)}>Open chat</Button>}
           <div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {n.name} found</h5>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div><Markdown text={r.found}/>
           {r.fixed && <><div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {t.workflow.nodes.find((x) => x.id === n.back)?.name} did about it</h5>{r.fixedBy && <Button size="xs" variant="ghost" onClick={() => onSession(r.fixedBy)}>Open chat</Button>}</div><Markdown text={r.fixed}/></>}
-        </Part>)}
+        </Part>; })}
       </Fragment>; })}
       {t.work?.notes && <Part label="What was built">{t.work.session && <Button size="sm" variant="ghost" onClick={() => onSession(t.work.session)}>Open chat</Button>}<Markdown text={t.work.notes}/></Part>}
       {t.qa?.length > 0 && <Part label={`What you decided (${t.qa.length})`}>

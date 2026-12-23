@@ -198,6 +198,57 @@ await check('each step and sub-ticket has its own chat, reached from the ticket;
   await page.getByRole('button', { name: 'Back to the board' }).click();
 });
 
+await check('a fix in progress shows Implement working and Review waiting, on the ticket and its card, at both sizes; then Review checks again', async () => {
+  const { id } = (await post('/agents/api/tasks', { project: 'board', type: 'story', title: 'A slow fix' })).task;
+  const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();
+  phone.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await post(`/agents/api/tasks/${id}/move`, { column: 'planning' });
+    for (let i = 0; (await post(`/agents/api/tasks/${id}`)).steps?.plan.state !== 'asking'; i++) { assert.ok(i < 100, 'it never asked'); await page.waitForTimeout(200); }
+    await post(`/agents/api/tasks/${id}/answer`, { step: 'plan', answers: ['Green', 'Hello'] });
+    const node = (p, name) => p.getByRole('group', { name: 'Live view of the run' }).getByRole('button', { name });
+    const fixing = async (p, shot) => {
+      await p.locator('.ticket-fix').getByText('Implement is fixing what Review found, round 1 of 3 · Turning the banner green.').waitFor({ timeout: 40_000 });
+      await node(p, /^Implement, Working, Fixing, round 1 of 3 · Turning the banner green/).waitFor({ timeout: 8000 });
+      await node(p, /^Review, Waiting, Waits for the fixes, round 1/).waitFor();
+      await p.getByRole('button', { name: 'Review sent it back (1): being fixed' }).click();
+      await p.locator('.ticket-round').getByRole('button', { name: 'Open chat' }).nth(1).waitFor(); // the check's and the fix's
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing spills sideways');
+      await p.screenshot({ path: `${SHOTS}/${shot}.png`, fullPage: true });
+    };
+    const line = 'Implement: fixing, round 1 of 3 · Review waits · Turning the banner green.';
+    await page.goto(`${BASE}/?s=${id}`);
+    await fixing(page, 'board-fixing');
+    await page.getByRole('button', { name: 'Back to the board' }).click();
+    await board.locator('.ticket-card', { hasText: 'A slow fix' }).getByText(line).waitFor({ timeout: 8000 });
+    await phone.goto(BASE);
+    await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+    await phone.goto(`${BASE}/?tab=board`);
+    await phone.getByRole('combobox', { name: 'Column' }).click();
+    await phone.getByRole('option', { name: /^Building/ }).click();
+    await phone.locator('.ticket-card', { hasText: 'A slow fix' }).getByText(line).waitFor({ timeout: 8000 });
+    await phone.locator('.ticket-card', { hasText: 'A slow fix' }).click();
+    await fixing(phone, 'board-fixing-phone');
+    await phone.locator('.ticket-fix').getByRole('button', { name: 'Open chat' }).click();
+    await phone.getByText('Turning the banner green.').first().waitFor();
+    await board.locator('.ticket-card', { hasText: 'A slow fix' }).click();
+    await page.locator('.ticket-fix').getByRole('button', { name: 'Open chat' }).click();
+    await page.getByRole('region', { name: 'Chat' }).getByText('Turning the banner green.').waitFor();
+    await page.goto(`${BASE}/?s=${id}`);
+    await node(page, /^Review, Working, Checking the fixes, round 1/).waitFor({ timeout: 40_000 });
+    await node(page, /^Implement, Done/).first().waitFor({ state: 'detached' }); // opened out into its tickets again
+    assert.equal(await page.locator('.ticket-fix').count(), 0);
+    await page.getByRole('button', { name: 'Back to the board' }).click();
+    await board.locator('.ticket-card', { hasText: 'A slow fix' }).getByText('Review: checking again, round 1 of 3').waitFor({ timeout: 8000 });
+  } finally {
+    await post(`/agents/api/tasks/${id}/stop`, {});
+    await post(`/agents/api/tasks/${id}/remove`, {});
+    await phone.context().close();
+    await page.goto(BASE);
+    await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  }
+});
+
 await check('the live view shows steps and the tickets inside as nodes; a node opens its chat by mouse and by keyboard', async () => {
   await page.locator('.ticket-card', { hasText: 'A coloured banner' }).click();
   const view = page.getByRole('group', { name: 'Live view of the run' });
