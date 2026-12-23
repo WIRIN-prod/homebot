@@ -3,6 +3,7 @@ package tailnet
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"io"
 	"net"
 	"net/http"
@@ -11,7 +12,7 @@ import (
 	"testing"
 )
 
-// the proxy tunnels to allowed addresses only, and only with CONNECT
+// the proxy wants its secret, tunnels to allowed addresses only, and only with CONNECT
 func TestProxy(t *testing.T) {
 	echo, _ := net.Listen("tcp", "127.0.0.1:0")
 	go func() {
@@ -42,7 +43,16 @@ func TestProxy(t *testing.T) {
 		return r, c, first
 	}
 
-	r, c, first := ask("CONNECT homebot.ts.net:18443 HTTP/1.1\r\nHost: homebot.ts.net:18443\r\n\r\nhello\n")
+	signed := "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("homebot:"+Secret())) + "\r\n"
+	for _, header := range []string{"", "Proxy-Authorization: Basic aG9tZWJvdDp3cm9uZw==\r\n"} {
+		_, c, first := ask("CONNECT homebot.ts.net:18443 HTTP/1.1\r\nHost: homebot.ts.net:18443\r\n" + header + "\r\n")
+		if !strings.Contains(first, " 407 ") {
+			t.Fatalf("without the secret: %q", first)
+		}
+		c.Close()
+	}
+
+	r, c, first := ask("CONNECT homebot.ts.net:18443 HTTP/1.1\r\nHost: homebot.ts.net:18443\r\n" + signed + "\r\nhello\n")
 	if !strings.Contains(first, " 200 ") {
 		t.Fatalf("allowed CONNECT: %q", first)
 	}
@@ -53,8 +63,8 @@ func TestProxy(t *testing.T) {
 	c.Close()
 
 	for _, line := range []string{
-		"CONNECT 100.100.100.100:22 HTTP/1.1\r\nHost: 100.100.100.100:22\r\n\r\n",
-		"GET http://homebot.ts.net:18443/ HTTP/1.1\r\nHost: homebot.ts.net:18443\r\n\r\n",
+		"CONNECT 100.100.100.100:22 HTTP/1.1\r\nHost: 100.100.100.100:22\r\n" + signed + "\r\n",
+		"GET http://homebot.ts.net:18443/ HTTP/1.1\r\nHost: homebot.ts.net:18443\r\n" + signed + "\r\n",
 	} {
 		_, c, first := ask(line)
 		if !strings.Contains(first, " 403 ") {

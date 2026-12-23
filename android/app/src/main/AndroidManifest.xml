@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- before Android 13, what keeps other apps away from KeepAlive's alarm receiver -->
+    <permission android:name="com.homebot.app.LOOK" android:protectionLevel="signature" />
+    <uses-permission android:name="com.homebot.app.LOOK" />
     <application
         android:allowBackup="false"
         android:icon="@drawable/icon"

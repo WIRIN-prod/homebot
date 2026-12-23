@@ -1,6 +1,7 @@
 package com.homebot.app;
 
 import android.annotation.SuppressLint;
+import android.app.ActivityManager;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -57,13 +58,13 @@ public class KeepAlive extends Service {
     };
 
     @Override
-    @SuppressLint("UnspecifiedRegisterReceiverFlag") // the flag is new in 33; before that another app could at most cause one extra look
+    @SuppressLint("UnspecifiedRegisterReceiverFlag") // the flag is new in 33; before that our own signature permission does the same
     public void onCreate() {
         super.onCreate();
         running = true;
         sites = MainActivity.lines(this, "sites.txt");
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(alarm, new IntentFilter(LOOK), RECEIVER_NOT_EXPORTED);
-        else registerReceiver(alarm, new IntentFilter(LOOK));
+        else registerReceiver(alarm, new IntentFilter(LOOK), LOOK, null); // LOOK is also the permission in the manifest
     }
 
     @Override
@@ -77,6 +78,11 @@ public class KeepAlive extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && intent.getBooleanExtra(DISCONNECT, false)) { // the notification's button: stop, and close the app
+            for (ActivityManager.AppTask task : getSystemService(ActivityManager.class).getAppTasks()) task.finishAndRemoveTask();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (shown) return START_STICKY;
         try {
             connected();
@@ -94,7 +100,7 @@ public class KeepAlive extends Service {
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel("homebot-connected", "Connection", NotificationManager.IMPORTANCE_LOW));
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        Intent off = new Intent(this, MainActivity.class).putExtra(DISCONNECT, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent off = new Intent(this, KeepAlive.class).putExtra(DISCONNECT, true);
         int immutable = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         Notification note = new Notification.Builder(this, "homebot-connected")
                 .setSmallIcon(R.drawable.notice)
@@ -102,7 +108,7 @@ public class KeepAlive extends Service {
                 .setContentText("Notifications keep coming. Disconnect stops them.")
                 .setOngoing(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, immutable))
-                .addAction(new Notification.Action.Builder(null, "Disconnect", PendingIntent.getActivity(this, 1, off, immutable)).build())
+                .addAction(new Notification.Action.Builder(null, "Disconnect", PendingIntent.getService(this, 1, off, immutable)).build())
                 .build();
         // specialUse, not dataSync: Android 15 stops a dataSync service after 6 hours
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
