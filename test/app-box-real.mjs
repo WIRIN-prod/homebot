@@ -344,6 +344,12 @@ def note(body: dict):
   }
   await fenced('after docker restart');
 
+  // against real Docker: what was just made, by this image and with these addresses, is left as it is
+  const startedAt = () => execFileSync('docker', ['inspect', '-f', '{{.State.StartedAt}}', `${prefix}-fenced`]).toString();
+  const since = startedAt();
+  await box.renew();
+  assert.equal(startedAt(), since, 'nothing to renew');
+
   await box.setDevices('fenced', [device]);
   assert.equal(await reach(device), 'open', 'the allowed device');
   assert.match(await reach(other), /^shut/, 'only on the allowed port');
