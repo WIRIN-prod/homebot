@@ -5,7 +5,10 @@ image:
 
 # The server token signs devices in. Leave both empty to have one generated into the volume (see NOTES).
 token: ""
-existingSecret: ""   # a Secret with key "token"
+existingSecret: ""   # a Secret with key "token"; after changing it, restart the pod (kubectl rollout restart)
+
+# true gives the shells the namespace's default service account token, for those who use the cluster from them.
+automountServiceAccountToken: false
 
 timezone: UTC
 

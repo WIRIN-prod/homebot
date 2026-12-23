@@ -10,7 +10,10 @@ import { createApps } from '../agents/apps.js';
 
 const REDIRECT = 'http://localhost:8765/callback'; // nothing listens there: the address bar is how the code comes back
 const [, , step, a, b, c] = process.argv;
-const stateFile = (name) => path.join(os.tmpdir(), `mcp-login-${name}.json`);
+const stateDir = path.join(os.homedir(), '.config', 'homebot', 'mcp-login'); // private: it holds the sign-in's verifier
+const stateFile = (name) => path.join(stateDir, `${name}.json`);
+// What the server sends must not drive the terminal.
+process.on('uncaughtException', (err) => { console.error(String(err.message).replace(/[\p{Cc}\p{Cf}]/gu, ' ')); process.exit(1); });
 const b64 = (buf) => buf.toString('base64url');
 const json = async (url, init) => { const r = await fetch(url, init); const t = await r.text(); if (!r.ok) throw new Error(`${url}: ${r.status} ${t.slice(0, 300)}`); return JSON.parse(t); };
 
@@ -20,9 +23,12 @@ if (step === 'start') {
   const client = await json(meta.registration_endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ client_name: 'Homebot app', redirect_uris: [REDIRECT], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }) });
   const verifier = b64(crypto.randomBytes(32)), state = b64(crypto.randomBytes(12));
+  const signIn = new URL(meta.authorization_endpoint);
+  if (signIn.protocol !== 'https:') throw new Error('The server gave a sign-in address that is not https.');
+  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(stateFile(b), JSON.stringify({ meta, client_id: client.client_id, verifier, state, resource: a }), { mode: 0o600 });
-  const q = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: REDIRECT, state, code_challenge: b64(crypto.createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', resource: a });
-  console.log(`Open this, sign in, then copy the address you end up on (the page itself will not load):\n${meta.authorization_endpoint}?${q}`);
+  for (const [k, v] of Object.entries({ response_type: 'code', client_id: client.client_id, redirect_uri: REDIRECT, state, code_challenge: b64(crypto.createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', resource: a })) signIn.searchParams.set(k, v);
+  console.log(`Open this, sign in, then copy the address you end up on (the page itself will not load):\n${signIn.href}`);
 } else if (step === 'finish') {
   const saved = JSON.parse(fs.readFileSync(stateFile(a), 'utf8'));
   const back = new URL(b);
@@ -34,5 +40,5 @@ if (step === 'start') {
   if (!tok.refresh_token) throw new Error('The server gave no refresh token, so an unattended app cannot stay signed in.');
   await createApps().setSecret(a, JSON.stringify({ client_id: saved.client_id, token_endpoint: saved.meta.token_endpoint, refresh_token: tok.refresh_token, resource: saved.resource }));
   fs.rmSync(stateFile(a), { force: true });
-  console.log(`Signed in. Stored as the secret “${a}” (access token lasts ${tok.expires_in || '?'} s; the app renews it).`);
+  console.log(`Signed in. Stored as the secret “${a}” (access token lasts ${Number(tok.expires_in) || '?'} s; the app renews it).`);
 } else { console.log('Usage: start <mcp-url> <secret-name> | finish <secret-name> "<address>"'); process.exit(1); }
