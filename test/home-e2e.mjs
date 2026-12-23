@@ -195,6 +195,30 @@ try {
     await page.locator('.chat-pane h1', { hasText: title }).waitFor();
   });
 
+  const AHEAD = `${STAGE}/docs/AHEAD`;
+  fs.rmSync(AHEAD, { recursive: true, force: true });
+  fs.mkdirSync(AHEAD, { recursive: true });
+  for (const args of [['init', '-q', '-b', 'main'], ['commit', '-qm', 'First', '--allow-empty'], ['switch', '-qc', 'feature'], ['commit', '-qm', 'Second', '--allow-empty'],
+    ['remote', 'add', 'origin', 'https://github.com/example/board-repo.git']]) execFileSync('git', ['-C', AHEAD, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { stdio: 'pipe' });
+  fs.writeFileSync(`${AHEAD}/new.txt`, 'x');
+  await check("Home says where a git project stands and lists its pull requests; a folder without git shows nothing", async () => {
+    const plain = `${STAGE}/docs/plain`;
+    fs.mkdirSync(plain, { recursive: true });
+    assert.equal(await post(page, '/agents/api/projects', { projects: [{ id: 'ahead', label: 'Ahead', cwd: AHEAD }, { id: 'plain', label: 'Plain', cwd: plain }] }), 200);
+    await page.goto(BASE);
+    const row = page.locator('.home-project', { hasText: 'Ahead' });
+    for (const text of ['feature', '1 uncommitted', 'main branch: main', '1 ahead, 0 behind main']) await row.getByText(text, { exact: true }).waitFor();
+    const link = row.getByRole('list', { name: 'Open pull requests' }).getByRole('link', { name: /A coloured banner/ });
+    await link.waitFor();
+    assert.match(await link.textContent(), /Draft/);
+    await row.getByText('Push the branch to open a PR').waitFor(); // never pushed, so no Create PR yet
+    const bare = page.locator('.home-project', { hasText: 'Plain' });
+    await bare.getByText(plain).waitFor();
+    assert.equal(await bare.locator('.git-pulls, .git-pr').count(), 0);
+    assert.doesNotMatch(await bare.textContent(), /main branch|uncommitted|pull request/i);
+    await page.screenshot({ path: `${SHOTS}/home-git.png` });
+  });
+
   await check('projects can be favourited, moved and hidden; past chats sit under each project and can be restarted', async () => {
     assert.equal(await post(page, '/agents/api/projects', { projects: [{ id: 'repo', label: 'Repo', cwd: REPO }, { id: 'zeta', label: 'Zeta', cwd: `${STAGE}/docs` }] }), 200);
     await page.goto(BASE);

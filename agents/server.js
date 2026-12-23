@@ -40,7 +40,7 @@ import { createAppBox } from './app-box.js';
 import { createGate } from './gate.js';
 import { forApp } from '../lib/notify.js';
 import { usageHistory } from './usage-history.js';
-import { addWorktree, commitAll, createPullRequest, diffOf, mergePullRequest, prDetail, pullBranch, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
+import { addWorktree, commitAll, createPullRequest, diffOf, mergePullRequest, prDetail, pullBranch, openPulls, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
@@ -225,6 +225,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd)) }); }
     if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode));
     if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
+    if (url.pathname === '/api/git/prs' && get) return send(res, 200, { pulls: await openPulls(folder(url.searchParams.get('cwd'))) });
     if (url.pathname === '/api/git/pr/detail' && get) {
       const cwd = folder(url.searchParams.get('cwd'));
       const found = await prDetail(cwd, url.searchParams.get('pr') || '');

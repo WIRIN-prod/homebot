@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { addWorktree, closeWorktree, githubRepo, joinWorktree, mergePullRequest, prDetail, pullBranch, pullRequest, pushBranch, repo, switchBranch } from '../git.js';
+import { addWorktree, closeWorktree, githubRepo, joinWorktree, mergePullRequest, openPulls, prDetail, pullBranch, pullRequest, pushBranch, repo, switchBranch } from '../git.js';
 
 function made() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-'));
@@ -277,4 +277,32 @@ test('close removes only what the parent already has', async () => {
   // never the parent itself, or a folder that is not one of its sub-tickets
   assert.equal((await closeWorktree(parent.dir, parent.dir)).closed, false);
   await assert.rejects(joinWorktree(parent.dir, parent.dir, 'x'), (e) => e.status === 400);
+});
+
+test('how far the branch is from the main branch: origin\'s when it is there, else the local one', async () => {
+  const { root, run, write } = made();
+  run('switch', '-qc', 'work', 'other'); write('b.txt', 'b'); run('add', '.'); run('commit', '-qm', 'Work');
+  assert.deepEqual((await repo(root)).vsMain, { ref: 'main', ahead: 1, behind: 1 });
+  run('update-ref', 'refs/remotes/origin/main', 'other');
+  assert.deepEqual((await repo(root)).vsMain, { ref: 'origin/main', ahead: 1, behind: 0 });
+  run('checkout', '-q', '--detach');
+  assert.equal((await repo(root)).vsMain.ahead, 1);
+});
+
+test('no main branch, or no commits yet, gives no comparison rather than zeros', async () => {
+  const { root, run } = made();
+  run('switch', '-q', 'other'); run('branch', '-qM', 'main', 'trunk');
+  assert.equal((await repo(root)).vsMain, null);
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'git-'));
+  execFileSync('git', ['init', '-q', '-b', 'main', empty]);
+  const found = await repo(empty);
+  assert.deepEqual([found.repo, found.vsMain], [true, null]);
+});
+
+test('the open pull requests, or null when they cannot be read', async () => {
+  const found = [{ number: 3, title: 'T', url: 'https://github.com/o/r/pull/3', headRefName: 'x', isDraft: true }];
+  let asked;
+  assert.deepEqual(await openPulls('/tmp', async (_cwd, args) => { asked = args.join(' '); return JSON.stringify(found); }), found);
+  assert.equal(asked, 'pr list --state open --limit 20 --json number,title,url,headRefName,isDraft');
+  assert.equal(await openPulls('/tmp', async () => { throw new Error('gh: not signed in'); }), null);
 });

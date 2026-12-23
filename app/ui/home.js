@@ -7,7 +7,7 @@ import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Progress, ProgressLabel } from '@/components/ui/progress';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } from '@/components/ui/sidebar';
-import { PrLink, useGit, usePr } from './git-bar';
+import { MainFacts, PrLink, PullList, useGit, usePulls } from './git-bar';
 import { AGENT_ICON, ChatRows, ProjectMenu, useChats, Waiting } from './projects';
 import { Problem } from './forms';
 import { SessionList, terminalState } from './sessions';
@@ -52,7 +52,7 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
   const build = useBuild(project);
   const buildPath = build && relOf(hostRoot, build.file);
   const { info, error } = useGit(project.cwd);
-  const pr = usePr(project.cwd, info);
+  const pulls = usePulls(project.cwd, info);
   const said = useLastSaid(latest);
   const [sending, setSending] = useState(false);
   const [showPast, setShowPast] = useState(false);
@@ -63,11 +63,13 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
       <Folder className="mt-0.5"/>
       <span className="min-w-0 flex-1">
         <span className="block truncate font-semibold">{project.label}</span>
-        <span className="flex gap-3 text-xs text-muted-foreground">
+        <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
           {error ? <span className="truncate">{error}</span>
             : info === undefined ? <span>Reading git…</span>
               : !info?.repo ? <span className="truncate">{project.cwd}</span>
-                : <><span className="min-w-0 truncate font-mono">{info.branch}</span><span className={cn('shrink-0', info.dirty && 'text-warning')}>{info.dirty ? `${info.dirty} uncommitted` : 'Nothing uncommitted'}</span></>}
+                : <><span className="min-w-0 truncate font-mono">{info.branch}</span><span className={cn('shrink-0', info.dirty && 'text-warning')}>{info.dirty ? `${info.dirty} uncommitted` : 'Nothing uncommitted'}</span>
+                  {info.ahead > 0 && <span>{info.ahead} ahead of its remote copy</span>}{info.behind > 0 && <span>{info.behind} behind its remote copy</span>}
+                  <MainFacts info={info}/></>}
         </span>
       </span>
     </SidebarMenuButton>
@@ -88,8 +90,10 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
       {project.app && <Button variant="ghost" size="sm" className="open-app" nativeButton={false} render={<a href={project.app} target="_blank" rel="noopener noreferrer"/>}>Open app<ExternalLink data-icon="inline-end"/></Button>}
       {buildPath !== null && buildPath !== undefined && <Button variant="ghost" size="sm" className="latest-build" nativeButton={false} title={`${build.file.split('/').pop()}, ${size(build.size)}, ${ago(build.at, now)} ago`}
         render={<a href={`/api/raw?path=${encodeURIComponent(buildPath)}&download=1`} download/>}><Download data-icon="inline-start"/>{build.file.split('/').pop()}</Button>}
-      {info?.repo && <span className="ml-auto text-xs text-muted-foreground"><PrLink info={info} pr={pr}/></span>}
+      {/* the list has the open ones; this is only Create PR, when this branch is not among them */}
+      {info?.repo && pulls !== undefined && !pulls?.some((p) => p.headRefName === info.branch) && <span className="ml-auto text-xs text-muted-foreground"><PrLink info={info} pr={null}/></span>}
     </div>
+    <PullList pulls={pulls} className="pr-3.5 pl-9.5"/>
     {showPast && <ul className="past-chats flex flex-col pr-3.5 pl-9.5" aria-label={`Past chats in ${project.label}`}>
       {!past.length && <li className="py-1 text-sm text-muted-foreground">No past chats.</li>}
       {past.slice(0, 20).map((c) => { const Icon = AGENT_ICON[c.provider]; return <li key={c.id} className="past-chat flex items-center gap-2 py-0.5">

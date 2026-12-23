@@ -1,6 +1,8 @@
 // The phone layout at 390x844 against the staging stack (test/stage.sh up): five tabs, swipes, pushed screens and Back.
 // Failures are collected, so one run shows all of them.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const BASE = 'https://localhost:18444';
@@ -238,6 +240,36 @@ await check("Terminal in the agent list opens one in the project's folder, witho
     for (const s of await terminals()) await post(`/tmux/api/sessions/${s.name}`, null, 'DELETE');
     await c.close();
   }
+});
+
+const AHEAD = `${STAGE}/docs/AHEAD`;
+fs.rmSync(AHEAD, { recursive: true, force: true });
+fs.mkdirSync(AHEAD, { recursive: true });
+for (const args of [['init', '-q', '-b', 'main'], ['commit', '-qm', 'First', '--allow-empty'], ['switch', '-qc', 'feature'], ['commit', '-qm', 'Second', '--allow-empty'],
+  ['remote', 'add', 'origin', 'https://github.com/example/board-repo.git']]) execFileSync('git', ['-C', AHEAD, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { stdio: 'pipe' });
+fs.writeFileSync(`${AHEAD}/new.txt`, 'x');
+
+await check("a git project's page says where it stands and lists open pull requests; a folder without git shows nothing", async () => {
+  const before = (await post('/agents/api/workspace', undefined, 'GET')).projects;
+  await post('/agents/api/projects', { projects: [...before, { id: 'ahead', label: 'Ahead', cwd: AHEAD }] });
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?project=ahead`);
+    const bar = p.locator('.phone-stack .project-screen .git-bar');
+    await bar.getByRole('button', { name: /Branch feature/ }).waitFor();
+    for (const text of ['main branch: main', '1 ahead, 0 behind main', '1 uncommitted']) await bar.getByText(text).waitFor();
+    const link = bar.getByRole('list', { name: 'Open pull requests' }).getByRole('link', { name: /A coloured banner/ });
+    await link.waitFor();
+    assert.match(await link.getAttribute('href'), /github\.com\/example\/board-repo\/pull\/\d+$/);
+    assert.match(await link.textContent(), /Draft/);
+    assert.ok((await link.boundingBox()).height >= 44, 'a touch target');
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+    await p.screenshot({ path: `${SHOTS}/phone-project-git.png` });
+    await p.goto(`${BASE}/?project=pocket`);
+    await p.locator('.phone-stack .project-screen .chat-row').first().waitFor();
+    await p.waitForTimeout(500);
+    assert.equal(await p.locator('.phone-stack .project-screen .git-bar').count(), 0);
+  } finally { await c.close(); await post('/agents/api/projects', { projects: before }); }
 });
 
 await check('a gone project says so', async () => {

@@ -205,3 +205,12 @@ test('memory: only for folders a project or session uses', async () => {
   assert.equal(ok.status, 200); assert.ok(Array.isArray(ok.body.memories));
   close();
 });
+
+test('open pull requests: null where GitHub cannot be asked, 400 for a folder that is not there', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-'));
+  execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  assert.deepEqual(await s.call(`/api/git/prs?cwd=${encodeURIComponent(dir)}`), { status: 200, body: { pulls: null } });
+  assert.equal((await s.call('/api/git/prs?cwd=%2Fnot%2Fthere')).status, 400);
+});

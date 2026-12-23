@@ -62,6 +62,7 @@ state=OPEN; [ -f "$STAGE/gh-merged" ] && state=MERGED
 case "\$1 \$2" in
   "pr view") printf '{"number":%s,"title":"A coloured banner","url":"https://github.com/example/board-repo/pull/%s","state":"%s","isDraft":false,"baseRefName":"main","headRefName":"homebot/banner","headRefOid":"%s","isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"","statusCheckRollup":[{"conclusion":"SUCCESS"},{"conclusion":"SUCCESS"}]}\n' "\$n" "\$n" "\$state" 0123456789abcdef0123456789abcdef01234567 ;;
   "repo view") echo '{"squashMergeAllowed":true,"rebaseMergeAllowed":true,"mergeCommitAllowed":false,"deleteBranchOnMerge":false}' ;;
+  "pr list") printf '[{"number":%s,"title":"A coloured banner","url":"https://github.com/example/board-repo/pull/%s","headRefName":"homebot/banner","isDraft":true}]\n' "\$n" "\$n" ;;
   "pr merge") [ "\$state" = OPEN ] || { echo 'Pull request is already merged' >&2; exit 1; }; touch "$STAGE/gh-merged" ;;
   "api -X") ;;
   *) echo "stand-in gh: \$*" >&2; exit 1 ;;

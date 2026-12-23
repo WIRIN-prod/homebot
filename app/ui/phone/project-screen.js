@@ -12,6 +12,7 @@ import { SidebarMenu } from '@/components/ui/sidebar';
 import { ChatRows, ProjectMenu, Waiting } from '../projects';
 import { SessionList } from '../sessions';
 import { Problem } from '../forms';
+import GitBar from '../git-bar';
 import { agentApi, PROVIDERS } from '../../../lib/chat';
 import { tmux } from '../../../lib/terminal/api';
 import { AgentMenu, SettingsControls, useAgentSettings } from '../agent-settings';
@@ -20,8 +21,14 @@ import { PhoneHeader } from './phone-shell';
 
 const segmentOf = {}; // which segment each project was left on, so Back from a file lands on Files again
 
-function NewChatBox({ project, ready, onCustomize, onCreated, onTerminal }) {
+// quote: review comments made on the project's changes, added to the message
+function NewChatBox({ project, ready, quote, onQuoted, onCustomize, onCreated, onTerminal }) {
   const [text, setText] = useState('');
+  useEffect(() => {
+    if (!quote) return;
+    setText((old) => (old ? `${old}\n\n${quote}` : quote));
+    onQuoted(); // or coming back from Files would add it again
+  }, [quote]);
   const { provider, setProvider, settings, change, catalog, reload } = useAgentSettings({ ready, cwd: project.cwd });
   const [busy, setBusy] = useState(false);
   const sending = useRef(false); // state lags a frame: two quick taps would start two
@@ -70,6 +77,7 @@ function NewChatBox({ project, ready, onCustomize, onCreated, onTerminal }) {
 export default function ProjectScreen({ id, workspace, terminals, files, onBack, onOpenChat, onOpenTerm, onTermMade, onGo, onEditChat, onEditTerm, onFlag, onAnswer, onArrange, onEditProject, onMemory, onCustomize }) {
   const [segment, setSegment] = useState(segmentOf[id] || 'chats');
   const [showParked, setShowParked] = useState(false);
+  const [quote, setQuote] = useState('');
   const pick = (to) => { segmentOf[id] = to; setSegment(to); };
   const now = Date.now();
   const { projects, loaded } = workspace;
@@ -98,6 +106,7 @@ export default function ProjectScreen({ id, workspace, terminals, files, onBack,
     </div>}
     {segment === 'files' && hasFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{files(project.cwd)}</div> : <>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+        {hasFiles && <div className="project-git px-2 pt-1.5 empty:hidden"><GitBar cwd={project.cwd} project onComment={setQuote}/></div>}
         <SidebarMenu className="py-1">
           {waiting.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
           {rows(list)}
@@ -111,7 +120,7 @@ export default function ProjectScreen({ id, workspace, terminals, files, onBack,
           {showParked && rows(resting.sort((a, b) => (b.updated || 0) - (a.updated || 0)))}
         </SidebarMenu>
       </div>
-      {hasFiles && <NewChatBox project={project} ready={workspace.ready} onCustomize={onCustomize} onCreated={async (sid) => { await workspace.refresh(); onOpenChat(sid); }}
+      {hasFiles && <NewChatBox project={project} ready={workspace.ready} quote={quote} onQuoted={() => setQuote('')} onCustomize={onCustomize} onCreated={async (sid) => { await workspace.refresh(); onOpenChat(sid); }}
         onTerminal={(name) => { onTermMade(); onOpenTerm(name); }}/>}
     </>}
   </div>;
