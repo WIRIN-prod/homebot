@@ -420,3 +420,8 @@ What this note settles beyond the ticket titles, so no part is left between two 
   and Prefect have no use for it. The service takes `AUTH_SECRET` and `DOCS_PASSWORD` from `.env`, and refuses to
   start without the first. `agents/admin-password.js` is the way back in. Still to come: ending open terminals with
   their session (#120; streams of chats end within 25 s).
+- #106: `agents/totp.js`, migration 005. A sign-in that still owes a code, or the setup an organisation requires, is
+  not a session to `homebot_session` or `homebot_session_alive`, so every way in refuses it. A **fresh sign-in** (made
+  in the last 15 minutes) is needed to set two-step up, require it, reset another person's, invite an administrator or
+  make a password reset link; turning on roles and budgets (#112, #126) uses the same check. TOTP secrets are stored
+  as they are until #124 moves them into the secret store.

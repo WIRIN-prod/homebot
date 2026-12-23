@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { COOKIE_NAME, SESSION_SECONDS } from '../lib/auth.js';
 import { fail } from './check.js';
+import { base32, otpauth, stepOf } from './totp.js';
 
 const scrypt = promisify(crypto.scrypt);
 const COST = { N: 2 ** 17, r: 8, p: 1 };
@@ -44,6 +45,9 @@ const cookieOf = (headers) => (headers.cookie || '').split(';').map((s) => s.tri
 
 const ROLES = ['admin', 'member', 'viewer'];
 const UUID = /^[0-9a-f-]{36}$/;
+const CODE_SECONDS = 600; // to give the code after the password
+// a recovery code as it is stored: however it was typed
+const recovery = (given) => sha(String(given).toUpperCase().replace(/[^A-Z2-7]/g, ''));
 const gone = () => fail(410, 'That link no longer works. Ask for a new one.');
 // the token of a link, hashed as it is stored
 const linked = (body) => { if (typeof body.token !== 'string' || !/^[\w-]{43}$/.test(body.token)) throw gone(); return sha(body.token); };
@@ -88,9 +92,14 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     }
   }
 
+  // for the steps that change who can do what: a sign-in made just now, not one left open for days
+  const fresh = async (c, session) => {
+    if (!(await c.query("select 1 from auth_sessions where id = $1 and created > now() - interval '15 minutes'", [session.id])).rows.length) throw fail(403, 'Sign out and sign in again, then do this within 15 minutes.');
+  };
   // work as a signed-in organisation administrator; the database checks the same again
-  const asAdmin = (session, work) => db.as(session, async (c) => {
+  const asAdmin = (session, work, recent = false) => db.as(session, async (c) => {
     if (!(await c.query('select homebot_admin() as ok')).rows[0].ok) throw fail(403, 'Only an administrator can do that.');
+    if (recent) await fresh(c, session);
     return work(c);
   });
 
@@ -100,22 +109,71 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
   });
   const resetMail = (address, token) => [address, 'Set a new Homebot password', 'Open this link to set a new password. It works once, for an hour. If you did not ask for it, ignore this mail.', linkTo('reset', token)];
 
-  async function start({ org_id: org, user_id: user }, { address, agent }) {
-    const token = newToken();
-    await db.as({ org, user }, async (c) => {
-      await c.query('delete from auth_sessions where user_id = $1 and expires < now()', [user]);
-      await c.query('insert into auth_sessions (token_hash, org_id, user_id, expires, address, agent) values ($1, $2, $3, now() + make_interval(secs => $4), $5, $6)',
-        [sha(token), org, user, SESSION_SECONDS, String(address).slice(0, 100), String(agent).slice(0, 300)]);
-    });
-    return { token, maxAge: SESSION_SECONDS };
+  // any live session of the cookie, finished or not: { id, org, user, done, step }
+  async function state(headers) {
+    const token = cookieOf(headers);
+    if (!/^[\w-]{43}$/.test(token)) return null;
+    const [found] = await query('select * from homebot_session_state($1, null)', [sha(token)]);
+    return found ? { id: found.id, org: found.org_id, user: found.user_id, done: found.done, step: found.step, token } : null;
   }
 
-  // the session of a request's cookie, or null
+  const hasTwoStep = async (c, user) => !!(await c.query('select 1 from two_step where user_id = $1 and confirmed is not null', [user])).rows.length;
+
+  async function start({ org_id: org, user_id: user }, { address, agent }) {
+    const token = newToken();
+    const owes = await db.as({ org, user }, async (c) => {
+      const code = await hasTwoStep(c, user);
+      await c.query('delete from auth_sessions where user_id = $1 and expires < now()', [user]);
+      await c.query('insert into auth_sessions (token_hash, org_id, user_id, expires, address, agent, pending) values ($1, $2, $3, now() + make_interval(secs => $4), $5, $6, $7)',
+        [sha(token), org, user, code ? CODE_SECONDS : SESSION_SECONDS, String(address).slice(0, 100), String(agent).slice(0, 300), code]);
+      return code;
+    });
+    const [{ step }] = await query('select step from homebot_session_state($1, null)', [sha(token)]);
+    return { token, maxAge: owes ? CODE_SECONDS : SESSION_SECONDS, step };
+  }
+
+  // the session of a request's cookie, signed in all the way, or null
   async function who(headers) {
     const token = cookieOf(headers);
     if (!/^[\w-]{43}$/.test(token)) return null;
     const [found] = await query('select * from homebot_session($1)', [sha(token)]);
     return found ? { id: found.id, org: found.org_id, user: found.user_id, expires: Number(found.expires) } : null;
+  }
+
+  // one code from the app, or one recovery code; each works once
+  async function useCode(c, user, given) {
+    const text = String(given ?? '').replace(/\s/g, '').slice(0, 40);
+    const { rows: [mine] } = await c.query('select secret from two_step where user_id = $1 and confirmed is not null', [user]);
+    if (!mine) return false;
+    if (!/^\d{6}$/.test(text)) return !!(await c.query('delete from recovery_codes where user_id = $1 and code_hash = $2', [user, recovery(text)])).rowCount;
+    const step = stepOf(mine.secret, text);
+    return step !== null && !!(await c.query('update two_step set used_step = $2 where user_id = $1 and used_step < $2', [user, step])).rowCount;
+  }
+  // wrong codes are limited like wrong passwords
+  const codeLimit = (user, address) => attempt([[`code-from:${address}`, LIMITS.address], [`code:${user}`, LIMITS.address]]);
+  const wrongCode = () => fail(401, 'That code did not match, or was used before.');
+
+  async function newCodes(c, session) {
+    const codes = Array.from({ length: 10 }, () => base32(crypto.randomBytes(10)).match(/.{4}/g).join('-'));
+    await c.query('delete from recovery_codes where user_id = $1', [session.user]);
+    for (const it of codes) await c.query('insert into recovery_codes (org_id, user_id, code_hash) values ($1, $2, $3)', [session.org, session.user, recovery(it)]);
+    return codes;
+  }
+  const endOthers = (c, session) => c.query('delete from auth_sessions where user_id = $1 and id <> $2', [session.user, session.id]);
+
+  // the person setting two-step up: signed in, or held at setup because the organisation requires it
+  async function settingUp(headers) {
+    const session = await state(headers);
+    if (!session || !(session.done || session.step === 'setup')) throw fail(401, 'Sign in again.');
+    return session;
+  }
+  // turning it off or making new codes takes the password as well as a code
+  async function confirmed(session, body, from) {
+    const clear = await codeLimit(session.user, from.address);
+    const secret = await db.as(session, async (c) => (await c.query("select secret from identities where user_id = $1 and provider = 'password'", [session.user])).rows[0]?.secret);
+    if (!await passwordMethod.verify(body, secret)) throw fail(401, 'That password did not match.');
+    await db.as(session, async (c) => { if (!await useCode(c, session.user, body.code)) throw wrongCode(); });
+    await clear();
   }
 
   return {
@@ -148,11 +206,90 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     },
     mails: !!mail,
 
+    // what a session that is not signed in all the way still has to do: 'code', 'setup' or null
+    async owes(headers) { return (await state(headers))?.step ?? null; },
+    async verifyCode(body, headers, from) {
+      const session = await state(headers);
+      if (session?.step !== 'code') throw fail(401, 'Sign in again.');
+      const clear = await codeLimit(session.user, from.address);
+      await db.as(session, async (c) => {
+        if (!await useCode(c, session.user, body.code)) throw wrongCode();
+        await c.query('update auth_sessions set pending = false, created = now(), expires = now() + make_interval(secs => $2) where id = $1', [session.id, SESSION_SECONDS]);
+      });
+      await clear();
+      return { token: session.token, maxAge: SESSION_SECONDS };
+    },
+    async startTwoStep(headers) {
+      const session = await settingUp(headers);
+      return db.as(session, async (c) => {
+        await fresh(c, session);
+        if (await hasTwoStep(c, session.user)) throw fail(409, 'Two-step sign-in is already on.');
+        const secret = base32(crypto.randomBytes(20));
+        await c.query('insert into two_step (org_id, user_id, secret) values ($1, $2, $3) on conflict (user_id) do update set secret = $3, used_step = 0', [session.org, session.user, secret]);
+        const { rows: [user] } = await c.query('select email from users where id = $1', [session.user]);
+        return { secret, uri: otpauth(secret, user.email) };
+      });
+    },
+    // the first code proves the app has the secret; only then is two-step on
+    async confirmTwoStep(body, headers, from) {
+      const session = await settingUp(headers);
+      const clear = await codeLimit(session.user, from.address);
+      const codes = await db.as(session, async (c) => {
+        const { rows: [mine] } = await c.query('select secret from two_step where user_id = $1 and confirmed is null', [session.user]);
+        if (!mine) throw fail(409, 'Start setting it up again.');
+        const step = stepOf(mine.secret, String(body.code ?? '').replace(/\s/g, ''));
+        if (step === null) throw wrongCode();
+        await c.query('update two_step set confirmed = now(), used_step = $2 where user_id = $1', [session.user, step]);
+        await endOthers(c, session);
+        return newCodes(c, session);
+      });
+      await clear();
+      return { codes };
+    },
+    async twoStep(session) {
+      return db.as(session, async (c) => ({
+        on: await hasTwoStep(c, session.user),
+        left: (await c.query('select count(*)::int as n from recovery_codes where user_id = $1', [session.user])).rows[0].n,
+        required: (await c.query('select two_step_required as on from orgs')).rows[0].on,
+        admin: (await c.query('select homebot_admin() as ok')).rows[0].ok,
+      }));
+    },
+    async twoStepOff(session, body, from) {
+      await confirmed(session, body, from);
+      await db.as(session, async (c) => {
+        await c.query('delete from two_step where user_id = $1', [session.user]);
+        await c.query('delete from recovery_codes where user_id = $1', [session.user]);
+        await endOthers(c, session);
+      });
+    },
+    async recoveryCodes(session, body, from) {
+      await confirmed(session, body, from);
+      return { codes: await db.as(session, (c) => newCodes(c, session)) };
+    },
+    async requireTwoStep(session, on) {
+      await asAdmin(session, async (c) => {
+        // or the administrator would be locked into setup by their own switch
+        if (on && !await hasTwoStep(c, session.user)) throw fail(409, 'Turn on your own two-step sign-in first.');
+        await c.query('update orgs set two_step_required = $1 where id = $2', [on === true, session.org]);
+      }, true);
+    },
+    // for someone who lost their phone
+    async resetTwoStep(session, id) {
+      const none = fail(404, 'No such person.');
+      if (!UUID.test(id)) throw none;
+      if (id === session.user) throw fail(409, 'Turn your own off with your password and a code.');
+      await asAdmin(session, async (c) => {
+        if (!(await c.query('select 1 from users where id = $1', [id])).rows.length) throw none;
+        for (const table of ['two_step', 'recovery_codes', 'auth_sessions']) await c.query(`delete from ${table} where user_id = $1`, [id]);
+      }, true);
+    },
+
     // what an administrator does; `session` is what who() returned
     async people(session) {
       return asAdmin(session, async (c) => ({
         mail: !!mail,
-        people: (await c.query('select u.id, u.email, u.name, m.role from users u join memberships m on m.user_id = u.id where u.removed is null order by u.created')).rows,
+        me: session.user,
+        people: (await c.query('select u.id, u.email, u.name, m.role, t.user_id is not null as "twoStep" from users u join memberships m on m.user_id = u.id left join two_step t on t.user_id = u.id and t.confirmed is not null where u.removed is null order by u.created')).rows,
         invitations: (await c.query('select id, email, role, expires from invitations where used is null and expires > now() order by created')).rows,
       }));
     },
@@ -165,7 +302,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
         await c.query('delete from invitations where lower(email) = $1 and used is null', [address]); // the newest link is the one that works
         await c.query("insert into invitations (token_hash, org_id, email, role, invited_by, expires) values ($1, $2, $3, $4, $5, now() + interval '7 days')",
           [sha(token), session.org, address, body.role, session.user]);
-      });
+      }, body.role === 'admin');
       return deliver(address, 'You are invited to Homebot', 'Open this link to make your account. It works once, for 7 days.', linkTo('invite', token));
     },
     async cancelInvitation(session, id) {
@@ -178,7 +315,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     async resetLink(session, id) {
       const none = fail(404, 'No such person.');
       if (!UUID.test(id)) throw none;
-      const found = await asAdmin(session, async (c) => (await c.query("select i.subject from identities i join users u on u.id = i.user_id where u.id = $1 and u.removed is null and i.provider = 'password'", [id])).rows[0]);
+      const found = await asAdmin(session, async (c) => (await c.query("select i.subject from identities i join users u on u.id = i.user_id where u.id = $1 and u.removed is null and i.provider = 'password'", [id])).rows[0], true);
       if (!found) throw none;
       const token = newToken();
       await addReset({ org: session.org, user: id }, token);
@@ -222,7 +359,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       await query('delete from auth_attempts where key = $1', [`account:${address}`]);
     },
     async signOut(headers) {
-      const session = await who(headers);
+      const session = await state(headers);
       if (session) await db.as({ org: session.org, user: session.user }, (c) => c.query('delete from auth_sessions where id = $1', [session.id]));
       return session;
     },

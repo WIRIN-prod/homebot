@@ -8,6 +8,7 @@ import { createMail, siteAddress } from '../mail.js';
 import { newAdminPassword } from '../admin-password.js';
 import { createDb } from '../db.js';
 import { createServer } from '../server.js';
+import { base32, code, fromBase32, stepOf } from '../totp.js';
 import { readIdentity, requestIsAuthorized, signIdentity } from '../../lib/auth.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -113,13 +114,13 @@ async function setup(t, more = {}) {
 
 test('the passphrase makes the first administrator once, and after that signs nothing in', { skip: !url }, async (t) => {
   const { ask, cookieOf, sql } = await setup(t);
-  assert.deepEqual(await (await ask('/api/auth/state')).json(), { setUp: false, mail: false });
+  assert.deepEqual(await (await ask('/api/auth/state')).json(), { setUp: false, mail: false, step: null });
   assert.equal((await ask('/api/auth/setup', { body: { passphrase: 'wrong', ...ME } })).status, 401);
   assert.equal((await ask('/api/auth/setup', { body: { passphrase: PASSPHRASE, email: ME.email, password: 'short' } })).status, 400);
   const made = await ask('/api/auth/setup', { body: { passphrase: PASSPHRASE, ...ME } });
   assert.equal(made.status, 200);
   assert.match(made.headers.get('set-cookie'), /^__Host-homebot_session=[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=1209600$/);
-  assert.deepEqual(await (await ask('/api/auth/state')).json(), { setUp: true, mail: false });
+  assert.deepEqual(await (await ask('/api/auth/state')).json(), { setUp: true, mail: false, step: null });
   assert.equal((await ask('/api/auth/setup', { body: { passphrase: PASSPHRASE, email: 'second@example.test', password: ME.password } })).status, 409);
   assert.equal((await ask('/api/auth/login', { body: { password: PASSPHRASE } })).status, 400);
   assert.equal((await ask('/api/auth/login', { body: { email: ME.email, password: PASSPHRASE } })).status, 401);
@@ -257,7 +258,7 @@ test('a reset link works once for an hour and ends the sessions; asking tells no
   const post = await mailServer(t);
   const { ask, cookieOf, first, sql } = await setup(t, { accounts: { mail: post.mail } });
   const owner = await first();
-  assert.deepEqual(await (await ask('/api/auth/state')).json(), { setUp: true, mail: true });
+  assert.deepEqual(await (await ask('/api/auth/state')).json(), { setUp: true, mail: true, step: null });
   // whatever address the request says it came to, the link is Homebot's own
   const forgot = async (address, ip) => {
     const r = await ask('/api/auth/forgot', { body: { email: address }, headers: { origin: 'https://evil.test', 'x-forwarded-host': 'evil.test', 'x-forwarded-for': ip } });
@@ -307,4 +308,158 @@ test('without a mail server the administrator is given the links', { skip: !url 
   const [{ id }] = await sql('select id from users');
   const given = await (await ask('/api/people/reset-link', { cookie: owner, body: { id } })).json();
   assert.equal((await ask('/api/auth/reset', { body: { token: tokenIn(given.link, 'reset'), password: PASSWORD } })).status, 200);
+});
+
+test('codes are those of RFC 6238, with one step of clock drift either way', () => {
+  const key = Buffer.from('12345678901234567890');
+  for (const [at, wanted] of [[59, '94287082'], [1111111109, '07081804'], [1111111111, '14050471'], [1234567890, '89005924'], [2000000000, '69279037'], [20000000000, '65353130']]) {
+    assert.equal(code(key, Math.floor(at / 30), 8), wanted);
+  }
+  const secret = base32(key);
+  assert.equal(secret, 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
+  assert.deepEqual(fromBase32(secret), key);
+  const now = 1111111109_000, step = Math.floor(now / 30_000);
+  for (const drift of [-1, 0, 1]) assert.equal(stepOf(secret, code(key, step + drift), now), step + drift);
+  for (const drift of [-2, 2]) assert.equal(stepOf(secret, code(key, step + drift), now), null);
+  for (const bad of ['', '12345', 'abcdef', undefined]) assert.equal(stepOf(secret, bad, now), null);
+});
+
+// the code an authenticator app shows, `ahead` steps from now
+const shown = (secret, ahead = 0) => code(fromBase32(secret), Math.floor(Date.now() / 30_000) + ahead);
+let ip = 0;
+const elsewhere = () => ({ 'x-forwarded-for': `10.9.${ip >> 8}.${ip++ & 255}` });
+async function turnOn(ask, cookie) {
+  const { secret, uri } = await (await ask('/api/auth/two-step/start', { cookie, method: 'POST' })).json();
+  assert.ok(uri.startsWith('otpauth://totp/Homebot%3A') && uri.includes(secret));
+  const [used, next] = [shown(secret), shown(secret, 1)];
+  const answer = await ask('/api/auth/two-step/confirm', { cookie, body: { code: used }, headers: elsewhere() });
+  assert.equal(answer.status, 200);
+  return { secret, used, next, codes: (await answer.json()).codes };
+}
+// every way in that asks who you are
+const reach = async (ask, cookie) => {
+  const found = await Promise.all(['/auth', '/api/chats', '/api/chats/claude:x/events', '/api/people', '/api/two-step'].map(async (path) => {
+    const r = await ask(path, { cookie });
+    if (path.endsWith('events')) r.body.cancel(); else await r.text(); // not awaited: an open stream is slow to say it is gone
+    return r.status;
+  }));
+  assert.equal((await ask('/auth?pages', { cookie })).headers.has('x-homebot-identity'), found[0] === 200);
+  return found;
+};
+const IN = [200, 200, 200, 200, 200], OUT = [401, 403, 403, 403, 403];
+
+test('with two-step on, the password alone is refused everywhere; a code or a recovery code works once', { skip: !url }, async (t) => {
+  const { auth, ask, cookieOf, first, sql } = await setup(t, { streamCheck: 100 });
+  const owner = await first();
+  const elder = cookieOf(await ask('/api/auth/login', { body: ME }));
+  const { used, next, codes } = await turnOn(ask, owner);
+  assert.equal(codes.length, 10);
+  assert.ok(!(await sql('select code_hash from recovery_codes')).some((r) => codes.some((c) => r.code_hash.toString().includes(c))), 'only hashes are kept');
+  assert.deepEqual(await reach(ask, owner), IN);
+  assert.deepEqual(await reach(ask, elder), OUT, 'sign-ins made without it end');
+
+  const half = async () => {
+    const r = await ask('/api/auth/login', { body: ME });
+    assert.deepEqual(await r.json(), { step: 'code' });
+    assert.match(r.headers.get('set-cookie'), /Max-Age=600$/);
+    return cookieOf(r);
+  };
+  const cookie = await half();
+  assert.deepEqual(await reach(ask, cookie), OUT);
+  assert.equal(await auth.who({ cookie }), null);
+  const [{ id }] = await sql('select id from auth_sessions where pending');
+  assert.equal(await auth.alive(id), false, 'nor for an app or a stream');
+  assert.equal((await ask('/api/auth/two-step/start', { cookie, method: 'POST' })).status, 401, 'it cannot replace the authenticator');
+  assert.equal((await (await ask('/api/auth/state', { cookie })).json()).step, 'code');
+
+  const give = async (c, value) => (await ask('/api/auth/two-step', { cookie: c, body: { code: value }, headers: elsewhere() })).status;
+  assert.equal(await give(cookie, used), 401, 'the code that turned it on is used up');
+  assert.equal(await give(cookie, next), 200);
+  assert.deepEqual(await reach(ask, cookie), IN);
+  assert.equal(await give(await half(), next), 401, 'a code works once');
+
+  const [spare] = codes;
+  assert.equal(await give(await half(), ` ${spare.toLowerCase().replaceAll('-', '')} `), 200, 'however it is typed');
+  assert.equal(await give(await half(), spare), 401, 'a recovery code works once');
+
+  // wrong codes count, for the account too: a right one is refused after them
+  await sql('delete from auth_attempts');
+  const guess = await half();
+  for (let i = 0; i < 5; i += 1) assert.equal(await give(guess, 'AAAA-AAAA-AAAA-AAAA'), 401);
+  assert.equal(await give(guess, codes[1]), 429);
+  assert.deepEqual(await reach(ask, guess), OUT);
+  await ask('/api/auth/logout', { cookie: guess, method: 'POST' });
+  assert.equal((await (await ask('/api/auth/state', { cookie: guess })).json()).step, null, 'a half sign-in can be ended');
+});
+
+test('turning it off and new recovery codes take the password and a code', { skip: !url }, async (t) => {
+  const { ask, first, sql } = await setup(t);
+  const owner = await first();
+  const { codes } = await turnOn(ask, owner);
+  const act = async (what, body) => ask(`/api/two-step/${what}`, { cookie: owner, body, headers: elsewhere() });
+  assert.equal((await act('off', { password: 'wrong password!', code: codes[0] })).status, 401);
+  assert.equal((await act('off', { password: ME.password, code: '000000x' })).status, 401);
+  const made = await (await act('codes', { password: ME.password, code: codes[0] })).json();
+  assert.equal(made.codes.length, 10);
+  await sql('delete from auth_attempts');
+  assert.equal((await act('off', { password: ME.password, code: codes[1] })).status, 401, 'the old codes are gone');
+  assert.equal((await act('off', { password: ME.password, code: made.codes[0] })).status, 200);
+  assert.deepEqual(await sql('select 1 from two_step union all select 1 from recovery_codes'), []);
+});
+
+test('an organisation can require it, and an administrator can reset it, after a fresh sign-in', { skip: !url }, async (t) => {
+  const { ask, cookieOf, first, sql, url: at } = await setup(t, { streamCheck: 100 });
+  const owner = await first();
+  const token = await invited(ask, owner, 'm@example.test');
+  const member = cookieOf(await ask('/api/auth/join', { body: { token, password: PASSWORD } }));
+  const require = async (cookie, on) => (await ask('/api/two-step/require', { cookie, body: { on } })).status;
+  assert.equal(await require(owner, true), 409, 'not before the administrator has it');
+  assert.equal(await require(member, true), 403);
+  await turnOn(ask, owner);
+  assert.equal(await require(owner, true), 200);
+
+  // held at setup: signed in already, or signing in now
+  assert.deepEqual(await reach(ask, member), OUT);
+  assert.equal((await (await ask('/api/auth/state', { cookie: member })).json()).step, 'setup');
+  const login = await ask('/api/auth/login', { body: { email: 'm@example.test', password: PASSWORD } });
+  assert.deepEqual(await login.json(), { step: 'setup' });
+  const theirs = cookieOf(login);
+  assert.deepEqual(await reach(ask, theirs), OUT);
+  await turnOn(ask, theirs);
+  assert.equal((await ask('/api/chats', { cookie: theirs })).status, 200);
+
+  const [{ id: them }] = await sql("select id from users where email = 'm@example.test'");
+  const [{ id: me }] = await sql('select id from users where email = $1', [ME.email]);
+  const reset = async (cookie, id) => (await ask('/api/people/reset-two-step', { cookie, body: { id } })).status;
+  assert.equal(await reset(theirs, me), 403, 'a member cannot');
+  assert.equal(await reset(owner, me), 409, 'not your own');
+  // a sign-in left open is not enough for these
+  await sql("update auth_sessions set created = now() - interval '16 minutes'");
+  assert.equal(await reset(owner, them), 403);
+  assert.equal(await require(owner, false), 403);
+  assert.equal((await ask('/api/invitations', { cookie: owner, body: { email: 'boss@example.test', role: 'admin' } })).status, 403);
+  assert.equal((await ask('/api/people/reset-link', { cookie: owner, body: { id: them } })).status, 403);
+  await sql('update auth_sessions set created = now()');
+  assert.equal(await reset(owner, them), 200);
+  assert.equal((await ask('/api/chats', { cookie: theirs })).status, 403, 'their sessions end');
+  assert.deepEqual(await (await ask('/api/auth/login', { body: { email: 'm@example.test', password: PASSWORD } })).json(), { step: 'setup' });
+
+  // the server command also gets an administrator past a lost phone
+  const password = await newAdminPassword(at, ME.email, cost);
+  assert.deepEqual(await (await ask('/api/auth/login', { body: { email: ME.email, password }, headers: elsewhere() })).json(), { step: 'setup' });
+});
+
+test('a second organisation cannot reset it or see it', { skip: !url }, async (t) => {
+  const { ask, cookieOf, first, sql } = await setup(t);
+  const owner = await first();
+  await turnOn(ask, owner);
+  const [{ id: me }] = await sql('select id from users');
+  const [{ id: org }] = await sql("insert into orgs (name) values ('Other') returning id");
+  const [{ id: them }] = await sql('insert into users (org_id, email) values ($1, $2) returning id', [org, 'them@other.test']);
+  await sql("insert into memberships (org_id, user_id, role) values ($1, $2, 'admin')", [org, them]);
+  await sql("insert into identities (org_id, user_id, provider, subject, secret) values ($1, $2, 'password', 'them@other.test', $3)", [org, them, await hashPassword(PASSWORD, cost)]);
+  const theirs = cookieOf(await ask('/api/auth/login', { body: { email: 'them@other.test', password: PASSWORD } }));
+  assert.equal((await ask('/api/people/reset-two-step', { cookie: theirs, body: { id: me } })).status, 404);
+  assert.equal((await (await ask('/api/two-step', { cookie: theirs })).json()).on, false);
+  assert.equal((await sql('select 1 from two_step')).length, 1);
 });

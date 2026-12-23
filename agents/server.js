@@ -179,8 +179,8 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
 
   // signing in: what Caddy lets through without a session, so these check for themselves that Homebot's own page asks
   async function signIn(req, res, action) {
-    if (req.method === 'GET' && action === 'state') return send(res, 200, { setUp: await auth.setUp(), mail: auth.mails });
-    if (req.method !== 'POST' || !['login', 'setup', 'logout', 'invitation', 'join', 'forgot', 'reset'].includes(action)) throw fail(404, 'Not found.');
+    if (req.method === 'GET' && action === 'state') return send(res, 200, { setUp: await auth.setUp(), mail: auth.mails, step: await auth.owes(req.headers) });
+    if (req.method !== 'POST' || !['login', 'setup', 'logout', 'invitation', 'join', 'forgot', 'reset', 'two-step', 'two-step/start', 'two-step/confirm'].includes(action)) throw fail(404, 'Not found.');
     if (!sameOrigin(req.headers.origin, req.headers['x-forwarded-host'] ?? req.headers.host)) throw fail(403, 'That request did not come from Homebot.');
     const cookie = (value, age) => res.setHeader('set-cookie', `${COOKIE_NAME}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`);
     if (action === 'logout') { await auth.signOut(req.headers); cookie('', 0); return send(res, 200, {}); }
@@ -190,10 +190,12 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
     if (action === 'invitation') return send(res, 200, await auth.invitation(b));
     if (action === 'forgot') return send(res, 200, await auth.forgot(b, from));
     if (action === 'reset') { await auth.reset(b); return send(res, 200, {}); } // signs nobody in: the new password does
-    const { token, maxAge } = await (action === 'setup' ? auth.firstAdmin(b, from) : action === 'join' ? auth.join(b, from) : auth.signIn(b, from));
+    if (action === 'two-step/start') return send(res, 200, await auth.startTwoStep(req.headers));
+    if (action === 'two-step/confirm') return send(res, 200, await auth.confirmTwoStep(b, req.headers, from));
+    const { token, maxAge, step } = await (action === 'setup' ? auth.firstAdmin(b, from) : action === 'join' ? auth.join(b, from) : action === 'two-step' ? auth.verifyCode(b, req.headers, from) : auth.signIn(b, from));
     if (action === 'join') await auth.signOut(req.headers); // whoever else was signed in here
     cookie(token, maxAge);
-    send(res, 200, {});
+    send(res, 200, { step: step ?? null });
   }
 
   // Caddy's forward_auth, for every way in but apps' own addresses (/gate). ?pages: the reader, which also shows the
@@ -229,6 +231,13 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
     if (auth && !TOOL_ROUTES.test(url.pathname) && !(who = await auth.who(req.headers))) throw fail(403, 'Sign in again.');
     if (auth && url.pathname === '/api/people' && get) return send(res, 200, await auth.people(who));
     if (auth && url.pathname === '/api/people/reset-link' && post) return send(res, 200, await auth.resetLink(who, String((await body(req)).id)));
+    if (auth && url.pathname === '/api/people/reset-two-step' && post) { await auth.resetTwoStep(who, String((await body(req)).id)); return send(res, 200, {}); }
+    if (auth && url.pathname === '/api/two-step' && get) return send(res, 200, await auth.twoStep(who));
+    if (auth && url.pathname === '/api/two-step/require' && post) { await auth.requireTwoStep(who, (await body(req)).on); return send(res, 200, {}); }
+    if (auth && ['/api/two-step/off', '/api/two-step/codes'].includes(url.pathname) && post) {
+      const from = { address: String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim() };
+      return send(res, 200, await (url.pathname.endsWith('off') ? auth.twoStepOff : auth.recoveryCodes)(who, await body(req), from) || {});
+    }
     if (auth && url.pathname === '/api/invitations' && post) return send(res, 200, await auth.invite(who, await body(req)));
     if (auth && url.pathname === '/api/invitations/cancel' && post) { await auth.cancelInvitation(who, String((await body(req)).id)); return send(res, 200, {}); }
     if (url.pathname.startsWith('/api/opencode/') && opencode) {

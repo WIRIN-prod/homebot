@@ -1,6 +1,6 @@
 // For when everyone is locked out. On the server:
 //   node --env-file="$HOME/.config/homebot/agents.env" agents/admin-password.js <email of an administrator>
-// It prints a new password, lets the account back in and ends its sessions.
+// It prints a new password, lets the account back in, turns its two-step sign-in off and ends its sessions.
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -24,6 +24,7 @@ export async function newAdminPassword(url, address, cost) {
       on conflict (provider, subject) do update set secret = $4`, [found.org_id, found.id, subject, await hashPassword(password, cost)]);
     await client.query('delete from auth_sessions where user_id = $1', [found.id]);
     await client.query('delete from resets where user_id = $1', [found.id]);
+    for (const table of ['two_step', 'recovery_codes']) await client.query(`delete from ${table} where user_id = $1`, [found.id]); // the phone may be what is lost
     await client.query('delete from auth_attempts where key = $1 or key like $2', [`account:${subject}`, 'address:%']);
     await client.query('commit');
     return password;

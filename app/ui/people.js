@@ -16,7 +16,7 @@ import { agentApi } from '../../lib/chat';
 const ROLES = [{ value: 'member', label: 'Member' }, { value: 'viewer', label: 'Viewer' }, { value: 'admin', label: 'Administrator' }];
 const roleName = (role) => ROLES.find((r) => r.value === role)?.label || role;
 
-export default function People() {
+export default function People({ onAsk }) {
   const [data, setData] = useState();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -41,6 +41,12 @@ export default function People() {
     const result = await act('people/reset-link', { id: person.id });
     if (result) setSent({ ...result, to: person.email });
   }
+  const resetTwoStep = (person) => onAsk({
+    title: `Reset two-step sign-in for ${person.email}?`,
+    text: 'For someone who lost their phone. It is turned off for them and they are signed out everywhere.',
+    action: 'Reset',
+    run: () => act('people/reset-two-step', { id: person.id }),
+  });
   const copy = () => navigator.clipboard.writeText(sent.link).then(() => toast('Link copied'), () => toast('Select the link and copy it'));
 
   if (!data) return error ? <Problem>{error}</Problem> : <Rows/>;
@@ -58,9 +64,10 @@ export default function People() {
       <Muted>Pass this link to {sent.to}. It works once.</Muted>
       <div className="flex gap-2"><Input readOnly className="font-mono" aria-label={`Link for ${sent.to}`} value={sent.link} onFocus={(e) => e.target.select()}/><Button variant="outline" onClick={copy}><Copy data-icon="inline-start"/>Copy</Button></div>
     </div>)}
-    {data.people.map((p) => <Row key={p.id}>
-      <div className="min-w-0 flex-1"><div className="truncate font-medium">{p.name || p.email}</div>{p.name && <div className="truncate text-xs text-muted-foreground">{p.email}</div>}</div>
+    {data.people.map((p) => <Row key={p.id} className="flex-wrap">
+      <div className="min-w-0 flex-1 basis-40"><div className="truncate font-medium">{p.name || p.email}</div>{p.name && <div className="truncate text-xs text-muted-foreground">{p.email}</div>}</div>
       <Badge variant="outline">{roleName(p.role)}</Badge>
+      {p.twoStep && p.id !== data.me && <Button size="sm" variant="ghost" disabled={busy} aria-label={`Reset two-step sign-in for ${p.email}`} onClick={() => resetTwoStep(p)}>Reset two-step</Button>}
       <Button size="sm" variant="ghost" disabled={busy} aria-label={`Password reset link for ${p.email}`} onClick={() => reset(p)}>Reset link</Button>
     </Row>)}
     {data.invitations.map((i) => <Row key={i.id}>

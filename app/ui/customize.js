@@ -18,6 +18,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Muted, Problem, Row, Rows, useLast } from './forms';
 import OpencodeSettings from './opencode-settings';
 import People from './people';
+import TwoStep from './two-step';
 import { mayLeave } from '../../lib/unsaved';
 import Providers from './providers';
 import SignIn from './signin';
@@ -235,7 +236,7 @@ function Plugins({ onAsk }) {
   </div>;
 }
 
-const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins], providers: ['Providers', Providers], opencode: ['OpenCode', OpencodeSettings], people: ['People', People] };
+const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins], providers: ['Providers', Providers], opencode: ['OpenCode', OpencodeSettings], people: ['People', People], security: ['Two-step', TwoStep] };
 
 // the tabs without the dialog, for a phone's Settings screens; one tab shows without the tab list
 export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
@@ -253,7 +254,7 @@ export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
 export default function Customize({ open, onClose, tab = 'mcp' }) {
   return <Dialog open={open} onOpenChange={(next) => !next && mayLeave() && onClose()}>
     <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-2xl">
-      <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What the agents on this server can use, and who can sign in.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What the agents on this server can use, and how people sign in.</DialogDescription></DialogHeader>
       <CustomizeTabs tab={tab}/>
     </DialogContent>
   </Dialog>;
