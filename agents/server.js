@@ -21,6 +21,7 @@ import { createProviders } from './opencode-providers.js';
 import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { createStore } from './store.js';
+import { createDb } from './db.js';
 import { readHistory } from './history-worker.js';
 import { CHAT, CHAT_RE, fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
@@ -458,7 +459,11 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const fake = process.env.AGENTS_FAKE === '1';
   const uploads = process.env.AGENTS_UPLOADS || UPLOADS;
-  const store = process.env.DATABASE_URL ? createStore(process.env.DATABASE_URL) : null;
+  const { DATABASE_URL } = process.env;
+  delete process.env.DATABASE_URL; // it names the database's owner: no agent, terminal or command inherits it
+  const db = createDb(DATABASE_URL);
+  if (DATABASE_URL) db.ready().catch((e) => console.error(`database: ${e.message}`)); // tried again at the next use
+  const store = DATABASE_URL ? createStore(db) : null;
   const port = Number(process.env.AGENTS_PORT) || 7690;
   // how an agent's terminal tools reach this service
   const notices = createNotices();

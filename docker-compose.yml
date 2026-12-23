@@ -23,7 +23,8 @@ services:
       retries: 3
       start_period: 35s
 
-  # a copy of the chats, for the agent service on this machine (see agents/store.js)
+  # accounts and a copy of the chats, for the agent service on this machine (see agents/db.js). POSTGRES_USER owns the
+  # tables; the service makes its own weaker user, homebot_app, from that one's password.
   db:
     image: postgres:17-alpine
     container_name: ${DB_NAME:-homebot-db}

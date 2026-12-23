@@ -409,4 +409,8 @@ What this note settles beyond the ticket titles, so no part is left between two 
 
 ## Built
 
-Nothing yet.
+- #103: `agents/db.js` (migrations under a lock, one transaction each; `db.as({ org, user }, work)` sets who a
+  transaction is for and refuses with 503 without a database) and `agents/migrations/`. The service makes
+  `homebot_app` itself, with a password derived from the one in `DATABASE_URL`, so nothing new is set up. Row-level
+  security is on for the account tables; `chats` and `items` get it with their owners (#109). `recovery_codes` and the
+  other tables above come with the tickets that use them. Sign-in itself is still the passphrase until #104.

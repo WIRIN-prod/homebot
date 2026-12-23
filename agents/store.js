@@ -1,24 +1,11 @@
 // A copy of each chat in Postgres, so opening one does not read its whole transcript again.
 // The agents' own files stay the source of truth: `version` says which state of them a copy was made from.
-import pg from 'pg';
 import { unmarked } from './ui-tools.js';
 
-const SCHEMA = `
-  create table if not exists chats (key text primary key, provider text not null, cwd text not null, title text not null,
-    created bigint not null, version text not null, gone boolean not null default false, copied timestamptz not null default now());
-  create table if not exists items (chat text not null references chats on delete cascade, seq int not null,
-    id text not null, parent text not null, body json not null, primary key (chat, seq));`;
 const clean = (text) => String(text || '').replaceAll('\u0000', '');
 
-export function createStore(url) {
-  const pool = new pg.Pool({ connectionString: url, max: 4, connectionTimeoutMillis: 2000, query_timeout: 30_000 });
-  pool.on('error', (e) => console.error(`database: ${e.message}`)); // an idle connection that drops is not fatal
-  let made = null;
-  const query = async (sql, values) => {
-    made ||= pool.query(SCHEMA).catch((e) => { made = null; throw e; });
-    await made;
-    return (await pool.query(sql, values)).rows;
-  };
+export function createStore(db) { // db.js
+  const { query } = db;
   const meta = (r) => ({ id: r.key.slice(r.key.indexOf(':') + 1), provider: r.provider, cwd: r.cwd, title: r.title, created: Number(r.created), version: r.version, gone: r.gone });
   return {
     // the copy's items; with a version, only if it was made from that one
@@ -29,8 +16,7 @@ export function createStore(url) {
       return (await query('select body from items where chat = $1 order by seq', [key])).map((r) => r.body);
     },
     async save(key, { provider, cwd, title, created }, version, items) {
-      await query('select 1');
-      const client = await pool.connect();
+      const client = await db.connect();
       try {
         await client.query('begin');
         await client.query(`insert into chats (key, provider, cwd, title, created, version) values ($1, $2, $3, $4, $5, $6)
@@ -74,6 +60,6 @@ export function createStore(url) {
       }
       return [...seen.values()].slice(0, 30);
     },
-    close: () => pool.end(),
+    close: () => db.close(),
   };
 }

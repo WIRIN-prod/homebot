@@ -1,0 +1,86 @@
+// The database: home of identity, and of the copy of the chats. DATABASE_URL names its owner, who only runs the
+// migrations; everything else connects as homebot_app, which owns nothing and so cannot switch row-level security off.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import pg from 'pg';
+import { fail } from './check.js';
+
+const MIGRATIONS = new URL('./migrations/', import.meta.url);
+// shortcut: one role for the whole Postgres server; two Homebots on one server need the same owner password
+const APP = 'homebot_app';
+const LOCK = 4_846_626; // any number, the same in every Homebot process
+
+// made from the owner's, so there is nothing more to set up and two processes agree on it
+const appPassword = (ownerPassword) => crypto.createHmac('sha256', ownerPassword).update(APP).digest('hex');
+
+export async function migrate(url, dir = MIGRATIONS) {
+  const password = decodeURIComponent(new URL(url).password);
+  if (!password) throw new Error('DATABASE_URL needs a password');
+  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2000 });
+  client.on('error', () => {}); // the query under way reports it
+  await client.connect();
+  try {
+    await client.query('select pg_advisory_lock($1)', [LOCK]); // held until this connection ends
+    await client.query(`do $$ begin create role ${APP} login; exception when duplicate_object or unique_violation then null; end $$`);
+    const { rows: [role] } = await client.query(`select rolsuper or rolbypassrls or rolname = current_user as strong from pg_roles where rolname = '${APP}'`);
+    if (role.strong) throw new Error(`the database user ${APP} must be an ordinary one, and not the one in DATABASE_URL`);
+    await client.query(`alter role ${APP} login password '${appPassword(password)}'`);
+    await client.query('create table if not exists schema_migrations (id int primary key, applied timestamptz not null default now())');
+    const done = new Set((await client.query('select id from schema_migrations')).rows.map((r) => r.id));
+    for (const name of fs.readdirSync(dir).filter((f) => /^\d+_.*\.sql$/.test(f)).sort((a, b) => parseInt(a) - parseInt(b))) {
+      if (done.has(parseInt(name))) continue;
+      try {
+        await client.query('begin');
+        await client.query(fs.readFileSync(new URL(name, dir), 'utf8'));
+        await client.query('insert into schema_migrations (id) values ($1)', [parseInt(name)]);
+        await client.query('commit');
+      } catch (e) {
+        await client.query('rollback').catch(() => {});
+        throw new Error(`migration ${name} failed: ${e.message}`);
+      }
+    }
+  } finally { await client.end(); }
+}
+
+export function createDb(url) {
+  let pool = null, made = null;
+  // migrates on first use, and again on the next one if that failed
+  const ready = () => made ||= (async () => {
+    await migrate(url);
+    const own = new URL(url);
+    own.username = APP;
+    own.password = appPassword(decodeURIComponent(own.password));
+    pool = new pg.Pool({ connectionString: own.href, max: 4, connectionTimeoutMillis: 2000, query_timeout: 30_000 });
+    pool.on('error', (e) => console.error(`database: ${e.message}`)); // an idle connection that drops is not fatal
+  })().catch((e) => { made = null; throw e; });
+  const connect = async () => { await ready(); return pool.connect(); };
+  return {
+    ready,
+    connect,
+    async query(sql, values) { await ready(); return (await pool.query(sql, values)).rows; },
+    // One transaction for one person: row-level security shows it only what they may see.
+    // With no database it refuses, so nothing that asks who someone is can let them in.
+    async as({ org, user = '' }, work) {
+      if (!url) throw fail(503, 'Nobody can sign in: accounts need the database. Set DATABASE_URL for the agent service.');
+      let client;
+      try {
+        client = await connect();
+        await client.query('begin');
+        await client.query("select set_config('homebot.org', $1, true), set_config('homebot.user', $2, true)", [org, user]);
+      } catch (e) {
+        client?.release(e);
+        console.error(`database: ${e.message}`);
+        throw fail(503, 'Nobody can sign in: the database cannot be reached. Check that it is running, then try again.');
+      }
+      try {
+        const result = await work(client);
+        await client.query('commit');
+        return result;
+      } catch (e) {
+        await client.query('rollback').catch(() => {});
+        throw e;
+      } finally { client.release(); }
+    },
+    close: async () => { await pool?.end(); },
+  };
+}

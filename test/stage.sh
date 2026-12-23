@@ -97,8 +97,8 @@ AGENT
     [ -f "$APK_DIR/homebot.apk" ] || { echo stand-in > "$APK_DIR/homebot.apk"; echo 1.0.0 > "$APK_DIR/homebot.version"; }
     chmod -R a+rX "$APK_DIR"
     [ -f "$STAGE/engine.pid" ] || engine_start
-    agents_start
-    compose up -d --build --wait ;;
+    compose up -d --build --wait
+    agents_start ;; # after the database, so the first start makes its tables
   down)
     compose down -v
     apps_down
