@@ -36,7 +36,14 @@ async function git(cwd, args, onLine = () => {}) {
   });
 }
 const linesOf = async (cwd, ...args) => { const out = []; await git(cwd, args, (l) => out.push(l)); return out; };
-const PATCH = ['--no-color', '--default-prefix'];
+const PATCH = ['--no-color', '--default-prefix', '--text']; // --text: a file git calls binary is read too
+
+// what HEAD holds that was never pushed; without a remote, what no other branch has
+async function unpublished(cwd) {
+  const [origin] = await linesOf(cwd, 'for-each-ref', '--count=1', '--format=x', 'refs/remotes/origin');
+  const [branch] = await linesOf(cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
+  return ['HEAD', '--not', ...(origin ? ['--remotes=origin'] : [`--exclude=${branch}`, '--branches'])];
+}
 
 // what pushing HEAD would publish for the first time, and what is not committed yet. Values are never repeated, only where they are.
 export async function secretsIn(cwd) {
@@ -51,10 +58,13 @@ export async function secretsIn(cwd) {
       if (line.startsWith('+') || line.startsWith(' +')) for (const [what, re] of SECRETS) if (re.test(line)) add(what, file, commit); // " +": a merge's own changes
     };
   };
-  const [origin] = await linesOf(cwd, 'for-each-ref', '--count=1', '--format=x', 'refs/remotes/origin');
-  const [branch] = await linesOf(cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
-  const published = origin ? ['--remotes=origin'] : [`--exclude=${branch}`, '--branches'];
-  await git(cwd, ['log', '-p', '--cc', ...PATCH, '--format=%x00%h', 'HEAD', '--not', ...published], reader());
+  const range = await unpublished(cwd);
+  await git(cwd, ['log', '-p', '--cc', ...PATCH, '--format=%x00%h', ...range], reader());
+  let commit = '';
+  await git(cwd, ['log', '--format=%x00%h%n%B', ...range], (line) => {
+    if (line.startsWith('\0')) commit = line.slice(1);
+    else for (const [what, re] of SECRETS) if (re.test(line)) add(what, 'the commit message', commit);
+  });
   await git(cwd, ['diff', ...PATCH, 'HEAD'], reader('not committed yet'));
   for (const file of await linesOf(cwd, 'ls-files', '--others', '--exclude-standard')) {
     const full = path.join(cwd, file);
@@ -89,20 +99,22 @@ export function runTests(command, cwd, { signal, ms = TEST_MS } = {}) {
 // ok, and a few lines for the ticket. tested: what an earlier check returned, so the same commit is not tested twice.
 export async function checkBranch(cwd, command = '', { signal, tested = '', ms } = {}) {
   const state = async () => {
-    const [branch] = await linesOf(cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
     const [head] = await linesOf(cwd, 'rev-parse', 'HEAD');
-    const [own] = await linesOf(cwd, 'rev-list', '--count', 'HEAD', '--not', `--exclude=${branch}`, '--branches', '--remotes=origin');
-    const dirty = (await linesOf(cwd, 'status', '--porcelain')).length > 0;
-    return { changed: Number(own) > 0 || dirty, key: dirty ? '' : `${head} ${command}` };
+    const [own] = await linesOf(cwd, 'rev-list', '--count', ...await unpublished(cwd));
+    const status = await linesOf(cwd, 'status', '--porcelain');
+    // tracked: what may not move under a check; files the tests leave behind may
+    return { head, tracked: status.filter((l) => !l.startsWith('??')).join('\n'), changed: Number(own) > 0 || status.length > 0, key: status.length ? '' : `${head} ${command}` };
   };
   const before = await state();
   if (!before.changed) return { ok: true, text: 'Homebot checked the branch itself: nothing on it is new.', tested };
   const secrets = await secretsIn(cwd);
   const tests = !command || (before.key && before.key === tested) ? null : await runTests(command, cwd, { signal, ms });
+  const after = await state();
+  if (after.head !== before.head || after.tracked !== before.tracked) return { ok: false, broken: true, text: '**Homebot could not check the branch: a commit or a tracked file changed while it was being checked.** Continue checks it again.', tested: '' };
   const bad = [
     secrets.length && `It holds what looks like secrets:\n${secrets.map((s) => `- ${s.what} in \`${s.file}\` (${s.commit})`).join('\n')}\n\nTake them out of the commits as well as the files (amend or rebase: these commits have not been pushed), and read such values from the environment. A made-up value in a test must not look like a real one: put it together from parts.`,
     tests && !tests.passed && `\`${command}\` ${tests.timedOut ? 'did not finish in time' : 'failed'}. The end of its output:\n\n${tests.output.replace(/^/gm, '    ') || '    (nothing)'}`,
   ].filter(Boolean);
   if (bad.length) return { ok: false, text: `**Homebot checked the branch itself, and it is not ready.**\n\n${bad.join('\n\n')}`, tested: '' };
-  return { ok: true, text: `Homebot checked the branch itself: no secrets found; ${command ? `\`${command}\` passed.` : 'no tests run, as the project has no test command.'}`, tested: command ? (await state()).key : '' };
+  return { ok: true, text: `Homebot checked the branch itself: no secrets found; ${command ? `\`${command}\` passed.` : 'no tests run, as the project has no test command.'}`, tested: command && after.key ? before.key : '' };
 }

@@ -88,3 +88,12 @@ test('schedules survive a restart', async (t) => {
   await ws.addSchedule({ project: 'p', provider: 'claude', text: 'x', at: clock.now + HOUR, repeat: 'daily', mode: 'ask' });
   assert.equal(make().view().schedules.length, 1);
 });
+
+test('a scheduled message that cannot be sent is tried again in an hour', async (t) => {
+  const { ws, clock } = setup(t);
+  await ws.addSchedule({ project: 'p', provider: 'claude', text: 'go', at: clock.now + HOUR, repeat: 'once', mode: 'ask' });
+  ws.send = async () => { throw new Error('no'); };
+  clock.now += HOUR;
+  await ws.tick();
+  assert.deepEqual([ws.view().schedules[0].error, ws.view().schedules[0].at], ['no', clock.now + HOUR]);
+});

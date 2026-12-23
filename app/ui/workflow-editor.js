@@ -17,7 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Problem } from './forms';
 import StatusDot from './status-dot';
 import useAutoConfirm from './auto-confirm';
-import { agentApi, modesFor, PROVIDERS, STEP_SETUP, switchSteps } from '../../lib/chat';
+import { agentApi, modesFor, PROVIDERS, STEP_SETUP, switchSteps, hasOpencodeAuto } from '../../lib/chat';
 
 export const DOT = { needs: 'asking', gated: 'asking', asking: 'asking', running: 'running', done: 'finished', failed: 'failed', stopped: 'failed', waiting: '', idle: '' };
 export const NONE = '-';
@@ -273,7 +273,8 @@ function One({ id, saved, start, workflows, board, options, narrow, onPick, onCo
   const stuck = options?.helper === 'opencode' && wf.nodes.some((n) => n.provider === 'claude');
   const switchAll = () => { const next = switchSteps(wf, 'claude', 'opencode'); guard('opencode', next.nodes.some((n) => n.provider === 'opencode' && n.mode === 'auto') ? 'auto' : 'read', () => change(next)); };
   const node = wf.nodes.find((n) => n.id === selected);
-  const save = async () => {
+  const save = () => guard('opencode', hasOpencodeAuto(wf) ? 'auto' : 'read', store);
+  const store = async () => {
     setSaving(true);
     try { await push(); onSaved(await agentApi('tasks/workflows', { workflow: wf }), id); take(await agentApi(`workflows/${id}/draft`), wf); setProblem(''); } catch (e) { setProblem(e.message); } finally { setSaving(false); }
   };

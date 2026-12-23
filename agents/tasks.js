@@ -342,7 +342,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         checking.delete(at);
         if (find(t.id) !== t) return;
         t.tested = r.tested || '';
-        then(r);
+        return then(r);
       }).catch((e) => console.error(e));
   }
   const stopChecks = (t) => { for (const [at, stop] of checking) if (at.startsWith(`${t.id}/`)) { stop.abort(); checking.delete(at); } };
@@ -359,8 +359,14 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const bad = Object.entries(t.steps).find(([, s]) => s.state === 'failed');
     if (bad) return toldAlready(t) ? undefined : tell('needs', t, `${actor(t, bad[0]).name} could not finish. ${bad[1].line || ''}`.trim());
     const done = reached(t); // now: while the pull request is looked up, another ticket may reach Done
-    Promise.resolve(t.branch ? pullRequest(t.cwd) : null).catch(() => null).then((pr) => {
-      const link = pr?.url || Object.values(t.steps).map((s) => (s.notes || '').match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0]).findLast(Boolean);
+    Promise.resolve(t.branch ? pullRequest(t.cwd) : null).catch(() => null).then(async (pr) => {
+      let link = pr?.url;
+      // a link in a report counts only if this repository has that pull request, from this branch
+      const said = !link && t.branch && Object.values(t.steps).map((s) => (s.notes || '').match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0]).findLast(Boolean);
+      if (said) {
+        const found = await Promise.resolve(pullRequest(t.cwd, said.split('/').at(-1))).catch(() => null);
+        if (found?.url === said && found.headRefName === t.branch && !found.isCrossRepository) link = said;
+      }
       if (link) t.pr = link;
       save();
       tellDone(done);
@@ -668,9 +674,10 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // the whole ticket in plain words, for the person to say yes to
   const spelled = (f, start) => {
     const wf = state.workflows.find((w) => w.id === workflowFor(f));
+    const running = f.parent && upFrom(find(f.parent)).find((x) => stateOf(x) === 'running');
     return [`${typeOf(f).name}: ${f.title}`, `Priority: ${f.priority}`, ...(f.points != null ? [`Points: ${f.points}`] : []), ...(f.labels.length ? [`Labels: ${f.labels.join(', ')}`] : []),
       ...(f.parent ? [`Inside: #${find(f.parent).n} ${find(f.parent).title}`] : []), ...(f.after.length ? [`Waits for: ${numbers(f.after)}`] : []), `Workflow: ${wf ? `${wf.name}${f.chosen ? '' : ' (its type’s)'}` : 'none, worked inside its parent'}`,
-      start ? 'Starts at once.' : 'Waits in the Backlog until you start it.', ...(f.text ? ['', f.text] : [])].join('\n');
+      running ? `#${running.n} is running: its run may build and publish this at once, without asking again.` : start ? 'Starts at once.' : 'Waits in the Backlog until you start it.', ...(f.text ? ['', f.text] : [])].join('\n');
   };
 
   // starts (or, after a failure, resumes) the ticket's workflow; done steps and sub-tickets stay done
@@ -960,18 +967,21 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     async status(id, stepId) {
       const t = get(id), s = stepOf(t, stepId);
       for (const r of [...records(s)]) watch(t, stepId, r);
-      if (s.asked && !t.stopped) {
+      const early = t.workflow.edges.some((e) => e.to === stepId && t.steps[e.from].state !== 'done');
+      if (s.asked && !t.stopped && !early) {
         if (together(t, stepId)) { if (['waiting', 'running'].includes(s.state)) await fill(t, stepId); }
         else if (s.state === 'waiting' && !noRoom(actor(t, stepId).column)) {
           if (!checkBranch || s.cleared || !publishes(t, stepId)) await begin(t, stepId);
-          else verify(t, stepId, (r) => { // the last look before anything is pushed
-            if (r.ok) s.cleared = true;
-            else { Object.assign(s, { state: 'failed', ended: now(), notes: r.text, line: 'Homebot’s check of the branch says why.' }); ended(t); }
-            save();
+          else verify(t, stepId, async (r) => { // the last look before anything is pushed
+            if (!r.ok) { Object.assign(s, { state: 'failed', ended: now(), notes: r.text, line: 'Homebot’s check of the branch says why.' }); ended(t); return save(); }
+            s.cleared = true; // for this start only: one that has to wait for room is checked again
+            const started = api.status(t.id, stepId);
+            delete s.cleared; save();
+            await started;
           });
         }
       }
-      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : records(s).some((r) => r.state === 'asking') ? 'Waiting for your answers.' : underCheck(t, stepId) ? 'Homebot is checking the branch.' : s.state === 'waiting' && s.asked ? s.line || (full(actor(t, stepId).column) ? 'Waiting for room in its column.' : 'Waiting for a free session.') : s.line || '';
+      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : records(s).some((r) => r.state === 'asking') ? 'Waiting for your answers.' : underCheck(t, stepId) ? 'Homebot is checking the branch.' : s.state === 'waiting' && s.asked && early ? 'Waiting for the steps before it.' : s.state === 'waiting' && s.asked ? s.line || (full(actor(t, stepId).column) ? 'Waiting for room in its column.' : 'Waiting for a free session.') : s.line || '';
       const state = t.stopped && s.state !== 'done' ? 'failed' : s.state === 'gated' || s.state === 'asking' ? 'waiting' : s.state;
       const subs = s.state === 'running' ? records(s).map((r) => r.sub && find(r.sub)).filter(Boolean) : [];
       // what Prefect names its task run (the step, the sub-tickets it builds, or the fixes it waits for) and publishes when the step is over
@@ -1038,9 +1048,24 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       }
       if (name === 'ticket_update') {
         const t = mine(a.id);
-        if (t !== own && t.parent !== own?.id && stateOf(t) === 'running') throw fail(409, 'That ticket is running in its own workflow.');
-        const { done, id, ...fields } = a, was = doneFrom(t);
+        if (own && !within(t, own)) throw fail(400, `A step changes tickets only inside its own ticket, #${own.n}.`);
+        const free = () => { if (!own && upFrom(t).some((x) => stateOf(x) === 'running')) throw fail(409, 'That ticket is running in a workflow.'); };
+        free();
+        const { done, id, ...fields } = a;
         for (const k of Object.keys(fields)) if (!['title', 'text', 'points', 'priority', 'labels', 'after'].includes(k)) throw fail(400, `You cannot change “${k}”.`);
+        if (!own && chat.mode !== 'auto') { // like ticket_create: the person sees the change and says yes first
+          const clean = checkFields(fields, t);
+          if (!chat.ask) throw fail(400, 'Nobody can say yes to a change here.');
+          const detail = [`#${t.n} ${t.title}`, ...('title' in clean ? [`Title: ${clean.title}`] : []), ...('priority' in clean ? [`Priority: ${clean.priority}`] : []),
+            ...('points' in clean ? [`Points: ${clean.points ?? 'none'}`] : []), ...('labels' in clean ? [`Labels: ${clean.labels.join(', ') || 'none'}`] : []),
+            ...('after' in clean ? [`Waits for: ${numbers(clean.after) || 'nothing'}`] : []), ...(typeof done === 'boolean' ? [done ? 'Moves to Done.' : 'Moves to To-do.'] : []),
+            ...('text' in clean ? ['', 'New description:', clean.text] : [])].join('\n');
+          const reply = await chat.ask({ kind: 'permission', title: 'Change this ticket?', detail, yes: 'Change', no: 'No' });
+          if (reply.decision === 'deny') return reply.message ? `The user said no: ${reply.message}` : 'The user said no.';
+          if (find(t.id) !== t) throw fail(404, 'No such ticket on this project.');
+          free(); // it may have been started while the card was open
+        }
+        const was = doneFrom(t);
         Object.assign(t, checkFields(fields, t), { updated: Date.now() });
         if (typeof done === 'boolean' && !t.steps && t.work?.state !== 'running') Object.assign(t, { column: (done ? firstOf('done') : firstOf('todo') || inbox()).id, moved: Date.now() });
         save();

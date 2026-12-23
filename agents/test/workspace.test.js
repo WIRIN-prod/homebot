@@ -157,3 +157,12 @@ test('a project can carry where its app runs and where its builds land', (t) => 
     assert.throws(() => ws.saveProjects([{ id: 'a', label: 'A', cwd: os.tmpdir(), app }]), (e) => e.status === 400, app);
   }
 });
+
+test('a fork and a side chat of a step keep its blocked tools', async (t) => {
+  const { ws } = setup(t);
+  ws.saveProjects([{ id: 'p', label: 'P', cwd: os.tmpdir() }]);
+  const s = ws.createSession({ provider: 'claude', cwd: os.tmpdir(), project: 'p', mode: 'auto', setup: { block: ['Bash'] } });
+  await ws.send(s.id, { text: 'hi' });
+  await wait();
+  for (const side of [false, true]) assert.deepEqual((await ws.fork(s.id, { side })).setup, { block: ['Bash'] });
+});

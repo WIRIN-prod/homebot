@@ -420,7 +420,7 @@ test('a card you drag to Done is told once each time it gets there, also inside 
 test('an agent that marks a ticket done is told once', async (t) => {
   const { tasks, workspace, done } = setup(t);
   await story(tasks);
-  const chat = { key: 'claude:x', cwd: workspace.view().projects[0].cwd };
+  const chat = { key: 'claude:x', cwd: workspace.view().projects[0].cwd, mode: 'auto' };
   await tasks.tool(chat, 'ticket_update', { id: '1', title: 'Fix the login' });
   assert.deepEqual(done(), []);
   await tasks.tool(chat, 'ticket_update', { id: '1', done: true }); await tasks.tool(chat, 'ticket_update', { id: '1', done: true });
@@ -555,4 +555,61 @@ test('a ticket says what it waits for: only its own tree, never in a circle, inh
 
   tasks.remove(f1.id);
   assert.deepEqual(card(tasks, f2.id).after, []);
+});
+
+test('outside Auto a ticket is changed only after a yes, and a step changes only its own', async (t) => {
+  const { tasks, workspace } = setup(t);
+  const a = await story(tasks), other = await story(tasks);
+  const cards = [];
+  let decision = 'deny';
+  const chat = { key: 'claude:x', cwd: workspace.view().projects[0].cwd, mode: 'ask', ask: async (c) => { cards.push(c); return { decision }; } };
+  assert.match(await tasks.tool(chat, 'ticket_update', { id: a.n, text: 'Something else' }), /said no/);
+  assert.equal(card(tasks, a.id).text, 'Make it dark.');
+  assert.match(cards[0].detail, /#1 Add dark mode[\s\S]*Something else/);
+  decision = 'allow';
+  await tasks.tool(chat, 'ticket_update', { id: a.n, text: 'Something else' });
+  assert.equal(card(tasks, a.id).text, 'Something else');
+
+  await tasks.move(a.id, 'planning'); await tasks.start(a.id, 'plan');
+  const step = card(tasks, a.id).steps.plan.chat;
+  await assert.rejects(tool(tasks, step, 'ticket_update', { id: other.n, done: true }), /only inside its own ticket/);
+});
+
+test('a ticket under a running one counts as running, and the card for a new one there says the run takes it', async (t) => {
+  const { tasks, workspace } = setup(t);
+  const s = await story(tasks);
+  const k = await tasks.add({ project: 'p', title: 'Toggle', type: 'task', parent: s.id });
+  await tasks.move(s.id, 'planning');
+  const cards = [];
+  const chat = { key: 'claude:x', cwd: workspace.view().projects[0].cwd, mode: 'ask', ask: async (c) => { cards.push(c); return { decision: 'deny' }; } };
+  await assert.rejects(tasks.tool(chat, 'ticket_update', { id: k.n, text: 'x' }), /running/);
+  await tasks.tool(chat, 'ticket_create', { title: 'More', type: 'task', parent: s.n });
+  assert.match(cards[0].detail, /#1 is running: its run may build and publish this at once/);
+  assert.doesNotMatch(cards[0].detail, /Waits in the Backlog/);
+});
+
+test('a link in a report is the pull request only if it is this repository\'s, from the ticket\'s branch', async (t) => {
+  const url = 'https://github.com/o/r/pull/9';
+  let head = 'someone-else', branch = '';
+  const { tasks } = setup(t, { ask: async (cwd, pr) => (pr ? { url, headRefName: head || branch, state: 'OPEN' } : null) });
+  const finish = async () => {
+    const s = await story(tasks);
+    await tasks.move(s.id, 'planning');
+    branch = card(tasks, s.id).branch;
+    for (const step of ['plan', 'implement', 'review', 'publish']) await work(tasks, s.id, step, `see ${url}`);
+    await wait(30);
+    return card(tasks, s.id).pr;
+  };
+  assert.ok(!(await finish()));
+  head = '';
+  assert.equal(await finish(), url);
+});
+
+test('a step asked for early does not begin before the ones it waits for', async (t) => {
+  const { tasks, workspace } = setup(t);
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning');
+  const r = await tasks.start(s.id, 'publish');
+  assert.deepEqual([r.state, r.line], ['waiting', 'Waiting for the steps before it.']);
+  assert.equal(workspace.view().sessions.length, 0);
 });

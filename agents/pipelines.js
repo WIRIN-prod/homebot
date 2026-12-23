@@ -220,6 +220,8 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       if (step.group === 'deploy') {
         const found = await repo(p.cwd);
         if (found.branch !== found.main || await git(p.cwd, 'rev-parse', 'HEAD') !== run.sha) throw new Error('The project’s folder moved off the tested commit.');
+        // before the first deploy step only: a later one may find what an earlier one wrote
+        if (found.dirty && !run.steps.some((s) => s.group === 'deploy' && s.state === 'done')) throw new Error('The project’s folder has uncommitted changes. Commit or remove them, then use Run again.');
       }
       if (run.state !== phase[step.group]) return;
       const cwd = step.group === 'check' ? run.dir : p.cwd;

@@ -81,7 +81,7 @@ const ghRun = async (cwd, args, timeout = 30_000) => exec('gh', args, { cwd, tim
 const PR_RE = /^(?:\d{1,7}|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d{1,7})$/;
 const which = (pr) => { if (pr && !PR_RE.test(String(pr))) throw fail(400, 'Bad pull request.'); return pr ? [String(pr)] : []; };
 export async function pullRequest(cwd, pr = '', run = ghRun) {
-  try { return JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,title,state,url,baseRefName'])); } catch { return null; } // none, no GitHub, or gh not signed in
+  try { return JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,title,state,url,baseRefName,headRefName,isCrossRepository'])); } catch { return null; } // none, no GitHub, or gh not signed in
 }
 
 // null when they cannot be read (no GitHub, gh not signed in), which is not the same as none

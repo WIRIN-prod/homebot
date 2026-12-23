@@ -35,12 +35,14 @@ function place(wf) {
 // what is different, in a few words
 export function changed(a, b) {
   const was = new Map((a?.nodes || []).map((n) => [n.id, n])), now = new Map(b.nodes.map((n) => [n.id, n]));
-  const plain = ({ x, y, ...n }) => JSON.stringify(n, Object.keys(n).sort());
+  const sorted = (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v);
+  const plain = ({ x, y, ...n }) => JSON.stringify(n, sorted); // every level: a subagent's tools count too
   const names = (list) => list.map((n) => n.name).join(', ');
   const added = b.nodes.filter((n) => !was.has(n.id)), gone = [...was.values()].filter((n) => !now.has(n.id)), edited = b.nodes.filter((n) => was.has(n.id) && plain(n) !== plain({ ...BLANK, ...was.get(n.id) }));
-  const links = (w) => JSON.stringify((w?.edges || []).map((e) => `${e.from}>${e.to}`).sort());
+  // links between steps that are on both sides: a new or removed step's own links are said by its name
+  const links = (w) => JSON.stringify((w?.edges || []).filter((e) => was.has(e.from) && was.has(e.to) && now.has(e.from) && now.has(e.to)).map((e) => `${e.from}>${e.to}`).sort());
   return [added.length && `added ${names(added)}`, gone.length && `removed ${names(gone)}`, edited.length && `changed ${names(edited)}`,
-    a?.name !== b.name && 'renamed it', (a?.worktree !== false) !== b.worktree && 'changed the worktree setting', !added.length && !gone.length && links(a) !== links(b) && 'changed the order'].filter(Boolean).join(', ') || 'no change';
+    a?.name !== b.name && 'renamed it', (a?.worktree !== false) !== b.worktree && 'changed the worktree setting', links(a) !== links(b) && 'changed the order'].filter(Boolean).join(', ') || 'no change';
 }
 
 export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file = path.join(os.homedir(), '.config', 'homebot', 'workflow-drafts.json'),

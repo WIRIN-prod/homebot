@@ -131,7 +131,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     } finally { busy.delete(s.id); }
   }
   // ---- messages set for later ----
-  const DAY = 86_400_000;
+  const DAY = 86_400_000, HOUR = 3_600_000;
   const running = new Set();
   async function runSchedule(sc) {
     running.add(sc.id);
@@ -267,7 +267,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (!s.chat) throw fail(400, 'There is nothing to fork yet.');
       const chat = await hub.fork(s.chat, before);
       if (side) for (const old of state.sessions.filter((x) => x.side === s.id)) this.closeSession(old.id); // a page reload can leave one behind
-      return add({ provider: s.provider, cwd: s.cwd, project: s.project, mode: s.mode, model: s.model, effort: s.effort, chat,
+      return add({ provider: s.provider, cwd: s.cwd, project: s.project, mode: s.mode, model: s.model, effort: s.effort, chat, ...(s.setup ? { setup: s.setup } : {}), // a step's blocked tools stay blocked
         name: title(`${s.name} (${side ? 'side chat' : 'fork'})`), named: true, ...(side ? { side: s.id } : {}) });
     },
     closeSession(id) {

@@ -68,3 +68,23 @@ test('tests that hang are ended with all they started, can be stopped, and never
 });
 
 test('a folder git cannot read is an error, never a pass', async () => { await assert.rejects(checkBranch(dir(), '')); });
+
+test('a file git takes for binary and a commit message are scanned too', async () => {
+  const r = repository();
+  r.commit({ 'blob.bin': `\0${TOKEN}\n` });
+  r.commit({ 'a.js': 'x\n' }, `set up\n\n${TOKEN}`);
+  assert.deepEqual((await secretsIn(r.cwd)).map((f) => f.file).sort(), ['blob.bin', 'the commit message']);
+});
+
+test('commits that another local branch also holds are still checked', async () => {
+  const { cwd, git, commit } = repository({ origin: true });
+  commit({ 'a.js': `${TOKEN}\n` }); git('branch', 'copy');
+  assert.equal((await checkBranch(cwd)).ok, false);
+});
+
+test('a commit made while the check runs fails it', async () => {
+  const { cwd, commit } = repository();
+  commit({ 'a.js': 'x\n' });
+  const r = await checkBranch(cwd, 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m late');
+  assert.deepEqual([r.ok, r.broken, r.tested], [false, true, '']);
+});

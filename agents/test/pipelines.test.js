@@ -351,3 +351,18 @@ test('the service restarts during the restarting step: the command goes on and D
   w.make();
   assert.equal(count(), before + 1);
 });
+
+test('a change made after the OK stops the deploy before its first step', async () => {
+  let w;
+  w = world({ runTask: async () => { if (w.late) fs.writeFileSync(path.join(w.cwd, 'late'), 'x'); return { run: 'flow' }; } });
+  w.merge('one');
+  w.p.merged(info());
+  const id = await check(w.p);
+  await state(w.p, 'waiting');
+  w.late = true; // written while Prefect is being asked
+  await w.p.ok(id);
+  await walk(w.p, id);
+  assert.equal(runOf(w.p).state, 'failed');
+  assert.match(runOf(w.p).line, /uncommitted/);
+  assert.equal(w.shipped(), 0);
+});
