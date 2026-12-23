@@ -325,7 +325,6 @@ await check('every Settings row opens its screen and Back returns', async () => 
       ['Plugins & skills', 'plugins', (s) => s.getByRole('tab', { name: 'Skills' })],
       ['OpenCode providers', 'providers', (s) => s.locator('.providers')],
       ['OpenCode settings', 'opencode', (s) => s.locator('.opencode-settings, .opencode-setup').or(s.getByRole('button', { name: 'Forms' }))],
-      ['Credentials', 'credentials', (s) => s.getByRole('textbox', { name: 'Secret name' })],
       ['History', 'history', (s) => s.getByRole('textbox', { name: 'Find a past chat' })],
       ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
       ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],
@@ -423,11 +422,11 @@ await check('Apps tab opens an app as a pushed screen', async () => {
     await p.goto(`${BASE}/?tab=apps`);
     const tab = p.locator('.phone-pager section[aria-label=Apps]');
     assert.equal((await tab.locator('header h1').innerText()).trim(), 'Apps');
-    await tab.locator('.app-overview-row').waitFor();
+    await tab.locator('.apps-dash').waitFor();
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
     await p.waitForTimeout(300);
     await p.screenshot({ path: `${SHOTS}/phone-apps.png` });
-    await tab.locator('.app-overview-row').tap();
+    await tab.locator('.apps-dash').tap();
     await p.waitForFunction(() => /app=_overview/.test(location.search), null, { timeout: 5000 });
     await p.locator('.phone-stack .phone-screen').waitFor();
     assert.equal(await bar(p).isVisible(), false, 'the app covers the tab bar');

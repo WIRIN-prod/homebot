@@ -9,3 +9,7 @@ node_modules/
 dist/
 .taste-skill/
 android/app/libs/
+# written by android/build.sh: your server's addresses, app ports and certificate
+android/app/src/main/assets/sites.txt
+android/app/src/main/assets/app-ports.txt
+android/app/src/main/res/raw/homebot_ca.crt

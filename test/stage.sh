@@ -1,18 +1,44 @@
 #!/bin/sh
 # A throwaway copy of the whole stack on https://localhost:18444: its own docs folder and its own tmux socket.
 # The live Homebot, the live tmuxlab and your tmux sessions are never touched.
-#   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start
+#   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits, the fence)
+#   | gate (apps at their own addresses, in a browser; needs `up` first) | move (an old app moved over, on a throwaway Prefect)
+#   | whole (one app's whole life with real containers, in a browser; needs `up` first)
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
 TMUXLAB_DIR="${TMUXLAB_DIR:-/home/w1/tmuxlab}"
 export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PORT=13001 \
-  HOMEBOT_SITES=https://localhost:18444 TMUXLAB_UPSTREAM=127.0.0.1:7682 TMUXLAB_KEY=stage-token-1234 \
+  HOMEBOT_SITES='https://localhost:18444, https://127.0.0.1:18444' TMUXLAB_UPSTREAM=127.0.0.1:7682 TMUXLAB_KEY=stage-token-1234 \
   DOCS_PASSWORD=stage-passphrase-0123 AUTH_SECRET=stage-secret-0123456789 DOCS_DIR="${STAGE_DOCS:-$STAGE/docs}" \
   AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123 \
   DB_NAME=homebot-stage-db DB_PORT=15434 DB_PASSWORD=stage-db-password \
-  APK_DIR="${APK_DIR:-$STAGE/apk}"
-compose() { docker compose -p homebot-webos --env-file /dev/null "$@"; }
+  APK_DIR="${APK_DIR:-$STAGE/apk}" \
+  HOMEBOT_WEBAPPS="$STAGE/webapps" HOMEBOT_APP_PREFIX=homebot-stage-app HOMEBOT_APP_NET=10.214 HOMEBOT_APP_IMAGE=homebot-stage-app:latest \
+  HOMEBOT_APP_PORTS=18600-18607
+HOMEBOT_APP_SITES="$(node scripts/app-sites.mjs | cut -d= -f2-)"; export HOMEBOT_APP_SITES
+# a compose project per worktree, so "down" only ever removes what this worktree started
+PROJECT="homebot-stage-$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' -)"
+compose() { docker compose -p "$PROJECT" --env-file /dev/null "$@"; }
+# the folder, ports and container names are the same for every worktree: one stage at a time.
+# It is taken by its containers, by its agent service (stages from before the owner file), or by the owner file that "up"
+# writes before it starts anything, so two cannot start at once while images are still building.
+not_taken() {
+  other=$(docker ps -a --filter "name=^($CADDY_NAME|$READER_NAME|$DB_NAME)\$" --format '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.project.working_dir"}}' | grep -v "^$PROJECT " | head -n 1)
+  other=${other#* }
+  pid=$(cat "$STAGE/agents.pid" 2>/dev/null) && dir=$(readlink "/proc/$pid/cwd") && [ "$dir" != "$(pwd -P)" ] && other=$dir
+  owner=$(cat "$STAGE/owner" 2>/dev/null) && [ "$owner" != "$PWD" ] && other=$owner
+  [ -z "$other" ] || { echo "a stage is already running: $other (stop it there first; if that worktree is gone, remove $STAGE/owner)" >&2; exit 1; }
+}
+claim() {
+  mkdir -p "$STAGE"
+  (set -C; echo "$PWD" > "$STAGE/owner") 2>/dev/null || true
+  not_taken
+}
+no_apps() {
+  [ -z "$(docker ps -aq --filter "label=homebot.app=$HOMEBOT_APP_PREFIX")" ] ||
+    { echo "stage app containers already exist: another run is under way, or one left them (\"$0 down\" in its worktree removes them)" >&2; exit 1; }
+}
 engine_start() {
   (cd "$TMUXLAB_DIR" && TMUXLAB_SOCKET=tlstage TMUXLAB_HOME="$STAGE/conf" TMUXLAB_TOKEN="${STAGE_ENGINE_TOKEN:-stage-token-1234}" PORT=7682 HOST=127.0.0.1 \
     nohup node server.js > "$STAGE/engine.log" 2>&1 & echo $! > "$STAGE/engine.pid")
@@ -43,9 +69,16 @@ esac
 GH
   chmod +x "$STAGE/bin/gh"
 }
+apps_down() { # only containers and networks carrying the stage's label
+  docker ps -aq --filter "label=homebot.app=$HOMEBOT_APP_PREFIX" | xargs -r docker rm -f
+  docker network ls -q --filter "label=homebot.app=$HOMEBOT_APP_PREFIX" | xargs -r docker network rm
+}
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
+case "${1:-}" in up|down|apps|gate|move|whole|engine-stop|engine-start) not_taken ;; esac
+case "${1:-}" in apps|move|whole) no_apps ;; esac
 case "${1:-}" in
   up)
+    claim
     mkdir -p "$STAGE/apk" "$STAGE/conf" "$STAGE/docs/a b/it's ü"
     printf '# Staging note\n\nA file to read beside the terminal.\n' > "$STAGE/docs/a b/it's ü/note.md"
     printf '# Welcome\n' > "$STAGE/docs/README.md"
@@ -67,12 +100,19 @@ AGENT
     compose up -d --build --wait ;;
   down)
     compose down -v
+    apps_down
     engine_stop
     agents_stop
-    tmux -L tlstage kill-server 2>/dev/null || true ;;
+    tmux -L tlstage kill-server 2>/dev/null || true
+    rm -f "$STAGE/owner" ;;
   agents) agents_start ;; # the stand-ins again, after test/opencode-e2e.mjs had the port
   agents-stop) agents_stop ;;
   engine-stop) engine_stop ;;
   engine-start) engine_start ;;
-  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start" >&2; exit 2 ;;
+  apps) node test/app-box-real.mjs ;;
+  gate) node test/gate-e2e.mjs ;;
+  move) node test/move-apps-real.mjs ;;
+  whole) # its own agent service, on the stage's port, with the real app platform
+    agents_stop; node test/whole-real.mjs || { agents_start; exit 1; }; agents_start ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate|move|whole" >&2; exit 2 ;;
 esac

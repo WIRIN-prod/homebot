@@ -9,11 +9,17 @@ out=${2:-$(dirname "$env_file")/dist}
 # this key signs every update: lose it and the app must be uninstalled before a new one installs
 keys=${HOMEBOT_KEYS:-$HOME/.config/homebot/android}
 sites=$here/app/src/main/assets/sites.txt
+ports=$here/app/src/main/assets/app-ports.txt
 cert=$here/app/src/main/res/raw/homebot_ca.crt
 mkdir -p "$out" "$keys" "$(dirname "$cert")"
 chmod 700 "$keys"
 [ -f "$keys/password" ] || (umask 077; openssl rand -hex 16 > "$keys/password")
 grep '^HOMEBOT_SITES=' "$env_file" | cut -d= -f2- | tr -d '"' | tr ',' '\n' | sed 's/^ *//;s/ *$//;s:/$::' | grep '^https://' > "$sites"
+# the apps' ports, as agents/app-box.js reads them
+range=$(grep '^HOMEBOT_APP_PORTS=' "$env_file" | tail -1 | cut -d= -f2- | tr -d '" ') || true
+range=${range:-18500-18539}
+echo "$range" | grep -Eqx '[0-9]+-[0-9]+' || { echo "HOMEBOT_APP_PORTS must be a range like 18500-18539, not $range" >&2; exit 1; }
+echo "$range" > "$ports"
 docker exec ignis-caddy cat /data/caddy/pki/authorities/local/root.crt > "$cert" # the public certificate, not its key
 # Homebot's own Tailscale connection (tailnet/) as an Android library; Go and the NDK are cached in Docker volumes
 mkdir -p "$here/app/libs"
@@ -34,7 +40,7 @@ KEY_PASSWORD=$(cat "$keys/password") docker run --rm -e KEY_PASSWORD \
     [ -f /keys/homebot.jks ] || keytool -genkeypair -keystore /keys/homebot.jks -alias homebot -keyalg RSA -keysize 4096 \
       -validity 36500 -storepass \"\$KEY_PASSWORD\" -keypass \"\$KEY_PASSWORD\" -dname CN=Homebot
     cp -r /src /build && cd /build && rm -rf out app/build .gradle
-    ./gradlew --no-daemon -q lintRelease assembleRelease
+    ./gradlew --no-daemon -q testReleaseUnitTest lintRelease assembleRelease
     cp app/build/outputs/apk/release/app-release.apk /out/homebot.apk
     chown $(id -u):$(id -g) /out/homebot.apk /keys/homebot.jks"
 echo "$version" > "$out/homebot.version"

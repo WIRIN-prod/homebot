@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+main { max-width: 32rem; margin: 0 auto; padding: 1rem; }
+form { display: flex; gap: .5rem; }
+input:not([type=checkbox]) { flex: 1; min-width: 0; }
+input, button { font: inherit; padding: .5rem; }
+ul { list-style: none; padding: 0; }
+li label { display: flex; gap: .5rem; padding: .5rem 0; }
+#error { color: #c0392b; }

@@ -1,0 +1,5 @@
+python/test_*.py
+**/__pycache__
+examples
+test.sh
+test

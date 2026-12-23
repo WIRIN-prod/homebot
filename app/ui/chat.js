@@ -39,6 +39,7 @@ import { PhoneHeader } from './phone/phone-shell';
 import FiveHourBar from './phone/usage-bar';
 import UsageSheet from './phone/usage-sheet';
 import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash } from '../../lib/chat';
+import { appFacts } from '../../lib/app-state';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'], opencode: [AGENT_ICON.opencode, 'text-opencode'] };
 // sending always takes you to the bottom, wherever you were reading
@@ -138,7 +139,8 @@ function Ask({ ask, onAnswer }) {
   };
   if (ask.kind === 'permission') return <Card size="sm" className="chat-ask border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardHeader><CardTitle>{ask.title}</CardTitle></CardHeader>
-    {ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{ask.detail}</pre></CardContent>}
+    {ask.app ? <CardContent><dl className="ask-app grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">{appFacts(ask.app).map(([label, value]) => <div key={label} className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="wrap-anywhere">{value}</dd></div>)}</dl></CardContent>
+      : ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{ask.detail}</pre></CardContent>}
     <CardFooter className="flex-wrap gap-2">
       <Button size="sm" disabled={busy} onClick={() => answer({ decision: 'allow' })}>{ask.yes || 'Allow'}</Button>
       {ask.canAlways && <Button size="sm" variant="outline" disabled={busy} onClick={() => answer({ decision: 'always' })}>Allow for session</Button>}

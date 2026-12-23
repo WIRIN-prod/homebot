@@ -29,6 +29,10 @@ export const TOOLS_UI = Object.entries(SCHEMAS).map(([name, [description, schema
   return { name, description, inputSchema };
 });
 export const UI_NAMES = new Set(Object.keys(SCHEMAS));
+
+// the app tools the page draws too: the build's progress, then the new app
+const APP_UI = { app_test: 'app_build', app_create: 'app_ready' };
+export const appUi = (tool, input) => (Object.hasOwn(APP_UI, tool) && typeof input?.id === 'string' ? { ui: { tool: APP_UI[tool], data: { id: input.id } } } : {});
 // what an ask_* tool returns: the element is shown and the model's turn should end, since the answer arrives as the user's next message
 // the mark workspace.js puts last on a message an act element sent (lib/chat.js splitAnswer reads it on the page)
 export const unmarked = (text) => text.replace(/\n\n<answer-to>[\w.:-]{1,200}<\/answer-to>$/, '');

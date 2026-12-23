@@ -320,7 +320,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!chat) return { state: ended.get(key) || 'idle', line: '' };
       const asking = chat.asks.values().next().value?.ask;
       const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text && !i.parent);
-      const ask = asking && (({ id, kind, title, detail = '', yes, no }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }), ...(yes ? { yes, no } : {}) }))(asking);
+      const ask = asking && (({ id, kind, title, detail = '', yes, no, app }) => ({ id, kind, title, ...(app || detail.length > ASK_IN_LIST ? { long: true } : { detail }), ...(yes ? { yes, no } : {}) }))(asking);
       return { state: asking ? 'needs' : chat.working ? 'working' : ended.get(key) || 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
     },
     // the newest thing the agent said, for showing where a chat stands without opening it
@@ -513,17 +513,26 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const chat = chatBy(tid);
       if (!chat) throw fail(404, 'That chat is not running.');
       if (!apps) return 'Apps are not available here.';
-      const page = a.ui && Object.keys(a.ui).length ? ' with its own page' : '';
-      const change = { create: `Create the app “${a.id}”${page}${a.cron ? ` (runs ${a.cron})` : ''}?`, update: `Change the app “${a.id}”${page}?`, delete: `Delete the app “${a.id}”?`, run: `Run the app “${a.id}” now?` }[tool];
+      const page = a.files?.['ui/index.html'] !== undefined ? ' with its own page' : '';
+      const crons = Object.values(a.schedules || {}).map((s) => s?.cron).filter(Boolean).join(', ');
+      const change = { create: `Create the app “${a.id}”${page}${crons ? ` (runs ${crons})` : ''}?`, update: `Change the app “${a.id}”${page}?`, delete: `Delete the app “${a.id}”?`, run: `Run the app “${a.id}” now?` }[tool];
       if (change) {
         if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
         if (chat.mode !== 'auto' || tool === 'delete') {
-          const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.description || a.name || a.id || ''), ...(tool === 'delete' ? { stay: true } : {}) });
+          // for a new app the card lists what the person is saying yes to (lib/app-state.js words it)
+          const card = tool === 'create' ? { yes: 'Create it', no: 'Not yet', app: {
+            description: String(a.description || a.name || ''), page: !!page, webhook: !!a.webhook, secrets: [a.secrets].flat().filter(Boolean).map(String),
+            schedules: Object.values(a.schedules || {}).map((s) => ({ cron: String(s?.cron || ''), timezone: String(s?.timezone || '') })),
+            claude: Object.entries(a.files || {}).some(([name, text]) => /^(main\.py|server\.js|flows\.py)$/.test(name) && /(from homebot import[^\n]*\bask\b|\bask\b[^\n]*from ['"]homebot['"])/.test(text)),
+            access: [a.access].flat().filter(Boolean).map((x) => String(x).slice(0, 200)) } } : {};
+          const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.reason || a.description || a.name || a.id || ''), ...card, ...(tool === 'delete' ? { stay: true } : {}) });
           if (reply.decision === 'deny') return reply.message || 'The user said no.';
         }
       }
-      const out = { guide: () => apps.guide(), test: () => apps.test(a), list: () => apps.list(), get: () => apps.get(a.id, { withUi: true }), logs: async () => apps.runDetail(a.run || (await apps.get(a.id)).runs[0]?.id),
-        secrets: () => apps.secrets(), create: () => apps.create(a), update: () => apps.update(a), delete: () => apps.remove(a.id), run: () => apps.run(a.id, a.parameters || {}) }[tool];
+      // kept with the version, to get back to the chat that made it; never what the model says it is
+      const from = chat.key ? { id: chat.key, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat' } : undefined;
+      const out = { guide: () => apps.guide(), test: () => apps.test(a), list: () => apps.list(), get: () => apps.get(a.id, { agent: true }), logs: () => apps.logs(a.id, a.run),
+        secrets: () => apps.secrets(), create: () => apps.create({ ...a, chat: from }), update: () => apps.update({ ...a, chat: from }), delete: () => apps.remove(a.id), run: () => apps.run(a.id, a.parameters || {}, a.flow) }[tool];
       if (!out) throw fail(400, 'Unknown app tool.');
       try { const r = await out(); return typeof r === 'string' ? r : JSON.stringify(r ?? { ok: true }, null, 1).slice(0, tool === 'get' ? 100_000 : 12000); }
       catch (e) { return `Failed: ${e.message}`; }

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ASKED, check, imagePaths, unmarked } from './ui-tools.js';
+import { ASKED, check, imagePaths, unmarked, appUi } from './ui-tools.js';
 
 const DOT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 // a valid call for each UI tool, for the stand-in and the tests
@@ -51,7 +51,12 @@ export function fakeRun(home) {
   };
 }
 
-export const board = { tool: null, workflow: null, ticket: null }; // the staging stack's ticket, workflow and New ticket draft tools, set by server.js
+export const board = { tool: null, workflow: null, ticket: null, apps: null, appTool: null };
+// what the stand-in builds for New app
+const NEW_APP = { id: 'shopping-list', name: 'Shopping list', description: 'A list you add to from any phone', secrets: ['shop-key'], files: {
+  'main.py': 'from homebot import app, step\n\n@step\ndef list_items():\n    return []\n\n@app.get("/api/items")\ndef items():\n    return list_items()\n',
+  'ui/index.html': '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Shopping list</title><h1>Shopping list</h1>\n',
+}, calls: [{ path: '/api/items' }] }; // the staging stack's ticket, workflow and New ticket draft tools, and apps, set by server.js
 // walks a ticket's workflow as task-flow.py does, one step after another
 export async function fakeFlow(tasks, id) {
   const started = {}; // as task-flow.py: a step begins once all it waits for went well, so other branches carry on past a failure
@@ -159,6 +164,21 @@ export function fakeProvider(name) {
           catch (e) { say(`That did not work: ${e.message}`); }
           emit({ type: 'state', state: 'idle' }); return;
         }
+        if (board.appTool && text.startsWith('Build me a Homebot app')) { // New app: test, ask, create, as an agent does
+          const call = async (tool) => {
+            const made = { id: `t${++n}`, kind: 'tool', name: `mcp__homebot__app_${tool}`, summary: `app_${tool}`, files: [], status: 'running', output: '', ...appUi(`app_${tool}`, NEW_APP) };
+            item(made);
+            await new Promise((r) => setTimeout(r, 600));
+            const output = await board.appTool(`${name}:${chatId}`, tool, NEW_APP);
+            if (!stopped) item({ ...made, status: 'ok', output });
+            return output;
+          };
+          await call('test');
+          const made = await call('create');
+          if (stopped) return;
+          say(made.startsWith('{') ? 'It is ready: the card above has what is left.' : 'Okay, I did not create it.');
+          emit({ type: 'state', state: 'idle' }); return;
+        }
         if (/wait/.test(text) && !step(text)) return; // a step's prompt says "waits for"
         if (board.tool && (step(text) || /^My answers:/.test(text))) { // on the staging stack it plays its part of a ticket
           const use = (tool, args) => board.tool({ key: `${name}:${chatId}`, cwd: chat.cwd }, tool, args);
@@ -185,7 +205,19 @@ export function fakeProvider(name) {
           for (let k = 1; k <= 150; k++) item({ id: `fl${++n}`, kind: 'assistant', text: `flood line ${k}.` });
           return emit({ type: 'state', state: 'idle' });
         }
-        if (/^show (all|bad|odd)$/.test(text)) { // calls the show tools, checked as the service checks them
+        const change = text.match(/Change my Homebot app[\s\S]*\(id ([a-z0-9-]+)\)[\s\S]*add a step$/);
+        if (change && board.apps) { // changes the app as an agent does: read, change, test, ask, update
+          const id = change[1], app = await board.apps.get(id, { agent: true });
+          const files = { ...app.files, 'main.py': `${app.files['main.py'].replace('def run(', '@step\ndef tidy_up():\n    return "tidy"\n\n@flow\ndef run(').replace('@flow\n@step', '@step').replace('    save(summarise(report))', '    save(summarise(report))\n    tidy_up()')}` };
+          const tested = await board.apps.test({ id, files });
+          if (!tested.passed) say(tested.output);
+          else {
+            const { decision } = await ask({ kind: 'permission', title: `Change the app “${id}”?`, detail: 'Adds a step that tidies up.' }, abort.signal);
+            if (stopped) return;
+            if (decision !== 'deny') await board.apps.update({ id, files });
+            say(decision === 'deny' ? 'Okay, I did not change it.' : 'Changed: it now tidies up at the end.');
+          }
+        } else if (/^show (all|bad|odd)$/.test(text)) { // calls the show tools, checked as the service checks them
           const wide = Array.from({ length: 10 }, (_, k) => `Column number ${k + 1}`);
           const calls = text === 'show all' ? Object.keys(UI_SAMPLES).filter((t) => t.startsWith('show_')).map((t) => [t, UI_SAMPLES[t]])
             : text === 'show bad' ? [['show_image', { images: [{ src: '../../etc/passwd' }] }]]

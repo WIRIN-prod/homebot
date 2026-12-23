@@ -209,7 +209,7 @@ public class KeepAlive extends Service {
 
     private static String cookie(String site) {
         String all = CookieManager.getInstance().getCookie(site);
-        return all != null && all.contains("homebot_reader_session=") ? all : null;
+        return all != null && all.contains("__Host-homebot_session=") ? all : null;
     }
 
     /** Posts what is new; returns the server's answer, 0 when there was none. */

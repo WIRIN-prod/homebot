@@ -7,8 +7,8 @@ android {
         applicationId 'com.homebot.app' // not tmuxlab's id: the two install side by side
         minSdk 29 // Android 10: saving to Downloads needs no permission
         targetSdk 35
-        versionCode 10400 // major * 10000 + minor * 100 + patch; raise both for every build you hand out
-        versionName '1.4.0'
+        versionCode 10500 // major * 10000 + minor * 100 + patch; raise both for every build you hand out
+        versionName '1.5.0'
     }
     signingConfigs {
         release {
@@ -25,4 +25,5 @@ android {
 dependencies {
     implementation files('libs/tailnet.aar') // built by build.sh from ../tailnet
     implementation 'androidx.webkit:webkit:1.12.1' // sends the app's pages through that connection
+    testImplementation 'junit:junit:4.13.2'
 }

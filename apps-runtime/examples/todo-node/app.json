@@ -1,0 +1,7 @@
+{
+  "id": "todo",
+  "name": "To-do",
+  "backend": "server.js",
+  "settings": {},
+  "secrets": []
+}

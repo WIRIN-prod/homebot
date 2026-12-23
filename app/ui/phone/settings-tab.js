@@ -1,27 +1,24 @@
 'use client';
 
 // The phone's fourth tab: a list whose rows push ?set= screens, and Lock. SettingsScreen is the screen each row pushes.
-import { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Bell, Blocks, ChevronRight, History, Info, KeyRound, LogOut, Plug, SunMoon, Cpu, SlidersHorizontal } from 'lucide-react';
+import { Bell, Blocks, ChevronRight, History, Info, LogOut, Plug, SunMoon, Cpu, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SidebarMenu } from '@/components/ui/sidebar';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { KindSwitches } from '../agents';
 import AppMenu from '../app-menu';
-import { Secrets } from '../apps-screens';
-import { Problem } from '../forms';
 import { native } from '../../../lib/app';
 import { PhoneHeader, TabPage } from './phone-shell';
 
 const CustomizeTabs = dynamic(() => import('../customize').then((m) => m.CustomizeTabs), { ssr: false });
 
 export const SETTINGS = [
-  ['connectors', 'Connectors', Plug], ['plugins', 'Plugins & skills', Blocks], ['providers', 'OpenCode providers', Cpu], ['opencode', 'OpenCode settings', SlidersHorizontal], ['credentials', 'Credentials', KeyRound], ['history', 'History', History],
+  ['connectors', 'Connectors', Plug], ['plugins', 'Plugins & skills', Blocks], ['providers', 'OpenCode providers', Cpu], ['opencode', 'OpenCode settings', SlidersHorizontal], ['history', 'History', History],
   ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
 ];
-const GROUPS = [['Agents', 0, 6], ['This app', 6, 9]];
+const GROUPS = [['Agents', 0, 5], ['This app', 5, 8]];
 const Label = ({ children }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{children}</h2>;
 const rowClass = 'flex h-11 w-full items-center gap-3 px-4 text-left text-sm transition-colors hover:bg-accent active:bg-accent [&>svg]:size-4 [&>svg]:shrink-0';
 
@@ -37,18 +34,8 @@ export default function SettingsTab({ onOpen, onLock }) {
   </TabPage>;
 }
 
-function Credentials({ secrets, onChange }) {
-  const [error, setError] = useState('');
-  const act = async (_, fn) => { setError(''); try { await fn(); } catch (e) { setError(e.message); } onChange(); };
-  return <div className="flex flex-col gap-2">
-    <Problem>{error}</Problem>
-    <Secrets secrets={secrets} act={act}/>
-    <p className="text-xs text-muted-foreground">Apps read these by name. Values are never shown again.</p>
-  </div>;
-}
-
 // id: one of SETTINGS; history: the past chats list; notify: useAgents' on, toggle, off, toggleKind, canAllow, allow
-export function SettingsScreen({ id, onBack, history, secrets, onSecrets, notify, theme, onTheme }) {
+export function SettingsScreen({ id, onBack, history, notify, theme, onTheme }) {
   const title = SETTINGS.find(([key]) => key === id)?.[1] || 'Settings';
   const app = native();
   const body = {
@@ -56,7 +43,6 @@ export function SettingsScreen({ id, onBack, history, secrets, onSecrets, notify
     plugins: <CustomizeTabs tab="plugins" only={['plugins', 'skills']}/>,
     providers: <CustomizeTabs only={['providers']}/>,
     opencode: <CustomizeTabs only={['opencode']}/>,
-    credentials: <Credentials secrets={secrets} onChange={onSecrets}/>,
     notifications: <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs">
       <label className="flex items-center gap-3 text-sm"><span className="flex-1">Notifications</span>
         <Switch checked={notify.on} onCheckedChange={notify.toggle} aria-label="Notifications"/></label>

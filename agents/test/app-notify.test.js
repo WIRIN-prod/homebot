@@ -2,16 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createAskServer, notifyKey } from '../ask.js';
-import { fakeApps } from '../fake-apps.js';
+import { fakeOldApps } from '../fake-apps.js';
+import { createApps } from '../apps.js';
 import { createNotices } from '../notices.js';
 
 const KEY = 'k'.repeat(20);
-const code = 'from prefect import flow\nfrom homebot import notify\n@flow\ndef run(n: int = 1):\n    notify("hi")\n';
-const app = { id: 'gold', name: 'Gold watch', code };
 async function setup(options = {}) {
   const notices = createNotices();
-  const apps = fakeApps({ notices, homebot: 'http://10.0.0.1:7692', key: KEY, ...options });
-  await apps.test(app); await apps.create(app);
+  const apps = fakeOldApps({ notices, homebot: 'http://10.0.0.1:7692', key: KEY, ...options });
+  apps.plant({ id: 'gold', name: 'Gold watch' });
   return { apps, notices };
 }
 
@@ -37,7 +36,7 @@ test('a notification goes through with the app’s own key, and that key opens n
 test('an app sends ten an hour at most, and another app is not held back by it', async () => {
   let at = 1_000_000;
   const { apps, notices } = await setup({ now: () => at });
-  await apps.create({ ...app, id: 'silver' });
+  apps.plant({ id: 'silver' });
   const results = Array.from({ length: 12 }, () => apps.notify('gold', { title: 'again' }).sent);
   assert.deepEqual(results, [...Array(10).fill(true), false, false]);
   assert.equal(notices.list().length, 10);
@@ -46,14 +45,12 @@ test('an app sends ten an hour at most, and another app is not held back by it',
   assert.equal(apps.notify('gold', { title: 'later' }).sent, true);
 });
 
-test('a muted app sends nothing, its failed runs stay quiet, and changing the app keeps the switch', async (t) => {
+test('a muted app sends nothing, and its failed runs stay quiet', async (t) => {
   const { apps, notices } = await setup();
   const failed = [];
   t.after(apps.watch(({ app: id }) => failed.push(id), 10));
   apps.mute('gold', true);
   assert.match(apps.notify('gold', { title: 'x' }).why, /off/);
-  await apps.update({ ...app, name: 'Gold' });
-  await apps.schedule('gold', { cron: '0 9 * * *' });
   assert.equal((await apps.get('gold')).muted, true);
   await apps.run('gold', { fail: true });
   await new Promise((r) => setTimeout(r, 60));
@@ -66,23 +63,10 @@ test('a muted app sends nothing, its failed runs stay quiet, and changing the ap
   assert.throws(() => apps.mute('nope', true), /no app/);
 });
 
-test('an app’s folder gets the helper with its own key; a test run gets one without, told to print', async () => {
-  const seen = {};
-  const exec = async (cmd, args) => {
-    const at = args[0] === 'run' ? args[args.indexOf('-v') + 1].split(':')[0] : '';
-    if (at) Object.assign(seen, { args, helper: fs.readFileSync(`${at}/homebot.py`, 'utf8'), dir: at.split('/.tests')[0] });
-    return { code: 0, out: 'RESULT 1' };
-  };
-  const apps = fakeApps({ exec, homebot: 'http://10.0.0.1:7692', key: KEY });
-  await apps.test(app);
-  assert.ok(seen.args.includes('HOMEBOT_TEST=1'));
-  assert.match(seen.helper, /^URL = ""$/m); assert.match(seen.helper, /^KEY = ""$/m);
-  await apps.create(app);
-  const kept = fs.readFileSync(`${seen.dir}/gold/homebot.py`, 'utf8');
+test('an app’s folder gets the helper with its own key, again after ASK_KEY changes', async () => {
+  const { apps } = await setup();
+  createApps({ dir: apps.dir, homebot: 'http://10.0.0.1:7692', key: KEY });
+  const kept = fs.readFileSync(`${apps.dir}/gold/homebot.py`, 'utf8');
   assert.match(kept, /^URL = "http:\/\/10\.0\.0\.1:7692\/notify\/gold"$/m);
   assert.ok(kept.includes(`KEY = "${notifyKey(KEY, 'gold')}"`)); assert.ok(!kept.includes(KEY));
-});
-
-test('without the ask endpoint, an app that notifies is refused with the reason', async () => {
-  await assert.rejects(setup({ homebot: '', key: '' }), /ASK_BIND/);
 });

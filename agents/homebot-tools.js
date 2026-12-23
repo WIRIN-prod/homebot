@@ -11,20 +11,24 @@ const TOOLS = [
   { name: 'terminal_read', description: 'Read the current screen of the shared terminal.', inputSchema: { type: 'object', properties: {} } },
 ];
 const obj = (properties, required = []) => ({ type: 'object', properties, required });
-const appFields = { id: { type: 'string', description: 'lowercase letters, digits, dashes' }, name: { type: 'string' }, description: { type: 'string' }, code: { type: 'string', description: 'the whole main.py' }, requirements: { type: 'string' },
-  cron: { type: 'string', description: 'five fields; empty for manual only' }, timezone: { type: 'string' }, parameters: { type: 'object' }, secrets: { type: 'array', items: { type: 'string' } },
-  ui: { type: 'object', additionalProperties: { type: 'string' }, description: 'optional front end: file name → text, index.html required; {} removes it; see app_guide' } };
+const appFields = { id: { type: 'string', description: 'lowercase letters, digits, dashes' }, name: { type: 'string' }, description: { type: 'string' },
+  files: { type: 'object', additionalProperties: { type: 'string' }, description: 'the whole app: file name → text, with main.py or server.js; see app_guide' },
+  calls: { type: 'array', items: { type: 'object' }, description: 'app_test: what to try, like {"method", "path", "body", "status", "contains"} or {"flow", "parameters"}' },
+  schedules: { type: 'object', description: 'flow name → {"cron", "timezone"}' }, webhook: { type: 'string', description: 'the flow a webhook call starts' },
+  settings: { type: 'object', description: 'step or flow name → its arguments’ defaults' }, secrets: { type: 'array', items: { type: 'string' } },
+  access: { type: 'array', items: { type: 'string' }, description: 'app_create: what the user must still allow under Access for it to work, in words; shown on the approval card' },
+  reason: { type: 'string', description: 'app_create and app_update: one line saying what this version does or changes' } };
 const APP_TOOLS = {
   app_guide: ['How to write an app for Homebot (read this before writing one).', obj({})],
   app_list: ['List the apps with their schedule and last run.', obj({})],
-  app_get: ['Show one app: its code, settings and recent runs.', obj({ id: { type: 'string' } }, ['id'])],
-  app_test: ['Run an app once in a sandbox without keeping it. Required, with the same code, before app_create or app_update.', obj(appFields, ['code'])],
-  app_create: ['Keep a tested program as a new app that runs on its schedule. The user is asked to approve.', obj(appFields, ['id', 'code'])],
-  app_update: ['Replace an existing app’s program or schedule (test it first).', obj(appFields, ['id', 'code'])],
+  app_get: ['Show one app: its files, settings, links and recent runs.', obj({ id: { type: 'string' } }, ['id'])],
+  app_test: ['Build an app and start it in a sandbox, without keeping it. Required, with the same files, before app_create or app_update.', obj(appFields, ['id', 'files'])],
+  app_create: ['Keep a tested app and start it. The user is asked to approve. The answer has its link.', obj(appFields, ['id', 'files'])],
+  app_update: ['Replace an existing app’s files or schedules (test them first).', obj(appFields, ['id', 'files'])],
   app_delete: ['Delete an app (the user is asked to approve).', obj({ id: { type: 'string' } }, ['id'])],
-  app_run: ['Run an app now and return the run id.', obj({ id: { type: 'string' }, parameters: { type: 'object' } }, ['id'])],
-  app_logs: ['Steps and log of a run; omit run for the latest.', obj({ id: { type: 'string' }, run: { type: 'string' } }, ['id'])],
-  secret_list: ['Names of the secrets the user has stored (values are never shown).', obj({})],
+  app_run: ['Run one of an app’s flows now ("run" unless named) and return the run id.', obj({ id: { type: 'string' }, flow: { type: 'string' }, parameters: { type: 'object' } }, ['id'])],
+  app_logs: ['A run’s steps and log, and what the app’s container printed; omit run for the latest.', obj({ id: { type: 'string' }, run: { type: 'string' } }, ['id'])],
+  secret_list: ['Per app, the names of the secrets that are set and missing (values are never shown).', obj({})],
 };
 for (const [name, [description, inputSchema]] of Object.entries(APP_TOOLS)) TOOLS.push({ name, description, inputSchema });
 const ticketFields = { title: { type: 'string' }, text: { type: 'string', description: 'what it is and what done looks like (Markdown)' }, points: { type: 'number' }, priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] }, labels: { type: 'array', items: { type: 'string' } } };
