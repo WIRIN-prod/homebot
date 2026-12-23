@@ -1,0 +1,412 @@
+# Enterprise Homebot: design and threat model
+
+2026-12-23. One Homebot for a whole company: many people, each with an account, private work and a spending limit,
+and no way into anyone else's. One organisation now, many later without reworking the data.
+
+This note is what the building tickets follow. It wins over a ticket's text. Correct it, in the same commit, when
+something turns out different. **Built** says what exists; the rest is the plan.
+
+## Decisions
+
+- One server. Caddy, the reader (web pages), the agent service, a workspace manager, Postgres, and one container per
+  workspace.
+- Postgres is the source of truth for identity, ownership, audit, usage and secrets. Row-level security backs up the
+  service's own checks.
+- Agents, terminals, board steps and pipelines run in **gVisor** containers: one workspace per person, one per team
+  project.
+- Only the workspace manager can use Docker. A workspace can reach the public internet and nothing of Homebot's.
+- Shared model keys never enter a workspace: the agent service adds them on the way out.
+- Model access is by API key by default. A personal subscription serves only its owner and is off until an admin
+  turns it on.
+- Organisation admins can read any chat in the organisation, team admins the chats in their team's projects. Read-only,
+  recorded every time, and members are told.
+- A one-person Homebot upgrades in place and can keep running on the host for its owner alone. While it does, nobody
+  else can be invited.
+
+## Words
+
+- **Organisation**: a company. Every record belongs to one.
+- **Team**: a group inside an organisation, with its own projects, members, keys and budget.
+- **Workspace**: a container with its own files, agent sign-ins and limits, where commands run.
+- **Person**: whoever a request, chat, run or job is for. Everything that runs has exactly one, and a workspace or none.
+
+## Threat model
+
+### Who attacks, and what they want
+
+| Who | Wants | Held back by |
+|---|---|---|
+| Outsider on the network | to get in, or guess a password | sign-in on every route, rate limits, two-step sign-in, the rule against foreign pages; only webhooks are open, each with a long token |
+| Member or viewer | others' chats, files, keys; more rights; other teams' budget | permission on every route, live connection and tool; row-level security; isolated workspaces; budgets and queues |
+| Team admin | other teams, organisation settings | the same, scoped to their team |
+| Hostile repository, web page or message steering an agent | run commands, take keys, reach other work, publish | the workspace boundary and network fence; shared keys kept outside; approvals; deploy is its own permission |
+| Hostile or broken app | Homebot's cookie, other apps, the home network | the app platform's containers, addresses and fence (2026-12-22 note); app cookies tied to one person and app |
+| Removed person | to keep working | removal ends sessions, live connections, runs and schedules at once |
+
+### Trust boundaries
+
+1. **Browser or Android app → Caddy.** Nothing a client sends about who it is, is believed. Caddy strips identity headers.
+2. **Caddy → reader and agent service.** Both listen on loopback and also require proof (a key, a signature), since
+   other programs on the host can reach loopback.
+3. **Agent service → workspace.** The service dials in. Everything a workspace sends back is untrusted input.
+4. **Workspace → workspace, host, home network.** Closed by gVisor, a network per workspace and the fence.
+5. **Agent service → workspace manager.** A Unix socket with a fixed list of operations; no caller supplies images,
+   mounts or Docker options.
+6. **Service → Postgres.** As a role that cannot switch row-level security off or change the audit log.
+7. **App → Homebot.** As before: its own key, its own limits.
+
+### Not defended
+
+- Root on the server, anyone with the server's files or backups *and* the master key, and whoever can change the
+  installed code.
+- A flaw that breaks out of gVisor, or in the kernel, Docker or a base image.
+- An agent sending out what its own person may read. Workspaces have the internet, so a steered agent can leak that
+  person's files and whatever secrets its workspace was given.
+- A member reading a secret that was handed to a workspace they can run commands in (see Secrets).
+- What model providers do with prompts.
+- An organisation admin who misuses their rights. The audit log records it; it cannot stop it.
+- Floods of traffic from outside, and timing side channels between workspaces.
+
+What the first security audit found is covered by part 1 and is not described here.
+
+## Shape
+
+    browser ─→ Caddy ─→ reader (pages; no data of its own)
+                  │
+                  └──→ agent service ──→ Postgres
+                          │    │
+                          │    └─(unix socket)─→ workspace manager ─→ Docker
+                          │
+                          └─(one connection each, dialled by the service)─→ runner inside each workspace
+                                                                             agents, terminals, git, files, pipelines
+
+The manager is a second small host service from `agents/`, so the part that takes requests from people never holds the
+Docker socket. The runner is the only Homebot code in a workspace; agent tool calls and model calls go back over the
+connection the service opened, so a workspace never dials Homebot.
+
+## Data
+
+Every table has `org_id` (not null). Owned records also have `user_id` (the person) and `team_id` (null = private to
+the person). What is inside a project takes the project's team.
+
+| Table | Holds | Owner |
+|---|---|---|
+| `orgs`, `teams`, `team_members` | organisations, teams, team roles | organisation / team |
+| `users`, `memberships`, `identities` | people (email unique in the install), organisation role, sign-in methods | person |
+| `auth_sessions`, `invitations`, `resets`, `recovery_codes` | token hashes only | person |
+| `projects` | name, folder inside a workspace, build and test commands | person or team |
+| `chats`, `items` | the existing copy, plus the owner | person; board chats: the project's team |
+| `open_chats`, `schedules` | open tabs, scheduled and resumed messages | person |
+| `tickets`, `workflows`, `drafts`, `boards` | the board | project's owner |
+| `pipelines`, `pipeline_runs` | steps and run records (logs stay as files in the workspace) | project's owner |
+| `apps` | id (unique in the install), owner, address; code and data stay in folders | person or team |
+| `uploads`, `notices`, `settings` | files' owner and path, notices, per organisation/team/person settings (ntfy topic too) | as named |
+| `secrets`, `data_keys` | encrypted values | person, team or organisation |
+| `workspaces` | container, state, limits, runner key | person or team project |
+| `audit` | who did what | organisation |
+| `usage`, `prices`, `budgets` | tokens and cost, price list, limits | organisation, with team, person, project |
+
+**Row-level security** is on for every table with an owner. The service connects as `homebot_app`: not the tables'
+owner, no `BYPASSRLS`. Each transaction starts with `set_config('homebot.user', …, true)` and `homebot.org`; policies
+read those, so a query that forgets its `where` still returns only what that person may see. A background job acts as
+the record's owner. The few lookups that happen before anyone is known (sign-in, session, invitation, webhook) are
+`security definer` functions that return one row for one token. Migrations run as the owner role, numbered SQL files in
+`agents/migrations/`, forward only.
+
+**What moves out of files** (imported once; the files are left as they were):
+
+| File under `~/.config/homebot/` | Goes to |
+|---|---|
+| `workspace.json` | `projects`, `open_chats`, `schedules`, `settings` |
+| `tasks.json`, `workflow-drafts.json`, `ticket-drafts.json` | `tickets`, `workflows`, `boards`, `drafts` |
+| `pipelines.json` | `pipelines`, `pipeline_runs` |
+| `webapps/<id>/app.json` | gains a row in `apps`; the file stays, the container mounts it |
+| `webapps/<id>/secrets.json` | `secrets`; written again for the container at start |
+| `webapps/<id>/usage.json`, `.signed-out.json` | `usage`, `auth_sessions` |
+| notices (in memory), tmuxlab's ntfy setting | `notices`, `settings` |
+
+Agent sign-ins and settings (`~/.claude`, `~/.codex`, OpenCode's) are not database records: they live in the
+workspace's home folder.
+
+**More organisations later** needs no new columns: everything already carries `org_id`, names are unique per
+organisation (app ids and emails per install, since they are addresses), each organisation has its own data key, and
+policies compare the organisation first. One server is the design limit; several servers are not designed for.
+
+## Identity
+
+- **Sign-in**: email and password (`scrypt` N=2^17, r=8, p=1), then TOTP if the person has it. Company sign-in later adds
+  a row in `identities` and changes nothing else.
+- **Session**: 32 random bytes in the `__Host-` cookie; Postgres keeps the SHA-256. Ends after 7 days unused or 14 days,
+  on sign-out, by the person from their list, by an admin, or on removal.
+- **One question, one answer**: the agent service's `/auth` replaces the reader's `/api/tmux-auth` and the session check
+  in `gate.js`. Caddy deletes any `X-Homebot-Identity` a client sent, asks `/auth`, and passes on the one it gets:
+  person, organisation, session and a 60-second expiry, signed (HMAC-SHA256).
+- **Reader**: believes only a signed, unexpired header. It has no user database.
+- **Agent service**: looks up the cookie itself; Caddy's key still required.
+- **Terminals**: `/tmux/*` goes to the agent service, which checks the permission and passes HTTP and WebSocket to the
+  tmux server in that person's workspace. No shared terminal key.
+- **Apps**: the app cookie also names the session; the gate checks that it still lives and that this person may use this
+  app. "Anyone on my network" stays, per app, for organisation admins and the app's team admin.
+- **Agent tools**: a call arrives on a workspace's connection, so the workspace is known; its chat token (issued per
+  chat) says which chat, and both must belong together. Nothing the tool sends about itself is enough alone.
+- **Webhooks**: the token names the app, the app names the owner, the run is charged and recorded to them.
+- **Live connections** are checked when opened and closed the moment the session or the right ends.
+
+It cannot be forged because the cookie is random and checked against the database, the header is signed with a key only
+Caddy's two neighbours hold, and a workspace's identity is the connection the service opened itself.
+
+## Permissions
+
+Organisation role: admin, member or viewer. In each team: team admin, member or viewer. Everything not listed as
+allowed is refused. "Own" means the person's private things; "team" means a team they belong to in that role; "all" the
+whole organisation. A person alone in an organisation is its admin.
+
+| Permission | Organisation admin | Team admin | Member | Viewer |
+|---|---|---|---|---|
+| See projects, tickets, pipelines, apps | all | team | own and team | team |
+| Use an app's page | all | team | own and team | team |
+| Chat with agents; files, git, commit, push, pull request | own and all teams | own and team | own and team | no |
+| Read other people's chats (read-only, recorded) | all | team's projects | no | no |
+| Read board chats | all | team | team | team |
+| Create and change tickets, workflows; start and stop runs | all | team | own and team | no |
+| Create and change apps, their switches and secrets | all | team | own and team | no |
+| Open an app to the network or home devices | all | team | own | no |
+| Terminal and `!` commands | own and all teams' workspaces | own and team | own and team | no |
+| Auto mode (no approvals) | own and all teams | own and team | own and team | no |
+| Merge a pull request; edit a pipeline; approve a deploy | all | team | own | no |
+| Own secrets and sign-ins | own | own | own | no |
+| Team secrets and team keys | all | team | no | no |
+| Organisation keys, model providers, MCP servers and plugins for everyone | yes | no | no | no |
+| Own MCP servers, plugins, skills, settings, memory | yes | yes | yes | no |
+| Invite and remove people, set organisation roles, make teams | yes | no | no | no |
+| Add and remove team members, set team roles | all | team | no | no |
+| Set budgets | all | people and projects in team | no | no |
+| See cost | all | team | own | own |
+| See and export the audit log, set retention | yes | no | no | no |
+| Backups, export or delete a person's data | yes | no | no | no |
+| Export own data | yes | yes | yes | yes |
+| Host workspace, Prefect's screens | owner of an upgraded one-person install | no | no | no |
+
+The table lives in one module, `agents/permissions.js`. Every route is registered with its permission there; a test
+fails for a route without one. An organisation admin can switch Auto mode and terminals off for everyone. Admins act on
+other people's work only as listed: they read chats but cannot send in them.
+
+## Isolation
+
+### Compared
+
+Measured on this server on 2026-12-23 (16 cores, 22 GB, kernel 7.0, Docker with runc) in throwaway containers. gVisor
+was run with `runsc do` *inside* a throwaway container, so the live Docker's runtimes were not touched; a registered
+runtime may differ somewhat. The host was busy (load 4 to 8), so treat times as rough: medians of 3 runs, starts of 7
+to 10.
+
+| | Hardened container (runc) | Container with gVisor | Small virtual machine |
+|---|---|---|---|
+| Safety | shares the kernel: one kernel flaw is a way out | its own kernel in user space; host kernel barely reachable | own kernel and virtual hardware; strongest |
+| Start | 2.6 s `docker run`, 1.1 s `docker start` (measured) | the same plus about 0.07 s (measured) | about 0.1–1 s to boot plus image and network set-up (documentation) |
+| Memory, idle Node server | 11 MB (measured) | 24 MB (measured) | the guest's kernel and reserved memory, typically 100 MB+ (documentation) |
+| 20 starts of `node` | 0.7 s (measured) | 2.0 s (measured) | near native (documentation) |
+| 1000 short processes | 0.8 s (measured) | 4.5 s (measured) | near native (documentation) |
+| Writing 2000 files | 0.18 s (measured) | 0.24 s (measured) | near native to slower, by disk setup (documentation) |
+| git add, commit, 5 × status | 0.6 s (measured) | 1.6 s (measured) | near native (documentation) |
+| Pure computing | same | same (measured, noisy) | near native (documentation) |
+| Codex's own sandbox | **fails** (no user namespaces) | works (measured) | works (documentation) |
+| Runs on this server | yes | yes, after installing `runsc` | **no: no `/dev/kvm`** (measured) |
+
+Claude Code 2.1.347, Codex 0.179.0 and OpenCode 2.6.6 each ran one real shell command, asked for by a stand-in model
+on a local port, in both the hardened container and gVisor (measured). Codex ran with its own sandbox in gVisor, and
+had to run without it in the hardened container: there its `bubblewrap` needs `seccomp` and AppArmor switched off.
+Peak memory for that one short turn (measured, hardened container): Claude 144 MB, Codex 207 MB, OpenCode 621 MB.
+Real work, with builds and tests, needs far more.
+
+### Choice: gVisor
+
+It is a real second boundary on a machine that cannot run virtual machines, and the only tried option where Codex's
+read-only and workspace sandboxes keep working without weakening Docker's own. The price is slower process and git
+work and about 14 MB a workspace.
+
+- Installing: `runsc` added to Docker's `runtimes`, then a reload, not a restart. A step in the upgrade guide, done by
+  the server's owner.
+- Without `runsc` the manager refuses to start workspaces. `HOMEBOT_WORKSPACE_RUNTIME=runc` allows the hardened
+  container, for tests, stages and a benchmark copy; the admin screen then warns, and Codex's sandbox is off.
+- Virtual machines are not built. The manager takes the runtime's name, so a Kata runtime could be used on a server
+  that has KVM.
+
+### A workspace
+
+- One image for all: git, the three agent tools at the versions Homebot pins, the runner, tmux with tmuxlab.
+- One per person; one per team project for its board steps and pipelines. A private project's board runs in its owner's.
+- Read-only root, `--cap-drop ALL`, `no-new-privileges`, an unprivileged user, a named volume for home and projects.
+  The fence adds `NET_ADMIN` only while it sets the rules, as apps do.
+- Defaults: 2 CPUs, 4 GB memory, 512 processes, 10 GB disk. Set per organisation.
+- **Disk is a soft limit**: ext4 volumes have no quota, so the manager measures them every 5 minutes, warns, and
+  refuses new work when over. A hard limit needs Docker's data on XFS with project quotas.
+- Network: its own `/28` under `10.215.0.0/16`; the fence (`iptables-legacy`, which gVisor's network supports:
+  measured) drops private, link-local, host and other workspaces' addresses. Public internet is open. An organisation
+  admin can allow single home-network addresses and ports.
+- Never mounted: the Docker socket, any host folder, another workspace's volume.
+- Sleeps after 30 minutes with nothing running; wakes on use. A limit on workspaces awake at once queues the rest.
+
+## Secrets
+
+- AES-256-GCM (`node:crypto`). Each organisation has a data key, stored wrapped by the master key. Organisation, owner,
+  name and record id are bound in as authenticated data, so a row copied elsewhere does not open.
+- Master key: 32 random bytes in `~/.config/homebot/master.key`, mode 600, made at upgrade, never in the database, in a
+  database backup or in a workspace. The owner keeps a copy elsewhere; without it the secrets are gone.
+- Rotation: a new master key re-wraps the data keys; a new data key re-encrypts that organisation's rows; both are one
+  command and audited. A replaced secret is a new value, the old one deleted.
+- Values are write-only in the UI: set, replaced or removed, never shown. Log and trace output passes through the
+  existing `hider`.
+- **Shared model keys** (team or organisation) never enter a workspace. The agent gets a base URL on the runner; the
+  request travels back to the agent service, which checks the budget, adds the key, forwards it and counts the tokens.
+  All three agents accept a base URL (tried above with the stand-in).
+- **Everything else** a workspace needs (git token, a pipeline's variables, a personal key) is sent by the service when
+  a process starts, into that process's environment. Not in the image, the volume or `docker inspect`. Anyone who can
+  run commands in that workspace can read it, so a team project's secrets go only to that project's workspace, where
+  only its board and pipelines run. A terminal there needs the team admin role.
+
+## Agent accounts
+
+Terms read on 2026-12-23. This is a reading, not legal advice.
+
+**Anthropic.** [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) (no date
+shown): third-party developers may not "offer Claude.ai login into their own applications" or "route requests through
+Free, Pro, Max, or Ultra plan credentials on behalf of their users", nor collect those credentials; products using the
+Agent SDK "should use API key authentication". It adds that nothing prevents a user "signing in to the unmodified
+Claude Code binary with their own Claude subscription".
+[Consumer terms](https://www.anthropic.com/legal/consumer-terms) (effective 8 October 2025): no sharing an account or
+key. [Commercial terms](https://www.anthropic.com/legal/commercial-terms) (effective 17 June 2025): API keys may power
+products for the customer's own users.
+
+**OpenAI.** [Terms of use](https://openai.com/policies/row-terms-of-use/) (1 January 2026): no sharing credentials or
+making an account available to others. [Services agreement](https://openai.com/policies/services-agreement/)
+(1 January 2026): one account, one user; API keys not transferred to third parties.
+[Codex sign-in](https://learn.chatgpt.com/docs/auth) (no date shown): API keys for automation. Nothing says whether a
+company server may hold many people's ChatGPT sign-ins: **unclear**.
+
+**OpenCode.** [Terms](https://opencode.ai/legal/terms-of-service) (25 November 2026): no making an account or key
+available to third parties, own internal use only; other providers' own terms apply.
+[Providers](https://opencode.ai/docs/providers) (no date shown) offers ChatGPT and Claude plan sign-ins, which changes
+nothing about those providers' terms.
+
+So:
+
+- **Default: API keys** (personal, team or organisation), used as under Secrets. A company paying for its own staff's
+  use with its own key is the documented route.
+- A person can sign in to their own subscription, or their seat on a Team, Enterprise or Business plan, by running the
+  agent's own unmodified sign-in in their workspace. Homebot offers no Claude login of its own and never stores or
+  copies a Claude credential into the secret store.
+- **Their own chats only.** Never board steps or pipelines of a team, another person, or a shared workspace.
+- Using that sign-in from Homebot's chats (which drive the Agent SDK) is **off by default** in an organisation with
+  more than one person. The switch shows the text above and says Anthropic's wording is against it for the Agent SDK;
+  ask Anthropic first. Their terminal, running Claude Code itself, is allowed either way.
+- A one-person install keeps working as today, with the same notice.
+- Admins add team and enterprise access as API keys, Codex access tokens or cloud-provider keys. A seat belongs to one
+  person, who signs in to it; there is no shared seat.
+- OpenCode Zen and other per-account keys are personal unless the provider's terms allow organisation use.
+- Cloud providers that sign each request (Bedrock, Vertex) are not proxied in the first release.
+
+## Accounts, audit, cost, tracing, reliability
+
+- **Invitations and resets**: one-use tokens, 7 days and 1 hour. Without SMTP the admin copies the link.
+- **Removing a person**: sessions end, live connections close, their runs and schedules stop, their workspace stops.
+  Their data stays until an admin exports or deletes it.
+- **Audit**: time, person, address, action, object, outcome. Sign-ins, roles, members, secrets (set and use), terminal
+  opens and `!` commands, Auto mode, deploys, merges, admin actions, chat reads, exports and deletions. No message text
+  or secret values. `homebot_app` may only insert and read; clearing is a database function honouring the retention.
+  Export as JSON lines or CSV.
+- **Cost**: a `usage` row per model turn: organisation, team, person, project, ticket, agent, model, tokens (input,
+  output, cached), cost, and `exact` (the provider said so), `estimate` (tokens × the price list) or `unknown`
+  (subscription, or no price). Budgets are per month for an organisation, team, project or person: warn at 80%, start no
+  new work at 100%; a running turn finishes, but the key proxy refuses further calls above 110%.
+- **Tracing**: OpenTelemetry over OTLP, off until an endpoint is set. One trace from Caddy's request through the service
+  and runner to the model proxy, database and app. No message text, secrets or file contents. Metrics for requests,
+  errors, queue, workspaces and agents; `/healthz` per service; admins get a notice on the alerts.
+- **Fairness**: one queue, taking teams in turn; limits on running agents per person, team and server. `ponytail`: in
+  the agent service's memory and Postgres, no queue product.
+- **Backups**: nightly `pg_dump`, workspace volumes and app folders, 14 kept. A restore command, tried into a separate
+  Docker copy. The master key is kept apart.
+- **Upgrades**: back up, migrate, start; a failed migration leaves the old database untouched (one transaction each).
+
+## Upgrade and way back
+
+For a Homebot that is one person today:
+
+1. One command backs up the database, `~/.config/homebot`, `.env` and the version in use, and checks the backup reads.
+2. Migrations add owners to `chats` and `items`; the files above are imported. Nothing is edited or removed.
+3. The owner gets an account: the old passphrase works once, to set an email and password.
+4. Their **host workspace** stays on: agents, terminals and pipelines run on the server as the service user, with the
+   same folders, sign-ins and Docker, so pipelines that deploy on the host keep working. Only the owner has it, and
+   while it is on, invitations are refused, since it can read everything.
+5. To invite people: install `runsc`, move to a workspace (projects and agent settings are copied, the originals left),
+   give pipelines what they deploy with as secrets and allowed addresses, then switch the host workspace off. Steps that
+   need the host itself cannot run after that.
+
+**Way back**: stop the services, check out the old version, restore the backup. The old files were never changed. Work
+done after the upgrade is not carried back.
+
+## Targets
+
+Design size: **200 people, 50 agents running at once**. This server cannot hold 50 real agents (50 × the peaks above
+is 7 to 31 GB before any build), so the benchmark runs in a separate Docker copy with stand-in agents, and a real
+install sets its own limit on running agents (default: free memory ÷ 1.5 GB).
+
+Pass or fail, with 200 signed-in users each asking once every 5 seconds, 50 stand-in agents running, 1 million stored
+messages, for 30 minutes:
+
+| Measure | Pass |
+|---|---|
+| Read requests, p95 / p99 | ≤ 300 ms / 1 s |
+| Write requests, p95 | ≤ 500 ms |
+| Sign-in, p95 | ≤ 1.5 s |
+| Live event, agent to browser, p95 | ≤ 500 ms |
+| Chat search, p95 | ≤ 2 s |
+| Permission and ownership check added, p95 | ≤ 20 ms |
+| Server errors | < 0.1% of requests |
+| 50 agents at once | all finish; the 51st waits, visibly, and then runs |
+| One team asking for 50 while another asks for 1 | the 1 starts within 10 s of a slot |
+| Workspace wake / first creation, p95 | ≤ 5 s / 20 s |
+| Agent service / Postgres memory | ≤ 1 GB each |
+
+These are targets, not yet measured.
+
+## Retention defaults
+
+| Data | Kept |
+|---|---|
+| Chats, tickets, apps, files | until deleted; clearing by age is off until an admin turns it on |
+| Audit log | 365 days (settable, 90 at least) |
+| Usage and cost | 24 months |
+| Ended sessions, used invitations | 30 days |
+| Backups | 14 |
+| Traces and metrics | as the collector keeps them |
+
+## Later phases
+
+- **SSO** (Okta, Microsoft Entra, Google): OpenID Connect adds `identities` rows; automatic removal (SCIM) calls the
+  same removal as the admin screen. Sessions, roles and data do not change.
+- **Many organisations on one Homebot**: add an installation operator who creates organisations and cannot read their
+  data, a host name per organisation, and per-organisation limits. The data is ready. Before strangers share a server:
+  virtual machines or servers per organisation, and a fresh security audit.
+
+## Who builds what
+
+What this note settles beyond the ticket titles, so no part is left between two tickets:
+
+| Ticket | Also builds |
+|---|---|
+| #103 | numbered migrations; the `homebot_app` role |
+| #104 | `/auth` and the signed identity header |
+| #116 | data keys, master key, rotation |
+| #117 | the manager as its own service; `runsc` by default, `HOMEBOT_WORKSPACE_RUNTIME=runc` for tests and stages; the fence with `iptables-legacy` |
+| #118 | the service dials the runner; tool and model calls come back over that connection |
+| #119 | the model proxy for shared keys; the personal sign-in switch |
+| #120 | `/tmux/*` through the agent service |
+| #123 | escape tests (run with `runsc` where installed, and say which runtime ran) |
+| #125 | token counts from the model proxy |
+| #133 | the targets above |
+| #139 | the upgrade guide's `runsc` step and master-key copy |
+
+## Built
+
+Nothing yet.
