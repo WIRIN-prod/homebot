@@ -97,7 +97,7 @@ def sync_secrets():
     record.write_text(json.dumps(now))
 
 
-def sync_deployments():
+def sync_deployments(since=None):
     m = manifest()
     quiet = bool(m.get("paused") or os.environ.get("HOMEBOT_TEST"))
     for name, flow in flows.items():
@@ -119,8 +119,9 @@ def sync_deployments():
                 api("DELETE", f"/deployments/{d['id']}/schedules/{x['id']}")
         if want:
             # registering or changing a flow dropped its coming runs: laid out now, not when Prefect's loop next comes
-            # round, or one due in those seconds is lost. A run already there is not made twice.
-            api("POST", f"/deployments/{d['id']}/schedule", {})
+            # round, and from before the registering, so one that fell due since is not lost. A run is not made twice.
+            # shortcut: a container stopped between the two loses a run due before its next start; keep `since` in /data if seen
+            api("POST", f"/deployments/{d['id']}/schedule", {"start_time": since})
 
 
 def clear_orphans():
@@ -304,6 +305,7 @@ def main():
         sync_secrets()
         clear_orphans()  # before the runner takes anything
         one_missed()
+        since = datetime.now(timezone.utc).isoformat()  # before the runner registers, which drops the coming runs
         worker = serve_flows()
         seen = None
         while server.poll() is None and worker.is_alive():
@@ -311,8 +313,8 @@ def main():
                 now = (homebot._read("app.json"), homebot._read("secrets.json"))
                 if now != seen:
                     sync_secrets()
-                    sync_deployments()
-                    seen, state = now, "ready"
+                    sync_deployments(since)
+                    seen, state, since = now, "ready", None
             except Exception as e:  # caught half written, say: tried again, unless the flows never got going
                 if state != "ready":
                     raise

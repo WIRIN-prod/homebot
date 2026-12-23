@@ -151,11 +151,15 @@ An app has flows when `main.py` has a `@flow`, or it has a `flows.py` (Node). Ho
   takes over the flows when the old one is gone. A test container runs no schedule.
 - A run cut off by a restart is marked crashed at the next start, or it would hold its flow's place for good.
 - Registering the flows at a start drops their coming runs. The app lays them out again itself (`POST
-  /deployments/<id>/schedule`) before it says it is ready, because Prefect's own scheduler can take over 5 s and a run
-  due in that gap was lost. This was also why `test_9` in `python/test_flows.py` was flaky: it stopped the app 4 s after
-  setting the schedule, once before the run existed (measured: laid out after 1.0 to 5.4 s). It now waits for the run,
-  restarts three times and checks the run is there each time. It then passed 5 times in a row, and 6 parallel runs of
-  all the flow tests passed.
+  /deployments/<id>/schedule`) before it says it is ready, from the moment *before* the registering, so a run that fell
+  due in between is made too. A run is not made twice. Still open: a container stopped inside that gap (a few seconds)
+  loses a run that falls due before its next start.
+- `test_9` in `python/test_flows.py` was flaky for two reasons. First it stopped the app before the run had been laid
+  out. After that was fixed it passed 5 times in a row, but failed once in a later review. The cause, reproduced: its
+  restarts crossed the due minute, where (1) the lay-out started from "now", so a run due in the gap was really lost (a
+  fault in the app, fixed as above; `test_9b` holds the app in that gap and failed before the fix), and (2) a run that
+  had already fired was no longer "scheduled" (a fault in the test: its run is now at least two minutes off, and it
+  checks the restarts ended before it).
 - A typed secret is copied into the app's own Prefect once; what the app saves later stays until another is typed.
 - A route starts a job with `start("flow", **arguments)` and reads it with `run_state(id)` (`start`, `runState` in Node).
   A route calls steps, never a flow or task directly.

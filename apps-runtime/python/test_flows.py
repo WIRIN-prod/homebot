@@ -127,12 +127,13 @@ def until(check, seconds=60, every=0.3):
 
 
 class Instance:
-    def __init__(self, root, port, extra=None):
+    def __init__(self, root, port, extra=None, script=None):
         self.page, self.control = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{port + 1}"
         self.log = open(root / f"log{port}", "a")
         env = {**os.environ, "HOMEBOT_APP": str(root / "app"), "HOMEBOT_DATA": str(root / "data"), "HOMEBOT_CONFIG": str(root / "config"),
                "HOMEBOT_PORT": str(port), "HOMEBOT_CONTROL_PORT": str(port + 1), **(extra or {})}
-        self.process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("runner.py"))], env=env, stdout=self.log, stderr=subprocess.STDOUT,
+        command = ["-c", script] if script else [str(Path(__file__).with_name("runner.py"))]
+        self.process = subprocess.Popen([sys.executable, *command], cwd=Path(__file__).parent, env=env, stdout=self.log, stderr=subprocess.STDOUT,
                                         start_new_session=True)
 
     def health(self):
@@ -304,9 +305,9 @@ class Flows(unittest.TestCase):
 
     def test_9_a_schedule_runs_once_at_its_time_also_over_a_restart(self):
         self.assertEqual(self.scheduled(), [])
-        until(lambda: 2 < time.time() % 60 < 30, 90)  # room before and after the turn of the minute
-        self.configure("app.json", self.manifest(schedules={"run": {"cron": "* * * * *", "timezone": "Asia/Kolkata"}}))
-        at = (int(time.time()) // 60 + 1) * 60
+        at = (int(time.time()) // 60 + 3) * 60  # two minutes off at least: the restarts below must end before it
+        minute = (at // 60 + 30) % 60  # India is half an hour off the hour
+        self.configure("app.json", self.manifest(schedules={"run": {"cron": f"{minute} * * * *", "timezone": "Asia/Kolkata"}}))
         due = time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at))
         laid_out = lambda: any(r["expected_start_time"] == due and r["state_type"] == "SCHEDULED" for r in self.app.runs())
         until(laid_out, 30, 0.1)
@@ -314,6 +315,7 @@ class Flows(unittest.TestCase):
         for _ in range(3):
             self.app.stop()
             type(self).app = Instance(self.root, 8100).ready()
+            self.assertLess(time.time(), at, "the restarts took too long for this test")
             self.assertTrue(laid_out(), "a run due now would be missed")
         self.app.stop()  # down when it is due
         time.sleep(at + 1 - time.time())
@@ -324,6 +326,29 @@ class Flows(unittest.TestCase):
         # paused: no more runs are laid out
         self.configure("app.json", self.manifest(paused=True, schedules={"run": {"cron": "* * * * *", "timezone": "UTC"}}))
         until(lambda: not [r for r in self.app.runs() if r["state_type"] == "SCHEDULED"], 20)
+        self.configure("app.json", self.manifest())
+
+    def test_9b_a_run_due_while_the_flows_are_being_registered_is_not_lost(self):
+        until(lambda: 2 < time.time() % 60 < 30, 90)
+        at = (int(time.time()) // 60 + 1) * 60
+        due = time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at))
+        self.configure("app.json", self.manifest(schedules={"run": {"cron": "* * * * *", "timezone": "UTC"}}))
+        until(lambda: any(r["expected_start_time"] == due and r["state_type"] == "SCHEDULED" for r in self.app.runs()), 30, 0.1)
+        self.app.stop()
+        # the flows alone, held between registering (which drops the coming runs) and laying them out, until the run is due
+        slow = f"""
+import time, homebot_flows as flows
+register = flows.serve_flows
+def held():
+    thread = register()
+    time.sleep(max(0, {at + 1} - time.time()))
+    return thread
+flows.serve_flows = held
+flows.main()
+"""
+        type(self).app = Instance(self.root, 8100, script=slow).ready()
+        self.assertGreater(time.time(), at, "the run fell due inside the gap")
+        until(lambda: any(r["expected_start_time"] == due and r["state_type"] == "COMPLETED" for r in self.scheduled()), 90)
         self.configure("app.json", self.manifest())
 
 
