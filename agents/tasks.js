@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { askUrl } from './ask.js';
 import { STEP_SETUP } from '../lib/chat.js';
+import { MAX_ROUNDS, roundsNow } from '../lib/live.js';
 import { fail, EFFORT_RE, KEEPS, modeFits, MODEL_RE } from './check.js';
 import { closeWorktree, joinWorktree } from './git.js';
 
@@ -21,7 +22,6 @@ const ROLES = ['backlog', 'todo', 'work', 'needs', 'done'];
 const COLORS = ['gray', 'blue', 'green', 'amber', 'red', 'violet', 'teal'];
 const MAX_INSIDE = 60; // sub-tickets one run works through
 const QUIET = 2 * 60_000, QUIET_BUSY = 15 * 60_000; // a running step whose chat has said nothing this long has lost its turn (longer with work in the background)
-const MAX_ROUNDS = 3; // of fixes, before a step that sends work back gives up and the ticket needs you
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
 const SESSIONS = 6; // running at once on the board, unless its settings say otherwise
 
@@ -241,7 +241,6 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const nodeOf = (t, id) => t.workflow.nodes.find((n) => n.id === id);
   // who does the work of a step now: the builder, while it fixes what the step found. All of it runs on the step's own record (fix: true).
   const actor = (t, id) => nodeOf(t, t.steps[id]?.fix ? nodeOf(t, id).back : id);
-  const roundsNow = (s) => (s.rounds?.length || 0) - (s.since || 0); // since your last Continue
   const children = (t) => state.tasks.filter((x) => x.parent === t.id);
   const notesFile = (t, id) => path.join(t.cwd, NOTES, `${id}.md`);
   // the sessions of a step: one for each sub-ticket being built at once, else the step's own record
@@ -563,7 +562,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // one line on where it stands, for its card
   function lineOf(t) {
     if (!t.steps) return '';
-    const st = stateOf(t), [id, s] = Object.entries(t.steps).find(([, x]) => asksYou(x) || x.state === 'failed') || Object.entries(t.steps).find(([, x]) => x.state === 'running' || x.state === 'asking') || [];
+    const st = stateOf(t), [id, s] = Object.entries(t.steps).find(([, x]) => asksYou(x) || x.state === 'failed') || Object.entries(t.steps).find(([, x]) => x.state === 'running' || x.state === 'asking') || Object.entries(t.steps).find(([, x]) => x.fix) || [];
     if (st === 'stopped') return t.error || t.why || 'Stopped';
     if (st === 'done') return t.merged ? 'Merged' : t.pr ? 'Pull request ready' : '';
     if (t.workflow.nodes.some((n) => underCheck(t, n.id))) return 'Homebot is checking the branch';
@@ -579,7 +578,9 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     }
     const r = records(s).find(waitsOnYou) || records(s).find((x) => x.state === 'asking');
     if (r) return r.state !== 'asking' ? `${name} asks for permission` : name;
-    if (s.fix) return `${name}: fixing, round ${roundsNow(s)} of ${MAX_ROUNDS}`;
+    const at = `round ${roundsNow(s)} of ${MAX_ROUNDS}`, checker = nodeOf(t, id).name;
+    if (s.fix) return [`${name}: ${s.state === 'waiting' ? 'waits to fix' : 'fixing'}, ${at}`, `${checker} waits`, s.state === 'running' && s.chat && hub.state(s.chat).line].filter(Boolean).join(' · ');
+    if (nodeOf(t, id).back && roundsNow(s) > 0) return `${checker}: checking again, ${at}`;
     const subs = records(s).map((x) => x.sub && find(x.sub)).filter(Boolean);
     return `${lost}${subs.length > 1 ? `${name}: ${numbers(subs.map((x) => x.id))}` : subs[0] ? `${name}: #${subs[0].n} ${subs[0].title}` : name}`;
   }

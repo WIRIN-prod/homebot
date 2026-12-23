@@ -1,29 +1,31 @@
 'use client';
 
-// The phone's second tab: what is left of each plan, what needs you, and what finished in the last day.
+// The phone's first tab: what is left of each plan, and every open session by what it is doing.
 import { useState } from 'react';
+import { Ticket } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { SidebarMenu } from '@/components/ui/sidebar';
 import { Meters, useUsage } from '../usage';
 import { ChatRows, Waiting } from '../projects';
+import { SessionList, terminalState } from '../sessions';
+import { WaitingRow } from '../session-row';
 import UsageSheet from './usage-sheet';
 import UsageHistory from '../usage-history';
 import { METERED, PROVIDERS } from '../../../lib/chat';
+import { overviewGroups } from '../../../lib/overview';
 
-const DAY = 86_400_000;
 const Label = ({ children }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{children}</h2>;
 
-// onEditChat: rename or close from a row's menu (Shell's chat dialog)
-export default function OverviewTab({ workspace, onAnswer, onOpenChat, onEditChat }) {
+// onEditChat, onEditTerm: rename or close from a row's menu (Shell's dialogs)
+export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onOpenTicket }) {
   const [sheet, setSheet] = useState(false);
   const meters = METERED.map((p) => [p, useUsage(p)]); // a fixed list, so the hooks keep their order
   // a provider that answers: loaded and not an error (Codex signed out, an older agent service)
   const usage = meters.filter(([, u]) => u.got && !u.got.error);
   const answered = meters.every(([, u]) => u.got);
   const now = Date.now();
-  const needs = workspace.sessions.filter((s) => s.state === 'needs');
-  const finished = workspace.sessions.filter((s) => s.state === 'done' && now - (s.updated || 0) < DAY)
-    .sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 10);
-  const quiet = workspace.loaded && !needs.length && !finished.length; // said also under the usage, so the tab never looks unfinished
+  const groups = overviewGroups({ ...workspace, terminals: terminals.sessions }, (t) => terminalState(t).group);
+  const quiet = workspace.loaded && !terminals.error && !groups.length; // said also under the usage, so the tab never looks unfinished
   return <div className="flex min-h-0 flex-1 flex-col">
     <header className="flex h-12 shrink-0 items-center border-b px-4"><h1 className="text-base font-bold">Overview</h1></header>
     <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
@@ -34,15 +36,18 @@ export default function OverviewTab({ workspace, onAnswer, onOpenChat, onEditCha
           {usage.map(([p, u]) => <div key={p} className="px-2 pt-1"><p className="px-2 text-xs font-semibold">{PROVIDERS[p]}</p><Meters provider={p} got={u.got} now={u.now} compact/></div>)}
         </button>}
       </section>}
-      {needs.length > 0 && <section>
-        <Label>Needs you</Label>
-        <SidebarMenu>{needs.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}</SidebarMenu>
-      </section>}
-      {finished.length > 0 && <section>
-        <Label>Finished</Label>
-        <SidebarMenu><ChatRows sessions={finished} now={now} onOpen={onOpenChat} onEdit={onEditChat}/></SidebarMenu>
-      </section>}
-      {quiet && <p className="p-8 text-center text-sm text-muted-foreground">All quiet: nothing needs you, and nothing finished in the last day.</p>}
+      {terminals.error && <Alert role="status" className="mx-2.5 mt-2 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
+      {groups.map((g) => <section key={g.key}>
+        <Label>{g.label}</Label>
+        <SidebarMenu>
+          {g.key === 'needs' ? g.chats.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)
+            : <ChatRows sessions={g.chats} now={now} onOpen={onOpenChat} onEdit={onEditChat}/>}
+          {g.tickets.map((t) => <WaitingRow key={t.id} name={t.name} icon={Ticket} onOpen={() => onOpenTicket(t.id)} says={<><span className="sr-only">needs you: </span>Ticket</>} command={t.line}/>)}
+          <SessionList sessions={g.terminals} onOpen={onOpenTerm} onGo={onGo}
+            onRename={(s) => onEditTerm({ type: 'rename', name: s.name, project: s.project })} onClose={(s) => onEditTerm({ type: 'close', name: s.name })}/>
+        </SidebarMenu>
+      </section>)}
+      {quiet && <p className="p-8 text-center text-sm text-muted-foreground">Nothing is open.</p>}
     </div>
     <UsageSheet open={sheet} onClose={() => setSheet(false)} providers={usage.map(([p]) => p)}/>
   </div>;

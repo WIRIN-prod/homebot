@@ -37,16 +37,27 @@ export async function repo(cwd) {
     maybe(cwd, 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'),
   ]);
   const [behind, ahead] = counts.trim().split(/\s+/).map(Number);
+  const mainName = main.trim().replace(/^origin\//, '') || 'main';
   return {
     repo: true, root,
     branch: head.trim() || (await maybe(cwd, 'rev-parse', '--short', 'HEAD')).trim(), detached: !head.trim(),
     upstream: !!counts, ahead: ahead || 0, behind: behind || 0,
     dirty: lines(status).length,
     branches: lines(branches).slice(0, 200),
-    main: main.trim().replace(/^origin\//, '') || 'main',
+    main: mainName, vsMain: await against(cwd, mainName),
     commits: lines(log).map((l) => { const [hash, subject, author, at] = l.split('\x1f'); return { hash, subject, author, at: Number(at) * 1000 }; }),
     web: githubRepo(remote), origin: !!remote.trim(),
   };
+}
+
+// origin's main branch when it is there, else the local one
+const baseOf = async (cwd, main) => ((await maybe(cwd, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${main}`)).trim() ? `origin/${main}` : main);
+// how far this is from it; null when there is nothing to compare (no such branch, no commits yet)
+async function against(cwd, main) {
+  const ref = await baseOf(cwd, main);
+  const counts = await maybe(cwd, 'rev-list', '--left-right', '--count', `${ref}...HEAD`, '--');
+  const [behind, ahead] = counts.trim().split(/\s+/).map(Number);
+  return counts ? { ref, ahead, behind } : null;
 }
 
 // only a branch that is already there; git itself refuses when switching would overwrite uncommitted work
@@ -64,6 +75,11 @@ const PR_RE = /^(?:\d{1,7}|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d{1,7
 const which = (pr) => { if (pr && !PR_RE.test(String(pr))) throw fail(400, 'Bad pull request.'); return pr ? [String(pr)] : []; };
 export async function pullRequest(cwd, pr = '', run = ghRun) {
   try { return JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,title,state,url,baseRefName'])); } catch { return null; } // none, no GitHub, or gh not signed in
+}
+
+// null when they cannot be read (no GitHub, gh not signed in), which is not the same as none
+export async function openPulls(cwd, run = ghRun) {
+  try { return JSON.parse(await run(cwd, ['pr', 'list', '--state', 'open', '--limit', '20', '--json', 'number,title,url,headRefName,isDraft'])); } catch { return null; }
 }
 
 const METHODS = { squash: 'squashMergeAllowed', rebase: 'rebaseMergeAllowed', merge: 'mergeCommitAllowed' };
@@ -140,8 +156,7 @@ export async function diffOf(cwd, source = 'uncommitted', sha = '') {
     text = await keep(cwd, ['diff', 'HEAD', '--no-color']);
     for (const f of lines(await maybe(cwd, 'ls-files', '--others', '--exclude-standard')).slice(0, 30)) text += await keep(cwd, ['diff', '--no-index', '--no-color', '--', '/dev/null', f]);
   } else if (source === 'branch') {
-    const base = (await maybe(cwd, 'rev-parse', '--verify', '--quiet', `origin/${found.main}`)).trim() ? `origin/${found.main}` : found.main;
-    text = await keep(cwd, ['diff', '--no-color', `${base}...HEAD`]);
+    text = await keep(cwd, ['diff', '--no-color', `${await baseOf(cwd, found.main)}...HEAD`]);
   } else if (source === 'commit') {
     if (!/^[0-9a-f]{4,40}$/.test(sha)) throw fail(400, 'Bad commit.');
     text = await keep(cwd, ['show', '--no-color', '--format=', sha]);

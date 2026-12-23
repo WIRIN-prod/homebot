@@ -184,6 +184,11 @@ export function fakeProvider(name) {
           const use = (tool, args) => board.tool({ key: `${name}:${chatId}`, cwd: chat.cwd }, tool, args);
           await new Promise((r) => setTimeout(r, 400));
           if (stopped) return;
+          if (step(text) && /a slow fix/i.test(text) && /checked this (branch|before)/.test(text)) { // long enough to be looked at
+            say(/wants changes/.test(text) ? 'Turning the banner green.' : 'Looking at the banner again.');
+            await new Promise((r) => setTimeout(r, 25_000));
+            if (stopped) return;
+          }
           if (step(text) && /built in parallel/i.test(text)) await parallelPart(text, chat.cwd, use);
           else if (/^You are the "Plan"/.test(text) && !/The user already decided/.test(text)) await use('ticket_ask', { questions: [{ question: 'Which colour should it be?', options: ['Blue', 'Green'] }, { question: 'What should it say?' }] });
           else {

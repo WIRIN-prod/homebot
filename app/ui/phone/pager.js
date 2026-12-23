@@ -2,7 +2,7 @@
 
 // The four tab screens side by side, one screen wide each, in a native scroll-snap row: a swipe moves between them.
 // Things that scroll sideways themselves, code and tables keep the swipe (guarded below, and the .phone-pager rules in globals.css).
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 const GUARD = 'pre, code, table, .xterm, .term-keys';
 // true when the touch starts in a guarded element, or in one that scrolls sideways itself, inside the pager
@@ -22,8 +22,8 @@ export default function Pager({ pages, active, onSettle, locked }) {
   const el = useRef(null);
   const first = useRef(true);
   const index = Math.max(0, pages.findIndex((p) => p.id === active));
-  // follow the tab from a tap, Back or a reload; instantly the first time
-  useEffect(() => {
+  // follow the tab from a tap, Back or a reload; instantly the first time, before paint, so the first page does not flash
+  useLayoutEffect(() => {
     const box = el.current;
     const left = index * box.clientWidth;
     // no behavior on later moves: the CSS scroll-behavior, smooth unless reduced motion

@@ -98,6 +98,11 @@ try {
     await desk.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
     const card = desk.locator('.opencode-setup');
     await card.getByText('about 270 MB').waitFor();
+    await card.getByText('~/.local/share/homebot/opencode').waitFor();
+    await desk.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await card.evaluate((c) => [c, ...c.querySelectorAll('*')].every((e) => e.getBoundingClientRect().right <= innerWidth)), true, 'the folder wraps on a narrow screen');
+    await desk.screenshot({ path: `${SHOTS}/opencode-setup-narrow.png` });
+    await desk.setViewportSize({ width: 1400, height: 860 });
     await card.getByRole('button', { name: 'Set up OpenCode' }).click();
     await card.getByRole('progressbar', { name: 'Download' }).waitFor();
     await card.getByText('Downloading OpenCode 2.6.6: 40%').waitFor();
@@ -123,8 +128,8 @@ try {
   await check('phone: the project screen starts OpenCode chats too', async () => {
     await phone.goto(`${BASE}/?project=oc`);
     const box = phone.locator('.project-screen');
-    const agent = box.getByRole('button', { name: /^Agent:/ });
-    for (let i = 0; i < 3 && !(await agent.getAttribute('aria-label')).startsWith('Agent: OpenCode'); i++) await agent.click();
+    await box.getByRole('button', { name: /^Agent:/ }).click();
+    await phone.getByRole('menuitemradio', { name: 'OpenCode' }).click();
     await box.getByRole('textbox', { name: 'New chat in Open project' }).fill('from the project');
     await box.getByRole('button', { name: 'Send' }).click();
     await said(phone, 'You said: from the project');

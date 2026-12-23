@@ -38,7 +38,7 @@ import SettingsTab, { SettingsScreen } from './phone/settings-tab';
 import ProjectsTab from './phone/projects-tab';
 import ProjectScreen from './phone/project-screen';
 import { markSeen } from '../../lib/seen';
-import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile, PROVIDERS } from '../../lib/chat';
+import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from '../../lib/chat';
 import { mayLeave, unsavedAt } from '../../lib/unsaved';
 
 // fetched when first opened: most visits need neither the terminal nor Customize
@@ -424,15 +424,14 @@ export default function Shell({ hostRoot, home }) {
     drawChat: (id, hello = 'Say what this workflow should do or what to change. You see each change on the graph, and nothing counts until you save it.') => { const s = workspace.all.find((x) => x.id === id); return s && <ChatPane key={id} side session={s} hello={hello} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh}/>; } };
   const askAgent = (text) => { setShared({ messages: [text] }); newChat(); };
   // New app: the chat is made and told at once, so the agent starts without another click
-  const buildApp = async (what) => {
-    const stored = localStorage.getItem('homebot-new-agent');
-    const { session } = await agentApi('sessions', { provider: PROVIDERS[stored] ? stored : 'claude', cwd: hostRoot, project: '', mode: 'ask', model: '', effort: '' });
+  const buildApp = async (what, choice) => {
+    const { session } = await agentApi('sessions', { ...choice, cwd: hostRoot, project: '' });
     try { await agentApi(`sessions/${session.id}/send`, { text: `Build me a Homebot app: ${what}\n\nAsk me only what you cannot decide yourself. Read app_guide, try it with app_test, then app_create: I approve it on a card.`, files: [] }); }
     catch (e) { await agentApi(`sessions/${session.id}/close`, {}).catch(() => {}); throw e; }
     await workspace.refresh();
     openChat(session.id);
   };
-  const appsHome = (props) => <AppsHome apps={appsData.apps} error={appsData.error} reload={appsData.reload} onOpen={openApp} onAsk={askAgent} onBuild={buildApp} {...props}/>;
+  const appsHome = (props) => <AppsHome apps={appsData.apps} error={appsData.error} reload={appsData.reload} onOpen={openApp} onAsk={askAgent} onBuild={buildApp} hostRoot={hostRoot} ready={workspace.ready} onCustomize={customize} {...props}/>;
   const sidePane = <>
           {sid&&!chatSession&&(workspace.loaded
             ? <Empty className="chat-pane h-full"><EmptyHeader><EmptyTitle>That session is closed.</EmptyTitle></EmptyHeader><EmptyContent><Button variant="outline" onClick={()=>navigate({s:'',path:''},{replace:true})}>Back to files</Button></EmptyContent></Empty>
@@ -461,11 +460,12 @@ export default function Shell({ hostRoot, home }) {
   const projectScreen = route.project && <ProjectScreen key={route.project} id={route.project} workspace={workspace} terminals={sessions} onBack={() => history.back()}
     files={(cwd) => { const rel = relOf(hostRoot, cwd); return rel === null ? <p className="p-4 text-sm text-muted-foreground">That folder is outside the library.</p>
       : <Files path={rel} filePath="" hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={() => setHidden((h) => !h)} onSearch={openSearch} onOpened={opened} toast={showToast} actions={here}/>; }}
-    onOpenChat={openChat} onOpenTerm={openSession} onGo={openAgent} onEditChat={setChatDialog} onEditTerm={setDialog} onFlag={flagSession} onAnswer={answer}
+    onOpenChat={openChat} onOpenTerm={openSession} onTermMade={refresh} onGo={openAgent} onEditChat={setChatDialog} onEditTerm={setDialog} onFlag={flagSession} onAnswer={answer}
     onArrange={arrangeProject} onEditProject={setProjectDialog} onMemory={(cwd) => navigate({ memory: cwd })} onCustomize={customize}/>;
   const phoneTabs = {
     projects: <ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })}/>,
-    overview: <OverviewTab workspace={workspace} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}/>,
+    overview: <OverviewTab workspace={workspace} terminals={{ sessions, error }} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}
+      onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onOpenTicket={openTicket}/>,
     apps: <TabPage title="Apps">{appsHome({ title: false })}</TabPage>,
     board: <div className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div>,
     settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,

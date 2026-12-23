@@ -1,6 +1,8 @@
-// The phone layout at 390x844 against the staging stack (test/stage.sh up): four tabs, swipes, pushed screens and Back.
+// The phone layout at 390x844 against the staging stack (test/stage.sh up): five tabs, swipes, pushed screens and Back.
 // Failures are collected, so one run shows all of them.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const BASE = 'https://localhost:18444';
@@ -57,17 +59,17 @@ const bar = (p) => p.getByRole('navigation', { name: 'Tabs' });
 await check('phone shows five tabs and starts on Projects', async () => {
   await page.goto(BASE); await page.waitForTimeout(700);
   const names = await bar(page).getByRole('button').evaluateAll((els) => els.map((e) => e.textContent.trim()));
-  assert.deepEqual(names, ['Projects', 'Overview', 'Board', 'Apps', 'Settings']);
+  assert.deepEqual(names, ['Overview', 'Projects', 'Board', 'Apps', 'Settings']);
   assert.equal(await bar(page).getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-current'), 'page');
   assert.equal(await page.locator('.status-bar').count(), 0, 'no status bar');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
   await page.screenshot({ path: `${SHOTS}/phone-projects.png` });
 });
 
-await check('swiping left moves to Overview and the URL says tab=overview with no new history entry', async () => {
+await check('swiping right from Projects moves to Overview and the URL says tab=overview with no new history entry', async () => {
   await page.goto(BASE); await page.waitForTimeout(700);
   const before = await page.evaluate(() => history.length);
-  await swipe(page, '.phone-pager', -300);
+  await swipe(page, '.phone-pager', 300);
   await page.waitForURL(/tab=overview/);
   assert.equal(await page.evaluate(() => history.length), before, 'replaced, not pushed');
   assert.equal(await bar(page).getByRole('button', { name: 'Overview', exact: true }).getAttribute('aria-current'), 'page');
@@ -111,7 +113,7 @@ await check('a sideways swipe in a terminal does not change tab', async () => {
     await p.waitForTimeout(800);
     await swipe(p, '.xterm', -300);
     await swipe(p, '.term-keys', -300);
-    assert.doesNotMatch(p.url(), /tab=overview/);
+    assert.doesNotMatch(p.url(), /tab=/);
     assert.ok(await p.locator('.phone-stack .xterm').isVisible(), 'the terminal is still open');
   } finally { await c.close(); }
 });
@@ -177,6 +179,99 @@ await check("tapping a project opens its chats with a new-chat box; Files shows 
   await screen.locator('.chat-row', { hasText: 'hello from the box' }).first().waitFor(); // listed in the project
 });
 
+const openSessions = async () => (await post('/agents/api/workspace', undefined, 'GET')).sessions;
+
+await check('the project box chooses agent, model, effort and permissions before the first message', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?project=pocket`);
+    const screen = p.locator('.phone-stack .project-screen');
+    const box = screen.getByRole('textbox', { name: 'New chat in Pocket' });
+    await box.fill('chosen settings');
+    const agent = screen.getByRole('button', { name: /^Agent:/ });
+    await agent.tap();
+    assert.deepEqual((await p.getByRole('menu').locator('[role^=menuitem]').allTextContents()).map((t) => t.trim()), ['Claude', 'Codex', 'OpenCode', 'Terminal']);
+    await p.getByRole('menuitemradio', { name: 'Codex' }).tap();
+    await p.getByRole('menu').waitFor({ state: 'detached' });
+    assert.equal(await agent.getAttribute('aria-label'), 'Agent: Codex');
+    assert.equal(await box.inputValue(), 'chosen settings', 'typed text survives changing the agent');
+    await screen.getByRole('button', { name: 'Model and effort' }).tap();
+    await p.getByRole('menuitemradio', { name: 'Fake Large' }).tap();
+    await p.getByRole('menuitemradio', { name: 'high' }).tap();
+    await p.keyboard.press('Escape');
+    await p.getByRole('menu').waitFor({ state: 'detached' });
+    await screen.getByRole('combobox', { name: 'Permissions' }).tap();
+    await p.getByRole('option', { name: 'Allow edits' }).tap();
+    await p.getByRole('listbox').waitFor({ state: 'detached' });
+    await p.setViewportSize({ width: 360, height: 780 });
+    for (const control of [agent, screen.getByRole('combobox', { name: 'Permissions' }), screen.getByRole('button', { name: 'Model and effort' }), screen.getByRole('button', { name: 'Send', exact: true })]) {
+      const at = await control.boundingBox();
+      assert.ok(at.x >= 0 && at.x + at.width <= 360, `off screen at ${at.x}+${at.width}`);
+      assert.ok(at.height >= 44, `a ${at.height}px target: ${await control.getAttribute('aria-label')}`);
+    }
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 360, 'no sideways page scroll');
+    await p.screenshot({ path: `${SHOTS}/phone-project-settings.png` });
+    await screen.getByRole('button', { name: 'Send', exact: true }).tap();
+    await p.waitForURL(/s=/);
+    const id = new URL(p.url()).searchParams.get('s');
+    const { provider, mode, effort, project } = (await openSessions()).find((s) => s.id === id);
+    assert.deepEqual({ provider, mode, effort, project }, { provider: 'codex', mode: 'edits', effort: 'high', project: 'pocket' });
+  } finally { await c.close(); }
+});
+
+await check("Terminal in the agent list opens one in the project's folder, without a dialog", async () => {
+  const [c, p] = await cold();
+  const terminals = async () => (await post('/tmux/api/sessions', undefined, 'GET')).filter((s) => s.project === 'bravo');
+  try {
+    await p.goto(`${BASE}/?project=bravo`);
+    const agent = p.locator('.phone-stack .project-screen').getByRole('button', { name: /^Agent:/ });
+    const before = await agent.getAttribute('aria-label');
+    await agent.tap();
+    await p.getByRole('menuitem', { name: 'Terminal' }).dblclick();
+    await p.waitForURL(/term=/);
+    await p.locator('.phone-stack .xterm').waitFor();
+    const made = await terminals();
+    assert.equal(made.length, 1, 'two quick taps start one');
+    assert.equal(made[0].windows[0].cwd, DOCS);
+    await p.goBack();
+    await p.locator('.phone-stack .xterm').waitFor({ state: 'detached' });
+    assert.equal(await agent.getAttribute('aria-label'), before, 'Terminal does not become the last used agent');
+  } finally {
+    for (const s of await terminals()) await post(`/tmux/api/sessions/${s.name}`, null, 'DELETE');
+    await c.close();
+  }
+});
+
+const AHEAD = `${STAGE}/docs/AHEAD`;
+fs.rmSync(AHEAD, { recursive: true, force: true });
+fs.mkdirSync(AHEAD, { recursive: true });
+for (const args of [['init', '-q', '-b', 'main'], ['commit', '-qm', 'First', '--allow-empty'], ['switch', '-qc', 'feature'], ['commit', '-qm', 'Second', '--allow-empty'],
+  ['remote', 'add', 'origin', 'https://github.com/example/board-repo.git']]) execFileSync('git', ['-C', AHEAD, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { stdio: 'pipe' });
+fs.writeFileSync(`${AHEAD}/new.txt`, 'x');
+
+await check("a git project's page says where it stands and lists open pull requests; a folder without git shows nothing", async () => {
+  const before = (await post('/agents/api/workspace', undefined, 'GET')).projects;
+  await post('/agents/api/projects', { projects: [...before, { id: 'ahead', label: 'Ahead', cwd: AHEAD }] });
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?project=ahead`);
+    const bar = p.locator('.phone-stack .project-screen .git-bar');
+    await bar.getByRole('button', { name: /Branch feature/ }).waitFor();
+    for (const text of ['main branch: main', '1 ahead, 0 behind main', '1 uncommitted']) await bar.getByText(text).waitFor();
+    const link = bar.getByRole('list', { name: 'Open pull requests' }).getByRole('link', { name: /A coloured banner/ });
+    await link.waitFor();
+    assert.match(await link.getAttribute('href'), /github\.com\/example\/board-repo\/pull\/\d+$/);
+    assert.match(await link.textContent(), /Draft/);
+    assert.ok((await link.boundingBox()).height >= 44, 'a touch target');
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
+    await p.screenshot({ path: `${SHOTS}/phone-project-git.png` });
+    await p.goto(`${BASE}/?project=pocket`);
+    await p.locator('.phone-stack .project-screen .chat-row').first().waitFor();
+    await p.waitForTimeout(500);
+    assert.equal(await p.locator('.phone-stack .project-screen .git-bar').count(), 0);
+  } finally { await c.close(); await post('/agents/api/projects', { projects: before }); }
+});
+
 await check('a gone project says so', async () => {
   const [c, p] = await cold();
   try {
@@ -199,7 +294,7 @@ await check('a row tapped right after a swipe keeps that tab under the screen, s
     // the swipe lands and the row is tapped in the same moment, before the pager's settle (120ms) writes tab=
     await p.evaluate(() => {
       const el = document.querySelector('.phone-pager');
-      el.scrollTo({ left: el.clientWidth, behavior: 'instant' });
+      el.scrollTo({ left: 0, behavior: 'instant' });
       [...el.querySelectorAll('section[aria-label=Overview] .session-open')].find((b) => b.textContent.includes('asker chat')).click();
     });
     await p.locator('.phone-stack .chat-pane').waitFor();
@@ -257,7 +352,7 @@ await check('no bar when usage is unknown', async () => {
   } finally { await c.close(); }
 });
 
-await check('Overview shows usage, a waiting request with Allow, and a finished chat', async () => {
+await check('Overview shows usage, a waiting request with Allow, and a finished chat under Idle', async () => {
   const asker = await chatIn('pocket', 'overview asker');
   await post(`/agents/api/sessions/${asker.id}/send`, { text: 'run' });
   const finished = await chatIn('pocket', 'overview finished');
@@ -270,19 +365,26 @@ await check('Overview shows usage, a waiting request with Allow, and a finished 
     await row.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 10000 });
     await tab.locator('.chat-row', { hasText: 'overview finished' }).waitFor();
     await tab.locator('.usage-window', { hasText: '5 hours' }).waitFor();
-    assert.deepEqual(await tab.locator('h2').allTextContents(), ['Usage', 'Needs you', 'Finished']);
+    assert.deepEqual(await tab.locator('h2').allTextContents(), ['Usage', 'Needs you', 'Idle']);
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
     await p.waitForTimeout(300);
+    // a finger finds 44px on every control, and the card's menu does not lie over its Allow
+    assert.deepEqual(await tab.evaluate((t) => [...t.querySelectorAll('.session-row button:not(.session-open)')].filter((b) => {
+      b.scrollIntoView({ block: 'center' });
+      const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+      return ![-21, 0, 21].every((d) => b.contains(document.elementFromPoint(x, y + d)));
+    }).map((b) => b.getAttribute('aria-label') || b.textContent)), []);
+    await tab.evaluate((t) => t.querySelectorAll('*').forEach((e) => { e.scrollTop = 0; }));
     await p.screenshot({ path: `${SHOTS}/phone-overview.png` });
     // a sideways drag that starts in the request text stays on this tab, either way
     await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', -300);
     await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', 300);
     assert.match(p.url(), /tab=overview/);
-    assert.ok(await p.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft - el.clientWidth) < 2; }), 'the pager still shows Overview');
-    // not held for good, and a tab a little too wide (large font) still swipes: a plain spot moves on to Board
+    assert.ok(await p.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft) < 2; }), 'the pager still shows Overview');
+    // not held for good, and a tab a little too wide (large font) still swipes: a plain spot moves on to Projects
     await p.evaluate(() => { const d = document.createElement('div'); d.className = 'too-wide'; d.style.cssText = 'width:420px;height:1px'; document.querySelector('.phone-pager section[aria-label=Overview] h2').after(d); });
     await swipe(p, '.phone-pager section[aria-label=Overview] h2', -300);
-    await p.waitForFunction(() => /tab=board/.test(location.search), null, { timeout: 5000 });
+    await p.waitForFunction(() => !/tab=/.test(location.search), null, { timeout: 5000 });
     await p.evaluate(() => document.querySelector('.too-wide').remove());
     await p.getByRole('button', { name: 'Overview', exact: true }).tap();
     await p.waitForFunction(() => /tab=overview/.test(location.search), null, { timeout: 5000 });
@@ -300,18 +402,35 @@ await check('Overview shows usage, a waiting request with Allow, and a finished 
   } finally { await c.close(); }
 });
 
-await check('Overview never lists a working chat that needs nothing', async () => {
+await check('Overview lists working chats and terminals too, needs you first, and a tap opens each kind', async () => {
   const worker = await chatIn('pocket', 'overview worker');
   await post(`/agents/api/sessions/${worker.id}/send`, { text: 'wait' }); // the stand-in keeps working
+  const asker = await chatIn('pocket', 'overview second asker');
+  await post(`/agents/api/sessions/${asker.id}/send`, { text: 'run' });
   const [c, p] = await cold();
   try {
+    // a ticket's chats and a waiting ticket, added to what the service says: running a real one is board-e2e's job
+    await c.route('**/agents/api/workspace', async (route) => {
+      const res = await route.fetch(), w = await res.json();
+      const step = (id, name, state) => ({ id, name, state, ticket: 't_x', provider: 'claude', cwd: DOCS, line: '' });
+      await route.fulfill({ response: res, json: { ...w, steps: [step('s_live', '#7 Banner · Build', 'working'), step('s_old', '#7 Banner · Plan', 'done')], tickets: [{ id: 't_y', name: '#8 Questions', line: 'Which colour?', state: 'needs' }] } });
+    });
     await p.goto(`${BASE}/?tab=overview`);
     const tab = p.locator('.phone-pager section[aria-label=Overview]');
-    await tab.locator('.usage-window').first().waitFor();
-    const state = async () => (await post('/agents/api/workspace', undefined, 'GET')).sessions.find((s) => s.id === worker.id)?.state;
-    assert.equal(await state(), 'working');
-    await p.waitForTimeout(3500); // a workspace poll that knows it is working
-    assert.equal(await tab.getByText('overview worker').count(), 0);
+    const group = (name) => tab.locator('section', { has: p.locator('h2', { hasText: name }) });
+    await group('Working').locator('.chat-row', { hasText: 'overview worker' }).waitFor({ timeout: 10000 });
+    assert.match(await group('Working').locator('.chat-row', { hasText: 'overview worker' }).textContent(), /Claude working:/);
+    await group('Needs you').locator('.waiting-card', { hasText: 'overview second asker' }).waitFor();
+    await group('Idle').locator('.session-row', { hasText: 'phterm' }).waitFor();
+    assert.deepEqual((await tab.locator('h2').allTextContents()).slice(1), ['Needs you', 'Working', 'Idle']);
+    assert.equal(await tab.getByText('#7 Banner · Plan').count(), 0, 'a finished step stays out');
+    assert.equal(await tab.getByRole('button', { name: 'Actions for #7 Banner · Build' }).count(), 0, "a ticket's chat is not closed from here");
+    for (const [row, url] of [['overview worker', `s=${worker.id}`], ['#7 Banner · Build', 's=s_live'], ['phterm', 'term=phterm'], ['#8 Questions', 'ticket=t_y']]) {
+      await tab.locator('.session-row', { hasText: row }).locator('.session-open').tap();
+      await p.waitForFunction((u) => location.search.includes(u), url, { timeout: 5000 });
+      await p.goBack();
+      await p.waitForFunction((u) => !location.search.includes(u), url, { timeout: 5000 });
+    }
   } finally { await c.close(); }
 });
 

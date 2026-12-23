@@ -2,7 +2,7 @@
 
 // The board, a software factory: start a ticket, answer what its plan step asks, and come back for its pull request. Its card follows
 // the step that is running. Everything about the ticket is in it: the questions, the plan, the tickets inside it, and every step's chat.
-// Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone one column shows at a time.
+// Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone the columns are one list, under folding headings.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, MessageSquarePlus, MessagesSquare, Plus, Settings2, Rocket, SquareKanban, Trash2, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -25,7 +25,7 @@ import LiveView from './live-view';
 import RunView, { RunState } from './pipeline-run';
 import Pipelines from './pipelines';
 import { mayLeave } from '../../lib/unsaved';
-import { ticketGraph } from '../../lib/live';
+import { MAX_ROUNDS, roundsNow, ticketGraph } from '../../lib/live';
 import { agentApi, PROVIDERS } from '../../lib/chat';
 
 const ROLES = [['backlog', 'Backlog (new tickets land here)'], ['todo', 'To-do (waiting to start)'], ['work', 'Working (dropping a card here starts it)'], ['needs', 'Needs you'], ['done', 'Done']];
@@ -374,6 +374,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const sessions = t.steps ? Object.values(t.steps).flatMap(sessionsOf) : [];
   const needy = sessions.find((s) => s.live?.ask?.kind === 'permission') || sessions.find((s) => s.live?.state === 'needs');
   const permit = needy?.live.ask?.kind === 'permission' && needy;
+  // fixes at work now: the run keeps them on the record of the step that sent the work back
+  const fixes = t.workflow?.nodes.filter((n) => t.steps?.[n.id]?.fix && ['running', 'asking'].includes(t.steps[n.id].state) && t.steps[n.id].session) || [];
   const gated = t.workflow?.nodes.filter((n) => t.steps?.[n.id]?.state === 'gated') || [];
   const done = board.columns.find((c) => c.role === 'done')?.id;
   const parent = t.parent && tickets.find((x) => x.id === t.parent);
@@ -426,6 +428,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
         <Button size="sm" variant="ghost" onClick={() => onSession(permit.session)}>Open chat</Button></div></div>}
     {needy && !permit && <div className="ticket-needs flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm break-words">Needs you: {needy.live.line}</p><Button size="sm" onClick={() => onSession(needy.session)}>Open chat</Button></div>}
+    {fixes.map((n) => { const s = t.steps[n.id]; return <div key={n.id} className="ticket-fix flex flex-wrap items-center gap-2 rounded-xl border p-3"><p className="min-w-0 flex-1 text-sm break-words">{t.workflow.nodes.find((x) => x.id === n.back)?.name} is fixing what {n.name} found, round {roundsNow(s)} of {MAX_ROUNDS}{s.live?.line ? ` · ${s.live.line}` : ''}</p><Button size="sm" className="max-md:h-11" onClick={() => onSession(s.session)}>Open chat</Button></div>; })}
     {gated.map((n) => <div key={n.id} className="ticket-gate flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm">{n.name} waits for your OK to start.</p><Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button></div>)}
     {(t.state === 'failed' || t.state === 'stopped') && <Resume t={t} onSend={(note) => act('continue', { note })}/>}
     {lost.length > 0 && <p className="ticket-lost rounded-xl border border-l-2 border-l-destructive p-3 text-sm">Could not be built: {lost.map((k, i) => <span key={k.id}>{i > 0 && ', '}<button type="button" className="underline max-md:min-h-11 max-md:px-1" onClick={() => onOpen(k.id)}>#{k.n} {k.title}</button></span>)}</p>}
@@ -445,10 +448,11 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
     {(reported.length > 0 || t.work?.notes || t.qa?.length > 0) && <div className="ticket-parts flex flex-col gap-1">
       {reported.map((n) => { const s = t.steps[n.id]; return <Fragment key={n.id}>
         {s.notes && <Part label={`${n.name}’s report`}><Markdown text={s.notes}/></Part>}
-        {s.rounds?.map((r, i) => <Part key={i} className="ticket-round" label={`${n.name} sent it back (${i + 1}): ${r.fixed ? 'fixed' : s.fix && s.state === 'running' && i === s.rounds.length - 1 ? 'being fixed' : 'not fixed yet'}`}>
+        {s.rounds?.map((r, i) => { const now = fixes.includes(n) && i === s.rounds.length - 1; return <Part key={i} className="ticket-round" label={`${n.name} sent it back (${i + 1}): ${r.fixed ? 'fixed' : now ? 'being fixed' : 'not fixed yet'}`}>
+          {now && <Button size="sm" variant="ghost" onClick={() => onSession(s.session)}>Open chat</Button>}
           <div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {n.name} found</h5>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div><Markdown text={r.found}/>
           {r.fixed && <><div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {t.workflow.nodes.find((x) => x.id === n.back)?.name} did about it</h5>{r.fixedBy && <Button size="xs" variant="ghost" onClick={() => onSession(r.fixedBy)}>Open chat</Button>}</div><Markdown text={r.fixed}/></>}
-        </Part>)}
+        </Part>; })}
       </Fragment>; })}
       {t.work?.notes && <Part label="What was built">{t.work.session && <Button size="sm" variant="ghost" onClick={() => onSession(t.work.session)}>Open chat</Button>}<Markdown text={t.work.notes}/></Part>}
       {t.qa?.length > 0 && <Part label={`What you decided (${t.qa.length})`}>
@@ -475,7 +479,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
 
 function Columns({ board, tickets, narrow, onOpen, onMove }) {
   const visible = tickets.filter((t) => !t.nested); // what is inside a ticket shows in it
-  const [col, setCol] = useState(board.columns[0]?.id);
+  const [folded, setFolded] = useState(() => { try { return JSON.parse(localStorage.getItem('homebot-board-folded')) || {}; } catch { return {}; } }); // the phone's headings, by column id
+  const fold = (id, open) => { const next = { ...folded, [id]: !open }; setFolded(next); try { localStorage.setItem('homebot-board-folded', JSON.stringify(next)); } catch {} };
   const [over, setOver] = useState('');
   // sessions running here, as the service counts them for the limit: while a step's findings are fixed, the builder's column has them
   const busy = (c) => tickets.reduce((all, t) => all + Object.entries(t.steps || {}).reduce((n, [id, s]) => {
@@ -483,20 +488,26 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
     return n + (by?.column === c.id ? sessionsOf(s).filter((r) => r.state === 'running').length : 0);
   }, 0), 0);
   const sort = (list) => [...list].sort((a, b) => ['urgent', 'high', 'medium', 'low'].indexOf(a.priority) - ['urgent', 'high', 'medium', 'low'].indexOf(b.priority) || b.updated - a.updated);
-  const column = (c) => { const list = sort(visible.filter((t) => t.column === c.id)); return <section key={c.id} aria-label={c.name}
-    className={`board-column flex min-h-0 flex-col gap-2 rounded-xl bg-muted/40 p-2 ${narrow ? '' : 'w-72 shrink-0'} ${over === c.id ? 'ring-2 ring-ring' : ''}`}
-    onDragOver={(e) => { e.preventDefault(); setOver(c.id); }} onDragLeave={() => setOver('')} onDrop={(e) => { e.preventDefault(); setOver(''); onMove(e.dataTransfer.getData('text/plain'), c.id); }}>
-    {!narrow && <h3 className="flex items-center gap-2 px-1 py-1 text-xs font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>
-      <span className="rounded-full bg-muted px-2 tabular-nums" title={c.wip ? 'Working here / limit' : 'Cards'}>{c.wip ? `${busy(c)}/${c.wip}` : list.length}</span></h3>}
-    <div className="stagger flex min-h-12 flex-col gap-2 overflow-y-auto">{list.map((t) => <Card key={t.id} board={board} t={t} all={tickets} onOpen={onOpen}/>)}</div>
-  </section>; };
-  if (narrow) {
-    const c = board.columns.find((x) => x.id === col) || board.columns[0];
-    return <div className="flex min-h-0 flex-col gap-2">
-      <Pick label="Column" value={c.id} onChange={setCol} items={board.columns.map((x) => [x.id, `${x.name} (${visible.filter((t) => t.column === x.id).length})`])}/>
-      {column(c)}
-    </div>;
-  }
+  const column = (c) => {
+    const list = sort(visible.filter((t) => t.column === c.id));
+    const count = <span className="rounded-full bg-muted px-2 tabular-nums" title={c.wip ? 'Working here / limit' : 'Cards'}>{c.wip ? `${busy(c)}/${c.wip}` : list.length}</span>;
+    const drop = { onDragOver: (e) => { e.preventDefault(); setOver(c.id); }, onDragLeave: () => setOver(''), onDrop: (e) => { e.preventDefault(); setOver(''); onMove(e.dataTransfer.getData('text/plain'), c.id); } };
+    const cards = list.map((t) => <Card key={t.id} board={board} t={t} all={tickets} onOpen={onOpen}/>);
+    const look = `board-column flex flex-col rounded-xl ${over === c.id ? 'ring-2 ring-ring' : ''}`;
+    if (narrow) return <Collapsible key={c.id} open={!folded[c.id]} onOpenChange={(open) => fold(c.id, open)} render={<section aria-label={c.name} className={look} {...drop}/>}>
+      {/* stays at the top while its tickets scroll under it; -top-3 covers the pane's padding */}
+      <h3 className="sticky -top-3 z-10 bg-background">
+        <CollapsibleTrigger render={<Button variant="ghost" className="h-11 w-full justify-start bg-muted/40 text-xs font-semibold text-muted-foreground [&[data-panel-open]>svg]:rotate-90"/>}>
+          <ChevronRight className="transition-transform motion-reduce:transition-none" aria-hidden="true"/><span className="flex-1 text-left">{c.name}</span>{count}</CollapsibleTrigger></h3>
+      <CollapsibleContent>{list.length > 0 && <div className="stagger flex flex-col gap-2 pt-2">{cards}</div>}</CollapsibleContent>
+    </Collapsible>;
+    return <section key={c.id} aria-label={c.name} className={`${look} min-h-0 w-72 shrink-0 gap-2 bg-muted/40 p-2`} {...drop}>
+      <h3 className="flex items-center gap-2 px-1 py-1 text-xs font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>{count}</h3>
+      <div className="stagger flex min-h-12 flex-col gap-2 overflow-y-auto">{cards}</div>
+    </section>;
+  };
+  // a phone: every column in one list, which the pane scrolls
+  if (narrow) return <div className="flex flex-col gap-2">{board.columns.map(column)}</div>;
   return <div className="flex h-full min-h-0 gap-3 overflow-x-auto pb-1">{board.columns.map(column)}</div>;
 }
 

@@ -10,7 +10,7 @@ import StatusDot from './status-dot';
 
 function Actions({ name, className, onRename, onClose, extra }) {
   return <DropdownMenu>
-    <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" className={cn('pointer-fine:opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100', className)}/>} aria-label={`Actions for ${name}`}><MoreHorizontal/></DropdownMenuTrigger>
+    <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" className={cn('pointer-fine:opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 max-md:bottom-2.5 max-md:after:absolute max-md:after:-inset-[11px]', className)}/>} aria-label={`Actions for ${name}`}><MoreHorizontal/></DropdownMenuTrigger>
     <DropdownMenuContent className="w-36">
       <DropdownMenuGroup>
         {extra}
@@ -35,7 +35,7 @@ export default function SessionRow({ name, title, active, state, says, icon: Ico
         </span>
       </span>
     </SidebarMenuButton>
-    <Actions name={name} className="absolute right-2 bottom-1.5" extra={extra} onRename={onRename} onClose={onClose}/>
+    {onRename && <Actions name={name} className="absolute right-2 bottom-1.5" extra={extra} onRename={onRename} onClose={onClose}/>}
   </SidebarMenuItem>;
 }
 
@@ -46,9 +46,9 @@ export function WaitingRow({ name, title, icon: Icon, tone, says, command, class
       <Icon className={cn('size-4 shrink-0', tone)} aria-hidden="true"/>
       <SidebarMenuButton className="session-open h-(--row) w-auto min-w-0 shrink gap-0 p-0 hover:bg-transparent" title={title} onClick={onOpen}><span className="truncate">{name}</span></SidebarMenuButton>
       <em className="blocked min-w-0 flex-1 truncate text-xs text-muted-foreground not-italic" title={typeof says === 'string' ? says : undefined}>{says}</em>
-      {onRename && <Actions name={name} onRename={onRename} onClose={onClose}/>}
+      {onRename && <Actions name={name} className="max-md:relative max-md:bottom-0" onRename={onRename} onClose={onClose}/>}
     </div>
-    <div className="flex min-h-6 items-start gap-1 pl-5.5">
+    <div className="flex min-h-6 items-start gap-1 pl-5.5 max-md:items-center max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
       {/* whole, never cut: the server lets the list answer only requests short enough to be read here */}
       <code className="ask-detail max-h-24 min-w-0 flex-1 overflow-auto py-1 font-mono text-xs leading-4 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{command}</code>
       {children}

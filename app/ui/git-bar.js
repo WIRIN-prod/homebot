@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import ReviewSheet from './review';
 import MergeButton from './merge-pr';
 import { Problem } from './forms';
+import { cn } from 'cn';
 import { agentApi, ago } from '../../lib/chat';
 
 // info: undefined while reading, null when an older agent service cannot say
@@ -42,6 +43,45 @@ export function usePr(cwd, info, round) {
   return got?.key === key ? got.pr : undefined;
 }
 
+// the project's open pull requests: asked when it shows and when the page is looked at again. undefined until read, null when GitHub cannot say
+export function usePulls(cwd, info) {
+  const [got, setGot] = useState(null);
+  const key = info?.web ? cwd : '';
+  useEffect(() => {
+    if (!key) return;
+    let stale = false;
+    const load = () => agentApi(`git/prs?cwd=${encodeURIComponent(key)}`).then((d) => d.pulls, () => null).then((pulls) => { if (!stale) setGot({ key, pulls }); });
+    const seen = () => { if (!document.hidden) load(); };
+    load();
+    document.addEventListener('visibilitychange', seen);
+    return () => { stale = true; document.removeEventListener('visibilitychange', seen); };
+  }, [key]);
+  return key && got?.key === key ? got.pulls : undefined;
+}
+
+export function PullList({ pulls, className }) {
+  if (pulls === undefined) return null;
+  if (!pulls?.length) return <p className={cn('git-pulls text-xs text-muted-foreground', className)}>{pulls ? 'No open pull requests' : 'Open pull requests could not be read'}</p>;
+  return <ul className={cn('git-pulls flex min-w-0 flex-col text-xs', className)} aria-label="Open pull requests">
+    {pulls.map((p) => <li key={p.number} className="flex min-w-0">
+      <a href={p.url} target="_blank" rel="noopener noreferrer" title={p.headRefName} className="flex min-w-0 items-center gap-1.5 rounded-md py-0.5 hover:underline focus-visible:shadow-(--glow) max-md:min-h-11">
+        <GitPullRequest className="size-3.5 shrink-0" aria-hidden/><span className="shrink-0 text-muted-foreground">#{p.number}</span><span className="truncate">{p.title}</span>
+        {p.isDraft && <span className="shrink-0 text-muted-foreground">Draft</span>}
+      </a>
+    </li>)}
+  </ul>;
+}
+
+// where a project stands against its main branch; nothing where there is nothing to compare
+export function MainFacts({ info, className }) {
+  const { vsMain } = info;
+  if (!vsMain) return null;
+  return <>
+    <span className={className}>main branch: {info.main}</span>
+    {(info.detached || info.branch !== info.main) && <span className={className}>{vsMain.ahead} ahead, {vsMain.behind} behind {vsMain.ref}</span>}
+  </>;
+}
+
 // cwd: where it can be merged from; an open pull request then gets Merge
 export function PrLink({ info, pr, cwd }) {
   const [merged, setMerged] = useState('');
@@ -57,9 +97,11 @@ export function PrLink({ info, pr, cwd }) {
   return link(`${info.web}/compare/${encodeURIComponent(info.branch)}?expand=1`, GitPullRequest, 'Create PR', 'Opens GitHub, where you write and submit it');
 }
 
-export default function GitBar({ cwd, round, onComment }) {
+// project: on a project's page, which also says where it stands against main and lists its open pull requests
+export default function GitBar({ cwd, round, onComment, project }) {
   const { info, error, setInfo, reload } = useGit(cwd, round);
   const pr = usePr(cwd, info, round);
+  const pulls = usePulls(project ? cwd : '', info);
   const [refused, setRefused] = useState('');
   const [changes, setChanges] = useState(false);
   useEffect(() => { setRefused(''); }, [cwd]);
@@ -82,7 +124,7 @@ export default function GitBar({ cwd, round, onComment }) {
   if (error) return <p className="git-bar px-2 text-xs text-muted-foreground">Git details: {error}</p>;
   if (!info?.repo) return null;
   const [last] = info.commits;
-  return <div className="git-bar flex flex-col gap-1" role="group" aria-label="Git">
+  return <div className={cn('git-bar flex flex-col gap-1', project && 'max-md:[&_:is(a,button)]:min-h-11')} role="group" aria-label="Git">
     <div className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
       <DropdownMenu onOpenChange={(open) => open && reload()}>
         <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="git-branch max-w-56 text-foreground"/>} aria-label={`Branch ${info.branch}. Change branch`}>
@@ -97,8 +139,9 @@ export default function GitBar({ cwd, round, onComment }) {
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      {info.ahead > 0 && <span className="px-1">{info.ahead} ahead</span>}
-      {info.behind > 0 && <span className="px-1">{info.behind} behind</span>}
+      {info.ahead > 0 && <span className="px-1">{info.ahead} ahead{project && ' of its remote copy'}</span>}
+      {info.behind > 0 && <span className="px-1">{info.behind} behind{project && ' its remote copy'}</span>}
+      {project && <MainFacts info={info} className="px-1"/>}
       {!info.detached && info.origin && (info.ahead > 0 || !info.upstream) && <Button variant="ghost" size="xs" className="git-push" disabled={!!busy} onClick={() => setPushing(true)}>{busy === 'push' ? <Spinner data-icon="inline-start"/> : <ArrowUpFromLine data-icon="inline-start"/>}Push</Button>}
       {info.behind > 0 && <Button variant="ghost" size="xs" className="git-pull" disabled={!!busy} onClick={() => sync('pull')}>{busy === 'pull' ? <Spinner data-icon="inline-start"/> : <ArrowDownToLine data-icon="inline-start"/>}Pull</Button>}
       {info.dirty > 0
@@ -120,6 +163,7 @@ export default function GitBar({ cwd, round, onComment }) {
       </DropdownMenu>}
       <span className="ml-auto flex items-center"><PrLink info={info} pr={pr} cwd={cwd}/></span>
     </div>
+    {project && <PullList pulls={pulls} className="px-2"/>}
     <Problem>{refused}</Problem>
     <AlertDialog open={pushing} onOpenChange={setPushing}>
       <AlertDialogContent>

@@ -49,7 +49,8 @@ test('what review finds goes back to the builder, then review checks again', asy
   assert.notEqual(fixing.chat, first);
   const session = workspace.view().sessions.find((s) => s.id === fixing.session);
   assert.equal(session.model, 'sonnet'); assert.equal(session.ticket, id);
-  assert.deepEqual([card(tasks, id).column, card(tasks, id).line], ['building', 'Implement: fixing, round 1 of 3']);
+  assert.equal(card(tasks, id).column, 'building');
+  assert.match(card(tasks, id).line, /^Implement: fixing, round 1 of 3 · Review waits( · |$)/);
   assert.equal((await tasks.status(id, 'review')).state, 'running', 'Prefect sees one step');
   const [text] = await said(hub, fixing.chat);
   assert.match(text, /The toggle forgets\./); assert.match(text, /Report of the "Plan" step:\nplan report/); assert.match(text, /Report of the "Implement" step:\nimplement report/);
@@ -58,7 +59,7 @@ test('what review finds goes back to the builder, then review checks again', asy
 
   const again = await until(() => { const s = step(tasks, id); return s.state === 'running' && !s.fix && s.chat && s; });
   assert.equal(workspace.view().sessions.find((s) => s.id === again.session).model, 'haiku');
-  assert.equal(card(tasks, id).column, 'review');
+  assert.deepEqual([card(tasks, id).column, card(tasks, id).line], ['review', 'Review: checking again, round 1 of 3']);
   const [check] = await said(hub, again.chat);
   assert.match(check, /The toggle forgets\./); assert.match(check, /It remembers now\./);
   await report(tasks, id, 'review', { notes: 'Ready.' });
