@@ -44,7 +44,8 @@ export function forward(target) {
   const ok = (req) => (req.headers.cookie || '').split(/;\s*/).includes(`${COOKIE(target)}=${key}`);
   const upstream = (req) => ({ host: '127.0.0.1', port: target, method: req.method, path: req.url,
     headers: { ...req.headers, host: `localhost:${target}` } });
-  const srv = http.createServer((req, res) => {
+  // a request must never end the process: parsing it, or passing it on, can throw
+  const srv = http.createServer((req, res) => { try {
     const u = new URL(req.url, 'http://x');
     if (u.searchParams.get('tl') === key) {
       u.searchParams.delete('tl');
@@ -55,9 +56,12 @@ export function forward(target) {
     const up = http.request(upstream(req), (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
     up.on('error', (e) => { if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`localhost:${target} is not answering (${e.code})`); });
     req.pipe(up);
-  });
+  } catch { if (!res.headersSent) res.writeHead(400); res.end(); } });
+  const socks = new Set(); // to cut open connections when the forward closes
+  srv.on('connection', (s) => { socks.add(s); s.on('close', () => socks.delete(s)); });
   // websockets (hot reload) are passed through as raw TCP after the upgrade request
   srv.on('upgrade', (req, sock, head) => {
+    sock.on('error', () => {});
     if (!ok(req)) return sock.destroy();
     const up = net.connect(target, '127.0.0.1', () => {
       up.write(`${req.method} ${req.url} HTTP/1.1\r\n${Object.entries({ ...req.headers, host: `localhost:${target}` }).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`);
@@ -69,7 +73,7 @@ export function forward(target) {
   return new Promise((resolve, reject) => {
     srv.once('error', reject);
     srv.listen(0, process.env.HOST || '0.0.0.0', () => {
-      const f = { port: srv.address().port, key, server: srv };
+      const f = { port: srv.address().port, key, close: () => { srv.close(); for (const s of socks) s.destroy(); } };
       forwards.set(target, f); resolve(f);
     });
   });
@@ -77,5 +81,8 @@ export function forward(target) {
 
 // stop forwarding ports nothing listens on any more
 export function pruneForwards(open) {
-  for (const [p, f] of forwards) if (!open.has(p)) { f.server.close(); forwards.delete(p); }
+  for (const [p, f] of forwards) if (!open.has(p)) { f.close(); forwards.delete(p); }
 }
+
+// a device was removed or the server token replaced: forward keys are not tied to a device, so all of them go
+export const closeForwards = () => pruneForwards(new Set());

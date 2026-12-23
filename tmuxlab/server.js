@@ -7,12 +7,12 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import pty from 'node-pty';
-import { CONF, httpErr, sleep, resolveCwd, loadConf, saveConf, NAME_RE } from './lib/util.js';
-import { TMUX, SOCK, tmux, sess, tgt, listPanes, shape, startCmd, setProject, storedCmd, interrupt, killViews, VIEW_RE } from './lib/tmux.js';
+import { CONF, httpErr, sleep, resolveCwd, loadConf, saveConf, NAME_RE, lit } from './lib/util.js';
+import { TMUX, SOCK, tmux, sess, tgt, listPanes, shape, startCmd, setProject, storedCmd, interrupt, killViews, VIEW_RE, sessionId } from './lib/tmux.js';
 import { claudeHistory, codexHistory } from './lib/agents.js';
 import * as G from './lib/git.js';
 import { stats, openPorts } from './lib/stats.js';
-import { forward } from './lib/ports.js';
+import { forward, closeForwards } from './lib/ports.js';
 import * as auth from './lib/auth.js';
 import * as rs from './lib/restore.js';
 import * as logs from './lib/logs.js';
@@ -23,6 +23,12 @@ import { startWatcher, prompts, status, agentState, unread, lastRuns, notify } f
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +(process.env.PORT || 7681);
 const HOST = process.env.HOST || '0.0.0.0';
+
+const fixed = process.env.TMUXLAB_TOKEN;
+if (fixed && (fixed.length < 16 || /change-?me|replace-with/i.test(fixed))) {
+  console.error('TMUXLAB_TOKEN is too easy to guess: use 16 or more random characters (openssl rand -base64 24), or leave it unset.');
+  process.exit(1);
+}
 
 // --- auth: one shared secret, generated on first run ---
 const tokenFile = path.join(CONF, 'token');
@@ -60,10 +66,10 @@ async function addStep(name, cwd, st, splitOf) {
   let where;
   if (st.split && splitOf !== undefined) {
     where = (await tmux('split-window', st.split === 'down' ? '-v' : '-h', '-P', '-F', '#{window_index}.#{pane_index}',
-      '-t', tgt(name, splitOf), '-c', cwd || '#{pane_current_path}')).trim();
+      '-t', tgt(name, splitOf), '-c', cwd ? lit(cwd) : '#{pane_current_path}')).trim();
   } else {
     where = (await tmux('new-window', '-P', '-F', '#{window_index}', '-t', `=${sess(name)}:`,
-      ...(cwd ? ['-c', cwd] : []), ...(label ? ['-n', label] : []))).trim();
+      ...(cwd ? ['-c', lit(cwd)] : []), ...(label ? ['-n', lit(label)] : []))).trim();
   }
   await startCmd(tgt(name, where), stepCmd(st));
   return where;
@@ -85,7 +91,7 @@ async function createSession({ name, cwd, stack, worktree, project, ...st }) {
   const steps = stack ? loadConf('stacks').find((s) => s.id === stack)?.windows : [st];
   if (!steps) throw httpErr(400, `no stack ${stack}`);
   const label = stepLabel(steps[0]);
-  await tmux('new-session', '-d', '-s', name, '-c', dir, '-x', '200', '-y', '50', ...(label ? ['-n', label] : []));
+  await tmux('new-session', '-d', '-s', name, '-c', lit(dir), '-x', '200', '-y', '50', ...(label ? ['-n', lit(label)] : []));
   if (project) await setProject(name, project);
   const first = (await tmux('display-message', '-p', '-t', `=${name}:`, '#{window_index}')).trim();
   await startCmd(tgt(name, first), stepCmd(steps[0]));
@@ -134,7 +140,7 @@ const routes = [
   }],
   ['POST', r(`${W}/rename`), async ([s, w], b) => {
     if (typeof b.to !== 'string' || !b.to || b.to.length > 64) throw httpErr(400, 'bad name');
-    await tmux('rename-window', '-t', tgt(s, w.split('.')[0]), b.to); return {};
+    await tmux('rename-window', '-t', tgt(s, w.split('.')[0]), lit(b.to)); return {};
   }],
   // pin an agent to the top of the Agents list (kept on the pane, so every device sees it), or mark its finished work unread
   ['POST', r(`${W}/pin`), async ([s, w], b) => {
@@ -263,17 +269,17 @@ const routes = [
   ['GET', r('/api/devices'), (_, __, ___, who) => ({ self: who.id, devices: auth.list() })],
   ['POST', r('/api/devices'), (_, b) => auth.issue({ name: b.name })],
   ['POST', r('/api/devices/self/name'), (_, b, __, who) => { if (!who.master) auth.rename(who.id, b.name || 'Device'); return {}; }],
-  ['DELETE', r('/api/devices/([0-9a-f]{12})'), ([id]) => { if (!auth.revoke(id)) throw httpErr(404, 'no such device'); return {}; }],
+  ['DELETE', r('/api/devices/([0-9a-f]{12})'), ([id]) => { if (!auth.revoke(id)) throw httpErr(404, 'no such device'); closeForwards(); dropStale(); return {}; }],
   ['POST', r('/api/share'), async (_, b) => {
     const hours = b.hours | 0;
     if (!NAME_RE.test(b.session || '') || !(await listSessions()).some((s) => s.name === b.session)) throw httpErr(404, 'no such session');
     if (hours < 1 || hours > 168) throw httpErr(400, 'a link lasts 1 to 168 hours');
-    return auth.issue({ name: `View link: ${b.session}`, role: 'view', session: b.session, hours });
+    return auth.issue({ name: `View link: ${b.session}`, role: 'view', session: b.session, sid: await sessionId(b.session), hours });
   }],
   ['POST', r('/api/token/rotate'), () => {
     if (process.env.TMUXLAB_TOKEN) throw httpErr(400, 'the server token is set by TMUXLAB_TOKEN; change it there');
     TOKEN = crypto.randomBytes(24).toString('base64url');
-    fs.writeFileSync(tokenFile, TOKEN, { mode: 0o600 }); setMaster(TOKEN);
+    fs.writeFileSync(tokenFile, TOKEN, { mode: 0o600 }); setMaster(TOKEN); closeForwards(); dropStale();
     return {};
   }],
 ];
@@ -283,14 +289,16 @@ async function upload(req, q) {
   const dir = resolveCwd(q.get('dir'));
   const name = path.basename(q.get('name') || 'file').replace(/[^\w.-]/g, '_').slice(-100) || 'file';
   const dest = path.join(dir, '.tmuxlab-uploads');
+  // the folder may come from someone else's repository: a link there would send the file elsewhere
+  if (fs.lstatSync(dest, { throwIfNoEntry: false })?.isDirectory() === false) throw httpErr(400, '.tmuxlab-uploads is not a plain folder');
   fs.mkdirSync(dest, { recursive: true });
   try {
     const ex = path.resolve(dir, (await G.git(dir, 'rev-parse', '--git-path', 'info/exclude')).trim());
     const cur = fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8') : '';
     if (!cur.includes('.tmuxlab-uploads')) { fs.mkdirSync(path.dirname(ex), { recursive: true }); fs.appendFileSync(ex, '\n.tmuxlab-uploads/\n'); }
   } catch {} // not a git repo
-  const file = path.join(dest, `${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}-${name}`);
-  const out = fs.createWriteStream(file, { mode: 0o600 });
+  const file = path.join(dest, `${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}-${crypto.randomBytes(2).toString('hex')}-${name}`);
+  const out = fs.createWriteStream(file, { mode: 0o600, flags: 'wx' }); // never through a link or over a file
   let n = 0;
   await new Promise((res, rej) => {
     req.on('data', (c) => { n += c.length; if (n > 50 << 20) { req.unpipe(out); out.destroy(); fs.rmSync(file, { force: true }); rej(httpErr(413, 'file over 50 MB')); } });
@@ -337,7 +345,7 @@ function serveStatic(url, res) {
   });
 }
 
-const server = http.createServer(async (req, res) => {
+async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   if (!url.pathname.startsWith('/api/')) return serveStatic(decodeURIComponent(url.pathname), res);
   // CORS for the Capacitor app (origin http://localhost); safe because auth is a bearer token, not a cookie
@@ -345,39 +353,62 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('access-control-allow-headers', 'authorization, content-type');
   res.setHeader('access-control-allow-methods', 'GET, POST, PUT, DELETE');
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-  const who = auth.check((req.headers.authorization || '').replace(/^Bearer /, ''));
+  const who = auth.check((req.headers.authorization || '').replace(/^Bearer /, ''), req.socket.remoteAddress);
   if (!who) return send(res, 401, { error: 'unauthorized' });
   // a view-only link can read its one session and nothing else
   const viewer = who.role === 'view';
   if (viewer && !(req.method === 'GET' && ['/api/info', '/api/sessions'].includes(url.pathname))) return send(res, 403, { error: 'this link can only watch' });
   try {
+    // a watch link is for one session, not for a later one with the same name
+    const live = !viewer || await sessionId(who.session) === who.sid;
     if (req.method === 'POST' && url.pathname === '/api/upload') return send(res, 200, await upload(req, url.searchParams));
     for (const [m, re, fn] of routes) {
       const hit = req.method === m && url.pathname.match(re);
       if (!hit) continue;
       const body = m === 'GET' ? {} : await readBody(req);
       const out = await fn(hit.slice(1).map(decodeURIComponent), body, url.searchParams, who);
-      return send(res, 200, viewer && url.pathname === '/api/sessions' ? out.filter((s) => s.name === who.session) : out);
+      return send(res, 200, viewer && url.pathname === '/api/sessions' ? out.filter((s) => live && s.name === who.session) : out);
     }
     send(res, 404, { error: 'no route' });
   } catch (e) {
     send(res, e.code >= 400 && e.code < 600 ? e.code : 500, { error: (e.stderr || e.message || '').trim() });
   }
-});
+}
+// what fails before the routes (an unreadable address) is the caller's fault
+const server = http.createServer((req, res) => handle(req, res).catch(() => send(res, 400, { error: 'bad request' })));
 
 // --- terminal websocket: each connection gets its own view session and a `tmux attach` pty ---
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
+// open terminals by their token, so one that is removed, replaced or expired is cut off
+const open = new Map(); // ws -> { token, who }
+function dropStale() {
+  for (const [ws, c] of open) if (!auth.check(c.token)) ws.terminate();
+}
+setInterval(dropStale, 5000).unref();
+
 server.on('upgrade', (req, sock, head) => {
-  const url = new URL(req.url, 'http://x');
-  const s = url.searchParams.get('s') || '';
-  const who = auth.check((req.headers.authorization || '').replace(/^Bearer /, '') || url.searchParams.get('token')); // header: a proxy adds the key there
-  if (url.pathname !== '/ws' || !who || !NAME_RE.test(s) || (who.role === 'view' && s !== who.session)) {
-    sock.end('HTTP/1.1 401 Unauthorized\r\n\r\n'); return;
-  }
-  wss.handleUpgrade(req, sock, head, (ws) => attach(ws, s, url.searchParams, who.role === 'view').catch((e) => { console.error('attach:', e.message); ws.close(1011); }));
+  sock.on('error', () => {});
+  const refuse = (status) => sock.end(`HTTP/1.1 ${status}\r\n\r\n`);
+  try {
+    const url = new URL(req.url, 'http://x');
+    const s = url.searchParams.get('s') || '';
+    const token = (req.headers.authorization || '').replace(/^Bearer /, '') || url.searchParams.get('token'); // header: a proxy adds the key there
+    const who = auth.check(token, req.socket.remoteAddress);
+    if (url.pathname !== '/ws' || !who || !NAME_RE.test(s) || (who.role === 'view' && s !== who.session)) return refuse('401 Unauthorized');
+    // each terminal is a tmux session and a pty: a key gets a bounded number of them
+    if ([...open.values()].filter((c) => c.who.id === who.id).length >= (who.role === 'view' ? 4 : 64)) return refuse('429 Too Many Requests');
+    wss.handleUpgrade(req, sock, head, (ws) => {
+      ws.on('error', () => ws.terminate()); // an oversized or broken frame must not end the process
+      open.set(ws, { token, who });
+      ws.on('close', () => open.delete(ws));
+      attach(ws, s, url.searchParams, who).catch((e) => { console.error('attach:', e.message); ws.close(1011); });
+    });
+  } catch { refuse('400 Bad Request'); }
 });
 
-async function attach(ws, s, q, readOnly = false) {
+async function attach(ws, s, q, who) {
+  const readOnly = who.role === 'view';
+  const sameSession = async () => !readOnly || await sessionId(s) === who.sid;
   const cols = Math.max(10, Math.min(+q.get('cols') || 80, 500));
   const rows = Math.max(5, Math.min(+q.get('rows') || 24, 300));
   const w = q.get('w');
@@ -385,8 +416,12 @@ async function attach(ws, s, q, readOnly = false) {
   const onEarly = (m) => early.push(m);
   ws.on('message', onEarly);
   const view = `${s}~tl${crypto.randomBytes(4).toString('hex')}`;
-  try { await tmux('new-session', '-d', '-t', `=${s}`, '-s', view, '-x', String(cols), '-y', String(rows)); }
-  catch { ws.close(4404, 'no such session'); return; }
+  // has-session first: new-session -t with an unknown name would start a fresh shell
+  try {
+    if (!(await sameSession())) throw new Error('another session has this name');
+    await tmux('has-session', '-t', `=${s}`);
+    await tmux('new-session', '-d', '-t', `=${s}`, '-s', view, '-x', String(cols), '-y', String(rows));
+  } catch { ws.close(4404, 'no such session'); return; }
   // herdr-style clean panes: the page has its own title and tabs, so tmux's status bar stays hidden unless asked for
   if (q.get('status') !== '1') await tmux('set-option', '-t', `=${view}:`, 'status', 'off').catch(() => {});
   // show the real session name in the status bar, not the internal view name
@@ -395,6 +430,7 @@ async function attach(ws, s, q, readOnly = false) {
     await tmux('set-option', '-t', `=${view}:`, 'status-left', left.trim().replaceAll('#{session_name}', '#{session_group}').replaceAll('#S', '#{session_group}')).catch(() => {});
   }
   const cleanup = () => tmux('kill-session', '-t', `=${view}:`).catch(() => {});
+  if (!(await sameSession())) ws.close(4404, 'no such session');
   if (ws.readyState !== 1) return cleanup();
   // start on the requested window, else wherever the parent session is
   const start = w && /^\d{1,4}$/.test(w) ? w : (await tmux('display-message', '-p', '-t', `=${s}:`, '#{window_index}')).trim();
@@ -403,9 +439,14 @@ async function attach(ws, s, q, readOnly = false) {
   const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: process.env.LANG || 'C.UTF-8' };
   delete env.TMUX; // allow attaching even when the server itself runs inside tmux
   const p = pty.spawn(TMUX, [...SOCK, 'attach-session', ...(readOnly ? ['-f', 'read-only,ignore-size'] : []), '-t', `=${view}`], { name: 'xterm-256color', cols, rows, cwd: os.homedir(), env });
-  p.onData((d) => ws.readyState === 1 && ws.send(d));
+  p.onData((d) => {
+    if (ws.readyState !== 1) return;
+    if (ws.bufferedAmount > 8 << 20) return ws.terminate(); // nobody is reading: do not queue without end
+    ws.send(d);
+  });
   p.onExit(({ exitCode }) => { cleanup(); if (ws.readyState === 1) ws.close(4000 + Math.min(exitCode, 999), 'detached'); });
   const handle = (m) => {
+    if (ws.readyState !== 1) return; // closing: no more input
     const msg = m.toString();
     // control frames are JSON prefixed with \x00; everything else is raw input
     if (msg[0] === '\x00') {

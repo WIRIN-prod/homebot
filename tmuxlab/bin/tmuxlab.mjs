@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONF } from '../lib/util.js';
+import { CONF, lit } from '../lib/util.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -38,8 +38,10 @@ const allPanes = async () => (await api('/api/sessions')).flatMap((s) => s.windo
   question: p.prompt?.question || null, last: p.status?.last || '' }))));
 
 // type text into a pane; several lines go in as one paste, so an agent reads one prompt
-function send(t, text, enter = true) {
-  tmux('send-keys', '-t', t, '-l', text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text);
+// Control characters are dropped: they act as keys in the other program, or end the paste early.
+function send(t, raw, enter = true) {
+  const text = raw.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+  tmux('send-keys', '-t', t, '-l', '--', text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text);
   if (enter) { execFileSync('sleep', ['0.15']); tmux('send-keys', '-t', t, 'Enter'); }
 }
 
@@ -70,7 +72,7 @@ switch (cmd) {
   }
   case 'split': {
     const down = has('--down'), cwd = flag('--cwd'), run = rest().join(' ');
-    const id = tmux('split-window', '-d', down ? '-v' : '-h', '-P', '-F', '#{pane_id}', '-t', here(), ...(cwd ? ['-c', path.resolve(cwd)] : [])).trim();
+    const id = tmux('split-window', '-d', down ? '-v' : '-h', '-P', '-F', '#{pane_id}', '-t', here(), ...(cwd ? ['-c', lit(path.resolve(cwd))] : [])).trim();
     if (run) { tmux('set-option', '-p', '-t', id, '@tl_cmd', run); send(id, run); }
     console.log(id);
     break;
@@ -89,7 +91,7 @@ switch (cmd) {
   }
   case 'read': {
     const t = args.shift() || die('which pane?'), n = Math.max(1, +flag('--lines', 50) || 50);
-    process.stdout.write(tmux('capture-pane', '-p', '-J', '-t', paneId(t), '-S', `-${n}`).replace(/\s+$/, '').split('\n').slice(-n).join('\n') + '\n');
+    process.stdout.write(tmux('capture-pane', '-p', '-J', '-t', paneId(t), '-S', `-${n}`).trimEnd().split('\n').slice(-n).join('\n') + '\n');
     break;
   }
   case 'wait': {

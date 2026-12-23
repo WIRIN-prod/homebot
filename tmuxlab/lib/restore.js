@@ -2,7 +2,7 @@
 // when the machine has rebooted and none of those sessions exist, the client offers to recreate them.
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONF, NAME_RE } from './util.js';
+import { CONF, NAME_RE, lit } from './util.js';
 import { tmux, listPanes, VIEW_RE, SHELLS, startCmd, setProject } from './tmux.js';
 
 const FILE = path.join(CONF, 'snapshot.json');
@@ -61,11 +61,11 @@ export async function restore({ run = true } = {}) {
   const done = [];
   for (const s of snap.sessions) {
     if (live.has(s.name) || !NAME_RE.test(s.name)) continue;
-    const okDir = (d) => (d && fs.existsSync(d) ? d : process.env.HOME);
+    const okDir = (d) => lit(d && fs.existsSync(d) ? d : process.env.HOME);
     let first = true;
     for (const w of s.windows) {
       const p0 = w.panes[0];
-      const name = ['-n', w.name || 'shell'];
+      const name = ['-n', lit(w.name || 'shell')];
       const F = ['-P', '-F', '#{window_index} #{pane_id}'];
       const [idx, id0] = (first
         ? await tmux('new-session', '-d', ...F, '-s', s.name, '-c', okDir(p0.cwd), '-x', '200', '-y', '50', ...name)
