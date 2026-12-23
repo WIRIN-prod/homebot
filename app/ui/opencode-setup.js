@@ -52,13 +52,13 @@ export default function OpencodeSetup({ provider, cwd, onReady, onCustomize, cla
 
   if (!on) return null;
   const box = (title, text, action) => <Alert className={`opencode-setup flex flex-wrap items-center gap-2 ${className}`} role="status">
-    <div className="min-w-48 flex-1">
+    <div className="min-w-64 flex-1">
       <AlertTitle>{title}</AlertTitle>
       <AlertDescription>{text}{error && <span className="block text-destructive">{error}</span>}</AlertDescription>
     </div>
     {action}
   </Alert>;
-  if (status?.state === 'missing') return box('OpenCode is not installed', 'Homebot downloads it onto this server once, about 270 MB.', <Button size="sm" onClick={setUp}>Set up OpenCode</Button>);
+  if (status?.state === 'missing') return box('OpenCode is not installed', <>Homebot already has OpenCode&apos;s official client, but the client only talks to a running OpenCode server. This download is that server: about 270 MB, once. It is kept in <code className="wrap-anywhere">~/.local/share/homebot/opencode</code> on this server.</>, <Button size="sm" onClick={setUp}>Set up OpenCode</Button>);
   if (status?.state === 'installing') return box('Setting up OpenCode', status.message, <Progress className="w-full" value={status.progress} aria-label="Download"/>);
   if (status?.state === 'failed') return box('OpenCode did not start', status.message, <Button size="sm" onClick={setUp}>Try again</Button>);
   if (empty) return box('No model provider yet', 'OpenCode needs a provider and its key before it can answer. Add one in the provider settings.',
