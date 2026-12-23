@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { COOKIE_NAME, createSession, validPassword } from '../../../../lib/auth';
-import { sameOrigin } from '../../../../lib/guard';
+import { readCapped, sameOrigin } from '../../../../lib/guard';
 import { createLimiter } from '../../../../lib/ratelimit';
 
 export const runtime = 'nodejs';
@@ -11,10 +11,15 @@ export async function POST(request) {
     if (!sameOrigin(request.headers.get('origin'), request.headers.get('x-forwarded-host') ?? request.headers.get('host'))) {
       return NextResponse.json({ error: 'That request did not come from Homebot.' }, { status: 403 });
     }
-    const { password } = await request.json();
     // Caddy replaces any client-sent X-Forwarded-For, so the first entry is the real peer
     const who = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'local';
-    if (!limiter.allowed(who)) return NextResponse.json({ error: 'Too many attempts. Wait 15 minutes and try again.' }, { status: 429 });
+    const tooMany = () => NextResponse.json({ error: 'Too many attempts. Wait 15 minutes and try again.' }, { status: 429 });
+    if (!limiter.allowed(who)) return tooMany();
+    const body = await readCapped(request, 4096);
+    if (body === null) return NextResponse.json({ error: 'That request is too large.' }, { status: 413 });
+    const { password } = JSON.parse(body);
+    // asked again: others may have failed while this body was arriving
+    if (!limiter.allowed(who)) return tooMany();
     if (!validPassword(password)) {
       limiter.fail(who);
       await new Promise((done) => setTimeout(done, 500));

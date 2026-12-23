@@ -10,6 +10,8 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request) {
   if (!requestIsAuthorized(request)) return new NextResponse('Sign in required.', { status: 401 });
+  // only inside Homebot's own frame: as a page of its own it could leave for another address
+  if (request.headers.get('sec-fetch-dest') === 'document') return new NextResponse('Open this page inside Homebot.', { status: 403 });
   try {
     const params = new URL(request.url).searchParams;
     const { target } = await resolveInside(params.get('path') || '');
