@@ -59,7 +59,7 @@ function NewChatBox({ project, ready, onCustomize, onCreated, onTerminal }) {
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); send(); } }}/>
       <InputGroupAddon align="block-end" className="min-w-0 flex-wrap gap-1">
         <AgentMenu provider={provider} onAgent={setProvider} onTerminal={terminal}/>
-        <SettingsControls provider={provider} {...settings} catalog={catalog} onChange={change}/>
+        <SettingsControls provider={provider} {...settings} catalog={catalog} onChange={change} selectClass="max-md:data-[size=sm]:h-11"/>
         <InputGroupButton size="icon-sm" variant="default" className="ml-auto max-md:size-11" onClick={send} disabled={!text.trim() || busy} aria-label="Send"><ArrowUp/></InputGroupButton>
       </InputGroupAddon>
     </InputGroup>

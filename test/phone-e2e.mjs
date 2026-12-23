@@ -205,7 +205,7 @@ await check('the project box chooses agent, model, effort and permissions before
     for (const control of [agent, screen.getByRole('combobox', { name: 'Permissions' }), screen.getByRole('button', { name: 'Model and effort' }), screen.getByRole('button', { name: 'Send', exact: true })]) {
       const at = await control.boundingBox();
       assert.ok(at.x >= 0 && at.x + at.width <= 360, `off screen at ${at.x}+${at.width}`);
-      assert.ok(at.height >= 44, `a ${at.height}px target`);
+      assert.ok(at.height >= 44, `a ${at.height}px target: ${await control.getAttribute('aria-label')}`);
     }
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 360, 'no sideways page scroll');
     await p.screenshot({ path: `${SHOTS}/phone-project-settings.png` });

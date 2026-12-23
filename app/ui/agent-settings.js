@@ -3,6 +3,7 @@
 // Which agent, model, effort and permissions: the controls and their state, for every place that starts or runs a chat.
 import { useEffect, useState } from 'react';
 import { ChevronDown, SquareTerminal } from 'lucide-react';
+import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -92,12 +93,12 @@ export function ModelMenu({ catalog, model, effort, onChange }) {
 }
 
 // Permissions, then model and effort. OpenCode's Auto is confirmed the first time.
-export function SettingsControls({ provider, mode, model, effort, catalog, onChange }) {
+export function SettingsControls({ provider, mode, model, effort, catalog, onChange, selectClass }) {
   const modes = modesFor(provider);
   const [guard, confirmAuto] = useAutoConfirm();
   return <>
     <Select value={mode} onValueChange={(next) => guard(provider, next, () => onChange({ mode: next }))} items={modes.map(([value, label]) => ({ value, label }))}>
-      <SelectTrigger size="sm" className="min-w-0 shrink rounded-full bg-muted/50 max-md:h-11" aria-label="Permissions" title="Applies right away, also to the reply that is running"><SelectValue className="block! truncate"/></SelectTrigger>
+      <SelectTrigger size="sm" className={cn('min-w-0 shrink rounded-full bg-muted/50 max-md:h-11', selectClass)} aria-label="Permissions" title="Applies right away, also to the reply that is running"><SelectValue className="block! truncate"/></SelectTrigger>
       <SelectContent><SelectGroup>{modes.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent>
     </Select>
     <ModelMenu catalog={catalog} model={model} effort={effort} onChange={onChange}/>
