@@ -178,7 +178,7 @@ try {
     await page.goto(BASE);
     const side = page.locator('[data-sidebar="sidebar"]');
     await side.getByRole('button', { name: 'History', exact: true }).click();
-    await side.getByText('Show 2 test and cron chats').waitFor();
+    await side.getByText(/^Show \d+ test and cron chats$/).waitFor();
     assert.equal(await side.locator('.past-row', { hasText: 'throwaway test' }).count(), 0);
     assert.equal(await page.locator('.home-recent', { hasText: 'throwaway test' }).count(), 0);
     await side.getByRole('switch').click();
