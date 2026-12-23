@@ -34,6 +34,7 @@ async function open(app) {
   return page;
 }
 const signIn = async (page) => {
+  await page.locator('#email').fill('stage@example.test');
   await page.locator('#password').fill('stage-passphrase-0123');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.locator('.home').waitFor({ timeout: 15000 });

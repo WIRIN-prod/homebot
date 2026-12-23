@@ -49,7 +49,7 @@ const body = () => page.locator('body').innerText();
 const from = (url, init) => page.evaluate(async ([url, init]) => {
   try { const r = await fetch(url, init); return { status: r.status, text: await r.text() }; } catch { return 'blocked'; }
 }, [url, init || {}]);
-const signIn = () => from('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) });
+const signIn = () => from('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) });
 
 try {
   for (const { id } of box.list()) await box.remove(id);
@@ -63,7 +63,8 @@ try {
     await page.goto(byPort);
     assert.equal(new URL(page.url()).origin, HOME);
     await page.waitForLoadState('networkidle'); // typed before the page is alive, it would not be seen
-    await page.getByLabel('Library passphrase').fill('stage-passphrase-0123');
+    await page.getByLabel('Email').fill('stage@example.test');
+    await page.getByLabel('Password', { exact: true }).fill('stage-passphrase-0123');
     await page.getByRole('button', { name: 'Sign in' }).click();
     await page.waitForURL(`${byPort}/`);
     assert.equal(await page.title(), 'To-do');
@@ -79,7 +80,8 @@ try {
   await check('by IP address too, after signing in there', async () => {
     await page.goto(byIp);
     await page.waitForLoadState('networkidle'); // typed before the page is alive, it would not be seen
-    await page.getByLabel('Library passphrase').fill('stage-passphrase-0123');
+    await page.getByLabel('Email').fill('stage@example.test');
+    await page.getByLabel('Password', { exact: true }).fill('stage-passphrase-0123');
     await page.getByRole('button', { name: 'Sign in' }).click();
     await page.waitForURL(`${byIp}/`);
   });
@@ -191,10 +193,10 @@ try {
     await page.goto(HOME);
     await page.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Lock library' }).click();
-    await page.getByLabel('Library passphrase').waitFor();
+    await page.getByLabel('Email').waitFor();
     for (const url of [byPort, byName, byIp.replace('127.0.0.1', 'localhost')]) {
       await page.goto(url);
-      await page.getByLabel('Library passphrase').waitFor();
+      await page.getByLabel('Email').waitFor();
       assert.equal((await context.cookies()).some((c) => c.name === '__Host-homebot_app_todo'), true, 'the app cookie is still there, and refused');
     }
   });

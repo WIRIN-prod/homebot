@@ -50,6 +50,18 @@ agents_start() { # stand-in agents: no model, no cost
   stand_in_gh
   PATH="$STAGE/bin:$PATH" AGENTS_FAKE=1 DATABASE_URL="postgres://homebot:$DB_PASSWORD@127.0.0.1:$DB_PORT/homebot" AGENTS_STATE="$STAGE/workspace.json" AGENTS_SEED=/nonexistent AGENTS_UPLOADS="$STAGE/uploads" nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
   echo $! > "$STAGE/agents.pid"
+  stage_account
+}
+# the account the browser tests sign in with (stage@example.test, the passphrase again); made once, 409 after that
+stage_account() {
+  for _ in $(seq 30); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$AGENTS_PORT/api/auth/setup" -H "Authorization: Bearer $AGENTS_KEY" \
+      -H 'Origin: https://localhost:18444' -H 'X-Forwarded-Host: localhost:18444' \
+      -d "{\"passphrase\":\"$DOCS_PASSWORD\",\"email\":\"stage@example.test\",\"password\":\"$DOCS_PASSWORD\"}") || true
+    case "$code" in 200|409) return 0 ;; esac
+    sleep 1
+  done
+  echo "the stage account could not be made (last answer $code): see $STAGE/agents.log" >&2; return 1
 }
 # a stand-in gh for the stage's agents only: one pull request, #12 (or the number in gh-number), that can be merged once; GitHub is never asked
 stand_in_gh() {

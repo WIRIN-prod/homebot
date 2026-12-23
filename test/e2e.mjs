@@ -38,7 +38,7 @@ try {
     assert.equal(await opens(), false);
   });
   await check('sign in', async () => {
-    assert.equal(await api('/api/auth/login', 'POST', { password: 'stage-passphrase-0123' }), 200);
+    assert.equal(await api('/api/auth/login', 'POST', { email: 'stage@example.test', password: 'stage-passphrase-0123' }), 200);
     await api('/tmux/api/sessions/e2e', 'DELETE'); // left over from an earlier run
     assert.equal(await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS }), 200);
   });
@@ -395,7 +395,7 @@ try {
     await page.locator('#password').waitFor({ timeout: 10000 });
   });
   await check('an outage says so in the pane, and coming back online reconnects at once', async () => {
-    assert.equal(await api('/api/auth/login', 'POST', { password: 'stage-passphrase-0123' }), 200);
+    assert.equal(await api('/api/auth/login', 'POST', { email: 'stage@example.test', password: 'stage-passphrase-0123' }), 200);
     await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS });
     await page.setViewportSize({ width: 390, height: 844 }); // the sidebar is hidden here, so the pane must say it
     await page.goto(`${BASE}/?term=e2e`);

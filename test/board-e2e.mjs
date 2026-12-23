@@ -21,7 +21,7 @@ const page = await context.newPage();
 page.setDefaultTimeout(5000);
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(BASE);
-assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
+assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
 const post = (path, body) => page.evaluate(([p, b]) => fetch(p, { method: b ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })), [path, body]);
 const check = async (name, fn) => {
   try { await fn(); console.log('ok -', name); }
@@ -222,7 +222,7 @@ await check('a fix in progress shows Implement working and Review waiting, on th
     await page.getByRole('button', { name: 'Back to the board' }).click();
     await board.locator('.ticket-card', { hasText: 'A slow fix' }).getByText(line).waitFor({ timeout: 8000 });
     await phone.goto(BASE);
-    await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+    await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
     await phone.goto(`${BASE}/?tab=board`);
     await phone.locator('.ticket-card', { hasText: 'A slow fix' }).getByText(line).waitFor({ timeout: 8000 });
     await phone.locator('.ticket-card', { hasText: 'A slow fix' }).click();
@@ -500,7 +500,7 @@ await check('the phone has a Board tab listing every status, with headings that 
   const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
-  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await phone.goto(`${BASE}/?tab=board`);
   await phone.getByRole('navigation', { name: 'Tabs' }).getByRole('button', { name: 'Board', exact: true }).waitFor();
   const list = phone.getByRole('region', { name: 'Board' });
@@ -586,7 +586,7 @@ await check('phone: the git bar of a step\'s chat merges its open pull request',
   const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
-  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await phone.goto(`${BASE}/?tab=board`);
   await phone.locator('.ticket-card', { hasText: 'A coloured banner' }).click();
   await phone.getByRole('group', { name: 'Live view of the run' }).getByRole('button', { name: /Review/ }).click(); // in the ticket's folder: a sub-ticket's goes once its work is joined
@@ -605,7 +605,7 @@ await check('on the phone: Talk it through is a Chat tab beside the Form, Add cr
   phone.setDefaultTimeout(5000);
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
-  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await phone.goto(`${BASE}/?tab=board`);
   await talkItThrough(phone, true);
   await addIt(phone);
@@ -673,7 +673,7 @@ await check('on the phone, by touch: a step is added, moved, saved and removed',
   phone.setDefaultTimeout(5000);
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
-  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await phone.goto(`${BASE}/?tab=board`);
   await openPipelines(phone);
   const checks = phone.getByRole('region', { name: 'Build and test' });
@@ -720,7 +720,7 @@ const phonePage = async (scheme) => {
   phone.setDefaultTimeout(8000);
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
-  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   return phone;
 };
 

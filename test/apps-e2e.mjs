@@ -10,7 +10,7 @@ const page = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport
 page.setDefaultTimeout(5000);
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(BASE);
-await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
 await page.reload();
 const tab = (name) => page.locator('.app-pane').getByRole('tab', { name, exact: true }).click();
 const run = () => page.locator('.app-pane').getByRole('button', { name: 'Run', exact: true });
@@ -207,7 +207,7 @@ await check('at phone size the app page has Open, and the app\'s page works', as
   const phone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const p = await phone.newPage();
   await p.goto(BASE);
-  await p.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await p.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await p.goto(`${BASE}/?app=weather`);
   const open = p.locator('.app-pane .app-open');
   await open.waitFor({ timeout: 10000 });

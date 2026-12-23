@@ -53,7 +53,7 @@ systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
 ```
 
 - Git details, diffs and `!commands` work in the folders of your projects, chats and tickets. The agent service also accepts the top folder of the library itself: `DOCS_DIR`, which it reads from the repository's `.env`.
-- Sign-in to Homebot unlocks the agents, which can run commands on this machine. The passphrase must be at least 16 characters.
+- Sign-in needs this service and its database. Besides `agents.env`, it reads `AUTH_SECRET` and `DOCS_PASSWORD` from the repository's `.env`. Signing in unlocks the agents, which can run commands on this machine.
 - Restarting the service stops replies in progress. Conversations can be continued.
 - Close a conversation in the terminal before continuing it in a chat.
 - **Database:** accounts live in Postgres. The service updates the tables itself at start, and connects as its own user, `homebot_app`, which it makes. With `DATABASE_URL` set, new and changed chats are copied into Postgres a few minutes after they go quiet, so they open without re-reading their files. A chat whose file Claude later deletes stays in History, read-only. The copy holds everything said in your chats, secrets included; it listens on this machine only and is not backed up. Without it, or when it is down, chats are read from the agents' files, and nothing to do with accounts works.
@@ -153,10 +153,9 @@ Homebot also runs terminals on the server, through a tmuxlab server (`tmuxlab/` 
 - **Tabs** for the sessions you have open (Alt+1–9, Alt+[ and Alt+]), and for the windows of a session.
 - On phones, a key bar under the terminal adds Esc, Tab, Ctrl, Alt, arrows, Paste and more. Ctrl and Alt apply to the next key you type.
 
-**One passphrase opens everything.** Whoever signs in can run commands as the user who runs tmuxlab, not just read the library.
-`DOCS_PASSWORD` must be at least 16 characters for the terminal to work, and sign-in locks after 5 wrong tries.
-Sessions last 14 days and cannot be removed one by one: if a device is lost, change `AUTH_SECRET` in `.env` and restart, which signs everyone out.
-Anyone who can reach the sign-in page can lock it for 15 minutes by guessing wrong repeatedly.
+**Your account opens everything.** Whoever signs in can run commands as the user who runs tmuxlab, not just read the library.
+Sessions end after 14 days, or 7 without use, and signing out ends one at once, along with every app opened from it.
+Five wrong tries from one address, or 20 for one account, stop sign-in there for 15 minutes; someone who knows your email can use that to keep you out.
 Locking the library in one tab does not cut a terminal already open on another device until that page next checks (within seconds while visible).
 Never expose Homebot to the internet.
 
@@ -440,7 +439,20 @@ chmod 600 .env
 docker compose up -d --build --remove-orphans
 ```
 
-Open **https://homebot.local:18443** and sign in with the `DOCS_PASSWORD` value from `.env`.
+Start the [agent service](#chats-with-claude-codex-and-opencode) too: nobody can sign in without it. Then open **https://homebot.local:18443**, enter the `DOCS_PASSWORD` value from `.env`, and make your account (email and a password of at least 12 characters). That is the administrator, and from then on the passphrase signs nothing in.
+
+Locked out? On the server, this prints a new password for an administrator and ends their sessions:
+
+```sh
+node --env-file="$HOME/.config/homebot/agents.env" agents/admin-password.js you@example.com
+```
+
+**Upgrading from the passphrase:** `AGENTS_KEY`, the database and `DATABASE_URL` in `agents.env` must be set up before you update. Then update all three parts together, and make your account as above:
+
+```sh
+docker compose up -d --build && docker compose up -d --force-recreate caddy
+systemctl --user restart homebot-agents
+```
 
 Useful commands:
 
@@ -468,7 +480,7 @@ Markdown (`.md`, `.mdx`, `.rst`, and related formats), Mermaid diagrams, common 
 
 ## Security notes
 
-Homebot is meant for a trusted home network. Anyone who knows the shared passphrase can read every file under `DOCS_DIR` and, through the terminal and the agents, run commands on the host. The browser session is signed and stored in an HTTP-only, secure cookie that expires after 14 days. Use a unique passphrase and never expose Homebot to the internet. Report vulnerabilities as described in [`SECURITY.md`](../SECURITY.md).
+Homebot is meant for a trusted home network. Anyone with an account can read every file under `DOCS_DIR` and, through the terminal and the agents, run commands on the host. The session is a random token in an HTTP-only, secure cookie; the database keeps only its hash. Use a unique password and never expose Homebot to the internet. Report vulnerabilities as described in [`SECURITY.md`](../SECURITY.md).
 
 `.env`, runtime data, dependencies, and build output are excluded from Git. Do not commit secrets or private files.
 
@@ -481,7 +493,7 @@ npm install
 npm run dev
 ```
 
-The development server uses `/docs` as its library root; create a local `docs` directory or set `DOCS_ROOT` to a directory you own. Set `DOCS_PASSWORD` and `AUTH_SECRET` in the environment before opening the app.
+The development server uses `/docs` as its library root; create a local `docs` directory or set `DOCS_ROOT` to a directory you own. Signing in goes through Caddy and the agent service, so to try the app signed in, use `test/stage.sh up` (account `stage@example.test`, password `stage-passphrase-0123`).
 
 ## License
 

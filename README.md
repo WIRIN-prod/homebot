@@ -41,7 +41,7 @@ Files, AI agents, terminals and your own apps: in your browser, on your network,
 - Runs on **your** machine, reached only from **your** network
 - Uses the agent sign-ins you already have, or your own API key
 - Stores no conversations of its own
-- One passphrase, HTTPS everywhere
+- Sign in with email and password, HTTPS everywhere
 
 </td>
 </tr>

@@ -53,17 +53,12 @@ test('command output cannot close its block, and shows as it was', async () => {
   assert.deepEqual(splitBash(`${sent}\n\nmine`), { runs: [{ command: 'cat </bash-input>', output }], text: 'mine' });
 });
 
-test('locking forgets paths, tabs and drafts, and only after the apps and the sign-in ended', async () => {
+test('locking forgets paths, tabs and drafts, and only after the sign-in ended', async () => {
   const { lock } = await lib('lock');
-  const store = () => Object.assign(Object.create({ removeItem(k) { delete this[k]; } }), { 'homebot-recent': '1', 'homebot-tabs': '1', 'homebot-panel': '1', 'homebot-draft-s1': 'x', 'homebot-theme': 'dark', 'homebot-panel-size': '30' });
-  const answers = (signout, logout = true) => async (url) => ({ ok: url.includes('signout') ? signout : logout });
-  let s = store();
-  assert.equal(await lock({ fetcher: answers(false), storage: s }), 'apps');
-  assert.equal(await lock({ fetcher: async () => { throw new Error('down'); }, storage: s }), 'apps');
-  assert.equal(await lock({ fetcher: answers(true, false), storage: s }), 'library');
-  assert.equal(Object.keys(s).length, 6);
-  assert.equal(await lock({ fetcher: answers(true), storage: s }), '');
-  assert.deepEqual(Object.keys(s).sort(), ['homebot-panel-size', 'homebot-theme']);
-  s = store();
-  assert.equal(await lock({ anyway: true, fetcher: answers(false), storage: s }), '');
+  const store = Object.assign(Object.create({ removeItem(k) { delete this[k]; } }), { 'homebot-recent': '1', 'homebot-tabs': '1', 'homebot-panel': '1', 'homebot-draft-s1': 'x', 'homebot-theme': 'dark', 'homebot-panel-size': '30' });
+  assert.equal(await lock({ fetcher: async () => ({ ok: false }), storage: store }), false);
+  assert.equal(await lock({ fetcher: async () => { throw new Error('down'); }, storage: store }), false);
+  assert.equal(Object.keys(store).length, 6);
+  assert.equal(await lock({ fetcher: async () => ({ ok: true }), storage: store }), true);
+  assert.deepEqual(Object.keys(store).sort(), ['homebot-panel-size', 'homebot-theme']);
 });

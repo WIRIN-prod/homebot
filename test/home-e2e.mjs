@@ -30,7 +30,7 @@ async function open(viewport, extra = {}) {
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(BASE);
-  assert.equal(await post(page, '/api/auth/login', { password: 'stage-passphrase-0123' }), 200);
+  assert.equal(await post(page, '/api/auth/login', { email: 'stage@example.test', password: 'stage-passphrase-0123' }), 200);
   await page.reload();
   return page;
 }

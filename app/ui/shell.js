@@ -223,11 +223,9 @@ export default function Shell({ hostRoot, home }) {
     window.addEventListener('homebot-share', takeShare);
     return () => window.removeEventListener('homebot-share', takeShare);
   }, [takeShare]);
-  // the agent service ends the app cookies made from this sign-in: when it cannot, you stay signed in and are told
-  async function logout(anyway) {
-    const problem = await lock({ anyway: anyway === true, storage: localStorage });
-    if (problem === 'apps') sonner('Open apps could not be locked, so you are still signed in.', { duration: 20000, action: { label: 'Lock anyway', onClick: () => logout(true) } });
-    else if (problem) sonner('The library could not be locked. Try again.');
+  // only the agent service can end a sign-in: when it cannot, you stay signed in and are told
+  async function logout() {
+    if (!await lock({ storage: localStorage })) sonner('The library could not be locked. Try again.');
     else { native()?.watch?.(false, ''); router.refresh(); }
   }
   function choose(result) { setSearchOpen(false);setSearch('');setResults([]);navigate(result.kind==='folder'?{path:result.path}:{file:result.path}); }

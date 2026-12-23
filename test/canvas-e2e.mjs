@@ -16,7 +16,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => errors.push(`${size}: ${e.message}`));
   await page.goto(BASE);
-  await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   const pane = page.locator('.app-pane'), canvas = page.locator('.app-canvas');
   const step = (name) => canvas.locator('.canvas-step', { hasText: name });
   const stateOf = (name) => step(name).getAttribute('data-state');

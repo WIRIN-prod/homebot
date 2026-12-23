@@ -21,7 +21,7 @@ const VIEWS = { desktop: { viewport: { width: 1440, height: 900 } }, phone: { vi
 // seed once, through the first context
 const seed = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
 await seed.goto(BASE);
-await seed.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+await seed.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
 const api = (path, body, method) => seed.evaluate(([p, b, m]) => fetch(p, { method: m || (b ? 'POST' : 'GET'), headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }).then((r) => r.json().catch(() => ({}))), [path, body, method]);
 const state = await seed.context().storageState();
 await api('/agents/api/projects', { projects: [{ id: 'shots', label: 'Shots repo', cwd: REPO }] });

@@ -42,6 +42,9 @@ import { checkBranch } from './branch-check.js';
 import { createNotices } from './notices.js';
 import { createAppBox } from './app-box.js';
 import { createGate } from './gate.js';
+import { createAuth } from './auth.js';
+import { COOKIE_NAME, IDENTITY_HEADER, signIdentity } from '../lib/auth.js';
+import { sameOrigin, terminalAccess } from '../lib/guard.js';
 import { forApp } from '../lib/notify.js';
 import { usageHistory } from './usage-history.js';
 import { addWorktree, commitAll, createPullRequest, diffOf, mergePullRequest, prDetail, pullBranch, openPulls, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
@@ -65,16 +68,16 @@ async function bytes(req, limit = 20_000_000, tooLong = 'Files can be up to 20 M
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
 const within = (at, root) => at === root || at.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 // the top folder the web app browses: DOCS_DIR, from the same .env file Compose reads, with Compose's default
-export function libraryRoot(env = process.env, file = new URL('../.env', import.meta.url)) {
-  let saved = {};
-  try { saved = parseEnv(fs.readFileSync(file, 'utf8')); } catch {}
-  return env.DOCS_DIR || saved.DOCS_DIR || '/home/w1';
+function setting(name, env = process.env, file = new URL('../.env', import.meta.url)) {
+  if (env[name]) return env[name];
+  try { return parseEnv(fs.readFileSync(file, 'utf8'))[name]; } catch { return undefined; }
 }
+export const libraryRoot = (env, file) => setting('DOCS_DIR', env, file) || '/home/w1';
 const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 25_000, library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
   const providers = opencode && createProviders({ oc: opencode, config: opencodeConfig, tasks });
@@ -173,6 +176,35 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     return list;
   };
 
+  // signing in: what Caddy lets through without a session, so these check for themselves that Homebot's own page asks
+  async function signIn(req, res, action) {
+    if (req.method === 'GET' && action === 'state') return send(res, 200, { setUp: await auth.setUp() });
+    if (req.method !== 'POST' || !['login', 'setup', 'logout'].includes(action)) throw fail(404, 'Not found.');
+    if (!sameOrigin(req.headers.origin, req.headers['x-forwarded-host'] ?? req.headers.host)) throw fail(403, 'That request did not come from Homebot.');
+    const cookie = (value, age) => res.setHeader('set-cookie', `${COOKIE_NAME}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`);
+    if (action === 'logout') { await auth.signOut(req.headers); cookie('', 0); return send(res, 200, {}); }
+    // Caddy replaces any client-sent X-Forwarded-For, so the first entry is the real peer
+    const from = { address: String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim(), agent: req.headers['user-agent'] || '' };
+    const b = await body(req, 4096, fail(413, 'That request is too large.')) || {};
+    const { token, maxAge } = await (action === 'setup' ? auth.firstAdmin(b, from) : auth.signIn(b, from));
+    cookie(token, maxAge);
+    send(res, 200, {});
+  }
+
+  // Caddy's forward_auth, for every way in but apps' own addresses (/gate). ?pages: the reader, which also shows the
+  // sign-in page, so it is let through without a name.
+  async function whoIs(req, res, pages) {
+    let who = null;
+    try { who = await auth.who(req.headers); } catch (e) { if (!pages) throw e; }
+    if (!pages) {
+      const h = (name) => req.headers[name];
+      const { status, error } = terminalAccess({ signedIn: !!who, uri: h('x-forwarded-uri') || '', method: h('x-forwarded-method') || 'GET', origin: h('origin'), host: h('x-forwarded-host') ?? h('host') });
+      if (error) throw fail(status, error);
+    }
+    res.writeHead(200, who ? { [IDENTITY_HEADER]: signIdentity(who, identityKey) } : {});
+    res.end();
+  }
+
   async function route(req, res) {
     const url = new URL(req.url, 'http://agents'), given = digest(req.headers.authorization || '');
     // the OpenCode plugin's key opens the tool routes and nothing else
@@ -181,11 +213,15 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (gate) { // apps' own addresses: Caddy asks /gate about every request, and sends a sign-in by way of /open-app
       const reply = ({ status, headers, body: text }) => { res.writeHead(status, headers); res.end(text); };
       if (url.pathname === '/gate') return reply(await gate.check(req.headers));
-      if (url.pathname === '/open-app' && get) return reply(gate.open(url.searchParams, req.headers));
-      if (url.pathname === '/api/signout' && post) { gate.signOut(req.headers); return send(res, 200, {}); }
+      if (url.pathname === '/open-app' && get) return reply(await gate.open(url.searchParams, req.headers));
     }
     const hook = post && apps && url.pathname.match(/^\/hook\/([^/]+)\/([^/]+)$/); // Caddy's /hooks/*, the one way in without signing in
     if (hook) return send(res, 202, await apps.hooked(hook[1], hook[2], (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8')));
+    if (auth && get && url.pathname === '/auth') return whoIs(req, res, url.searchParams.has('pages'));
+    if (auth && url.pathname.startsWith('/api/auth/')) return signIn(req, res, url.pathname.slice('/api/auth/'.length));
+    // the key says it came by way of Caddy; this says who sent it. Agents' tools come with the key alone.
+    let who = null;
+    if (auth && !TOOL_ROUTES.test(url.pathname) && !(who = await auth.who(req.headers))) throw fail(403, 'Sign in again.');
     if (url.pathname.startsWith('/api/opencode/') && opencode) {
       const action = url.pathname.slice('/api/opencode/'.length);
       if (get && action === 'status') return send(res, 200, opencode.status());
@@ -425,7 +461,11 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       write = (e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
       queued.forEach(write);
-      const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+      // a stream does not outlive its sign-in by more than a ping
+      const ping = setInterval(async () => {
+        if (who && !await auth.alive(who.id).catch(() => false)) return res.end();
+        res.write(': ping\n\n');
+      }, streamCheck);
       res.on('close', () => { clearInterval(ping); stop(); });
       return;
     }
@@ -462,6 +502,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { DATABASE_URL } = process.env;
   delete process.env.DATABASE_URL; // it names the database's owner: no agent, terminal or command inherits it
   const db = createDb(DATABASE_URL);
+  // the reader's two, also from .env; kept out of the environment, which agents and terminals inherit
+  const identityKey = setting('AUTH_SECRET'), passphrase = setting('DOCS_PASSWORD');
+  delete process.env.AUTH_SECRET;
+  delete process.env.DOCS_PASSWORD;
+  if (!identityKey) throw new Error('AUTH_SECRET is required: the one in .env');
+  const auth = createAuth(db, { passphrase });
   if (DATABASE_URL) db.ready().catch((e) => console.error(`database: ${e.message}`)); // tried again at the next use
   const store = DATABASE_URL ? createStore(db) : null;
   const port = Number(process.env.AGENTS_PORT) || 7690;
@@ -508,8 +554,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // the gate: who may open which app. The stage's also knows the real containers that its gate test makes.
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
-  const gate = createGate({ box: doors, key: AGENTS_KEY, file: path.join(real.dir, '.signed-out.json') });
-  createServer({ hub, workspace, opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const gate = createGate({ box: doors, key: AGENTS_KEY, auth });
+  createServer({ hub, workspace, auth, identityKey, opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }

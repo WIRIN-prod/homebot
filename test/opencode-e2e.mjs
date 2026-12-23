@@ -111,7 +111,7 @@ let service = null;
 async function startService() {
   const out = fs.openSync(log, 'a');
   service = spawn(process.execPath, [path.join(ROOT, 'agents/server.js')], { cwd: HOME, stdio: ['ignore', out, out], env: {
-    HOME, PATH: PATHS, TMUX_TMPDIR: HOME, AGENTS_PORT: '7691', AGENTS_KEY: 'stage-agents-key-0123', AGENTS_SEED: '/nonexistent',
+    HOME, PATH: PATHS, TMUX_TMPDIR: HOME, AGENTS_PORT: '7691', AGENTS_KEY: 'stage-agents-key-0123', AUTH_SECRET: 'stage-secret-0123456789', AGENTS_SEED: '/nonexistent',
     AGENTS_UPLOADS: path.join(HOME, 'uploads'), DATABASE_URL: 'postgres://homebot:stage-db-password@127.0.0.1:15434/homebot',
     ASK_BIND: '127.0.0.1', ASK_PORT: String(askPort), ASK_KEY, PREFECT_API: `http://127.0.0.1:${prefectPort}` } });
   fs.closeSync(out);
@@ -162,7 +162,7 @@ async function open(options) {
   p.on('pageerror', (e) => errors.push(e.message));
   p.on('console', (m) => answers.push(['console', m.text()]));
   await p.goto(BASE);
-  assert.equal(await p.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
+  assert.equal(await p.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
   return p;
 }
 const get = (p, url) => p.evaluate((u) => fetch(u).then((r) => r.json()), url);

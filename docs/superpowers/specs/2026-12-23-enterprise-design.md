@@ -413,4 +413,10 @@ What this note settles beyond the ticket titles, so no part is left between two 
   transaction is for and refuses with 503 without a database) and `agents/migrations/`. The service makes
   `homebot_app` itself, with a password derived from the one in `DATABASE_URL`, so nothing new is set up. Row-level
   security is on for the account tables; `chats` and `items` get it with their owners (#109). `recovery_codes` and the
-  other tables above come with the tickets that use them. Sign-in itself is still the passphrase until #104.
+  other tables above come with the tickets that use them.
+- #104: `agents/auth.js` (the password sign-in method, sessions, attempt limits: 5 per address and 20 per account in
+  15 minutes) and migration 003. The agent service answers `/auth` and `/api/auth/*`; `lib/auth.js` signs and reads the
+  identity header, which only the reader is sent: the agent service reads the cookie itself, and the terminal server
+  and Prefect have no use for it. The service takes `AUTH_SECRET` and `DOCS_PASSWORD` from `.env`, and refuses to
+  start without the first. `agents/admin-password.js` is the way back in. Still to come: ending open terminals with
+  their session (#120; streams of chats end within 25 s).

@@ -45,7 +45,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
   page.on('request', (r) => { if (!r.url().startsWith(BASE) && !r.url().startsWith('data:')) outside.push(r.url()); });
   await page.goto(BASE);
   const post = (path, body) => page.evaluate(([p, b]) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json().catch(() => ({}))), [path, body]);
-  await post('/api/auth/login', { password: 'stage-passphrase-0123' });
+  await post('/api/auth/login', { email: 'stage@example.test', password: 'stage-passphrase-0123' });
   const { session } = await post('/agents/api/sessions', { provider: 'claude', cwd: FOLDER });
   await page.goto(`${BASE}/?s=${session.id}`);
   const pane = page.locator('.chat-pane');

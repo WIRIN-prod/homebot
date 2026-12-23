@@ -27,13 +27,24 @@
 	route {
 		respond @foreign "That request did not come from Homebot." 403
 		respond @away "That request did not come from Homebot." 403
+		# who is asking is said only by the agent service (/auth below): whatever a client sends by that name is dropped
+		request_header -X-Homebot-Identity
+
+		# signing in, out and the first account: the only part of the agent service open without a session
+		handle /api/auth/* {
+			route {
+				request_header Authorization "Bearer {$AGENTS_KEY}"
+				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
+			}
+		}
 
 		# an app sends a browser without its cookie here: signed in, it goes back with a one-use token. Signed out,
 		# the sign-in page is shown at this address, and it reloads itself once you are in.
 		handle /open-app {
 			route {
-				forward_auth 127.0.0.1:{$READER_PORT:13000} {
-					uri /api/tmux-auth
+				forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+					uri /auth
+					header_up Authorization "Bearer {$AGENTS_KEY}"
 					@out status 401
 					handle_response @out {
 						rewrite * /
@@ -50,8 +61,9 @@
 			@engine path /api/* /ws
 			handle @engine {
 				route {
-					forward_auth 127.0.0.1:{$READER_PORT:13000} {
-						uri /api/tmux-auth
+					forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+						uri /auth
+						header_up Authorization "Bearer {$AGENTS_KEY}"
 						# this is a plain question, even about a WebSocket: Next.js drops requests that ask to upgrade
 						header_up -Connection
 						header_up -Upgrade
@@ -75,8 +87,9 @@
 			@chats path /api/*
 			handle @chats {
 				route {
-					forward_auth 127.0.0.1:{$READER_PORT:13000} {
-						uri /api/tmux-auth
+					forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+						uri /auth
+						header_up Authorization "Bearer {$AGENTS_KEY}"
 					}
 					request_header Authorization "Bearer {$AGENTS_KEY}"
 					reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690} {
@@ -110,8 +123,9 @@
 		# Prefect's own screens (runs, flow graphs, logs), for signed-in users only. It is served under /prefect, so the path is kept.
 		handle /prefect/* {
 			route {
-				forward_auth 127.0.0.1:{$READER_PORT:13000} {
-					uri /api/tmux-auth
+				forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+					uri /auth
+					header_up Authorization "Bearer {$AGENTS_KEY}"
 					header_up -Connection
 					header_up -Upgrade
 				}
@@ -119,8 +133,18 @@
 			}
 		}
 
+		# the reader: it has no accounts of its own, and believes only the signed name added here
 		handle {
-			reverse_proxy 127.0.0.1:{$READER_PORT:13000}
+			route {
+				forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+					uri /auth?pages
+					header_up Authorization "Bearer {$AGENTS_KEY}"
+					header_up -Connection
+					header_up -Upgrade
+					copy_headers X-Homebot-Identity
+				}
+				reverse_proxy 127.0.0.1:{$READER_PORT:13000}
+			}
 		}
 	}
 }
@@ -131,6 +155,7 @@
 
 	route {
 		request_header -X-Homebot-Upstream
+		request_header -X-Homebot-Identity
 		request_body {
 			max_size 10MB
 		}

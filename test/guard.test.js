@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readCapped, sameOrigin, terminalAccess } from '../lib/guard.js';
 import { sandboxHeaders } from '../lib/files.js';
 
-const ok = { signedIn: true, password: 'x'.repeat(16), uri: '/api/sessions', method: 'GET', origin: null, host: 'homebot.local:18443' };
+const ok = { signedIn: true, uri: '/api/sessions', method: 'GET', origin: null, host: 'homebot.local:18443' };
 const status = (over) => terminalAccess({ ...ok, ...over }).status;
 
 test('SVG and HTML are sandboxed, other files are not', () => {
@@ -19,7 +19,6 @@ test('origin must match host exactly, port included', () => {
 test('terminal access', () => {
   assert.equal(status({}), 200);
   assert.equal(status({ signedIn: false }), 401);
-  assert.equal(status({ password: 'x'.repeat(15) }), 403);
   assert.equal(status({ uri: '/ws?s=a' }), 403);                      // websocket needs an Origin
   assert.equal(status({ uri: '/ws?s=a', origin: 'https://homebot.local:18443' }), 200);
   assert.equal(status({ method: 'POST' }), 403);                      // writes need an Origin

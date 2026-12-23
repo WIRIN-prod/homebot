@@ -15,7 +15,7 @@ async function open(options) {
   page.setDefaultTimeout(5000);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(BASE);
-  assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
+  assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
   await page.reload();
   return page;
 }
