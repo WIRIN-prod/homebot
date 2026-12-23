@@ -276,6 +276,8 @@ const routes = [
     if (hours < 1 || hours > 168) throw httpErr(400, 'a link lasts 1 to 168 hours');
     return auth.issue({ name: `View link: ${b.session}`, role: 'view', session: b.session, sid: await sessionId(b.session), hours });
   }],
+  // one terminal connection each: the browser cannot send a header there
+  ['POST', r('/api/ws-ticket'), (_, __, ___, who, token) => ({ ticket: newTicket(token) })],
   ['POST', r('/api/token/rotate'), () => {
     if (process.env.TMUXLAB_TOKEN) throw httpErr(400, 'the server token is set by TMUXLAB_TOKEN; change it there');
     TOKEN = crypto.randomBytes(24).toString('base64url');
@@ -283,6 +285,17 @@ const routes = [
     return {};
   }],
 ];
+
+const tickets = new Map(); // ticket -> { token, until }
+function newTicket(token) {
+  for (const [k, t] of tickets) if (t.until < Date.now()) tickets.delete(k);
+  const mine = [...tickets].filter(([, t]) => t.token === token);
+  if (mine.length >= 64) tickets.delete(mine[0][0]);
+  const ticket = crypto.randomBytes(24).toString('base64url');
+  tickets.set(ticket, { token, until: Date.now() + 30e3 });
+  return ticket;
+}
+const useTicket = (k) => { const t = tickets.get(k); tickets.delete(k); return t && t.until > Date.now() ? t.token : ''; };
 
 // upload into <folder>/.tmuxlab-uploads (git-ignored locally) so agents can read it without leaving the project
 async function upload(req, q) {
@@ -353,11 +366,17 @@ async function handle(req, res) {
   res.setHeader('access-control-allow-headers', 'authorization, content-type');
   res.setHeader('access-control-allow-methods', 'GET, POST, PUT, DELETE');
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-  const who = auth.check((req.headers.authorization || '').replace(/^Bearer /, ''), req.socket.remoteAddress);
+  if (req.method === 'GET' && url.pathname === '/api/proof') {
+    const nonce = url.searchParams.get('nonce') || '';
+    const mac = /^[\w-]{16,64}$/.test(nonce) && auth.prove(url.searchParams.get('id') || '', `tmuxlab-proof:${PORT}:${nonce}`);
+    return mac ? send(res, 200, { port: PORT, mac }) : send(res, 404, { error: 'unknown' });
+  }
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  const who = auth.check(token, req.socket.remoteAddress);
   if (!who) return send(res, 401, { error: 'unauthorized' });
   // a view-only link can read its one session and nothing else
   const viewer = who.role === 'view';
-  if (viewer && !(req.method === 'GET' && ['/api/info', '/api/sessions'].includes(url.pathname))) return send(res, 403, { error: 'this link can only watch' });
+  if (viewer && !(req.method === 'GET' && ['/api/info', '/api/sessions'].includes(url.pathname)) && !(req.method === 'POST' && url.pathname === '/api/ws-ticket')) return send(res, 403, { error: 'this link can only watch' });
   try {
     // a watch link is for one session, not for a later one with the same name
     const live = !viewer || await sessionId(who.session) === who.sid;
@@ -366,7 +385,7 @@ async function handle(req, res) {
       const hit = req.method === m && url.pathname.match(re);
       if (!hit) continue;
       const body = m === 'GET' ? {} : await readBody(req);
-      const out = await fn(hit.slice(1).map(decodeURIComponent), body, url.searchParams, who);
+      const out = await fn(hit.slice(1).map(decodeURIComponent), body, url.searchParams, who, token);
       return send(res, 200, viewer && url.pathname === '/api/sessions' ? out.filter((s) => live && s.name === who.session) : out);
     }
     send(res, 404, { error: 'no route' });
@@ -392,7 +411,7 @@ server.on('upgrade', (req, sock, head) => {
   try {
     const url = new URL(req.url, 'http://x');
     const s = url.searchParams.get('s') || '';
-    const token = (req.headers.authorization || '').replace(/^Bearer /, '') || url.searchParams.get('token'); // header: a proxy adds the key there
+    const token = (req.headers.authorization || '').replace(/^Bearer /, '') || useTicket(url.searchParams.get('ticket')); // header: a proxy adds the key there
     const who = auth.check(token, req.socket.remoteAddress);
     if (url.pathname !== '/ws' || !who || !NAME_RE.test(s) || (who.role === 'view' && s !== who.session)) return refuse('401 Unauthorized');
     // each terminal is a tmux session and a pty: a key gets a bounded number of them

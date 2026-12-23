@@ -7,9 +7,10 @@ import { watchStates, allAgents, jumpTo, remote } from './notify.js';
 
 let fails = 0;
 export async function refresh() {
-  try { S.sessions = await api('/api/sessions'); fails = 0; $('#offline').hidden = true; }
-  catch { if (++fails >= 2) $('#offline').hidden = false; return; } // one blip isn't worth a banner
-  watchStates(cfg(), S.sessions); // a toast, a sound and a system notification when an agent needs you or finishes (phone alerts cover the app being closed)
+  const m = cfg();
+  try { const list = await api('/api/sessions', { m }); if (m !== cfg()) return; S.sessions = list; fails = 0; $('#offline').hidden = true; }
+  catch { if (m === cfg() && ++fails >= 2) $('#offline').hidden = false; return; } // one blip isn't worth a banner
+  watchStates(m, S.sessions); // a toast, a sound and a system notification when an agent needs you or finishes (phone alerts cover the app being closed)
   renderNavAgents();
   if (!$('#wall').hidden) renderWall();
   if (!$('#term').hidden) renderTermBar();
@@ -17,7 +18,8 @@ export async function refresh() {
 
 export async function refreshStats() {
   if ($('#wall').hidden || document.hidden) return;
-  try { S.stats = await api('/api/stats'); } catch { return; }
+  const m = cfg();
+  try { const stats = await api('/api/stats', { m }); if (m !== cfg()) return; S.stats = stats; } catch { return; }
   renderStats();
   for (const card of $$('#grid .card')) {
     const st = S.stats.sessions[card.dataset.s];

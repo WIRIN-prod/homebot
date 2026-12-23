@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONF, lit } from '../lib/util.js';
+import { cleanPaste, proves } from '../public/js/safe.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -26,8 +27,14 @@ const here = () => process.env.TMUX_PANE || die('not inside a tmux pane; name on
 const BASE = process.env.TMUXLAB_URL || `http://127.0.0.1:${process.env.PORT || 7681}`;
 const token = () => process.env.TMUXLAB_TOKEN || (() => { try { return fs.readFileSync(path.join(CONF, 'token'), 'utf8').trim(); } catch { return die(`no server token in ${CONF}; is tmuxlab set up for this user?`); } })();
 async function api(p, body) {
+  const key = token();
+  // the server shows it knows the token before the token is sent; without TMUXLAB_URL it must also be on this port
+  const port = process.env.TMUXLAB_URL ? undefined : +new URL(BASE).port;
+  let known;
+  try { known = await proves(BASE, key, { port }); } catch { die(`the tmuxlab server isn't answering at ${BASE} (set TMUXLAB_URL)`); }
+  if (!known) die(`what answers at ${BASE} did not prove it is your tmuxlab server, so the token was not sent (restart an old server, or set TMUXLAB_URL)`);
   let r;
-  try { r = await fetch(BASE + p, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token()}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); }
+  try { r = await fetch(BASE + p, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); }
   catch { die(`the tmuxlab server isn't answering at ${BASE} (set TMUXLAB_URL)`); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) die(j.error || `server answered ${r.status}`);
@@ -40,7 +47,7 @@ const allPanes = async () => (await api('/api/sessions')).flatMap((s) => s.windo
 // type text into a pane; several lines go in as one paste, so an agent reads one prompt
 // Control characters are dropped: they act as keys in the other program, or end the paste early.
 function send(t, raw, enter = true) {
-  const text = raw.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+  const text = cleanPaste(raw);
   tmux('send-keys', '-t', t, '-l', '--', text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text);
   if (enter) { execFileSync('sleep', ['0.15']); tmux('send-keys', '-t', t, 'Enter'); }
 }

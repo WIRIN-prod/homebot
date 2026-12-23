@@ -97,7 +97,7 @@ Your existing tmux sessions show up too. Sessions whose names contain characters
 ## Security
 
 - **One key, full shell.** The server token and every device key run commands as the user running tmuxlab. Device keys are stored hashed; remove a lost phone in Settings › Devices.
-- **Plain HTTP by default.** On a network you don't trust, anyone watching can read the key. Use Tailscale (traffic is encrypted) or `tailscale serve` for HTTPS, or set `HOST=127.0.0.1` and put your own HTTPS proxy in front.
+- **Plain HTTP by default.** On a network you don't trust, anyone watching can read the key. Use Tailscale (traffic is encrypted) or `tailscale serve` for HTTPS, or set `HOST=127.0.0.1` and put your own HTTPS proxy in front. The app and the web page ask before adding a plain-HTTP address that isn't Tailscale or this device. When a machine stops answering, they only move to an HTTPS or Tailscale address, and only after it proves it is the same server; a LAN address that changed has to be added again. The `tmuxlab` command also asks for that proof before it sends the token.
 - **Never forward the port to the internet.**
 - **Saved output.** Search output keeps terminal output on disk for 7 days (owner-only), including any secrets your terminals printed.
 - **ntfy.sh topics are public** to anyone who knows the name; keep the random one or run your own ntfy server.

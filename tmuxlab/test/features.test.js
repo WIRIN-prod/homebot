@@ -51,7 +51,7 @@ test('each terminal gets its own view: switching windows does not move other vie
   await api('/api/sessions', 'POST', { name: 'v', cwd: home });
   await api('/api/sessions/v/windows', 'POST', { label: 'two' });
   const open = (w) => new Promise((res) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?s=v&token=${TOKEN}&w=${w}`);
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?s=v&w=${w}`, { headers: { authorization: `Bearer ${TOKEN}` } });
     ws.on('message', (d) => { const m = d.toString(); if (m.startsWith('\x00TL')) res({ ws, view: JSON.parse(m.slice(3)).name }); });
   });
   const a = await open(0), b = await open(1);

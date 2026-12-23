@@ -36,7 +36,7 @@ const raw = (port, text) => new Promise((res) => {
 const get = (target, extra = '') => `GET ${target} HTTP/1.1\r\nHost: x\r\n${extra}Connection: close\r\n\r\n`;
 const upgrade = (target) => get(target, 'Upgrade: websocket\r\n').replace('Connection: close', 'Connection: Upgrade');
 const socket = (session, token = TOKEN) => new Promise((res) => {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?s=${session}&token=${token}`);
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?s=${session}`, { headers: { authorization: `Bearer ${token}` } });
   ws.got = ''; ws.closed = new Promise((r) => ws.on('close', (code) => r(code)));
   ws.on('message', (d) => { ws.got += d; }); ws.on('error', () => {});
   ws.on('open', () => res(ws)); ws.on('unexpected-response', (_, r) => { ws.status = r.statusCode; ws.terminate(); res(ws); });
@@ -57,7 +57,7 @@ after(async () => {
 
 test('unreadable requests are refused and the server stays up', async () => {
   await raw(PORT, get('/api/info', `Authorization: Bearer ${TOKEN.slice(0, -1)}\xe9\r\n`));
-  await raw(PORT, upgrade(`/ws?s=work&token=${TOKEN.slice(0, -1)}%C3%A9`));
+  await raw(PORT, upgrade(`/ws?s=work&ticket=${TOKEN.slice(0, -1)}%C3%A9`));
   for (const target of ['/%', '//', '/%00']) await raw(PORT, get(target));
   await raw(PORT, upgrade('//'));
   await alive();
@@ -205,6 +205,45 @@ test('a short or placeholder server token is refused at start', () => {
 });
 
 // last: it shuts this address out of the server token for the rest of the minute
+test('terminal tickets: single use, per key, per session', async () => {
+  const open = (session, ticket) => new Promise((res) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?s=${session}&ticket=${ticket}`);
+    ws.on('open', () => { ws.close(); res('open'); }); ws.on('error', () => res('refused'));
+  });
+  const { ticket } = await api('/api/ws-ticket', 'POST');
+  assert.equal(await open('work', ticket), 'open');
+  assert.equal(await open('work', ticket), 'refused');
+  await api('/api/sessions', 'POST', { name: 'other', cwd: home });
+  const link = await api('/api/share', 'POST', { session: 'work', hours: 1 });
+  const mine = await api('/api/ws-ticket', 'POST', undefined, link.token);
+  assert.equal(await open('other', mine.ticket), 'refused');
+  assert.equal(await open('work', (await api('/api/ws-ticket', 'POST', undefined, link.token)).ticket), 'open');
+  const dev = await api('/api/devices', 'POST', { name: 'gone' });
+  const kept = await api('/api/ws-ticket', 'POST', undefined, dev.token);
+  await api(`/api/devices/${dev.id}`, 'DELETE');
+  assert.equal(await open('work', kept.ticket), 'refused', 'a removed device');
+});
+
+test('server proof', async () => {
+  const { proves } = await import('../public/js/safe.js');
+  const dev = await api('/api/devices', 'POST', { name: 'phone' });
+  assert.equal(await proves(base, TOKEN, { port: PORT }), true);
+  assert.equal(await proves(base, dev.token), true);
+  assert.equal(await proves(base, TOKEN, { port: PORT + 1 }), false);
+  assert.equal(await proves(base, 'some-other-token'), false);
+});
+
+test('the command line asks for the server proof first', async () => {
+  const seen = [];
+  const fake = (await import('node:http')).createServer((q, r) => { seen.push(q.headers.authorization); r.end('{}'); });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  const cli = spawn(process.execPath, ['bin/tmuxlab.mjs', 'agents'], { env: { ...env, TMUXLAB_URL: `http://127.0.0.1:${fake.address().port}` } });
+  assert.notEqual(await new Promise((r) => cli.on('exit', r)), 0);
+  fake.close();
+  assert.deepEqual(seen, [undefined]);
+});
+
+// last: it locks the server token out for a minute
 test('repeated wrong tokens stop further tries of the server token', async () => {
   const dev = await api('/api/devices', 'POST', { name: 'mine' });
   for (let i = 0; i < 20; i++) await call('/api/info', 'GET', undefined, `wrong-${i}`);

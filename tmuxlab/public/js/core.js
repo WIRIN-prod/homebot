@@ -1,4 +1,5 @@
 // Shared state, API access (per machine), and small UI helpers.
+import { parseReply, keyMayGoTo, proves } from './safe.js';
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -7,7 +8,7 @@ export const store = {
   set(k, v) { try { localStorage.setItem('tl.' + k, JSON.stringify(v)); } catch {} },
 };
 export const isApp = !!window.Capacitor?.isNativePlatform?.();
-export const VERSION = '2.17.0'; // this build; kept equal to package.json by a test
+export const VERSION = '2.18.0'; // this build; kept equal to package.json by a test
 export const touch = matchMedia('(pointer: coarse)').matches;
 
 export const S = {
@@ -24,26 +25,36 @@ export class Unauthorized extends Error {}
 // A machine keeps the address it was added with (its identity: layouts and tabs hang off it) and, in m.url, the address
 // that answered last. Every connection refreshes m.alts with all the machine's addresses (LAN, Tailscale, hostname);
 // when the current one stops answering, they are all tried at once and the first to answer is used.
-export const origin = (m = cfg()) => m.url || m.base;
+export const origin = (m = cfg()) => m.url && keyMayGoTo(m.url, m.base) ? m.url : m.base;
 export function learnAddrs(m, info) {
   const u = new URL(m.base), port = u.protocol === 'http:' && info.port ? info.port : u.port;
-  const alts = [...(info.addrs || []), info.host].filter(Boolean).map((h) => `${u.protocol}//${h.includes(':') ? `[${h}]` : h}${port ? `:${port}` : ''}`);
+  const alts = [...(info.addrs || []), info.host].filter((h) => typeof h === 'string' && /^[\w.:-]+$/.test(h)).map((h) => `${u.protocol}//${h.includes(':') ? `[${h}]` : h}${port ? `:${port}` : ''}`);
   m.alts = [...new Set([origin(m), ...alts])].filter((a) => a !== m.base); // the address in use stays, even if the server doesn't list it (a proxy, a DNS name)
   saveMachines();
 }
 const probing = new Map();
 export function failover(m = cfg()) {
   if (!probing.has(m)) probing.set(m, (async () => {
-    const tried = origin(m), cands = [...new Set([m.base, ...(m.alts || [])])].filter((a) => a !== tried);
+    const tried = origin(m), cands = [...new Set([m.base, ...(m.alts || [])])].filter((a) => a !== tried && keyMayGoTo(a, m.base));
     const ok = await Promise.any(cands.map(async (a) => {
-      const r = await fetch(a + '/api/info', { headers: { authorization: 'Bearer ' + m.token }, signal: AbortSignal.timeout(4000) });
-      if (r.status !== 200 && r.status !== 401) throw new Error(); return a;
+      if (!(await proves(a, m.token))) throw new Error(); return a; // the token is not sent to find out
     })).catch(() => null);
     if (ok) { m.url = ok === m.base ? undefined : ok; saveMachines(); }
     return ok;
   })().finally(() => probing.delete(m)));
   return probing.get(m);
 }
+// bound to the machine that was asked: the reply may arrive after the user has switched to another
+export async function hello(m) {
+  const info = await api('/api/info', { m });
+  learnAddrs(m, info);
+  return info;
+}
+// a terminal's address carries a one-use ticket
+export const wsKey = (m) => api('/api/ws-ticket', { method: 'POST', m }).then((r) => ({ ticket: r.ticket }), (e) => {
+  if (e.status === 404) return { token: m.token }; // a machine that has not been updated yet
+  throw e;
+});
 export async function api(path, opts = {}, again = true) {
   const m = opts.m || cfg();
   try { return await call(path, { ...opts, m }); } catch (e) {
@@ -60,7 +71,7 @@ async function call(path, { method = 'GET', body, raw, m, timeout = 15000 }) {
       headers: { authorization: 'Bearer ' + m.token, ...(body !== undefined && !raw ? { 'content-type': 'application/json' } : {}) },
       body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
     });
-    const j = await r.json().catch(() => ({}));
+    const j = await r.text().then(parseReply).catch(() => ({}));
     if (r.status === 401) throw new Unauthorized('The token was rejected. Paste a fresh link from the server.');
     if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
     return j;
@@ -244,13 +255,17 @@ export const presetItems = (pick) => S.presets.map((p) => ({ label: p.label, ico
 // close buttons in every dialog
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-close]'); if (b) b.closest('dialog').close(); });
 
+// outside links open on their own
+export const openLink = (url) => window.open(url, '_blank', 'noopener,noreferrer');
+
 // a dev server inside a session, opened through tmuxlab's forwarder (its link carries a key for that port only)
 export async function openPort(port) {
   const native = !!window.Capacitor?.isNativePlatform?.();
   const tab = native ? null : window.open('', '_blank'); // open now, while the tap still counts, or the popup is blocked
+  if (tab) tab.opener = null;
   try {
     const f = await api(`/api/ports/${port}/open`, { method: 'POST' });
     const u = new URL(origin()), url = `${u.protocol}//${u.hostname}:${f.port}/?tl=${encodeURIComponent(f.key)}`;
-    if (tab) tab.location = url; else window.open(url, '_blank');
+    if (tab) tab.location = url; else openLink(url);
   } catch (e) { tab?.close(); toast(e.message, true); }
 }

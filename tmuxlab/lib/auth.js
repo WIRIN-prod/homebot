@@ -24,6 +24,14 @@ export const setMaster = (t) => { master = t; };
 const fails = new Map();
 setInterval(() => fails.clear(), 60e3).unref();
 
+const mac = (key, text) => crypto.createHmac('sha256', key).update(text).digest('base64url');
+// a client that holds one of these tokens asks us to show we know it, before sending it (see public/js/safe.js)
+export function prove(id, text) {
+  const now = Date.now();
+  const key = [hash(master), ...devices.filter((d) => !d.exp || d.exp > now).map((d) => d.hash)].find((k) => same(mac(k, 'tmuxlab-id'), id));
+  return key ? mac(key, text) : null;
+}
+
 // -> { id, role: 'full' | 'view', session?, sid?, master? } or null. `from` (the caller's address) counts the attempt
 export function check(token, from) {
   if (typeof token !== 'string' || !token) return null;

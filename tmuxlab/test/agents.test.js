@@ -112,7 +112,7 @@ test('devices get their own keys; view links only watch one session; removed key
   assert.equal((await V('/api/windows/seen/0/capture')).status, 403);
   assert.equal((await V('/api/sessions', 'POST', { name: 'x', cwd: home })).status, 403);
   const { WebSocket } = await import('ws');
-  const ws = (tok, s) => new Promise((res) => { const w = new WebSocket(`ws://127.0.0.1:${PORT}/ws?token=${tok}&s=${s}`); w.on('open', () => { w.close(); res('open'); }); w.on('error', () => res('refused')); });
+  const ws = (tok, s) => new Promise((res) => { const w = new WebSocket(`ws://127.0.0.1:${PORT}/ws?s=${s}`, { headers: { authorization: `Bearer ${tok}` } }); w.on('open', () => { w.close(); res('open'); }); w.on('error', () => res('refused')); });
   assert.equal(await ws(link.token, 'hidden'), 'refused');
   assert.equal(await ws(link.token, 'seen'), 'open');
 
