@@ -177,6 +177,69 @@ await check("tapping a project opens its chats with a new-chat box; Files shows 
   await screen.locator('.chat-row', { hasText: 'hello from the box' }).first().waitFor(); // listed in the project
 });
 
+const openSessions = async () => (await post('/agents/api/workspace', undefined, 'GET')).sessions;
+
+await check('the project box chooses agent, model, effort and permissions before the first message', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?project=pocket`);
+    const screen = p.locator('.phone-stack .project-screen');
+    const box = screen.getByRole('textbox', { name: 'New chat in Pocket' });
+    await box.fill('chosen settings');
+    const agent = screen.getByRole('button', { name: /^Agent:/ });
+    await agent.tap();
+    assert.deepEqual((await p.getByRole('menu').locator('[role^=menuitem]').allTextContents()).map((t) => t.trim()), ['Claude', 'Codex', 'OpenCode', 'Terminal']);
+    await p.getByRole('menuitemradio', { name: 'Codex' }).tap();
+    await p.getByRole('menu').waitFor({ state: 'detached' });
+    assert.equal(await agent.getAttribute('aria-label'), 'Agent: Codex');
+    assert.equal(await box.inputValue(), 'chosen settings', 'typed text survives changing the agent');
+    await screen.getByRole('button', { name: 'Model and effort' }).tap();
+    await p.getByRole('menuitemradio', { name: 'Fake Large' }).tap();
+    await p.getByRole('menuitemradio', { name: 'high' }).tap();
+    await p.keyboard.press('Escape');
+    await p.getByRole('menu').waitFor({ state: 'detached' });
+    await screen.getByRole('combobox', { name: 'Permissions' }).tap();
+    await p.getByRole('option', { name: 'Allow edits' }).tap();
+    await p.getByRole('listbox').waitFor({ state: 'detached' });
+    await p.setViewportSize({ width: 360, height: 780 });
+    for (const control of [agent, screen.getByRole('combobox', { name: 'Permissions' }), screen.getByRole('button', { name: 'Model and effort' }), screen.getByRole('button', { name: 'Send', exact: true })]) {
+      const at = await control.boundingBox();
+      assert.ok(at.x >= 0 && at.x + at.width <= 360, `off screen at ${at.x}+${at.width}`);
+      assert.ok(at.height >= 44, `a ${at.height}px target`);
+    }
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 360, 'no sideways page scroll');
+    await p.screenshot({ path: `${SHOTS}/phone-project-settings.png` });
+    await screen.getByRole('button', { name: 'Send', exact: true }).tap();
+    await p.waitForURL(/s=/);
+    const id = new URL(p.url()).searchParams.get('s');
+    const { provider, mode, effort, project } = (await openSessions()).find((s) => s.id === id);
+    assert.deepEqual({ provider, mode, effort, project }, { provider: 'codex', mode: 'edits', effort: 'high', project: 'pocket' });
+  } finally { await c.close(); }
+});
+
+await check("Terminal in the agent list opens one in the project's folder, without a dialog", async () => {
+  const [c, p] = await cold();
+  const terminals = async () => (await post('/tmux/api/sessions', undefined, 'GET')).filter((s) => s.project === 'bravo');
+  try {
+    await p.goto(`${BASE}/?project=bravo`);
+    const agent = p.locator('.phone-stack .project-screen').getByRole('button', { name: /^Agent:/ });
+    const before = await agent.getAttribute('aria-label');
+    await agent.tap();
+    await p.getByRole('menuitem', { name: 'Terminal' }).dblclick();
+    await p.waitForURL(/term=/);
+    await p.locator('.phone-stack .xterm').waitFor();
+    const made = await terminals();
+    assert.equal(made.length, 1, 'two quick taps start one');
+    assert.equal(made[0].windows[0].cwd, DOCS);
+    await p.goBack();
+    await p.locator('.phone-stack .xterm').waitFor({ state: 'detached' });
+    assert.equal(await agent.getAttribute('aria-label'), before, 'Terminal does not become the last used agent');
+  } finally {
+    for (const s of await terminals()) await post(`/tmux/api/sessions/${s.name}`, null, 'DELETE');
+    await c.close();
+  }
+});
+
 await check('a gone project says so', async () => {
   const [c, p] = await cold();
   try {

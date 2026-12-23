@@ -461,7 +461,7 @@ export default function Shell({ hostRoot, home }) {
   const projectScreen = route.project && <ProjectScreen key={route.project} id={route.project} workspace={workspace} terminals={sessions} onBack={() => history.back()}
     files={(cwd) => { const rel = relOf(hostRoot, cwd); return rel === null ? <p className="p-4 text-sm text-muted-foreground">That folder is outside the library.</p>
       : <Files path={rel} filePath="" hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={() => setHidden((h) => !h)} onSearch={openSearch} onOpened={opened} toast={showToast} actions={here}/>; }}
-    onOpenChat={openChat} onOpenTerm={openSession} onGo={openAgent} onEditChat={setChatDialog} onEditTerm={setDialog} onFlag={flagSession} onAnswer={answer}
+    onOpenChat={openChat} onOpenTerm={openSession} onTermMade={refresh} onGo={openAgent} onEditChat={setChatDialog} onEditTerm={setDialog} onFlag={flagSession} onAnswer={answer}
     onArrange={arrangeProject} onEditProject={setProjectDialog} onMemory={(cwd) => navigate({ memory: cwd })} onCustomize={customize}/>;
   const phoneTabs = {
     projects: <ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })}/>,

@@ -2,49 +2,15 @@
 
 // Where you write: text, files, / commands, @ files, model, effort and permissions.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, ChevronDown, FileText, Mic, Square, X, Paperclip } from 'lucide-react';
+import { ArrowUp, FileText, Mic, Square, X, Paperclip } from 'lucide-react';
 import { cn } from 'cn';
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
-import { agentApi, fileName, modesFor, noImages, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
+import { agentApi, fileName, noImages, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
 import { keepDraft, readDraft } from '../../lib/drafts';
-import useAutoConfirm from './auto-confirm';
-import ModelPicker from './model-picker';
-
-function ModelMenu({ catalog, model, effort, onChange }) {
-  const models = catalog?.models || [];
-  const chosen = models.find((m) => m.value === (model || '')) || models.find((m) => m.value === '');
-  const label = chosen?.value === (model || '') ? chosen.short || chosen.label : model || 'Model';
-  const pick = (value) => onChange({ model: value, ...(models.find((m) => m.value === value)?.efforts.includes(effort) ? {} : { effort: '' }) });
-  if (models.some((m) => m.group)) return <ModelPicker models={models} model={model} effort={effort} label={label} onPick={pick} onEffort={(value) => onChange({ effort: value })}/>;
-  return <DropdownMenu>
-    <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="model-menu min-w-0 shrink rounded-full border bg-muted/50 max-md:h-11"/>} aria-label="Model and effort" title="Applies from your next message">
-      <span className="truncate">{label}{effort && ` · ${effort}`}</span><ChevronDown data-icon="inline-end"/>
-    </DropdownMenuTrigger>
-    <DropdownMenuContent className="w-64" side="top">
-      <DropdownMenuGroup>
-        <DropdownMenuLabel>Model</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={model || ''} onValueChange={pick}>
-          {models.map((m) => <DropdownMenuRadioItem key={m.value} value={m.value}>{m.label}</DropdownMenuRadioItem>)}
-        </DropdownMenuRadioGroup>
-        {!models.length && <DropdownMenuLabel className="font-normal">Loading models…</DropdownMenuLabel>}
-      </DropdownMenuGroup>
-      {chosen?.efforts.length > 0 && <>
-        <DropdownMenuSeparator/>
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Effort</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={effort || ''} onValueChange={(value) => onChange({ effort: value })}>
-            {['', ...chosen.efforts].map((e) => <DropdownMenuRadioItem key={e} value={e}>{e || 'default'}</DropdownMenuRadioItem>)}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-      </>}
-    </DropdownMenuContent>
-  </DropdownMenu>;
-}
+import { ModelMenu, SettingsControls } from './agent-settings';
 
 // Homebot does these itself, so it offers them itself
 const HOMEBOT = [
@@ -169,8 +135,6 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
   }
 
   const shell = /^!/.test(text); // `!command` runs in the terminal, so the box says so
-  const modes = modesFor(provider);
-  const [guard, confirmAuto] = useAutoConfirm();
   return <div className="composer flex flex-col gap-2" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); attach(e.dataTransfer.files); }}>
     {suggestions.length > 0 && <div className="suggestions flex max-h-56 flex-col overflow-auto rounded-xl border bg-popover p-1 shadow-lg" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
       {suggestions.map((s, i) => <Button key={s.insert} variant="ghost" size="sm" role="option" aria-selected={i === picked} className={cn('h-auto shrink-0 justify-start gap-2 py-1.5 text-left', i === picked && 'bg-muted')}
@@ -201,13 +165,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <input ref={input} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = ''; }}/>
         <InputGroupButton size="icon-sm" onClick={() => input.current.click()} aria-label="Attach files" title="Attach files or images"><Paperclip/></InputGroupButton>
         {canDictate && <InputGroupButton size="icon-sm" className={cn(listening && 'text-destructive')} onClick={dictate} aria-pressed={listening} aria-label={listening ? 'Stop dictating' : 'Dictate'} title={listening ? 'Stop dictating' : 'Speak your message'}><Mic/></InputGroupButton>}
-        {!extra?.side && <>
-          <Select value={session.mode} onValueChange={(mode) => guard(provider, mode, () => onChange({ mode }))} items={modes.map(([value, label]) => ({ value, label }))}>
-            <SelectTrigger size="sm" className="min-w-0 shrink rounded-full bg-muted/50 max-md:h-11" aria-label="Permissions" title="Applies right away, also to the reply that is running"><SelectValue className="block! truncate"/></SelectTrigger>
-            <SelectContent><SelectGroup>{modes.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent>
-          </Select>
-          <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>
-        </>}
+        {!extra?.side && <SettingsControls provider={provider} mode={session.mode} model={session.model} effort={session.effort} catalog={catalog} onChange={onChange}/>}
         {extra?.model && <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>}
         {extra?.info}
         <span className="ml-auto flex shrink-0 items-center gap-1">
@@ -218,6 +176,5 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         </span>
       </InputGroupAddon>
     </InputGroup>
-    {confirmAuto}
   </div>;
 }

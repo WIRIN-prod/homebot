@@ -128,8 +128,8 @@ try {
   await check('phone: the project screen starts OpenCode chats too', async () => {
     await phone.goto(`${BASE}/?project=oc`);
     const box = phone.locator('.project-screen');
-    const agent = box.getByRole('button', { name: /^Agent:/ });
-    for (let i = 0; i < 3 && !(await agent.getAttribute('aria-label')).startsWith('Agent: OpenCode'); i++) await agent.click();
+    await box.getByRole('button', { name: /^Agent:/ }).click();
+    await phone.getByRole('menuitemradio', { name: 'OpenCode' }).click();
     await box.getByRole('textbox', { name: 'New chat in Open project' }).fill('from the project');
     await box.getByRole('button', { name: 'Send' }).click();
     await said(phone, 'You said: from the project');

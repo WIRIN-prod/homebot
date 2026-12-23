@@ -13,18 +13,14 @@ import { Problem } from './forms';
 import { AGENT_ICON } from './projects';
 import { useCommands } from './use-commands';
 import OpencodeSetup from './opencode-setup';
-import { agentApi, modesFor, PROVIDERS, startAgent } from '../../lib/chat';
+import { useAgentSettings } from './agent-settings';
+import { agentApi, PROVIDERS } from '../../lib/chat';
 
 const stored = (key) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
 const keep = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 
 // where: a project's id, 'files' for the library itself, or '1' when nothing has been chosen
 export default function NewChat({ shared, where, projects, loaded, hostRoot, ready, nav, onWhere, onCreated, onCustomize }) {
-  const [picked, setProvider] = useState('');
-  const provider = picked || startAgent(stored('homebot-new-agent'), ready);
-  const [settings, setSettings] = useState({ mode: 'ask', model: '', effort: '' });
-  const [catalog, setCatalog] = useState(null);
-  const [round, setRound] = useState(0);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const going = useRef(false);
@@ -35,22 +31,13 @@ export default function NewChat({ shared, where, projects, loaded, hostRoot, rea
   const cwd = loaded ? chosen.cwd : '';
   const items = [...folders.map((p) => ({ value: p.id, label: p.label })), { value: 'files', label: 'All files' }];
 
-  useEffect(() => {
-    setCatalog(null);
-    if (!cwd) return;
-    let stale = false;
-    agentApi(`catalog?provider=${provider}&cwd=${encodeURIComponent(cwd)}`).then((c) => { if (!stale) setCatalog(c); }, () => {});
-    return () => { stale = true; };
-  }, [provider, cwd, round]);
-
+  const { provider, setProvider, settings, change, catalog, reload } = useAgentSettings({ ready, cwd });
   function agent(next) {
-    if (!next) return; // pressing the chosen one again
-    setProvider(next); keep('homebot-new-agent', next);
-    setSettings({ mode: 'ask', model: '', effort: '' });
+    if (next) setProvider(next); // '' is pressing the chosen one again
   }
   const [worktree, setWorktree] = useState(false);
   const git = useGit(cwd);
-  const commands = useCommands({ provider, cwd, onCustomize, onDone: () => setRound((n) => n + 1) });
+  const commands = useCommands({ provider, cwd, onCustomize, onDone: reload });
   async function start({ text, files }) {
     text = commands.take(text);
     if (going.current) return false;
@@ -88,9 +75,9 @@ export default function NewChat({ shared, where, projects, loaded, hostRoot, rea
         {commands.notice && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice}</MarkerContent></Marker>}
         <Problem>{error || commands.error}</Problem>
         {cwd && <GitBar cwd={cwd}/>}
-        {cwd && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setRound((n) => n + 1)} onCustomize={onCustomize}/>}
-        {cwd && <Composer session={{ id: 'new', ...settings, mode: modesFor(provider).some(([m]) => m === settings.mode) ? settings.mode : 'ask' }} provider={provider} cwd={cwd} catalog={catalog}
-          busy={false} restore={shared} onSend={(message) => commands.run(message.text, message.files) || start(message)} onChange={(fields) => { setProvider(provider); setSettings((old) => ({ ...old, ...fields })); }}/>}
+        {cwd && <OpencodeSetup provider={provider} cwd={cwd} onReady={reload} onCustomize={onCustomize}/>}
+        {cwd && <Composer session={{ id: 'new', ...settings }} provider={provider} cwd={cwd} catalog={catalog}
+          busy={false} restore={shared} onSend={(message) => commands.run(message.text, message.files) || start(message)} onChange={change}/>}
       </div>
     </div>
   </section>;
