@@ -51,7 +51,7 @@ const AppsHome = dynamic(() => import('./apps-home'), { ssr: false, loading: () 
 const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const Customize = dynamic(() => import('./customize'), { ssr: false });
 const readRoute = () => { const q = new URLSearchParams(location.search);
-  if (/^t_/.test(q.get('s') || '')) { q.set('ticket', q.get('s')); q.delete('s'); q.set('app', TASKS); } // a ticket's notice links like a chat's
+  if (/^[tp]_/.test(q.get('s') || '')) { q.set('ticket', q.get('s')); q.delete('s'); q.set('app', TASKS); } // a ticket's notice links like a chat's
   return { ticket: q.get('ticket') || '', path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', app: q.get('app') || '', s: q.get('s') || '', new: q.get('new') || '', memory: q.get('memory') || '', tab: q.get('tab') || '', project: q.get('project') || '', set: q.get('set') || '' }; };
 const toUrl = ({ path, file, term, chat, app, s, new: fresh, memory, tab, project, set, ticket }) => {
   const q = new URLSearchParams();
@@ -147,7 +147,7 @@ export default function Shell({ hostRoot, home }) {
   const openApp = useCallback((id) => show('app', id), [show]);
   const openPast = useCallback((id) => show('chat', id), [show]);
   const openTicket = useCallback((id) => navigate(matchMedia(NARROW).matches ? { ...HOME, tab: 'board', ticket: id } : { app: TASKS, ticket: id }), [navigate]);
-  const openAgent = useCallback((a) => { if (a.url) { if (!mayLeave()) return; history.pushState({ hb: 1 }, '', a.url); setRoute(readRoute()); return setMoves((n) => n + 1); } if (/^t_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
+  const openAgent = useCallback((a) => { if (a.url) { if (!mayLeave()) return; history.pushState({ hb: 1 }, '', a.url); setRoute(readRoute()); return setMoves((n) => n + 1); } if (/^[tp]_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
   const openSearch = () => setSearchOpen(true);
   const newChat = useCallback((where) => show('new', where || '1'), [show]);
   const customize = useCallback((tab) => setCustomizing(tab || 'mcp'), []);

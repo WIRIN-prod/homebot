@@ -11,7 +11,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Skeleton } from '@/components/ui/skeleton';
 import { Problem } from './forms';
 import AppPanel from './app-panel';
-import { Pick, themeNow } from './workflow-editor';
+import { Pick, useTheme } from './workflow-editor';
 import { agentApi } from '../../lib/chat';
 import { CARD, COL, layout, runState, took } from '../../lib/canvas';
 import { when } from './apps';
@@ -89,6 +89,7 @@ function pickedId(graph, sel) {
 }
 
 function Flow({ graph, run, picked, onPick }) {
+  const theme = useTheme();
   const box = useRef(null);
   const placed = useMemo(() => layout(graph), [graph]);
   const states = runState(graph, run);
@@ -112,7 +113,7 @@ function Flow({ graph, run, picked, onPick }) {
   return <div ref={box} className="min-h-0 min-w-0 flex-1" onKeyDown={(e) => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('react-flow__node')) { e.preventDefault(); open(e.target.dataset.id); }
   }}>
-    <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODES} edgeTypes={EDGES} colorMode={themeNow()} style={THEME} onInit={start} onNodeClick={(e, node) => open(node.id)} minZoom={0.15} maxZoom={1.5} proOptions={{ hideAttribution: true }}
+    <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODES} edgeTypes={EDGES} colorMode={theme} style={THEME} onInit={start} onNodeClick={(e, node) => open(node.id)} minZoom={0.15} maxZoom={1.5} proOptions={{ hideAttribution: true }}
       nodesDraggable={false} nodesConnectable={false} edgesFocusable={false} deleteKeyCode={null} ariaLabelConfig={ARIA}>
       <Background variant={BackgroundVariant.Dots} gap={16} size={1.5}/><Controls showInteractive={false} fitViewOptions={FIT}/>
     </ReactFlow>

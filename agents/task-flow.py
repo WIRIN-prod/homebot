@@ -34,6 +34,9 @@ def step(base, key, task_id, step_id, name):
             break
         time.sleep(10)
         s = call(base, key, "/task/status", {"task": task_id, "step": step_id})
+    if s["state"] == "later":  # a deploy waiting for Homebot to be quiet: it asks Prefect again then
+        print(f"{name}: {s.get('line')}")
+        return
     if s.get("report"):
         publish(shown, s["report"])
     if s["state"] != "done":

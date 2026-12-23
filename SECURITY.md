@@ -22,3 +22,7 @@ This is strong separation for apps you asked for, **not a safe place to run host
 ## Webhooks
 
 An app's webhook is the one address that works without signing in. It is off until you turn it on, and its long random token can only start that app. Treat it like a password.
+
+Pipeline commands (build, test and deploy) run on the host with the full rights of the user Homebot runs as, without a sandbox: anyone who can sign in can write them, and the checks run the code of merged `main`. Only the deploy waits for your OK. Homebot's own keys (`AGENTS_*`, `ASK_*`, `DATABASE_URL`) are not passed to them.
+
+Their logs are cleaned before they are written. Hidden are: the values, of 8 characters or more, in the project's `.env` files (up to three folders deep) and of Homebot's own keys; private keys; and AWS, GitHub, Anthropic, OpenAI, Slack, Google and Stripe keys in their known formats. A line over 100,000 characters is left out. **Not** caught: any other secret a command prints, a shorter one, or one that was encoded, split or changed on the way (such as base64 or a password inside an address built from parts). Do not print secrets in a command.

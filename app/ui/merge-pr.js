@@ -68,6 +68,7 @@ export default function MergeButton({ cwd, pr = '', onMerged }) {
           </ToggleGroup>
           : <p className="text-sm text-warning">GitHub did not say which ways this repository merges.</p>)}
         {live && !d.fork && <label htmlFor="merge-delete" className="flex items-center gap-2 text-sm"><Switch id="merge-delete" size="sm" checked={remove} onCheckedChange={setRemove}/>Delete the branch afterwards</label>}
+        {live && d.pipeline && <p className="merge-pipeline text-sm">Merging starts the pipeline of {d.pipeline}: build and test, then it waits for your OK to deploy.</p>}
         <Problem>{problem}</Problem>
         <AlertDialogFooter>
           <AlertDialogCancel>{live ? 'Cancel' : 'Close'}</AlertDialogCancel>

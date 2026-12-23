@@ -2,7 +2,7 @@
 
 // A workflow as a graph, and its editor: pick what each step runs on from what is really there, or say in the chat beside it what you want.
 // The editor and the chat change the same draft, kept by the service (agents/workflow-drafts.js); only Save makes it count.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Hand, MessageSquarePlus, Plus, Trash2, Undo2, X } from 'lucide-react';
@@ -21,7 +21,10 @@ import { agentApi, modesFor, PROVIDERS, STEP_SETUP, switchSteps } from '../../li
 
 export const DOT = { needs: 'asking', gated: 'asking', asking: 'asking', running: 'running', done: 'finished', failed: 'failed', stopped: 'failed', waiting: '', idle: '' };
 export const NONE = '-';
-export const themeNow = () => (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+const themeNow = () => (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+// for a graph: the class changes after the render that asked for it, so it is watched
+const watchTheme = (changed) => { const o = new MutationObserver(changed); o.observe(document.documentElement, { attributeFilter: ['class'] }); return () => o.disconnect(); };
+export const useTheme = () => useSyncExternalStore(watchTheme, themeNow, () => 'dark');
 
 export function Pick({ id, value, onChange, items, label }) {
   // the menu reports its blank choice as null
@@ -52,11 +55,12 @@ const without = (wf, ids) => ({ ...wf, nodes: wf.nodes.filter((n) => !ids.includ
 
 // states: a ticket's steps, to show where it is
 export function Graph({ wf, board, states = null, selected = '', onSelect, onChange }) {
+  const theme = useTheme();
   const editable = !!onChange;
   const name = (c) => board?.columns.find((x) => x.id === c)?.name || '';
   const nodes = useMemo(() => wf.nodes.map((n) => {
     const s = states?.[n.id], fixes = wf.nodes.some((m) => m.back === n.id && states?.[m.id]?.fix && states[m.id].state === 'running');
-    const state = fixes ? 'running' : s?.live?.state === 'needs' ? 'needs' : s?.fix && s.state === 'running' ? 'waiting' : s?.state;
+    const state = fixes ? 'running' : (s?.open || [s]).some((r) => r?.live?.state === 'needs') ? 'needs' : s?.fix && s.state === 'running' ? 'waiting' : s?.state;
     return { id: n.id, type: 'step', position: { x: n.x, y: n.y }, selected: n.id === selected, data: { node: n, columnName: name(n.column), state, selected: n.id === selected } };
   }), [wf, states, selected, board]); // eslint-disable-line react-hooks/exhaustive-deps
   const edges = useMemo(() => [
@@ -76,7 +80,7 @@ export function Graph({ wf, board, states = null, selected = '', onSelect, onCha
     if (gone.size) onChange({ ...wf, edges: wf.edges.filter((e) => !gone.has(`${e.from}>${e.to}`)) });
   };
   return <div className="h-64 min-h-0 shrink-0 overflow-hidden rounded border md:h-80">
-    <ReactFlow key={wf.nodes.map((n) => n.id).join()} nodes={nodes} edges={edges} nodeTypes={TYPES} colorMode={themeNow()} fitView minZoom={0.2} proOptions={{ hideAttribution: true }}
+    <ReactFlow key={wf.nodes.map((n) => n.id).join()} nodes={nodes} edges={edges} nodeTypes={TYPES} colorMode={theme} fitView minZoom={0.2} proOptions={{ hideAttribution: true }}
       nodesDraggable={editable} nodesConnectable={editable} elementsSelectable deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
       onNodeClick={(_, n) => onSelect?.(n.id)} onPaneClick={() => onSelect?.('')}
       onNodesChange={editable ? onNodesChange : undefined} onEdgesChange={editable ? onEdgesChange : undefined}

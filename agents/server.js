@@ -31,6 +31,7 @@ import { createHelpers } from './helpers.js';
 import { createDrafts } from './workflow-drafts.js';
 import { createTicketDrafts } from './ticket-drafts.js';
 import { createTasks } from './tasks.js';
+import { createPipelines } from './pipelines.js';
 import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { checkBranch } from './branch-check.js';
@@ -62,7 +63,7 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000 }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
   const providers = opencode && createProviders({ oc: opencode, config: opencodeConfig, tasks });
@@ -133,6 +134,15 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
 
   const onBoard = (chat) => !!(tasks?.owns(chat) || drafts?.owns(chat) || ticketDrafts?.owns(chat));
   const boardOnly = (s) => !!(s.ticket || s.workflow || s.newTicket);
+  // the board's tickets, and what waits for your OK to deploy: its ticket needs you, or the run itself when it was started by hand
+  const boardNews = () => {
+    const list = tasks?.news() || [];
+    for (const w of pipelines?.waiting() || []) {
+      const t = list.find((x) => x.id === w.id);
+      if (t) Object.assign(t, { state: 'needs', line: w.line }); else list.push(w);
+    }
+    return list;
+  };
 
   async function route(req, res) {
     const url = new URL(req.url, 'http://agents'), given = digest(req.headers.authorization || '');
@@ -178,11 +188,11 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if (url.pathname === '/api/workspace' && get) { // the chats of a ticket's run come apart from yours
       const w = workspace.view();
-      return send(res, 200, { ...w, ready: ready(), sessions: w.sessions.filter((s) => !boardOnly(s)), steps: w.sessions.filter(boardOnly), tickets: tasks?.news() || [], notices: notices.list() });
+      return send(res, 200, { ...w, ready: ready(), sessions: w.sessions.filter((s) => !boardOnly(s)), steps: w.sessions.filter(boardOnly), tickets: boardNews(), notices: notices.list() });
     }
     if (url.pathname === '/api/notices' && get) { // the Android app asks by itself while its page is closed or asleep
       const after = url.searchParams.get('after');
-      const agents = [...(tasks?.news() || []), ...workspace.view().sessions].map((x) => ({ key: x.id, state: x.state === 'needs' ? 'blocked' : x.state }));
+      const agents = [...boardNews(), ...workspace.view().sessions].map((x) => ({ key: x.id, state: x.state === 'needs' ? 'blocked' : x.state }));
       return send(res, 200, forApp({ after: after === null ? null : Number(after), off: (url.searchParams.get('off') || '').split(',') }, notices.list(), agents));
     }
     if (url.pathname === '/api/uploads' && post) {
@@ -215,11 +225,17 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd)) }); }
     if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode));
     if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
-    if (url.pathname === '/api/git/pr/detail' && get) return send(res, 200, await prDetail(folder(url.searchParams.get('cwd')), url.searchParams.get('pr') || ''));
+    if (url.pathname === '/api/git/pr/detail' && get) {
+      const cwd = folder(url.searchParams.get('cwd'));
+      const found = await prDetail(cwd, url.searchParams.get('pr') || '');
+      // a ticket's pull request into main: merging it starts its project's pipeline
+      const project = tasks?.projectOfPr(found.url), starts = project && pipelines?.startsOn(project);
+      return send(res, 200, { ...found, pipeline: starts && (await repo(cwd)).main === found.base ? starts : '' });
+    }
     if (url.pathname === '/api/git/pr/merge' && post) { // on GitHub only: this folder's branch stays as it is
       const b = await body(req);
       const done = await mergePullRequest(folder(b.cwd), { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || '') });
-      tasks?.merged(done.url);
+      tasks?.merged(done.url, done.base);
       return send(res, 200, done);
     }
     if (url.pathname.startsWith('/api/git/') && post && ['switch', 'push', 'pull'].includes(url.pathname.slice(9))) {
@@ -302,10 +318,22 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
         if (Object.hasOwn(change, action)) { await change[action](); return send(res, 200, {}); }
       }
     }
+    if (url.pathname.startsWith('/api/pipelines') && pipelines) {
+      const [id = '', action = ''] = url.pathname.split('/').slice(3).map(decodeURIComponent);
+      if (get && !id) return send(res, 200, pipelines.view(url.searchParams.get('project') || ''));
+      if (get && !action) return send(res, 200, await pipelines.detail(id, { step: url.searchParams.get('step') || '', ok: url.searchParams.has('ok') }));
+      if (post && !id) { const b = await body(req); return send(res, 200, { steps: pipelines.savePipeline(String(b.project || ''), b.steps) }); }
+      if (post && id === 'start' && !action) return send(res, 200, { run: pipelines.startByHand(String((await body(req)).project || '')) });
+      if (post && action === 'ok') return send(res, 200, { run: await pipelines.ok(id, await body(req)) });
+      if (post && action === 'stop') return send(res, 200, { run: await pipelines.stop(id) });
+      if (post && action === 'again') return send(res, 200, { run: pipelines.again(id) });
+    }
     if (url.pathname.startsWith('/api/tasks') && tasks) { // the Tasks screen
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | ['workflows'] | [id, 'stop'] ...
-      if (get && !parts.length) return send(res, 200, tasks.view());
-      if (get && parts.length === 1) return send(res, 200, tasks.detail(parts[0]));
+      // each ticket carries the state of its pipeline run
+      const runs = pipelines?.byTicket() || {};
+      if (get && !parts.length) { const v = tasks.view(); return send(res, 200, { ...v, tasks: v.tasks.map((t) => ({ ...t, run: runs[t.id] })) }); }
+      if (get && parts.length === 1) return send(res, 200, { ...tasks.detail(parts[0]), run: runs[parts[0]] });
       if (post && !parts.length) return send(res, 200, { task: await tasks.add(await body(req)) });
       if (post && parts[0] === 'workflows') { const b = await body(req); if (b.remove) { tasks.removeWorkflow(String(b.remove)); drafts?.forget(String(b.remove)); } else drafts?.drop(tasks.saveWorkflow(b.workflow).id); return send(res, 200, tasks.view()); }
       if (post && parts[0] === 'board') { tasks.saveBoard((await body(req)).board); return send(res, 200, tasks.view()); }
@@ -411,13 +439,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
-  const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree, pullRequest, checkBranch, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
+  const working = () => hub.active().map(({ chat, title }) => tasks.nameOf(chat) || workspace.view().sessions.find((s) => s.chat === chat)?.name || title);
+  const pipelines = createPipelines({ projects: () => workspace.view().projects, busy: working, apps: apps.old, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(state, 'pipelines.json') });
+  setInterval(() => pipelines.sweep(), 60_000).unref();
+  setInterval(() => pipelines.quiet().catch((e) => console.error(e.message)), 5000).unref();
+  const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree, pullRequest, merged: pipelines.merged, checkBranch, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
   setInterval(() => tasks.sweep(), 60_000).unref(); // each ticket's pull request is asked about every few minutes at most
   // stand-ins have Claude, whatever this machine has
   const helpers = fake ? undefined : createHelpers({ opencode });
   const drafts = createDrafts({ workspace, hub, tasks, helpers, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'workflow-drafts.json') });
   const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, helpers, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'ticket-drafts.json') });
-  if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; board.apps = apps; board.appTool = (key, tool, args) => hub.appTool(hub.terminalId(key), tool, args); apps.old.runTask = async ({ task }) => { fakeFlow(tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
+  if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; board.apps = apps; board.appTool = (key, tool, args) => hub.appTool(hub.terminalId(key), tool, args); apps.old.runTask = async ({ task }) => { fakeFlow(task.startsWith('p_') ? pipelines : tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
   const appFailed = (app, text) => {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text, url: `/?app=${encodeURIComponent(app)}` });
     if (!fake) notify({ kind: 'failed', title: app, text }).catch(() => {}); // ntfy out of reach must not stop the service
@@ -429,7 +461,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
   const gate = createGate({ box: doors, key: process.env.AGENTS_KEY, file: path.join(real.dir, '.signed-out.json') });
-  createServer({ hub, workspace, opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
-  const stopAsk = fake ? () => {} : listenAsk({ tasks, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
+  createServer({ hub, workspace, opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }

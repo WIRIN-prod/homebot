@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const SECRETS = [
+export const SECRETS = [
   ['a private key', /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY/],
   ['an AWS access key', /\bAKIA(?![0-9A-Z]{9}EXAMPLE)[0-9A-Z]{16}\b/],
   ['a GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})/],
@@ -14,11 +14,11 @@ const SECRETS = [
   ['a Google API key', /\bAIza[A-Za-z0-9_-]{35}/],
   ['a Stripe live key', /\b[rs]k_live_[A-Za-z0-9]{20,}/],
 ];
-const isEnv = (file) => /^\.env(\..+)?$/.test(path.basename(file)) && !/\.(example|sample|template|dist|defaults?|test)$/.test(file);
+export const isEnv = (file) => /^\.env(\..+)?$/.test(path.basename(file)) && !/\.(example|sample|template|dist|defaults?|test)$/.test(file);
 const MAX_FOUND = 20;
 const TEST_MS = 15 * 60_000;
 const TAIL = 6000; // of the tests' output, for whoever fixes them
-const OWN_ENV = /^(AGENTS_|ASK_|DATABASE_URL$)/; // this service's own keys are not for a project's tests
+export const OWN_ENV = /^(AGENTS_|ASK_|DATABASE_URL$)/; // this service's own keys are not for a project's tests
 
 // one git command, line by line, so a branch of any size can be read; the repository's own settings run no program
 function git(cwd, args, onLine = () => {}) {

@@ -37,6 +37,20 @@ So there is one control path: Prefect decides *when* a step runs (order, paralle
 run); Homebot decides *how* (sessions, prompts, tools, your answers, rounds, column limits). Agents never call agents, except a
 Claude step's own subagents, which run inside its session.
 
+## Several sessions for one step, and pipelines (added 2026-12-23)
+
+Prefect is still the only orchestrator: nothing starts unless a Prefect run asks for it.
+
+- **Several sessions, one Prefect task.** A step that gives every sub-ticket its own chat now builds the ones that wait for
+  nothing at the same time, each in its own git worktree. That happens inside Homebot, within point 4: each `status` call starts
+  what is ready, up to **Sessions at once** and the column's limit, and joins finished work into the ticket's branch before what
+  waits for it starts. Prefect sees one task that is still running, named after the sub-tickets it builds.
+- **A pipeline run is two Prefect runs** of the same `homebot-task` flow (agents/pipelines.js): one for build and test, and,
+  only after your OK, one for the deploy. `order` gives the steps in their order; `start` and `status` run each command on its
+  own (agents/pipeline-run.js), outside the agent service, so a restart keeps it. No Prefect run is held while the pipeline waits
+  for your OK. A deploy that waits for Homebot to be quiet answers `later`, which ends the Prefect run without failing it;
+  Homebot asks for a new one when it is quiet.
+
 ## What A2A would add
 
 A2A (Agent2Agent) is a protocol for agents that are separate services to find and call each other: each publishes an **agent

@@ -309,6 +309,11 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     noAsks(fn) { askless.push(fn); },
     // something it started still runs after its turn; it may go on by itself when that ends
     background(key) { const chat = live.get(key); return !!chat && [...chat.items.values()].some(background); },
+    // what would be cut off if the service stopped now
+    active() {
+      return [...live.values()].filter((c) => c.working || c.asks.size || [...c.items.values()].some(background))
+        .map((c) => ({ chat: c.key, title: c.title || [...c.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'New chat' }));
+    },
     note(key, text) { const chat = live.get(key); if (chat) note(chat, text); },
     state(key) {
       const chat = live.get(key);
