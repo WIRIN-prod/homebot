@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
 
 API = "http://127.0.0.1:4200/api"
 FINAL = ("COMPLETED", "FAILED", "CRASHED", "CANCELLED")
@@ -36,6 +37,7 @@ os.environ.update(
 )
 
 import httpx  # noqa: E402
+from prefect._vendor.croniter import croniter  # noqa: E402  (what Prefect reads a schedule with)
 
 import homebot  # noqa: E402
 import runner  # noqa: E402
@@ -107,6 +109,13 @@ def mark():
     return file.read_text()
 
 
+def lay_out_from(since, cron, zone):
+    """No earlier than the latest time the schedule was due, so that one missed run is made, however old the mark is."""
+    # shortcut: in the hour the clocks go back, a mark kept through a failure can still make several; once a year
+    latest = croniter(cron, datetime.now(ZoneInfo(zone))).get_prev(datetime)
+    return max(datetime.fromisoformat(since), latest).isoformat()
+
+
 def sync_deployments():
     m = manifest()
     since = mark()
@@ -131,7 +140,7 @@ def sync_deployments():
         if want:
             # registering or changing a flow dropped its coming runs: laid out now, not when Prefect's loop next comes
             # round, and from before the change, so one that fell due since is not lost. A run is not made twice.
-            api("POST", f"/deployments/{d['id']}/schedule", {"start_time": since})
+            api("POST", f"/deployments/{d['id']}/schedule", {"start_time": lay_out_from(since, *want[0][:2])})
     (DATA / "since").unlink()
 
 
@@ -142,7 +151,8 @@ def clear_orphans():
         api("POST", f"/flow_runs/{run['id']}/set_state", {"state": {"type": "CRASHED", "message": "The app was restarted while this ran."}})
 
 
-def serve_flows():
+def serve_flows(go):
+    """Registers the flows. Runs are taken only once `go` is set, after the missed ones are sorted out."""
     from prefect.client.schemas.objects import ConcurrencyLimitConfig
     from prefect.runner import Runner
 
@@ -153,6 +163,7 @@ def serve_flows():
         for name, flow in flows.items():
             one = ConcurrencyLimitConfig(limit=1, collision_strategy="CANCEL_NEW")
             ids[name] = str(await worker.aadd_deployment(await flow.ato_deployment(name=name, concurrency_limit=one)))
+        await asyncio.to_thread(go.wait)
         await worker.start()
 
     thread = threading.Thread(target=asyncio.run, args=(serve(),), daemon=True)
@@ -315,9 +326,9 @@ def main():
                 time.sleep(0.3)
         sync_secrets()
         clear_orphans()  # before the runner takes anything
-        one_missed()
         mark()  # before the runner registers, which drops the coming runs
-        worker = serve_flows()
+        go = threading.Event()
+        worker = serve_flows(go)
         seen = None
         while server.poll() is None and worker.is_alive():
             try:
@@ -326,7 +337,8 @@ def main():
                     sync_secrets()
                     sync_deployments()
                     if state != "ready":
-                        one_missed()  # a mark kept from long ago lays out many past runs
+                        one_missed()
+                        go.set()
                     seen, state = now, "ready"
             except Exception as e:  # caught half written, say: tried again, unless the flows never got going
                 if state != "ready":

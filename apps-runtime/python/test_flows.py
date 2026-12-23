@@ -348,8 +348,8 @@ class Flows(unittest.TestCase):
         dies = """
 import os, signal, homebot_flows as flows
 register = flows.serve_flows
-def gone():
-    register()
+def gone(go):
+    register(go)
     os.killpg(0, signal.SIGKILL)
 flows.serve_flows = gone
 flows.main()
@@ -387,16 +387,53 @@ flows.main()
         self.ran_once(due)
 
     def test_9d_an_old_mark_left_behind_makes_up_one_run_only(self):
-        until(lambda: 2 < time.time() % 60 < 30, 90)
-        before = {r["id"] for r in self.app.runs()}
+        before = {r["id"] for r in self.app.runs() if r["state_type"] != "SCHEDULED"}
         self.app.stop()
+        at = (int(time.time()) // 60 + 1) * 60
+        time.sleep(at + 2 - time.time())  # one run falls due while it is off
         old = datetime.now(timezone.utc) - timedelta(minutes=30)
         (self.root / "data" / ".homebot" / "since").write_text(old.isoformat())
         type(self).app = Instance(self.root, 8100).ready()
         time.sleep(10)
-        new = [r for r in self.app.runs() if r["id"] not in before and r["state_type"] != "SCHEDULED"]
-        ran = [r for r in new if r["state"]["message"] != "Missed while the app was off."]
-        self.assertLessEqual(len(ran), 2, [(r["expected_start_time"], r["state_type"], r["state"]["message"]) for r in ran])
+        ran = self.due_before(before, at + 30)
+        # a second copy of that minute may be laid out; it is dropped as missed before the runner takes anything
+        self.assertEqual([state for _, state, why in ran if why != "Missed while the app was off."], ["COMPLETED"], ran)
+        self.configure("app.json", self.manifest())
+
+    def due_before(self, before, until_time):
+        """Runs due before `until_time` that are not in `before`, whatever became of them."""
+        limit = datetime.fromtimestamp(until_time, timezone.utc)
+        return [(r["expected_start_time"], r["state_type"], r["state"]["message"]) for r in self.app.runs()
+                if r["id"] not in before
+                and datetime.fromisoformat(r["expected_start_time"].replace("Z", "+00:00")) < limit]
+
+    def test_9e_a_long_failure_during_a_schedule_change_makes_up_one_run_at_most(self):
+        self.configure("app.json", self.manifest())
+        until(lambda: not [r for r in self.app.runs() if r["state_type"] == "SCHEDULED"], 20)
+        self.app.stop()
+        down = self.root / "prefect-down"
+        failing = f"""
+import os, httpx, homebot_flows as flows
+call = flows.api
+def api(method, path, body=None):
+    if os.path.exists({str(down)!r}):
+        raise httpx.ConnectError("Prefect is down")
+    return call(method, path, body)
+flows.api = api
+flows.main()
+"""
+        type(self).app = Instance(self.root, 8100, script=failing).ready()
+        down.touch()
+        self.configure("app.json", self.manifest(schedules={"run": {"cron": "* * * * *", "timezone": "UTC"}}))
+        time.sleep(150)
+        time.sleep((65 - time.time() % 60) % 60)  # restored just after a minute
+        before = {r["id"] for r in self.app.runs()}
+        restored = time.time()
+        down.unlink()
+        until(lambda: not (self.root / "data" / ".homebot" / "since").exists(), 40)
+        time.sleep(10)
+        made = self.due_before(before, restored)
+        self.assertLessEqual(len(made), 1, made)
         self.configure("app.json", self.manifest())
 
 

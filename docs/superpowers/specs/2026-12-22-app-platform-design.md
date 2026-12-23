@@ -153,8 +153,9 @@ An app has flows when `main.py` has a `@flow`, or it has a `flows.py` (Node). Ho
 - Registering the flows at a start, or changing a schedule, drops their coming runs. The app lays them out again itself
   (`POST /deployments/<id>/schedule`) before it says it is ready, from the moment *before* the change, so a run that fell
   due in between is made too. A run is not made twice. That moment is kept in `data/.homebot/since` until the runs are
-  laid out, so a container stopped in between uses it at its next start. A mark left from long ago lays out many past
-  runs, so one missed run of each schedule is made up again after the first lay-out.
+  laid out, so a container stopped in between uses it at its next start. A mark can be old (Prefect failing for a long
+  time), so a lay-out never starts before the latest time the schedule was due: at most one past run is made. At a
+  start, the runner takes nothing until the lay-out is done and the older missed runs are cancelled.
 - `test_9` in `python/test_flows.py` was flaky for two reasons. First it stopped the app before the run had been laid
   out. After that was fixed it passed 5 times in a row, but failed once in a later review. The cause, reproduced: its
   restarts crossed the due minute, where (1) the lay-out started from "now", so a run due in the gap was really lost (a
