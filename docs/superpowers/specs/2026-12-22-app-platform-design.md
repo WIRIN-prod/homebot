@@ -150,14 +150,15 @@ An app has flows when `main.py` has a `@flow`, or it has a `flows.py` (Node). Ho
 - One container at a time runs the flows (a lock in `data/`): during an update the new version serves pages at once and
   takes over the flows when the old one is gone. A test container runs no schedule.
 - A run cut off by a restart is marked crashed at the next start, or it would hold its flow's place for good.
-- Registering the flows at a start drops their coming runs. The app lays them out again itself (`POST
-  /deployments/<id>/schedule`) before it says it is ready, from the moment *before* the registering, so a run that fell
-  due in between is made too. A run is not made twice. Still open: a container stopped inside that gap (a few seconds)
-  loses a run that falls due before its next start.
+- Registering the flows at a start, or changing a schedule, drops their coming runs. The app lays them out again itself
+  (`POST /deployments/<id>/schedule`) before it says it is ready, from the moment *before* the change, so a run that fell
+  due in between is made too. A run is not made twice. That moment is kept in `data/.homebot/since` until the runs are
+  laid out, so a container stopped in between uses it at its next start. A mark left from long ago lays out many past
+  runs, so one missed run of each schedule is made up again after the first lay-out.
 - `test_9` in `python/test_flows.py` was flaky for two reasons. First it stopped the app before the run had been laid
   out. After that was fixed it passed 5 times in a row, but failed once in a later review. The cause, reproduced: its
   restarts crossed the due minute, where (1) the lay-out started from "now", so a run due in the gap was really lost (a
-  fault in the app, fixed as above; `test_9b` holds the app in that gap and failed before the fix), and (2) a run that
+  fault in the app, fixed as above; `test_9b` and `test_9c` hold the app in such a gap and failed before the fix), and (2) a run that
   had already fired was no longer "scheduled" (a fault in the test: its run is now at least two minutes off, and it
   checks the restarts ended before it).
 - A typed secret is copied into the app's own Prefect once; what the app saves later stays until another is typed.

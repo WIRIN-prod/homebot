@@ -97,8 +97,19 @@ def sync_secrets():
     record.write_text(json.dumps(now))
 
 
-def sync_deployments(since=None):
+def mark():
+    """A time from before Prefect drops the coming runs, on disk until they are laid out again: a stop in between loses none."""
+    file = DATA / "since"
+    if not file.exists():
+        new = DATA / "since.new"
+        new.write_text(datetime.now(timezone.utc).isoformat())
+        new.replace(file)
+    return file.read_text()
+
+
+def sync_deployments():
     m = manifest()
+    since = mark()
     quiet = bool(m.get("paused") or os.environ.get("HOMEBOT_TEST"))
     for name, flow in flows.items():
         d = api("GET", f"/deployments/{ids[name]}")
@@ -119,9 +130,9 @@ def sync_deployments(since=None):
                 api("DELETE", f"/deployments/{d['id']}/schedules/{x['id']}")
         if want:
             # registering or changing a flow dropped its coming runs: laid out now, not when Prefect's loop next comes
-            # round, and from before the registering, so one that fell due since is not lost. A run is not made twice.
-            # shortcut: a container stopped between the two loses a run due before its next start; keep `since` in /data if seen
+            # round, and from before the change, so one that fell due since is not lost. A run is not made twice.
             api("POST", f"/deployments/{d['id']}/schedule", {"start_time": since})
+    (DATA / "since").unlink()
 
 
 def clear_orphans():
@@ -305,7 +316,7 @@ def main():
         sync_secrets()
         clear_orphans()  # before the runner takes anything
         one_missed()
-        since = datetime.now(timezone.utc).isoformat()  # before the runner registers, which drops the coming runs
+        mark()  # before the runner registers, which drops the coming runs
         worker = serve_flows()
         seen = None
         while server.poll() is None and worker.is_alive():
@@ -313,8 +324,10 @@ def main():
                 now = (homebot._read("app.json"), homebot._read("secrets.json"))
                 if now != seen:
                     sync_secrets()
-                    sync_deployments(since)
-                    seen, state, since = now, "ready", None
+                    sync_deployments()
+                    if state != "ready":
+                        one_missed()  # a mark kept from long ago lays out many past runs
+                    seen, state = now, "ready"
             except Exception as e:  # caught half written, say: tried again, unless the flows never got going
                 if state != "ready":
                     raise

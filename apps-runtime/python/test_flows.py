@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -328,27 +329,74 @@ class Flows(unittest.TestCase):
         until(lambda: not [r for r in self.app.runs() if r["state_type"] == "SCHEDULED"], 20)
         self.configure("app.json", self.manifest())
 
-    def test_9b_a_run_due_while_the_flows_are_being_registered_is_not_lost(self):
+    def next_minute(self):
         until(lambda: 2 < time.time() % 60 < 30, 90)
         at = (int(time.time()) // 60 + 1) * 60
-        due = time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at))
+        return at, time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at))
+
+    def ran_once(self, due):
+        of = lambda: [r for r in self.app.runs() if r["expected_start_time"] == due]
+        until(lambda: any(r["state_type"] == "COMPLETED" for r in of()), 90)
+        self.assertEqual(len(of()), 1, "made twice")
+
+    def test_9b_a_run_due_is_not_lost_when_stopped_while_the_flows_are_registered(self):
+        at, due = self.next_minute()
         self.configure("app.json", self.manifest(schedules={"run": {"cron": "* * * * *", "timezone": "UTC"}}))
         until(lambda: any(r["expected_start_time"] == due and r["state_type"] == "SCHEDULED" for r in self.app.runs()), 30, 0.1)
         self.app.stop()
-        # the flows alone, held between registering (which drops the coming runs) and laying them out, until the run is due
+        # the flows alone, gone between registering (which drops the coming runs) and laying them out
+        dies = """
+import os, signal, homebot_flows as flows
+register = flows.serve_flows
+def gone():
+    register()
+    os.killpg(0, signal.SIGKILL)
+flows.serve_flows = gone
+flows.main()
+"""
+        stopped = Instance(self.root, 8100, script=dies)
+        stopped.process.wait(90)
+        stopped.stop()
+        self.assertLess(time.time(), at, "stopped too late for this test")
+        time.sleep(at + 1 - time.time())
+        type(self).app = Instance(self.root, 8100).ready()
+        self.ran_once(due)
+
+    def test_9c_a_run_due_while_a_changed_schedule_is_written_is_not_lost(self):
+        self.configure("app.json", self.manifest())
+        until(lambda: not [r for r in self.app.runs() if r["state_type"] == "SCHEDULED"], 20)
+        self.app.stop()
+        at, due = self.next_minute()
+        # written just before the run is due, and laid out only after it
         slow = f"""
 import time, homebot_flows as flows
-register = flows.serve_flows
-def held():
-    thread = register()
-    time.sleep(max(0, {at + 1} - time.time()))
-    return thread
-flows.serve_flows = held
+call = flows.api
+def held(method, path, body=None):
+    change = method == "PATCH" and "schedules" in body
+    if change:
+        time.sleep(max(0, {at - 0.3} - time.time()))
+    answer = call(method, path, body)
+    if change:
+        time.sleep(max(0, {at + 0.5} - time.time()))
+    return answer
+flows.api = held
 flows.main()
 """
         type(self).app = Instance(self.root, 8100, script=slow).ready()
-        self.assertGreater(time.time(), at, "the run fell due inside the gap")
-        until(lambda: any(r["expected_start_time"] == due and r["state_type"] == "COMPLETED" for r in self.scheduled()), 90)
+        self.configure("app.json", self.manifest(schedules={"run": {"cron": "* * * * *", "timezone": "Europe/London"}}))
+        self.ran_once(due)
+
+    def test_9d_an_old_mark_left_behind_makes_up_one_run_only(self):
+        until(lambda: 2 < time.time() % 60 < 30, 90)
+        before = {r["id"] for r in self.app.runs()}
+        self.app.stop()
+        old = datetime.now(timezone.utc) - timedelta(minutes=30)
+        (self.root / "data" / ".homebot" / "since").write_text(old.isoformat())
+        type(self).app = Instance(self.root, 8100).ready()
+        time.sleep(10)
+        new = [r for r in self.app.runs() if r["id"] not in before and r["state_type"] != "SCHEDULED"]
+        ran = [r for r in new if r["state"]["message"] != "Missed while the app was off."]
+        self.assertLessEqual(len(ran), 2, [(r["expected_start_time"], r["state_type"], r["state"]["message"]) for r in ran])
         self.configure("app.json", self.manifest())
 
 
