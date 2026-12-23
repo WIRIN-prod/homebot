@@ -374,7 +374,7 @@ test('a finished run says its ticket is done, once; the tickets it worked throug
   await tasks.move(s.id, 'planning');
   await work(tasks, s.id, 'plan');
   await work(tasks, s.id, 'implement'); // one by its report
-  const { chat } = card(tasks, s.id).steps.implement;
+  const chat = await until(() => { const { chat, sub } = card(tasks, s.id).steps.implement; return sub === b.id && chat; });
   await tool(tasks, chat, 'ticket_update', { id: b.id, done: true }); // two by the agent itself
   await tool(tasks, chat, 'ticket_report', { notes: 'two done' });
   await until(() => card(tasks, s.id).steps.implement.state === 'done');
