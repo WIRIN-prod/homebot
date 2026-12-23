@@ -241,11 +241,13 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       const s = get(id);
       if (!isFolder(s.cwd)) throw fail(409, `The folder this chat worked in is gone (${s.cwd}), so it can be read but not continued. A sub-ticket’s folder goes once its work is on the ticket’s branch.`);
       if (busy.has(id)) throw fail(409, 'It is still starting.');
-      if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); }
+      if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); if (s.chat) hub.setMode?.(s.chat, mode); }
       // writing yourself takes over from the wait
       if (s.resume) { delete s.resume; s.tries = 0; save(); }
       let full = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
       // a message sent by an act element says which one, last, so the chat shows it answered also after a reload (read back by lib/chat.js splitAnswer)
+      // a tapped answer is words, never a command: the agent wrote its label
+      if (answers && /^\s*[/!]/.test(full)) full = `Answer: ${full}`;
       if (answers) full += `\n\n<answer-to>${answers}</answer-to>`;
       if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline, answer: !!answers }); return { chat: s.chat, queued, ...more }; }
       busy.add(id);
@@ -253,6 +255,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
         const chat = await hub.create({ provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort, ...kindOf(s), ...(s.setup ? { setup: s.setup } : {}) });
         if (!state.sessions.includes(s)) { hub.release(chat); throw fail(404, 'That session is closed.'); }
         s.chat = chat;
+        hub.setMode?.(chat, s.mode); // it may have been changed while the chat was starting
         if (!s.named) { s.name = title(text); s.named = true; }
         save();
         return { chat, queued: false };

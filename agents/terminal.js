@@ -9,7 +9,10 @@ const tmux = async (...args) => (await exec('tmux', [...SOCK, ...args], { maxBuf
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const WAITING = /(password|passphrase)[^\n]*:\s*$/i; // the screen ends in a prompt for a secret
-export const NEEDS_YOU = /(^|[\s;&|(])(sudo|su|doas)\b/; // always shown to you first, whatever the permissions
+// always shown to you first, whatever the permissions. Quotes and backslashes are dropped first, and a path may lead to it.
+// shortcut: a hint, not a shell parser (a variable or an alias gets past it); only asking about every command would be sure
+const ROOT = /(^|[\s;&|(){}`<>=/$])(sudo|su|doas)(?![\w./-])/;
+export const NEEDS_YOU = { test: (command) => ROOT.test(command.replace(/["'\\]/g, '')) };
 
 async function ensure(name, cwd) {
   try { await tmux('has-session', '-t', `=${name}`); }

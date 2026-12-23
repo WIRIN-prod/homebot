@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { TOOLS_UI, UI_NAMES } from './ui-tools.js';
 
 const TOOLS = [
@@ -81,13 +82,17 @@ export function callTool(to, term, name, args) {
   if (WORKFLOW_TOOLS[name]) return send('workflows/tool', { term, tool: name, args });
   if (TICKET_TOOLS[name]) return send('tickets/tool', { term, tool: name, args });
   if (APP_TOOLS[name]) return send('apps/tool', { term, tool: name === 'secret_list' ? 'secrets' : name.slice(4), args });
-  return send(`terminal/${name === 'terminal_run' ? 'run' : 'read'}`, { term, ...args });
+  // only what these take: the model's arguments must not say which chat is calling
+  if (name === 'terminal_run') return send('terminal/run', { term, command: args.command, ask: args.ask });
+  return send('terminal/read', { term });
 }
 
 // OpenCode cannot be handed the service's key: any command its agent runs reads its environment. It gets a key that opens
 // only the tool routes, in a file of its own.
 export const toolKey = (key) => crypto.createHmac('sha256', key).update('homebot-tools').digest('base64url');
 export const TOOL_ROUTES = /^\/api\/(terminal\/(run|read)|ui\/[a-z_]+|(apps|tickets|workflows|ticket-draft)\/tool)$/;
+// how Claude's and Codex's tool server reaches the service: with the tool-only key too
+export const mcpBridge = (url, key) => ({ script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url, key: toolKey(key) });
 export function writeBridge(dir, { url, key }) {
   const file = path.join(dir, 'tools.json');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });

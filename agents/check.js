@@ -13,3 +13,10 @@ export const CHAT_RE = new RegExp(`^${CHAT}$`);
 export const KEEPS = (tool) => /^(mcp__(homebot($|__|\()|\*)|homebot($|_|\())/i.test(tool) || /^ToolSearch\b/.test(tool);
 export const fail = (status, message) => Object.assign(new Error(message), { status });
 export const isFolder = (p) => typeof p === 'string' && path.isAbsolute(p) && (() => { try { return fs.statSync(p).isDirectory(); } catch { return false; } })();
+// whether your shell rules deny a command. Claude and OpenCode apply them to their own shells only, not to Homebot's shared terminal.
+// shortcut: splits on the usual separators rather than parsing the shell, so quoting can fool it; parse it if that matters
+export function denied(rules, command) {
+  const wild = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/ \*$/, '( .*)?').replace(/\*/g, '.*')}$`, 's').test(value);
+  const shell = rules.filter((r) => wild(r.action, 'shell'));
+  return [command, ...command.split(/&&|\|\||[;|&\n()]/)].some((part) => shell.findLast((r) => wild(r.resource, part.trim()))?.effect === 'deny');
+}

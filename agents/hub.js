@@ -1,4 +1,5 @@
 // The live chats. Providers own the history; this only holds what is running or waiting for you.
+import crypto from 'node:crypto';
 import { fail } from './check.js';
 import * as realTerminal from './terminal.js';
 import { ASKED, check, imagePaths } from './ui-tools.js';
@@ -6,6 +7,10 @@ import { ASKED, check, imagePaths } from './ui-tools.js';
 const PAGE = 100; // messages and steps sent to a screen at a time
 const KEEP_INSIDE = 200; // and of each subagent's own
 const ASK_IN_LIST = 500; // a longer request is only answered in the chat, where all of it shows
+// how far each mode lets an agent go, to tell a tightening
+const REACH = { read: 0, ask: 1, edits: 2, auto: 3 };
+// the terminal's line editor acts on these, and direction marks reorder what is shown: the card would not be what runs
+const HIDDEN = /[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
 const GONE = 'The original chat was deleted, so this copy can only be read.';
 
 const byParent = (items) => {
@@ -55,7 +60,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   };
   const live = new Map(), watchers = new Map();
   const ended = new Map(); // how a chat's last reply ended: 'done' (until it is opened) or 'limited' (stopped by the usage limit, until the next message)
-  let asks = 0, queued = 0;
+  let queued = 0;
   const answered = new Set(); // ask ids that got their answer, so a second one is told so
   const catalogs = new Map(), usages = new Map();
   const read = new Map(); // the last chats shown, newest last
@@ -133,7 +138,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     // an OpenCode step in Auto never waits: what is asked about whatever the mode (sudo, deleting an app) is refused there
     if (ask.stay && chat.provider === 'opencode' && chat.mode === 'auto' && unattended(chat)) return Promise.resolve({ decision: 'deny', message: 'Not allowed: this needs a person, and nobody watches a ticket’s step.' });
     return new Promise((resolve) => {
-      const id = `ask${++asks}`;
+      const id = `ask-${crypto.randomUUID()}`; // unguessable and new after a restart, so an old button answers nothing else
       const answer = (reply) => { chat.asks.delete(id); resolve(reply); };
       chat.asks.set(id, { ask: { ...ask, id }, resolve: answer });
       signal?.addEventListener('abort', () => { answer({ decision: 'deny' }); askList(chat); }, { once: true });
@@ -189,6 +194,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         }
       }
       if (!chat.session) await connect(chat, split(chat.key)[1]).opened;
+      // the mode may have changed while the agent was starting: it must not get the message with the old one
+      while (chat.session && chat.opened.set !== wanted(chat).set) { drop(chat); await connect(chat, split(chat.key)[1]).opened; }
       chat.session.send(text, files);
     } catch (e) { chat.working = false; throw e; }
   }
@@ -371,7 +378,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     },
     async send(key, text, mode, files, { steer = false, decline = false, answer = false } = {}) {
       const chat = await load(key);
-      if (mode) chat.mode = mode;
+      if (mode && REACH[mode] < REACH[chat.mode]) this.setMode(key, mode); // the reply under way must follow
+      else if (mode) chat.mode = mode;
       // "decline with this": the answer is no, and what you typed is the reason
       const permission = decline && [...chat.asks.values()].find((a) => a.ask.kind === 'permission');
       if (permission) { permission.resolve({ decision: 'deny', message: text }); askList(chat); return { queued: false, declined: true }; }
@@ -479,6 +487,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const { tid } = chat;
       if (op === 'read') return terminal.screen(tid).catch(() => 'The terminal has not been used yet.');
       if (!command.trim() || command.length > 4000) throw fail(400, 'Give a command.');
+      if (HIDDEN.test(command)) return 'Not allowed: the command holds control characters (only new lines may be used).';
       if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
       if (chat.session?.denies?.(command)) return 'Not allowed: this step or your OpenCode settings deny this command.';
       if (chat.mode !== 'auto' || confirm || terminal.NEEDS_YOU.test(command)) {
@@ -516,6 +525,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const page = a.files?.['ui/index.html'] !== undefined ? ' with its own page' : '';
       const crons = Object.values(a.schedules || {}).map((s) => s?.cron).filter(Boolean).join(', ');
       const change = { create: `Create the app “${a.id}”${page}${crons ? ` (runs ${crons})` : ''}?`, update: `Change the app “${a.id}”${page}?`, delete: `Delete the app “${a.id}”?`, run: `Run the app “${a.id}” now?` }[tool];
+      if (tool === 'test' && chat.mode === 'read') return 'Not allowed: this chat is read-only.'; // a test runs the code it is given
       if (change) {
         if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
         if (chat.mode !== 'auto' || tool === 'delete') {
@@ -525,7 +535,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
             schedules: Object.values(a.schedules || {}).map((s) => ({ cron: String(s?.cron || ''), timezone: String(s?.timezone || '') })),
             claude: Object.entries(a.files || {}).some(([name, text]) => /^(main\.py|server\.js|flows\.py)$/.test(name) && /(from homebot import[^\n]*\bask\b|\bask\b[^\n]*from ['"]homebot['"])/.test(text)),
             access: [a.access].flat().filter(Boolean).map((x) => String(x).slice(0, 200)) } } : {};
-          const reply = await raise(chat, { kind: 'permission', title: change, detail: String(a.reason || a.description || a.name || a.id || ''), ...card, ...(tool === 'delete' ? { stay: true } : {}) });
+          const reply = await raise(chat, { kind: 'permission', title: change, detail: tool === 'run' ? [a.reason, `Flow: ${a.flow || 'run'}`, `Parameters: ${JSON.stringify(a.parameters || {}, null, 2)}`].filter(Boolean).join('\n') : String(a.reason || a.description || a.name || a.id || ''), ...card, ...(tool === 'delete' ? { stay: true } : {}) });
           if (reply.decision === 'deny') return reply.message || 'The user said no.';
         }
       }
@@ -541,8 +551,11 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     setMode(key, mode) {
       const chat = live.get(key);
       if (!chat || chat.mode === mode) return;
+      const tighter = REACH[mode] < REACH[chat.mode];
       chat.mode = mode;
       const session = chat.session;
+      // an agent that cannot change a running reply (Codex) is stopped; the next message opens it with the new mode
+      if (tighter && chat.working && session && !session.setMode) { note(chat, 'Stopped: the permissions were tightened.'); session.stop(); }
       session?.setMode?.(mode).then(() => { if (chat.session === session && chat.mode === mode) chat.opened = { ...chat.opened, set: wanted(chat).set }; }, () => {}); // else it reopens with the next message
       if (mode !== 'auto') return;
       for (const a of [...chat.asks.values()]) if (a.ask.kind === 'permission' && !a.ask.stay) a.resolve({ decision: 'allow' });

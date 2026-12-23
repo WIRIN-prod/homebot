@@ -86,8 +86,9 @@ Homebot
 app_test builds the app, starts it on empty data and tries what you list in "calls". Always list calls that show it
 works, for example [{"method": "POST", "path": "/api/items", "body": {"text": "milk"}},
 {"path": "/api/items", "contains": "milk"}, {"flow": "run", "parameters": {"city": "Delhi"}}]. A call passes with a
-2xx answer (or "status"), holding "contains" when given; a flow must complete. A secret that is not set yet is missing
-in the test too, so do not list a call that needs it. Fix what the output says, then app_create.
+2xx answer (or "status"), holding "contains" when given; a flow must complete. A test never gets the real secrets (a
+saved one holds a placeholder there, others are missing) and cannot reach devices at home, so do not list a call that
+needs either. Fix what the output says, then app_create.
 
 The user reads name and description on the card that asks to create it: write both in plain words. Ask the user only
 what you cannot sensibly decide yourself. If it needs access they must allow (a device at home), say so in "access".
@@ -141,7 +142,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const [up, next] = await Promise.all([running(id), box.upcoming(id)]);
     const incomplete = box.graph(id)?.incomplete;
     const { used, limit } = box.claudeUse(id);
-    return { ...rest, claudeUsed: used, claudeLimit: limit, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id), versions: box.versions(id),
+    return { ...rest, claudeUsed: used, claudeLimit: limit, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id), versions: agent ? box.versions(id).map(({ chat, ...v }) => (chat ? { ...v, chat: { title: chat.title } } : v)) : box.versions(id), // a chat's id is not for agents
       runs: box.runs(id, { limit: 20 }).map(brief), upcoming: next.map((r) => due(id, r)) };
   }
 

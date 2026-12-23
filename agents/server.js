@@ -14,7 +14,7 @@ import { codexProvider } from './codex.js';
 import { createOpencode } from './opencode-server.js';
 import { createOpencodeConfig } from './opencode-config.js';
 import { createSettings } from './opencode-settings.js';
-import { TOOL_ROUTES, toolKey, writeBridge } from './homebot-tools.js';
+import { TOOL_ROUTES, toolKey, writeBridge, mcpBridge } from './homebot-tools.js';
 import { opencodeProvider } from './opencode.js';
 import { createProviders } from './opencode-providers.js';
 import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
@@ -457,10 +457,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // an app is on the platform, or an old one until ticket 15 has moved it over. The stage sets HOMEBOT_WEBAPPS, so it never reads the live apps.
   const real = createAppBox({ notices });
   const apps = fake ? fakeApps({ demo: true, notices }) : createAppApi({ box: real, old: createApps({ notices }) });
-  const bridge = fake ? null : { script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url: `http://127.0.0.1:${port}`, key: process.env.AGENTS_KEY };
+  // taken out of the environment, which every agent, terminal and command started from here inherits
+  const { AGENTS_KEY } = process.env;
+  delete process.env.AGENTS_KEY;
+  const bridge = fake ? null : mcpBridge(`http://127.0.0.1:${port}`, AGENTS_KEY || '');
   const state = path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'));
   // nothing is downloaded or started until it is asked for
-  const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url, key: bridge.key || '' }) });
+  const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url, key: AGENTS_KEY || '' }) });
   const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : notify });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
@@ -492,8 +495,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // the gate: who may open which app. The stage's also knows the real containers that its gate test makes.
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
-  const gate = createGate({ box: doors, key: process.env.AGENTS_KEY, file: path.join(real.dir, '.signed-out.json') });
-  createServer({ hub, workspace, opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const gate = createGate({ box: doors, key: AGENTS_KEY, file: path.join(real.dir, '.signed-out.json') });
+  createServer({ hub, workspace, opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }

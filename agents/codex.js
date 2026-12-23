@@ -133,12 +133,13 @@ export function codexProvider(server = rpc()) {
         .catch((e) => { throw /active writer/.test(e.message) ? new Error('This conversation is open somewhere else, such as a terminal. Close it there first.') : e; });
       const threadId = opened.thread.id;
       const seen = new Map(), asking = new AbortController();
-      let turnId = '', trouble = '', usage = null;
+      let turnId = '', trouble = '', usage = null, stopping = false;
+      const interrupt = () => server.call('turn/interrupt', { threadId, turnId }).catch(() => {});
       const item = (raw) => { const it = codexItem(raw); if (it) { seen.set(it.id, it); emit({ type: 'item', item: it }); } };
       server.threads.set(threadId, {
         closed: (why) => emit({ type: 'closed', error: why }),
         event(method, p) {
-          if (method === 'turn/started') { turnId = p.turn.id; trouble = ''; }
+          if (method === 'turn/started') { turnId = p.turn.id; trouble = ''; if (stopping) interrupt(); } // stopped before it had begun
           if (method === 'error' && !p.willRetry) trouble = p.error?.message || '';
           if (method === 'item/started' || method === 'item/completed') item(p.item);
           if (method === 'item/agentMessage/delta') emit({ type: 'delta', id: p.itemId, text: p.delta });
@@ -155,8 +156,9 @@ export function codexProvider(server = rpc()) {
             const { decision } = await ask({ kind: 'permission', title, detail, canAlways: true }, asking.signal);
             return { decision: { allow: 'accept', always: 'acceptForSession', deny: 'decline' }[decision] };
           };
-          if (method === 'item/commandExecution/requestApproval') return approve('Run this command?', clip(`${p.command || p.reason || ''}`));
-          if (method === 'item/fileChange/requestApproval') return approve('Change these files?', seen.get(p.itemId)?.summary || p.reason || '');
+          // what is approved is shown whole: a long one is answered in the chat, not from the list
+          if (method === 'item/commandExecution/requestApproval') return approve('Run this command?', `${p.command || p.reason || ''}`);
+          if (method === 'item/fileChange/requestApproval') return approve('Change these files?', [...(seen.get(p.itemId)?.files || []), p.reason, p.grantRoot && `Allow writing anywhere under ${p.grantRoot}`].filter(Boolean).join('\n'));
           if (method === 'item/tool/requestUserInput') {
             const reply = await ask({ kind: 'question', title: 'Codex has a question', questions: p.questions.map((q) => ({ key: q.id, header: q.header, question: q.question, options: q.options || [], multiSelect: false })) }, asking.signal);
             return { answers: Object.fromEntries(Object.entries(reply.answers || {}).map(([k, v]) => [k, { answers: v }])) };
@@ -169,6 +171,7 @@ export function codexProvider(server = rpc()) {
       const compact = () => server.call('thread/compact/start', { threadId });
       return {
         send(text, files) {
+          stopping = false; turnId = '';
           emit({ type: 'state', state: 'working' });
           const failed = (e) => { emit({ type: 'item', item: { id: `n:${Date.now()}`, kind: 'note', text: e.message } }); emit({ type: 'state', state: 'idle' }); };
           if (text.trim() === '/compact') return void compact().then(() => emit({ type: 'state', state: 'idle' }), failed);
@@ -187,7 +190,7 @@ export function codexProvider(server = rpc()) {
           if (action === 'reload') { await server.call('skills/list', { cwds: [cwd], forceReload: true }); return null; }
           throw Object.assign(new Error('That is not supported by Codex.'), { status: 400 });
         },
-        stop: () => server.call('turn/interrupt', { threadId, turnId }).catch(() => {}),
+        stop: () => { stopping = true; return interrupt(); },
         close() { asking.abort(); server.threads.delete(threadId); server.call('thread/unsubscribe', { threadId }).catch(() => {}); },
       };
     },

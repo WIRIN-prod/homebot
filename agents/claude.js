@@ -3,13 +3,18 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { KEEPS } from './check.js';
-import { claudeMcp, fingerprint } from './config.js';
+import { denied, KEEPS } from './check.js';
+import { claudeMcp, createConfig, fingerprint } from './config.js';
 import { appUi, UI_NAMES } from './ui-tools.js';
 
 export const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}\n… (cut)` : s);
 const textOf = (content) => (typeof content === 'string' ? content : (content || []).map((c) => c.text || '').join('\n'));
 export const summarize = (input = {}, n = 300) => clip(String(input.command || input.file_path || input.notebook_path || input.path || input.pattern || input.url || input.query || input.description || JSON.stringify(input)), n);
+// what an approval card shows: every argument, nothing cut
+const whole = (args = {}) => {
+  const all = Object.entries(args);
+  return all.length === 1 && typeof all[0][1] === 'string' ? all[0][1] : all.map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v, null, 2)}`).join('\n');
+};
 const PERMISSION = { ask: 'default', edits: 'acceptEdits', read: 'plan', auto: 'auto' };
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 // what the model can look at directly; every file's path is also in the message text
@@ -46,6 +51,28 @@ export function stepOptions(setup, servers = () => ({})) {
   if (setup.ownSettings === false) o.settingSources = ['project', 'local']; // the project's settings and CLAUDE.md, not yours
   return o;
 }
+
+// the deny rules for Bash that reach a chat, from your settings, the folder's and a board step's blocked tools
+function bashDenies(home, cwd, setup) {
+  const files = [...(setup?.ownSettings === false ? [] : [path.join(home, '.claude/settings.json')]),
+    path.join(cwd, '.claude/settings.json'), path.join(cwd, '.claude/settings.local.json'), '/etc/claude-code/managed-settings.json'];
+  const written = files.flatMap((f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')).permissions?.deny || []; } catch { return []; } });
+  return [...written, ...(setup?.block || [])].flatMap((t) => {
+    const m = String(t).match(/^Bash(?:\((.*)\))?$/s);
+    return m ? [{ action: 'shell', resource: (m[1] || '*').replace(/:\*$/, ' *'), effect: 'deny' }] : [];
+  });
+}
+
+// the project's own commands and skills, by reading their files: asking Claude for them would load the folder's hooks and MCP servers
+function projectCommands(home, cwd) {
+  const dir = path.join(cwd, '.claude/commands');
+  let files = [];
+  try { files = fs.readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.md')); } catch {}
+  return [...files.map((f) => ({ name: f.slice(0, -3).split(path.sep).join(':'), description: head(path.join(dir, f)) })),
+    ...createConfig({ home }).skills([cwd]).filter((s) => s.where === cwd)]
+    .map(({ name, description }) => ({ insert: `/${name} `, name: `/${name}`, description }));
+}
+const head = (file) => { try { return fs.readFileSync(file, 'utf8').match(/^---\n[\s\S]*?^description:[ \t]*(.*)$/m)?.[1].trim().slice(0, 300) || ''; } catch { return ''; } };
 
 // the chat beside the board's New ticket form. It may read the project to understand the ask, and must change nothing. Safest setup:
 // only the read tools exist (`tools`), so there is no Bash, Edit, Write or web to switch on; dontAsk refuses anything not listed in
@@ -264,16 +291,18 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       const { query } = await load();
       let end;
       async function* silent() { await new Promise((r) => { end = r; }); }
-      const q = query({ prompt: silent(), options: base(cwd) });
+      // your settings only: nothing of the folder runs before a message is sent to it
+      const q = query({ prompt: silent(), options: { ...base(cwd), settingSources: ['user'] } });
       const timer = setTimeout(() => q.close?.(), 60_000);
       try {
         const [models, commands] = await Promise.all([q.supportedModels(), q.supportedCommands()]);
+        const listed = commands.filter((c) => !HIDDEN_COMMANDS.has(c.name)).map((c) => ({ insert: `/${c.name} `, name: `/${c.name}`, description: c.description || '',
+          ...(c.argumentHint ? { hint: c.argumentHint } : {}), ...(c.aliases?.length ? { aliases: c.aliases } : {}) }));
         return {
           // "Default" is a real model: name it, so the box says which one is answering
           models: models.map((m) => { const real = m.value === 'default' && models.find((x) => x.value !== 'default' && x.resolvedModel && x.resolvedModel === m.resolvedModel)?.displayName;
             return { value: m.value === 'default' ? '' : m.value, label: real ? `${real} (default)` : m.displayName, short: real || m.displayName, efforts: m.supportedEffortLevels || [] }; }),
-          commands: commands.filter((c) => !HIDDEN_COMMANDS.has(c.name)).map((c) => ({ insert: `/${c.name} `, name: `/${c.name}`, description: c.description || '',
-            ...(c.argumentHint ? { hint: c.argumentHint } : {}), ...(c.aliases?.length ? { aliases: c.aliases } : {}) })),
+          commands: [...listed, ...projectCommands(home, cwd).filter((p) => !listed.some((c) => c.name === p.name))],
         };
       } finally { clearTimeout(timer); end?.(); q.close?.(); }
     },
@@ -300,19 +329,21 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         }
       }
       async function canUseTool(name, args, { suggestions, signal }) {
+        // the service asks about it itself, as the chat's mode says. Not in allowedTools, so your rules and Auto's check see it first
+        if (name === 'mcp__homebot__terminal_run') return { behavior: 'allow', updatedInput: args };
         if (name === 'AskUserQuestion') {
           const reply = await ask({ kind: 'question', title: 'Claude has a question', questions: args.questions.map((q) => ({ key: q.question, header: q.header, question: q.question, options: q.options || [], multiSelect: !!q.multiSelect })) }, signal);
           if (reply.decision === 'deny') return { behavior: 'deny', message: reply.message || 'The user did not answer.' };
           return { behavior: 'allow', updatedInput: { ...args, answers: Object.fromEntries(Object.entries(reply.answers || {}).map(([k, v]) => [k, v.join(', ')])) } };
         }
         const plan = name === 'ExitPlanMode';
-        const reply = await ask({ kind: 'permission', title: plan ? 'Go ahead with this plan?' : `Allow ${name}?`, detail: plan ? clip(args.plan || '') : summarize(args, 4000), canAlways: !!suggestions?.length, ...(plan ? { stay: true } : {}) }, signal);
+        const reply = await ask({ kind: 'permission', title: plan ? 'Go ahead with this plan?' : `Allow ${name}?`, detail: plan ? String(args.plan || '') : whole(args), canAlways: !!suggestions?.length, ...(plan ? { stay: true } : {}) }, signal);
         if (reply.decision === 'deny') return { behavior: 'deny', message: reply.message ? `The user said no: ${reply.message}` : 'The user said no.' };
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
       const own = stepOptions(setup, () => claudeMcp(home, cwd));
       const q = query({ prompt: input(), options: { ...base(cwd), ...own, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-        ...(terminal ? { mcpServers: { ...own.mcpServers, homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv({ ...terminal, kind }) } }, allowedTools: [...(own.allowedTools || []), ...allowed(['terminal_run', 'terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES])] } : {}),
+        ...(terminal ? { mcpServers: { ...own.mcpServers, homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv({ ...terminal, kind }) } }, allowedTools: [...(own.allowedTools || []), ...allowed(['terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES])] } : {}),
         permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
         extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}), ...(kind === 'workflow' ? WORKFLOW_CHAT : kind === 'ticket' ? TICKET_CHAT : {}) } });
       const read = claudeReader(emit);
@@ -342,6 +373,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         } catch (e) { if (!closed) emit({ type: 'closed', error: e.message }); }
       })();
       return {
+        denies: (command) => denied(bashDenies(home, cwd, setup), command),
         send(text, files) {
           const uuid = crypto.randomUUID();
           const images = imageFiles(files).map((f) => ({ type: 'image', source: { type: 'base64', media_type: IMAGES[path.extname(f).toLowerCase()], data: fs.readFileSync(f).toString('base64') } }));

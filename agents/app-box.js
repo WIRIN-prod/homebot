@@ -151,8 +151,7 @@ export function createAppBox({
     .catch((e) => { built = undefined; throw e; }));
 
   // Docker's default ranges are large and run out after a few dozen networks, so each app is given a small one
-  async function network(id) {
-    const name = nameOf(id);
+  async function network(id, name = nameOf(id)) {
     if (!(await docker(['network', 'inspect', name])).code) return name;
     for (let i = 0; i < 4096; i++) {
       const r = await docker(['network', 'create', '--label', `homebot.app=${prefix}`, '--subnet', `${net}.${i >> 4}.${(i & 15) * 16}/28`, name]);
@@ -180,16 +179,18 @@ export function createAppBox({
   }
 
   // read by apps-runtime/fence.sh, which starts as root with just enough to set the rules and then drop it all
-  function fence(id) {
+  function fence(id, testing) {
     const at = ask ? new URL(ask) : null;
-    const open = [...(at && isIPv4(at.hostname) ? [`${at.hostname}:${at.port || 80}`] : []), ...allowed(manifest(id)?.devices)];
+    const open = [...(at && isIPv4(at.hostname) ? [`${at.hostname}:${at.port || 80}`] : []), ...(testing ? [] : allowed(manifest(id)?.devices))];
     const shut = local().filter((a) => !a.address.startsWith('127.')).map((a) => a.address);
     return ['--user', '0:0', '--cap-drop', 'ALL', ...['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP'].flatMap((cap) => ['--cap-add', cap]),
       '-e', `HOMEBOT_UID=${process.getuid()}`, '-e', `HOMEBOT_GID=${process.getgid()}`, '-e', `HOMEBOT_OPEN=${open.join(' ')}`, '-e', `HOMEBOT_SHUT=${shut.join(' ')}`];
   }
 
-  // what every container of an app is held to, the throwaway ones too
-  const held = async (id, size = memory) => ['--label', `homebot.app=${prefix}`, ...fence(id), '--network', await network(id),
+  // what every container of an app is held to, the throwaway ones too. A test runs code nobody has approved: no devices,
+  // and a network of its own, so it cannot call the running app
+  const testNetwork = (id) => `${nameOf(id)}.test`; // ids have no dot, so no app's network has this name
+  const held = async (id, size = memory, testing = false) => ['--label', `homebot.app=${prefix}`, ...fence(id, testing), '--network', await network(id, testing ? testNetwork(id) : nameOf(id)),
     '--read-only', '--tmpfs', '/tmp', '--security-opt', 'no-new-privileges',
     '--memory', size, '--memory-swap', size, '--cpus', cpus, '--pids-limit', String(pids), '--log-driver', 'json-file', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=2'];
 
@@ -197,7 +198,7 @@ export function createAppBox({
   async function launch(id, container, { code, config, data, flows, testing, version = 0 }) {
     await docker(['rm', '-f', container]);
     if (!testing) writeAsk(id);
-    await must(['run', '-d', '--name', container, ...await held(id, flows ? flowMemory : memory),
+    await must(['run', '-d', '--name', container, ...await held(id, flows ? flowMemory : memory, testing),
       ...(testing ? ['-e', 'HOMEBOT_TEST=1'] : ['--restart', 'unless-stopped', '-e', `HOMEBOT_VERSION=${version}`]),
       '-v', `${code}:/app:ro`, '-v', `${path.join(config, 'app.json')}:/homebot/app.json:ro`, '-v', `${path.join(config, 'secrets.json')}:/homebot/secrets.json:ro`,
       '-v', `${data}:/data`, ...(testing ? [] : ['-v', `${path.join(config, 'ask.json')}:/homebot/ask.json:ro`]), image], 'Starting the app failed');
@@ -259,7 +260,7 @@ export function createAppBox({
     const container = `${prefix}.install.${id}`;
     for (const command of commands) {
       await docker(['rm', '-f', container]);
-      const r = await docker(['run', '--rm', '--name', container, ...await held(id), '-v', `${code}:/app`, '-w', '/app', image, ...command], { timeout: 300_000 });
+      const r = await docker(['run', '--rm', '--name', container, ...await held(id, memory, true), '-v', `${code}:/app`, '-w', '/app', image, ...command], { timeout: 300_000 });
       if (r.code) {
         await docker(['rm', '-f', container]); // a timeout ends the command, not the container
         return `The packages could not be installed:\n${clip(r.out, 3000)}`;
@@ -311,7 +312,8 @@ export function createAppBox({
         for (const [name, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(code, name)), { recursive: true }); fs.writeFileSync(path.join(code, name), text); }
         fs.mkdirSync(data);
         writeJson(path.join(box, 'app.json'), { id, name: old?.name || id, backend, flows, settings: withSaved(settings, old?.settings), schedules: schedules || old?.schedules || {}, webhook: webhook || old?.webhook });
-        writeJson(path.join(box, 'secrets.json'), secrets);
+        // never the real values: the code under test has not been approved
+        writeJson(path.join(box, 'secrets.json'), Object.fromEntries(Object.keys(secrets).map((k) => [k, 'test-placeholder'])));
         const broken = await install(id, code, files);
         if (broken) return { passed, output: hide(broken) };
         await launch(id, container, { code, config: box, data, flows, testing: true });
@@ -332,7 +334,7 @@ export function createAppBox({
         return { passed, output: hide(output) };
       } finally {
         await docker(['rm', '-f', container]).catch(() => {});
-        if (!manifest(id)) await docker(['network', 'rm', `${nameOf(id)}`]).catch(() => {});
+        await docker(['network', 'rm', testNetwork(id)]).catch(() => {});
         if (passed) for (const rest of ['data', 'app.json', 'secrets.json']) fs.rmSync(path.join(box, rest), { recursive: true, force: true });
         else fs.rmSync(box, { recursive: true, force: true });
       }
@@ -793,6 +795,7 @@ export function createAppBox({
       known.delete(id);
       await docker(['rm', '-f', nameOf(id), `${prefix}.next.${id}`]);
       await docker(['network', 'rm', nameOf(id)]);
+      await docker(['network', 'rm', testNetwork(id)]).catch(() => {});
       used.delete(id); failed.delete(id);
       const trash = path.join(dir, '.trash');
       fs.mkdirSync(trash, { recursive: true });
@@ -803,6 +806,7 @@ export function createAppBox({
       known.delete(id);
       await docker(['rm', '-f', nameOf(id), `${prefix}.next.${id}`, `${prefix}.test.${id}`, `${prefix}.install.${id}`]);
       await docker(['network', 'rm', nameOf(id)]);
+      await docker(['network', 'rm', testNetwork(id)]).catch(() => {});
       used.delete(id); failed.delete(id);
       fs.rmSync(appDir(id), { recursive: true, force: true });
     }),

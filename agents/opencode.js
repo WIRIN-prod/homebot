@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CHAT_PROMPTS, clip, imageFiles, summarize } from './claude.js';
-import { fail, KEEPS } from './check.js';
+import { fail, KEEPS, denied } from './check.js';
+export { denied };
 import { toolsFor } from './homebot-tools.js';
 import { SET_UP } from './setup-text.js';
 import { UI_NAMES } from './ui-tools.js';
@@ -128,14 +129,6 @@ export function sessionRules(mode, configured, always = [], uploads = '', kind =
   const from = kept.findIndex((r) => r.effect === 'deny');
   const after = from < 0 ? [] : kept.slice(from).filter((r) => r.effect !== 'ask');
   return [...own, ...kept, ...homebot, ...after.filter((r) => /^(\*|homebot)/.test(r.action)), ...(mine.length ? [...mine, ...after] : []), ...CLOSED, ...blocked];
-}
-
-// whether your shell rules deny a command. OpenCode applies them to its own shell only, not to Homebot's shared terminal.
-// shortcut: splits on the usual separators rather than parsing the shell, so quoting can fool it; parse it if that matters
-export function denied(rules, command) {
-  const wild = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/ \*$/, '( .*)?').replace(/\*/g, '.*')}$`, 's').test(value);
-  const shell = rules.filter((r) => wild(r.action, 'shell'));
-  return [command, ...command.split(/&&|\|\||[;|&\n()]/)].some((part) => shell.findLast((r) => wild(r.resource, part.trim()))?.effect === 'deny');
 }
 
 // a project's config is loaded in the background when it is first asked about; until then it has no rules and no models
@@ -347,7 +340,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         if (asks.has(r.id) || closed) return;
         const over = new AbortController();
         asks.set(r.id, over);
-        const reply = await ask({ kind: 'permission', title: `Allow ${NAMES[r.action] || r.action}?`, detail: clip(r.resources.join('\n')), canAlways: !!r.save?.length }, over.signal);
+        const reply = await ask({ kind: 'permission', title: `Allow ${NAMES[r.action] || r.action}?`, detail: r.resources.join('\n'), canAlways: !!r.save?.length }, over.signal);
         if (!asks.delete(r.id) || closed || stopping) return; // answered elsewhere, or the turn is being stopped
         const answer = (decision, message) => c.permission.reply({ sessionID: r.sessionID, requestID: r.id, decision, ...(message ? { message } : {}) });
         // without a message OpenCode ends the whole turn

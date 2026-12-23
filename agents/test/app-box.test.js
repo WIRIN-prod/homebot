@@ -654,3 +654,27 @@ test('an app that crashed and was restarted answers again once it has stayed up'
   assert.equal((await box.get('todo')).running, true);
   assert.equal(await box.address('todo'), '10.0.0.2:8000');
 });
+
+test('a test run gets placeholders for saved secrets, no devices and a network of its own', async () => {
+  const seen = [];
+  const inner = setup();
+  const { box, dir } = setup({ exec: async (cmd, args) => {
+    const at = args.find((a) => typeof a === 'string' && a.endsWith(':/homebot/secrets.json:ro'));
+    if (at) seen.push({ secrets: fs.readFileSync(at.split(':')[0], 'utf8'), args });
+    return inner.exec(cmd, args);
+  } });
+  await make(box, 'todo', files);
+  box.setSecret('todo', 'key', 'hunter22');
+  const file = path.join(dir, 'todo', 'app.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), devices: [{ address: '192.168.50.20', port: 8123 }] }));
+  seen.length = 0;
+  const before = inner.ran.length;
+  assert.equal((await box.test({ id: 'todo', files: { ...files, 'main.py': '# 2' } })).passed, true);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(JSON.parse(seen[0].secrets), { key: 'test-placeholder' });
+  for (const args of inner.ran.slice(before).filter((a) => a[0] === 'run')) { // installing the packages too
+    assert.equal(args[args.indexOf('--network') + 1], 't-todo.test');
+    assert.ok(!args.join(' ').includes('192.168.50.20'), 'no devices');
+  }
+  assert.ok(!inner.networks.has('t-todo.test'), 'the test network is removed');
+});
