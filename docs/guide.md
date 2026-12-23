@@ -52,6 +52,7 @@ cp homebot-agents.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
 ```
 
+- Git details, diffs and `!commands` work in the folders of your projects, chats and tickets. The agent service also accepts the top folder of the library itself: `DOCS_DIR`, which it reads from the repository's `.env`.
 - Sign-in to Homebot unlocks the agents, which can run commands on this machine. The passphrase must be at least 16 characters.
 - Restarting the service stops replies in progress. Conversations can be continued.
 - Close a conversation in the terminal before continuing it in a chat.

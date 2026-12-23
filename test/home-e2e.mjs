@@ -43,6 +43,14 @@ let page, made;
 try {
   page = await open({ width: 1400, height: 860 });
   assert.equal(await post(page, '/agents/api/projects', { projects: [{ id: 'repo', label: 'Repo', cwd: REPO }] }), 200);
+  await check('a page visit from another address does not reach the services behind Caddy', async () => {
+    const visit = (path, site) => page.context().request.get(BASE + path, { headers: { 'sec-fetch-site': site, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' } }).then((r) => r.status());
+    for (const site of ['same-site', 'cross-site']) {
+      for (const path of [`/agents/api/diff?cwd=${encodeURIComponent(REPO)}`, '/tmux/api/sessions', '/prefect/', '/AGENTS/api/workspace']) assert.equal(await visit(path, site), 403, `${site} ${path}`);
+      assert.equal(await visit('/', site), 200);
+    }
+    for (const site of ['same-origin', 'none']) assert.equal(await visit('/agents/api/workspace', site), 200);
+  });
 
   await check('the app opens on Home, with projects and their branch', async () => {
     await page.goto(BASE);

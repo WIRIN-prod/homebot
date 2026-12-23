@@ -9,6 +9,7 @@ import path from 'node:path';
 import { askUrl } from './ask.js';
 import { fail } from './check.js';
 import { repo } from './git.js';
+import { safeGit } from '../tmuxlab/lib/git-safe.js';
 import * as commands from './pipeline-run.js';
 import { STEP_ID } from './tasks.js';
 
@@ -17,10 +18,13 @@ const SEEN = 500; // pull requests that have had their start
 const ACTIVE = ['queued', 'preparing', 'checking', 'waiting', 'quiet', 'deploying'];
 const NO_PREFECT = 'Waiting for a free place in Prefect.';
 
-const git = (cwd, ...args) => new Promise((resolve, reject) => {
-  execFile('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { timeout: 120_000, maxBuffer: 4_000_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
-    (error, out, err) => (error ? reject(new Error(String(err || error.message).trim().slice(0, 600))) : resolve(out.trim())));
-});
+const git = async (cwd, ...args) => {
+  const safe = await safeGit(cwd, args, { ...process.env, GIT_TERMINAL_PROMPT: '0' });
+  return new Promise((resolve, reject) => {
+    execFile('git', ['-C', cwd, ...safe.args], { env: safe.env, timeout: 120_000, maxBuffer: 4_000_000 },
+      (error, out, err) => (error ? reject(new Error(String(err || error.message).trim().slice(0, 600))) : resolve(out.trim())));
+  });
+};
 
 export function checkSteps(steps) {
   if (!Array.isArray(steps) || steps.length > 20) throw fail(400, 'A pipeline has up to 20 steps.');

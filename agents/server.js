@@ -1,9 +1,11 @@
 // The agent service: runs on the host, listens on this machine only, and serves nothing without the key
 // that Homebot's Caddy adds after checking you are signed in.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { parseEnv } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createHub } from './hub.js';
 import { createConfig } from './config.js';
@@ -58,12 +60,19 @@ async function bytes(req, limit = 20_000_000, tooLong = 'Files can be up to 20 M
   for await (const chunk of req) { size += chunk.length; if (size > limit) throw fail(413, tooLong); parts.push(chunk); }
   return Buffer.concat(parts);
 }
-const folder = (cwd) => { if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
+const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+const within = (at, root) => at === root || at.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+// the top folder the web app browses: DOCS_DIR, from the same .env file Compose reads, with Compose's default
+export function libraryRoot(env = process.env, file = new URL('../.env', import.meta.url)) {
+  let saved = {};
+  try { saved = parseEnv(fs.readFileSync(file, 'utf8')); } catch {}
+  return env.DOCS_DIR || saved.DOCS_DIR || '/home/w1';
+}
 const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000 }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
   const providers = opencode && createProviders({ oc: opencode, config: opencodeConfig, tasks });
@@ -90,8 +99,20 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     send(res, 200, { text: r.text });
   }
 
+  // apps write their own folders, so nothing of yours runs in them
+  const apart = (cwd) => !within(real(cwd), real(webapps));
+  // a request may name only the folder of a project, chat or ticket (or one inside it), or the library's top folder itself
+  const known = (cwd) => {
+    if (!apart(cwd)) return false;
+    const at = real(cwd), w = workspace.view();
+    return at === real(library) || [...w.projects, ...w.sessions, ...(tasks?.view?.().tasks || [])].some((x) => x.cwd && within(at, real(x.cwd)));
+  };
+  const there = (cwd) => { if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
+  const folder = (cwd) => { if (!known(there(cwd))) throw fail(404, 'No project or chat uses that folder.'); return cwd; };
+  const ownFolder = (cwd) => { if (typeof cwd === 'string' && cwd && !apart(cwd)) throw fail(400, 'That folder belongs to an app.'); };
+
   // the folders you work in, for what is set up per project
-  const folders = () => { const w = workspace.view(); return [...new Set([...w.projects, ...w.sessions].map((x) => x.cwd).filter((c) => c && isFolder(c)))]; };
+  const folders = () => { const w = workspace.view(); return [...new Set([...w.projects, ...w.sessions].map((x) => x.cwd).filter((c) => c && isFolder(c) && apart(c)))]; };
   async function settings(req, res, url, name) {
     if (req.method === 'GET') {
       if (name === 'opencode') return send(res, 200, { ...opencodeConfig.read(url.searchParams.get('project') || '', folders()), folders: folders(), settings: opencodeConfig.settings });
@@ -106,6 +127,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (name === 'plugins/search') return send(res, 200, { plugins: await config.pluginSearch((url.searchParams.get('q') || '').slice(0, 100)) });
     } else if (req.method === 'POST') {
       const b = await body(req);
+      if (name.startsWith('mcp') && b.cwd && b.agent !== 'opencode' && !b.agents?.includes?.('opencode')) folder(b.cwd); // the CLI is started there
       if (name === 'opencode') return send(res, 200, opencodeConfig.save(b.project || '', b.text, b.revision, folders()));
       if (name === 'opencode/check') return send(res, 200, opencodeConfig.check(b.project || '', b.text, folders()));
       if (name === 'opencode/add') return send(res, 200, opencodeConfig.add(b.project || '', b.text, b.key, folders()));
@@ -204,7 +226,10 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/usage' && get) return send(res, 200, { windows: await hub.usage(url.searchParams.get('provider')) });
     if (url.pathname === '/api/files' && get) return send(res, 200, { files: await findFiles(folder(url.searchParams.get('cwd')), (url.searchParams.get('q') || '').slice(0, 200)) });
     if (url.pathname === '/api/changes' && get) return send(res, 200, await changes(folder(url.searchParams.get('cwd'))));
-    if (url.pathname === '/api/git' && get) return send(res, 200, await repo(folder(url.searchParams.get('cwd'))));
+    if (url.pathname === '/api/git' && get) { // asked for whatever folder is on screen: one that is not yours simply shows no git
+      const cwd = there(url.searchParams.get('cwd'));
+      return send(res, 200, known(cwd) ? await repo(cwd) : { repo: false });
+    }
     if (url.pathname === '/api/memory' && get) { // read-only, and only for folders you work in
       const cwd = path.resolve(url.searchParams.get('cwd') || '/');
       const w = workspace.view();
@@ -354,10 +379,16 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (b.remove) { workspace.removeSchedule(String(b.remove)); return send(res, 200, {}); }
       return send(res, 200, { schedule: await workspace.addSchedule({ project: String(b.project || ''), provider: String(b.provider || ''), chat: String(b.chat || ''), text: b.text, at: b.at, repeat: b.repeat, mode: b.mode }) });
     }
-    if (url.pathname === '/api/projects' && post) { workspace.saveProjects((await body(req)).projects); return send(res, 200, {}); }
+    if (url.pathname === '/api/projects' && post) {
+      const { projects } = await body(req);
+      if (Array.isArray(projects)) for (const p of projects) ownFolder(p?.cwd);
+      workspace.saveProjects(projects);
+      return send(res, 200, {});
+    }
     if (url.pathname === '/api/sessions' && post) {
       let b = await body(req);
       if (b.chat && !CHAT_RE.test(b.chat)) throw fail(400, 'Bad request.');
+      if (!b.chat) ownFolder(b.cwd);
       if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd), String(b.worktreeName || '')) }; // its own branch and folder
       return send(res, 200, { session: b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null }) });
     }

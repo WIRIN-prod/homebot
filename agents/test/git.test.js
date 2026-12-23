@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { addWorktree, closeWorktree, githubRepo, joinWorktree, mergePullRequest, openPulls, prDetail, pullBranch, pullRequest, pushBranch, repo, switchBranch } from '../git.js';
+import { changes } from '../folder.js';
+import { addWorktree, closeWorktree, diffOf, githubRepo, joinWorktree, mergePullRequest, openPulls, prDetail, pullBranch, pullRequest, pushBranch, repo, switchBranch } from '../git.js';
 
 function made() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-'));
@@ -305,4 +306,50 @@ test('the open pull requests, or null when they cannot be read', async () => {
   assert.deepEqual(await openPulls('/tmp', async (_cwd, args) => { asked = args.join(' '); return JSON.stringify(found); }), found);
   assert.equal(asked, 'pr list --state open --limit 20 --json number,title,url,headRefName,isDraft');
   assert.equal(await openPulls('/tmp', async () => { throw new Error('gh: not signed in'); }), null);
+});
+
+test('nothing a repository’s own config names is run: reading, diffing, pushing, pulling', async () => {
+  const { root, run, write } = made();
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'mark-'));
+  const program = path.join(out, 'program'), marks = path.join(out, 'ran');
+  fs.writeFileSync(program, `#!/bin/sh\necho "$0 $*" >> ${marks}\ncat 2>/dev/null\n`, { mode: 0o755 });
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'bare-'));
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  fs.writeFileSync(path.join(bare, 'hooks', 'post-receive'), `#!/bin/sh\n${program} hook\n`, { mode: 0o755 });
+  write('.gitattributes', '*.txt filter=f diff=d merge=m\n');
+  run('add', '.gitattributes'); run('commit', '-qm', 'Attributes'); run('remote', 'add', 'origin', bare);
+  for (const key of ['diff.external', 'diff.d.command', 'diff.d.textconv', 'filter.f.clean', 'filter.f.smudge', 'filter.f.process', 'merge.m.driver',
+    'core.fsmonitor', 'core.sshCommand', 'core.askPass', 'credential.helper', 'credential.https://example.invalid.helper', 'gpg.program',
+    'remote.origin.receivepack', 'remote.origin.uploadpack']) run('config', key, key.includes('credential') ? `!${program}` : program);
+  run('config', 'log.showSignature', 'true');
+  const hook = path.join(root, '.git', 'hooks', 'pre-push');
+  fs.writeFileSync(hook, `#!/bin/sh\n${program} hook\n`, { mode: 0o755 });
+
+  write('a.txt', 'changed\n'); write('new.txt', 'new\n');
+  await repo(root);
+  await changes(root);
+  for (const source of ['uncommitted', 'branch']) await diffOf(root, source);
+  await diffOf(root, 'commit', run('rev-parse', 'HEAD').trim());
+  await pushBranch(root);
+  await pullBranch(root);
+  assert.equal(fs.existsSync(marks) && fs.readFileSync(marks, 'utf8'), false);
+  assert.match((await diffOf(root)).diff, /\+changed/);
+
+  // over ssh and https too
+  for (const url of ['ssh://git@example.invalid/o/r.git', 'https://example.invalid/o/r.git']) {
+    run('remote', 'set-url', 'origin', url);
+    await assert.rejects(pushBranch(root));
+    await assert.rejects(pullBranch(root));
+    assert.equal(fs.existsSync(marks) && fs.readFileSync(marks, 'utf8'), false);
+  }
+});
+
+test('a branch whose name starts with a plus is still never forced', async () => {
+  const { root, run, write } = made();
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'bare-'));
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  run('remote', 'add', 'origin', bare);
+  run('switch', '-qc', '+topic'); run('push', '-q', 'origin', 'refs/heads/+topic:refs/heads/+topic');
+  run('reset', '-q', '--hard', 'HEAD~1'); write('b.txt', 'x'); run('add', '.'); run('commit', '-qm', 'Other');
+  await assert.rejects(pushBranch(root), (e) => e.status === 409);
 });

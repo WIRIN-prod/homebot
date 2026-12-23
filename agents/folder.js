@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { safeGit } from '../tmuxlab/lib/git-safe.js';
 import { fail } from './check.js';
 
 export function saveUpload(dir, name, data) {
@@ -23,10 +24,10 @@ export function uploaded(dir, files = []) {
 }
 
 // a repository's own settings must not make reading it run a program
-const git = (cwd, ...args) => new Promise((resolve) => {
-  execFile('git', ['-C', cwd, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', ...args],
-    { maxBuffer: 16_000_000, timeout: 10_000 }, (error, out) => resolve(error ? null : out));
-});
+const git = async (cwd, ...args) => {
+  const safe = await safeGit(cwd, ['-c', 'core.quotePath=false', ...args]).catch(() => null);
+  return safe && new Promise((resolve) => execFile('git', ['-C', cwd, ...safe.args], { env: safe.env, maxBuffer: 16_000_000, timeout: 10_000 }, (error, out) => resolve(error ? null : out)));
+};
 
 const SKIP = new Set(['.git', 'node_modules', '.next', '.venv', '__pycache__']);
 function walk(root, limit = 5000) {
@@ -53,7 +54,6 @@ export async function findFiles(cwd, query) {
 export async function changes(cwd) {
   const status = await git(cwd, 'status', '--short');
   if (status === null) return { repo: false, status: '', diff: '' };
-  const flags = ['--no-ext-diff', '--no-textconv', '--no-color'];
-  const diff = await git(cwd, 'diff', ...flags, 'HEAD', '--') ?? await git(cwd, 'diff', ...flags, '--') ?? ''; // no commit yet
+  const diff = await git(cwd, 'diff', '--no-color', 'HEAD', '--') ?? await git(cwd, 'diff', '--no-color', '--') ?? ''; // no commit yet
   return { repo: true, status: status.slice(0, 20_000), diff: diff.length > 200_000 ? `${diff.slice(0, 200_000)}\n… (cut)` : diff };
 }

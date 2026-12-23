@@ -3,11 +3,12 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { httpErr, resolveCwd } from './util.js';
+import { gitEnv, safeGit } from './git-safe.js';
 
 const run = promisify(execFile);
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', NO_COLOR: '1' };
 // A repository's own config (which an unpacked archive or an agent can write) must not make tmuxlab run a program.
-// Settings that name one: in the repository's config they are switched off for reading, and refused for writing.
+// git-safe.js switches such settings off for every command; on top of that, a repository that names one is refused for writing.
 const PROGRAM = /^(filter\..*\.(clean|smudge|process)|core\.(sshcommand|askpass|gitproxy|alternaterefscommand)|credential\.(.*\.)?helper|gpg\.(.*\.)?(program|defaultkeycommand)|remote\..*\.(receivepack|uploadpack|vcs)|protocol\.(.*\.)?allow)$/;
 
 async function ownPrograms(cwd) {
@@ -15,20 +16,19 @@ async function ownPrograms(cwd) {
   return out.filter((k, i) => i % 2 && /^(local|worktree)$/.test(out[i - 1]) && PROGRAM.test(k));
 }
 
-// settings go in the environment (git passes them on to its own subprocesses), where any filter name is safe
-async function safeEnv(cwd) {
-  const set = [['core.fsmonitor', 'false'], ['core.hooksPath', '/dev/null'], ['log.showSignature', 'false']];
-  for (const k of await ownPrograms(cwd)) {
-    const f = k.match(/^(filter\..*)\.[a-z]+$/)?.[1];
-    if (f) set.push([`${f}.clean`, ''], [`${f}.smudge`, ''], [`${f}.process`, ''], [`${f}.required`, 'false']);
-  }
+// reading goes on without a filter the repository requires; writing there is refused, so nothing is stored unfiltered
+async function readEnv(cwd) {
   const env = { ...ENV }, from = +ENV.GIT_CONFIG_COUNT || 0;
-  set.forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${from + i}`] = k; env[`GIT_CONFIG_VALUE_${from + i}`] = v; });
-  env.GIT_CONFIG_COUNT = String(from + set.length);
+  const filters = [...new Set((await ownPrograms(cwd)).map((k) => k.match(/^(filter\..*)\.[a-z]+$/)?.[1]).filter(Boolean))];
+  filters.forEach((f, i) => { env[`GIT_CONFIG_KEY_${from + i}`] = `${f}.required`; env[`GIT_CONFIG_VALUE_${from + i}`] = 'false'; });
+  env.GIT_CONFIG_COUNT = String(from + filters.length);
   return env;
 }
-const exec = async (cmd, cwd, args) => run(cmd, args, { cwd, env: await safeEnv(cwd), maxBuffer: 32 << 20 });
-export const git = async (cwd, ...args) => (await exec('git', cwd, args)).stdout;
+const exec = async (cwd, args) => {
+  const safe = await safeGit(cwd, args, await readEnv(cwd));
+  return run('git', safe.args, { cwd, env: safe.env, maxBuffer: 32 << 20 });
+};
+export const git = async (cwd, ...args) => (await exec(cwd, args)).stdout;
 const NO_DIFF_PROGRAMS = ['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']; // a submodule has its own config
 
 async function writable(p) {
@@ -94,7 +94,7 @@ export async function diff(p, file) {
   const tracked = await git(r, 'ls-files', '--error-unmatch', '--', file).then(() => true, () => false);
   if (tracked) return git(r, 'diff', ...NO_DIFF_PROGRAMS, 'HEAD', '--', file);
   // untracked: diff against nothing (exit code 1 means "differences found")
-  return exec('git', r, ['diff', '--no-index', '--no-ext-diff', '--no-textconv', '--', '/dev/null', file])
+  return exec(r, ['diff', '--no-index', '--no-ext-diff', '--no-textconv', '--', '/dev/null', file])
     .then((x) => x.stdout, (e) => (e.code === 1 ? e.stdout : Promise.reject(e)));
 }
 
@@ -105,17 +105,22 @@ export async function commit(p, message) {
   return (await git(r, 'commit', '-m', message)).trim().split('\n')[0];
 }
 
+// the full name on both sides: no branch name can then read as an instruction to force
+async function pushHead(r) {
+  const ref = (await git(r, 'symbolic-ref', '--quiet', 'HEAD').catch(() => { throw httpErr(400, 'switch to a branch first'); })).trim();
+  await git(r, 'push', '-u', 'origin', `${ref}:${ref}`);
+}
+
 export async function push(p) {
-  const r = await writable(p);
-  await git(r, 'push', '-u', 'origin', 'HEAD');
+  await pushHead(await writable(p));
   return 'pushed';
 }
 
 export async function pr(p, title, body) {
   const r = await writable(p);
-  await git(r, 'push', '-u', 'origin', 'HEAD');
+  await pushHead(r);
   const args = ['pr', 'create', ...(title ? ['--title', title, '--body', body || ''] : ['--fill'])];
-  const out = await exec('gh', r, args).catch((e) => {
+  const out = await run('gh', args, { cwd: r, env: await gitEnv(r, await readEnv(r)) }).catch((e) => {
     const existing = (e.stderr || '').match(/https:\/\/\S+\/pull\/\d+/);
     if (existing) return { stdout: existing[0] };
     throw e;

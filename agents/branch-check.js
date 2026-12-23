@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { safeGit } from '../tmuxlab/lib/git-safe.js';
 
 export const SECRETS = [
   ['a private key', /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY/],
@@ -21,9 +22,10 @@ const TAIL = 6000; // of the tests' output, for whoever fixes them
 export const OWN_ENV = /^(AGENTS_|ASK_|DATABASE_URL$)/; // this service's own keys are not for a project's tests
 
 // one git command, line by line, so a branch of any size can be read; the repository's own settings run no program
-function git(cwd, args, onLine = () => {}) {
+async function git(cwd, args, onLine = () => {}) {
+  const safe = await safeGit(cwd, ['-c', 'core.quotePath=false', ...args]);
   return new Promise((resolve, reject) => {
-    const child = spawn('git', ['-C', cwd, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', '-c', 'log.showSignature=false', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('git', ['-C', cwd, ...safe.args], { env: safe.env, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
     child.stderr.on('data', (d) => { if (err.length < 2000) err += d; });
     const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -34,7 +36,7 @@ function git(cwd, args, onLine = () => {}) {
   });
 }
 const linesOf = async (cwd, ...args) => { const out = []; await git(cwd, args, (l) => out.push(l)); return out; };
-const PATCH = ['--no-color', '--no-ext-diff', '--no-textconv', '--default-prefix'];
+const PATCH = ['--no-color', '--default-prefix'];
 
 // what pushing HEAD would publish for the first time, and what is not committed yet. Values are never repeated, only where they are.
 export async function secretsIn(cwd) {

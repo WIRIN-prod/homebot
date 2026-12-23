@@ -12,6 +12,12 @@
 		not path /hooks/*
 		expression `({header.Origin} != null && {header.Origin} != "" && {header.Origin} != "https://" + {hostport}) || (({header.Sec-Fetch-Site} == "same-site" || {header.Sec-Fetch-Site} == "cross-site") && !(({method} == "GET" || {method} == "HEAD") && {header.Sec-Fetch-Mode} == "navigate" && {header.Sec-Fetch-Dest} == "document"))`
 	}
+	# the services behind these add their own key, so not even a page visit gets there from another address
+	@away {
+		path /agents/* /tmux/* /prefect/*
+		header Sec-Fetch-Site same-site
+		header Sec-Fetch-Site cross-site
+	}
 	header {
 		>Cross-Origin-Opener-Policy same-origin
 		>Cross-Origin-Resource-Policy same-origin
@@ -20,6 +26,7 @@
 	# in a route, so the refusal comes before every handle below
 	route {
 		respond @foreign "That request did not come from Homebot." 403
+		respond @away "That request did not come from Homebot." 403
 
 		# an app sends a browser without its cookie here: signed in, it goes back with a one-use token. Signed out,
 		# the sign-in page is shown at this address, and it reloads itself once you are in.
