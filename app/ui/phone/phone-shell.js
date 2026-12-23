@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import Pager from './pager';
 import Stack from './stack';
 
-export const TABS = ['projects', 'overview', 'board', 'apps', 'settings'];
+export const TABS = ['overview', 'projects', 'board', 'apps', 'settings'];
 const LABEL = { projects: 'Projects', overview: 'Overview', board: 'Board', apps: 'Apps', settings: 'Settings' };
 const ICON = { projects: Folder, overview: LayoutGrid, board: SquareKanban, apps: Workflow, settings: Settings };
 const PUSHED = ['s', 'file', 'term', 'path', 'chat', 'app', 'new', 'memory', 'project', 'set'];

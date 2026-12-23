@@ -35,7 +35,7 @@ export default function SessionRow({ name, title, active, state, says, icon: Ico
         </span>
       </span>
     </SidebarMenuButton>
-    <Actions name={name} className="absolute right-2 bottom-1.5" extra={extra} onRename={onRename} onClose={onClose}/>
+    {onRename && <Actions name={name} className="absolute right-2 bottom-1.5" extra={extra} onRename={onRename} onClose={onClose}/>}
   </SidebarMenuItem>;
 }
 

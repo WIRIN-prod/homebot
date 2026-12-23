@@ -465,7 +465,8 @@ export default function Shell({ hostRoot, home }) {
     onArrange={arrangeProject} onEditProject={setProjectDialog} onMemory={(cwd) => navigate({ memory: cwd })} onCustomize={customize}/>;
   const phoneTabs = {
     projects: <ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })}/>,
-    overview: <OverviewTab workspace={workspace} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}/>,
+    overview: <OverviewTab workspace={workspace} terminals={{ sessions, error }} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}
+      onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onOpenTicket={openTicket}/>,
     apps: <TabPage title="Apps">{appsHome({ title: false })}</TabPage>,
     board: <div className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div>,
     settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,

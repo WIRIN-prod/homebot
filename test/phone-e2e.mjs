@@ -1,4 +1,4 @@
-// The phone layout at 390x844 against the staging stack (test/stage.sh up): four tabs, swipes, pushed screens and Back.
+// The phone layout at 390x844 against the staging stack (test/stage.sh up): five tabs, swipes, pushed screens and Back.
 // Failures are collected, so one run shows all of them.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -57,17 +57,17 @@ const bar = (p) => p.getByRole('navigation', { name: 'Tabs' });
 await check('phone shows five tabs and starts on Projects', async () => {
   await page.goto(BASE); await page.waitForTimeout(700);
   const names = await bar(page).getByRole('button').evaluateAll((els) => els.map((e) => e.textContent.trim()));
-  assert.deepEqual(names, ['Projects', 'Overview', 'Board', 'Apps', 'Settings']);
+  assert.deepEqual(names, ['Overview', 'Projects', 'Board', 'Apps', 'Settings']);
   assert.equal(await bar(page).getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-current'), 'page');
   assert.equal(await page.locator('.status-bar').count(), 0, 'no status bar');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
   await page.screenshot({ path: `${SHOTS}/phone-projects.png` });
 });
 
-await check('swiping left moves to Overview and the URL says tab=overview with no new history entry', async () => {
+await check('swiping right from Projects moves to Overview and the URL says tab=overview with no new history entry', async () => {
   await page.goto(BASE); await page.waitForTimeout(700);
   const before = await page.evaluate(() => history.length);
-  await swipe(page, '.phone-pager', -300);
+  await swipe(page, '.phone-pager', 300);
   await page.waitForURL(/tab=overview/);
   assert.equal(await page.evaluate(() => history.length), before, 'replaced, not pushed');
   assert.equal(await bar(page).getByRole('button', { name: 'Overview', exact: true }).getAttribute('aria-current'), 'page');
@@ -111,7 +111,7 @@ await check('a sideways swipe in a terminal does not change tab', async () => {
     await p.waitForTimeout(800);
     await swipe(p, '.xterm', -300);
     await swipe(p, '.term-keys', -300);
-    assert.doesNotMatch(p.url(), /tab=overview/);
+    assert.doesNotMatch(p.url(), /tab=/);
     assert.ok(await p.locator('.phone-stack .xterm').isVisible(), 'the terminal is still open');
   } finally { await c.close(); }
 });
@@ -199,7 +199,7 @@ await check('a row tapped right after a swipe keeps that tab under the screen, s
     // the swipe lands and the row is tapped in the same moment, before the pager's settle (120ms) writes tab=
     await p.evaluate(() => {
       const el = document.querySelector('.phone-pager');
-      el.scrollTo({ left: el.clientWidth, behavior: 'instant' });
+      el.scrollTo({ left: 0, behavior: 'instant' });
       [...el.querySelectorAll('section[aria-label=Overview] .session-open')].find((b) => b.textContent.includes('asker chat')).click();
     });
     await p.locator('.phone-stack .chat-pane').waitFor();
@@ -257,7 +257,7 @@ await check('no bar when usage is unknown', async () => {
   } finally { await c.close(); }
 });
 
-await check('Overview shows usage, a waiting request with Allow, and a finished chat', async () => {
+await check('Overview shows usage, a waiting request with Allow, and a finished chat under Idle', async () => {
   const asker = await chatIn('pocket', 'overview asker');
   await post(`/agents/api/sessions/${asker.id}/send`, { text: 'run' });
   const finished = await chatIn('pocket', 'overview finished');
@@ -270,7 +270,7 @@ await check('Overview shows usage, a waiting request with Allow, and a finished 
     await row.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 10000 });
     await tab.locator('.chat-row', { hasText: 'overview finished' }).waitFor();
     await tab.locator('.usage-window', { hasText: '5 hours' }).waitFor();
-    assert.deepEqual(await tab.locator('h2').allTextContents(), ['Usage', 'Needs you', 'Finished']);
+    assert.deepEqual(await tab.locator('h2').allTextContents(), ['Usage', 'Needs you', 'Idle']);
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
     await p.waitForTimeout(300);
     await p.screenshot({ path: `${SHOTS}/phone-overview.png` });
@@ -278,11 +278,11 @@ await check('Overview shows usage, a waiting request with Allow, and a finished 
     await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', -300);
     await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', 300);
     assert.match(p.url(), /tab=overview/);
-    assert.ok(await p.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft - el.clientWidth) < 2; }), 'the pager still shows Overview');
-    // not held for good, and a tab a little too wide (large font) still swipes: a plain spot moves on to Board
+    assert.ok(await p.evaluate(() => { const el = document.querySelector('.phone-pager'); return Math.abs(el.scrollLeft) < 2; }), 'the pager still shows Overview');
+    // not held for good, and a tab a little too wide (large font) still swipes: a plain spot moves on to Projects
     await p.evaluate(() => { const d = document.createElement('div'); d.className = 'too-wide'; d.style.cssText = 'width:420px;height:1px'; document.querySelector('.phone-pager section[aria-label=Overview] h2').after(d); });
     await swipe(p, '.phone-pager section[aria-label=Overview] h2', -300);
-    await p.waitForFunction(() => /tab=board/.test(location.search), null, { timeout: 5000 });
+    await p.waitForFunction(() => !/tab=/.test(location.search), null, { timeout: 5000 });
     await p.evaluate(() => document.querySelector('.too-wide').remove());
     await p.getByRole('button', { name: 'Overview', exact: true }).tap();
     await p.waitForFunction(() => /tab=overview/.test(location.search), null, { timeout: 5000 });
@@ -300,18 +300,35 @@ await check('Overview shows usage, a waiting request with Allow, and a finished 
   } finally { await c.close(); }
 });
 
-await check('Overview never lists a working chat that needs nothing', async () => {
+await check('Overview lists working chats and terminals too, needs you first, and a tap opens each kind', async () => {
   const worker = await chatIn('pocket', 'overview worker');
   await post(`/agents/api/sessions/${worker.id}/send`, { text: 'wait' }); // the stand-in keeps working
+  const asker = await chatIn('pocket', 'overview second asker');
+  await post(`/agents/api/sessions/${asker.id}/send`, { text: 'run' });
   const [c, p] = await cold();
   try {
+    // a ticket's chats and a waiting ticket, added to what the service says: running a real one is board-e2e's job
+    await c.route('**/agents/api/workspace', async (route) => {
+      const res = await route.fetch(), w = await res.json();
+      const step = (id, name, state) => ({ id, name, state, ticket: 't_x', provider: 'claude', cwd: DOCS, line: '' });
+      await route.fulfill({ response: res, json: { ...w, steps: [step('s_live', '#7 Banner · Build', 'working'), step('s_old', '#7 Banner · Plan', 'done')], tickets: [{ id: 't_y', name: '#8 Questions', line: 'Which colour?', state: 'needs' }] } });
+    });
     await p.goto(`${BASE}/?tab=overview`);
     const tab = p.locator('.phone-pager section[aria-label=Overview]');
-    await tab.locator('.usage-window').first().waitFor();
-    const state = async () => (await post('/agents/api/workspace', undefined, 'GET')).sessions.find((s) => s.id === worker.id)?.state;
-    assert.equal(await state(), 'working');
-    await p.waitForTimeout(3500); // a workspace poll that knows it is working
-    assert.equal(await tab.getByText('overview worker').count(), 0);
+    const group = (name) => tab.locator('section', { has: p.locator('h2', { hasText: name }) });
+    await group('Working').locator('.chat-row', { hasText: 'overview worker' }).waitFor({ timeout: 10000 });
+    assert.match(await group('Working').locator('.chat-row', { hasText: 'overview worker' }).textContent(), /Claude working:/);
+    await group('Needs you').locator('.waiting-card', { hasText: 'overview second asker' }).waitFor();
+    await group('Idle').locator('.session-row', { hasText: 'phterm' }).waitFor();
+    assert.deepEqual((await tab.locator('h2').allTextContents()).slice(1), ['Needs you', 'Working', 'Idle']);
+    assert.equal(await tab.getByText('#7 Banner · Plan').count(), 0, 'a finished step stays out');
+    assert.equal(await tab.getByRole('button', { name: 'Actions for #7 Banner · Build' }).count(), 0, "a ticket's chat is not closed from here");
+    for (const [row, url] of [['overview worker', `s=${worker.id}`], ['#7 Banner · Build', 's=s_live'], ['phterm', 'term=phterm'], ['#8 Questions', 'ticket=t_y']]) {
+      await tab.locator('.session-row', { hasText: row }).locator('.session-open').tap();
+      await p.waitForFunction((u) => location.search.includes(u), url, { timeout: 5000 });
+      await p.goBack();
+      await p.waitForFunction((u) => !location.search.includes(u), url, { timeout: 5000 });
+    }
   } finally { await c.close(); }
 });
 
