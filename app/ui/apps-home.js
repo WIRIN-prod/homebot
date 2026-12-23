@@ -17,7 +17,7 @@ import { FLOWS, OVERVIEW, RUNS, when } from './apps';
 import { Problem } from './forms';
 import OpencodeSetup from './opencode-setup';
 import StatusDot from './status-dot';
-import { startsBy, stateOf } from '../../lib/app-state';
+import { startsBy, stateOf, appOutput } from '../../lib/app-state';
 
 const EXAMPLES = ['A shopping list my family can open on their phones', 'Every morning at 7, send me the weather as a notification', 'A page where I log my runs and see the week’s total', 'A webhook that notifies me when the washing is done'];
 
@@ -71,7 +71,7 @@ function AppCard({ a, onOpen, onAsk }) {
     <CardFooter className="flex-wrap gap-2">
       {page ? <Button size="sm" className="app-open" nativeButton={false} render={<a href={page} target="_blank" rel="noopener noreferrer"/>}>Open<ExternalLink data-icon="inline-end"/></Button>
         : <Button size="sm" className="app-open" onClick={() => onOpen(a.id)}>Open</Button>}
-      {state.word === 'Failed' && !a.notMoved && <Button size="sm" variant="outline" onClick={() => onAsk(`My Homebot app “${a.name}” (id ${a.id}) is failing: ${state.problem} Read it with app_get and app_logs, find the cause, fix it, test it with app_test and update the app.`)}><MessageCircle data-icon="inline-start"/>Fix with agent</Button>}
+      {state.word === 'Failed' && !a.notMoved && <Button size="sm" variant="outline" onClick={() => onAsk(`My Homebot app “${a.name}” (id ${a.id}) is failing.${appOutput(state.problem)}Read it with app_get and app_logs, find the cause, fix it, test it with app_test and update the app.`)}><MessageCircle data-icon="inline-start"/>Fix with agent</Button>}
     </CardFooter>
   </Card>;
 }

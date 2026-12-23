@@ -63,11 +63,9 @@ export function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
   return <WaitingRow className="chat-row" name={s.name} title={s.cwd} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} onOpen={() => onOpen(s.id)}
     onRename={s.ticket ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}
     says={<><span className="sr-only">needs you: </span>{wants(ask, PROVIDERS[s.provider])}</>}
-    command={ask?.kind === 'question' ? s.line : ask?.detail}>
-    {answerable && <>
-      <Button size="xs" disabled={sent === ask.id} onClick={() => answer('allow')}>{ask.yes || 'Allow'}</Button>
-      <Button size="xs" variant="ghost" disabled={sent === ask.id} onClick={() => answer('deny')}>{ask.no || 'Deny'}</Button>
-    </>}
+    command={ask?.kind === 'question' ? s.line : ask?.detail}
+    allow={answerable && <Button size="xs" disabled={sent === ask.id} onClick={() => answer('allow')}>{ask.yes || 'Allow'}</Button>}>
+    {answerable && <Button size="xs" variant="ghost" disabled={sent === ask.id} onClick={() => answer('deny')}>{ask.no || 'Deny'}</Button>}
   </WaitingRow>;
 }
 

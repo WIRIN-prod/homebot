@@ -221,7 +221,7 @@ Do it again when `HOMEBOT_SITES` or the ports change; adding an app needs nothin
 
 An old link to `/apps/<app>/` leads to the app's plain link.
 
-An app opens only for someone signed in to Homebot. It gets a cookie of its own for that; it never sees Homebot's, and signing out of Homebot ends it too.
+An app opens only for someone signed in to Homebot. It gets a cookie of its own for that; it never sees Homebot's, and signing out of Homebot ends it too. If the agent service cannot be reached to do that, you stay signed in and are told; **Lock anyway** signs out all the same.
 
 ### Access
 

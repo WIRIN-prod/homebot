@@ -57,6 +57,8 @@ export default function ReviewSheet({ cwd, open, info, onClose, onComment, onCha
   useEffect(() => { if (open) load(); }, [open, load]);
   useEffect(() => { if (open) { setComments([]); setPrUrl(''); } }, [open, cwd]);
   const files = data ? parseDiff(data.diff) : [];
+  // changed files the text does not reach: they are committed too, so they are named
+  const missing = (data?.files || []).filter((name) => !files.some((f) => f.name === name));
   const run = async (what, fn) => { setBusy(what); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(''); };
   const items = [{ value: 'uncommitted', label: `Uncommitted (${info.dirty})` }, { value: 'branch', label: `Whole branch against ${info.main}` }, ...info.commits.slice(0, 20).map((c) => ({ value: `commit:${c.hash}`, label: `${c.hash} ${c.subject}`.slice(0, 60) }))];
   return <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
@@ -69,20 +71,24 @@ export default function ReviewSheet({ cwd, open, info, onClose, onComment, onCha
         </Select>
         <Problem>{error}</Problem>
         {data === undefined && !error && <Spinner/>}
+        {missing.length > 0 && <div role="alert" className="review-missing shrink-0 rounded-md border border-warning p-2 text-xs">
+          <p>{missing.length} changed {missing.length === 1 ? 'file is' : 'files are'} not shown below. Commit all includes {missing.length === 1 ? 'it' : 'them'}.</p>
+          <ul className="max-h-32 overflow-auto font-mono">{missing.map((name) => <li key={name} className="wrap-anywhere whitespace-pre-wrap">{name}</li>)}</ul>
+        </div>}
         {data && !files.length && <p className="text-sm text-muted-foreground">Nothing to show here.</p>}
         {files.map((f, i) => <FileDiff key={`${source}:${f.name}`} file={f} open={i < 5} comments={comments} onComment={(c) => setComments((old) => [...old, c])}/>)}
         {data?.cut && <p className="text-xs text-muted-foreground">A very large diff, cut short.</p>}
       </div>
       <div className="flex flex-col gap-2 border-t p-4">
         {comments.length > 0 && <Button onClick={() => { onComment(commentsText(comments)); setComments([]); onClose(); }}><MessageSquarePlus data-icon="inline-start"/>Add {comments.length} {comments.length === 1 ? 'comment' : 'comments'} to my message</Button>}
-        {source === 'uncommitted' && info.dirty > 0 && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); run('commit', async () => { await agentApi('git/commit', { cwd, message }); setMessage(''); onChanged(); await load(); }); }}>
+        {source === 'uncommitted' && info.dirty > 0 && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); run('commit', async () => { try { await agentApi('git/commit', { cwd, message, state: data.state }); } catch (e) { await load(); throw e; } setMessage(''); onChanged(); await load(); }); }}>
           <Input value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Commit message" aria-label="Commit message"/>
           <Button type="button" variant="outline" size="icon-sm" disabled={!!busy} aria-label="Write the message for me" title="Write the message for me" onClick={() => run('suggest', async () => setMessage((await agentApi('git/message', { cwd })).message))}>{busy === 'suggest' ? <Spinner/> : <Sparkles/>}</Button>
-          <Button type="submit" disabled={!!busy || !message.trim()}>{busy === 'commit' ? <Spinner data-icon="inline-start"/> : <GitCommitHorizontal data-icon="inline-start"/>}Commit all</Button>
+          <Button type="submit" disabled={!!busy || !data?.state || !message.trim()}>{busy === 'commit' ? <Spinner data-icon="inline-start"/> : <GitCommitHorizontal data-icon="inline-start"/>}Commit all</Button>
         </form>}
         <div className="flex flex-wrap gap-2">
-          {info.origin && !info.detached && (info.ahead > 0 || !info.upstream) && <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run('push', async () => { await agentApi('git/push', { cwd }); onChanged(); })}>{busy === 'push' && <Spinner data-icon="inline-start"/>}Push</Button>}
-          {info.web && !info.detached && info.branch !== info.main && info.ahead + (info.upstream ? 0 : 1) > 0 && <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run('pr', async () => { const { url } = await agentApi('git/pr/create', { cwd }); setPrUrl(url); onChanged(); })}>{busy === 'pr' && <Spinner data-icon="inline-start"/>}Open pull request</Button>}
+          {info.origin && !info.detached && (info.ahead > 0 || !info.upstream) && <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run('push', async () => { await agentApi('git/push', { cwd, branch: info.branch }); onChanged(); })}>{busy === 'push' && <Spinner data-icon="inline-start"/>}Push</Button>}
+          {info.web && !info.detached && info.branch !== info.main && info.ahead + (info.upstream ? 0 : 1) > 0 && <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run('pr', async () => { const { url } = await agentApi('git/pr/create', { cwd, branch: info.branch }); setPrUrl(url); onChanged(); })}>{busy === 'pr' && <Spinner data-icon="inline-start"/>}Open pull request</Button>}
           {prUrl && <Button variant="ghost" size="sm" nativeButton={false} render={<a href={prUrl} target="_blank" rel="noopener noreferrer"/>}>View it<ExternalLink data-icon="inline-end"/></Button>}
         </div>
       </div>

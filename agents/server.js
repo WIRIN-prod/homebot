@@ -253,8 +253,8 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if (url.pathname === '/api/diff' && get) return send(res, 200, await diffOf(folder(url.searchParams.get('cwd')), url.searchParams.get('source') || 'uncommitted', url.searchParams.get('sha') || ''));
     if (url.pathname === '/api/git/message' && post) return send(res, 200, { message: await suggestMessage(folder((await body(req)).cwd), helpers.ask) });
-    if (url.pathname === '/api/git/commit' && post) { const b = await body(req); await commitAll(folder(b.cwd), b.message); return send(res, 200, await repo(b.cwd)); }
-    if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd)) }); }
+    if (url.pathname === '/api/git/commit' && post) { const b = await body(req); await commitAll(folder(b.cwd), b.message, String(b.state || '')); return send(res, 200, await repo(b.cwd)); }
+    if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd), String(b.branch || '')) }); }
     if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode));
     if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
     if (url.pathname === '/api/git/prs' && get) return send(res, 200, { pulls: await openPulls(folder(url.searchParams.get('cwd'))) });
@@ -267,7 +267,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     }
     if (url.pathname === '/api/git/pr/merge' && post) { // on GitHub only: this folder's branch stays as it is
       const b = await body(req);
-      const done = await mergePullRequest(folder(b.cwd), { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || '') });
+      const done = await mergePullRequest(folder(b.cwd), { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || ''), base: String(b.base || '') });
       tasks?.merged(done.url, done.base);
       return send(res, 200, done);
     }
@@ -279,7 +279,8 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       // an agent in the middle of editing must not have the files changed under it (a push changes nothing, so it may go)
       if (action !== 'push' && found.repo && workspace.view().sessions.some((s) => (s.state === 'working' || s.state === 'needs') && inside(s.cwd))) throw fail(409, `A chat is working in this folder. ${action === 'switch' ? 'Switch' : 'Pull'} when it has finished.`);
       if (action === 'switch') await switchBranch(b.cwd, String(b.branch || ''));
-      else await (action === 'push' ? pushBranch : pullBranch)(b.cwd);
+      else if (action === 'push') await pushBranch(b.cwd, String(b.branch || ''));
+      else await pullBranch(b.cwd);
       return send(res, 200, await repo(b.cwd));
     }
     if (url.pathname === '/api/shell' && post) { // `!command` in a chat box

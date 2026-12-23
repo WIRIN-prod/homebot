@@ -26,7 +26,7 @@ import RunView, { RunState } from './pipeline-run';
 import Pipelines from './pipelines';
 import { mayLeave } from '../../lib/unsaved';
 import { MAX_ROUNDS, roundsNow, ticketGraph } from '../../lib/live';
-import { agentApi, PROVIDERS } from '../../lib/chat';
+import { agentApi, PROVIDERS, movable } from '../../lib/chat';
 
 const ROLES = [['backlog', 'Backlog (new tickets land here)'], ['todo', 'To-do (waiting to start)'], ['work', 'Working (dropping a card here starts it)'], ['needs', 'Needs you'], ['done', 'Done']];
 const COLORS = ['gray', 'blue', 'green', 'amber', 'red', 'violet', 'teal'];
@@ -525,7 +525,7 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
   const [query, setQuery] = useState('');
   const [problem, setProblem] = useState('');
   const tickets = useMemo(() => (data?.tasks || []).filter((t) => (!project || t.project === project) && (!query || `#${t.n} ${t.title} ${(t.labels || []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))), [data, project, query]);
-  const move = (id, column) => id && agentApi(`tasks/${id}/move`, { column }).then(() => { setProblem(''); load(); }, (e) => setProblem(e.message));
+  const move = (id, column) => movable(data?.tasks, id) && agentApi(`tasks/${id}/move`, { column }).then(() => { setProblem(''); load(); }, (e) => setProblem(e.message));
   return <section className="tasks-pane pane-in flex h-full min-h-0 flex-col" aria-label="Board">
     <header className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
       {nav}

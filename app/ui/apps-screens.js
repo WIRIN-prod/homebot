@@ -1,6 +1,7 @@
 'use client';
 
 // Apps: small web apps the agents write. The list sits beside the chats; an app opens in the main pane.
+import { appOutput } from '../../lib/app-state';
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ExternalLink, LayoutDashboard, MessageCircle, MoreHorizontal, Play, Trash2, Workflow } from 'lucide-react';
 import { cn } from 'cn';
@@ -208,7 +209,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
       <div className="min-w-40 flex-1"><h2 className="truncate font-semibold">{app.name}</h2>
         <p className="app-status flex items-baseline gap-1.5 text-xs text-muted-foreground"><StatusDot state={status[0]} className="self-center"/>
           <span className="line-clamp-2"><span className="app-status-title font-medium text-foreground">{status[1]}</span>{` · ${status[2]}${next}${runnable ? ` ${sayCron(mainCron)}${mainCron && zone ? `, ${zone}` : ''}.` : ''}`}</span></p></div>
-      {!old && <Button size="sm" variant="outline" onClick={() => ask(`Change my Homebot app “${app.name}” (id ${id}).${failed ? ` Its last run (${last.run.id}) failed with: ${last.run.message || 'no message'}.` : ''} First read it with app_get, test your change with app_test, then app_update. What I want changed: `)}><MessageCircle data-icon="inline-start"/>Change with agent</Button>}
+      {!old && <Button size="sm" variant="outline" onClick={() => ask(`Change my Homebot app “${app.name}” (id ${id}).${failed ? ` Its last run (${last.run.id}) failed.${last.run.message ? appOutput(last.run.message) : ''}` : ''} First read it with app_get, test your change with app_test, then app_update. What I want changed: `)}><MessageCircle data-icon="inline-start"/>Change with agent</Button>}
       {href && <Button size="sm" variant="outline" className="app-open" nativeButton={false} render={<a href={href} target="_blank" rel="noopener noreferrer"/>}>Open<ExternalLink data-icon="inline-end"/></Button>}
       {runnable && <Button size="sm" disabled={busy === 'run' || missing.length > 0} title={missing.length ? 'Add its secrets first' : undefined}
         onClick={() => act('run', async () => { setChosen(''); setTimeout(() => setNudge((n) => n + 1), 200); await agentApi(`apps/${id}/run`, { parameters: {} }); setNudge((n) => n + 1); })}><Play data-icon="inline-start"/>Run</Button>}
@@ -232,7 +233,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
 
         {failed && <Alert variant="destructive" className="app-failed"><AlertTitle>The last run failed</AlertTitle>
           <AlertDescription><span className="line-clamp-3 break-words">{last.run.message || 'No message. The log has the details.'}</span></AlertDescription>
-          {!old && <AlertAction><Button size="sm" variant="outline" onClick={() => ask(`My Homebot app “${app.name}” (id ${id}) failed on ${when(last.run.at)} with: ${last.run.message || 'no message'}. Read the run with app_logs, find the cause, fix it, test it with app_test and update the app.`)}><MessageCircle data-icon="inline-start"/>Ask Claude to fix it</Button></AlertAction>}</Alert>}
+          {!old && <AlertAction><Button size="sm" variant="outline" onClick={() => ask(`My Homebot app “${app.name}” (id ${id}) failed on ${when(last.run.at)}.${last.run.message ? appOutput(last.run.message) : ' '}Read the run with app_logs, find the cause, fix it, test it with app_test and update the app.`)}><MessageCircle data-icon="inline-start"/>Ask Claude to fix it</Button></AlertAction>}</Alert>}
 
       </div>}
       <TabsList className="mx-3.5 my-2 shrink-0">{tabs.map(([v, l]) => <TabsTrigger key={v} value={v}>{l}</TabsTrigger>)}</TabsList>

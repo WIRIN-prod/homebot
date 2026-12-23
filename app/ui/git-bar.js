@@ -110,7 +110,7 @@ export default function GitBar({ cwd, round, onComment, project }) {
   const [busy, setBusy] = useState('');
   async function sync(what) {
     setRefused(''); setBusy(what);
-    try { setInfo(await agentApi(`git/${what}`, { cwd })); }
+    try { setInfo(await agentApi(`git/${what}`, { cwd, ...(what === 'push' ? { branch: info.branch } : {}) })); }
     catch (e) { setRefused(e.message); reload(); }
     setBusy(''); setPushing(false);
   }

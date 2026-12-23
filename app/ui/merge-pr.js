@@ -42,7 +42,7 @@ export default function MergeButton({ cwd, pr = '', onMerged }) {
   }
   async function merge() {
     setBusy(true); setProblem('');
-    try { const done = await agentApi('git/pr/merge', { cwd, pr: d.url, method, deleteBranch: remove, sha: d.sha }); setOpen(false); onMerged?.(done); }
+    try { const done = await agentApi('git/pr/merge', { cwd, pr: d.url, method, deleteBranch: remove, sha: d.sha, base: d.base }); setOpen(false); onMerged?.(done); }
     catch (e) { setProblem(e.message); } // GitHub's own words
     setBusy(false);
   }

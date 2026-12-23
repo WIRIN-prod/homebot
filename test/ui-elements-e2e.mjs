@@ -196,7 +196,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     await choice.getByText('Answered: GitLab').waitFor();
     await pane.locator('.msg-agent', { hasText: 'You said: GitLab' }).waitFor();
   });
-  await check(`${label}: a tap while the agent works waits in the queue without its mark, and Stop puts the plain answer back in the box`, async () => {
+  await check(`${label}: a tap while the agent works waits in the queue without its mark, and Stop takes it back without putting it in the box`, async () => {
     await box.fill('ask choice and wait');
     await pane.getByLabel('Send', { exact: true }).click();
     const choice = pane.locator('.ui-choice').last();
@@ -208,10 +208,10 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     assert.ok(!(await pane.innerText()).includes('answer-to'), 'no mark anywhere in the chat');
     assert.ok(await choice.getByRole('button', { name: 'GitLab', exact: true }).isDisabled(), 'a queued answer does not answer again');
     await pane.getByLabel('Stop', { exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('.chat-pane textarea[aria-label=Message]')?.value === 'GitHub');
-    await box.fill('');
+    await queued.waitFor({ state: 'detached' });
     // the answer was taken back, so the question can be answered again with a tap
     await page.waitForFunction(() => { const b = [...document.querySelectorAll('.chat-pane .ui-choice')].pop()?.querySelectorAll('button'); return b && [...b].some((x) => x.textContent.trim() === 'GitLab' && !x.disabled); });
+    assert.equal(await box.inputValue(), '', 'a button’s words are not typed for you');
     await choice.getByRole('button', { name: 'GitLab', exact: true }).click();
     await choice.getByText('Answered: GitLab').waitFor();
   });

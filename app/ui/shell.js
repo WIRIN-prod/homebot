@@ -2,6 +2,7 @@
 
 // The frame around everything: the side bar, the title bar's search, the two tab groups, the status bar and the address bar (?path= ?file= ?term= ?s= ?chat= ?new= ?app= ?memory=, and ?ticket= on the board). With none of them it is Home.
 // Below 1000px it is the phone (./phone): ?tab= picks the tab, and the same keys (plus ?project= ?set=) are pushed screens over it.
+import { lock } from '../../lib/lock';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
@@ -212,7 +213,7 @@ export default function Shell({ hostRoot, home }) {
         const paths = [];
         for (const f of item.files || []) paths.push(await uploadFile(new globalThis.File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: f.type })));
         const text = (item.text || '').trim();
-        setShared({ messages: [paths.length ? `${text}\n\nAttached files:\n${paths.join('\n')}` : text] });
+        setShared({ outside: true, messages: [paths.length ? `${text}\n\nAttached files:\n${paths.join('\n')}` : text] });
         newChat();
       } catch (e) { showToast(e.message); }
     }
@@ -222,8 +223,13 @@ export default function Shell({ hostRoot, home }) {
     window.addEventListener('homebot-share', takeShare);
     return () => window.removeEventListener('homebot-share', takeShare);
   }, [takeShare]);
-  // the agent service ends the app cookies made from this sign-in; signing out goes on if it cannot be reached
-  async function logout() { await fetch('/agents/api/signout',{method:'POST',signal:AbortSignal.timeout(5000)}).catch(()=>{}); await fetch('/api/auth/logout',{method:'POST'}); native()?.watch?.(false, ''); router.refresh(); }
+  // the agent service ends the app cookies made from this sign-in: when it cannot, you stay signed in and are told
+  async function logout(anyway) {
+    const problem = await lock({ anyway: anyway === true, storage: localStorage });
+    if (problem === 'apps') sonner('Open apps could not be locked, so you are still signed in.', { duration: 20000, action: { label: 'Lock anyway', onClick: () => logout(true) } });
+    else if (problem) sonner('The library could not be locked. Try again.');
+    else { native()?.watch?.(false, ''); router.refresh(); }
+  }
   function choose(result) { setSearchOpen(false);setSearch('');setResults([]);navigate(result.kind==='folder'?{path:result.path}:{file:result.path}); }
   function opened(filePath) {
     setRecent((old) => { const next = [filePath, ...old.filter((item)=>item!==filePath)].slice(0,5); try { localStorage.setItem('homebot-recent', JSON.stringify(next)); } catch {} return next; });

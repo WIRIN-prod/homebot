@@ -38,7 +38,7 @@ import OpencodeSetup from './opencode-setup';
 import { PhoneHeader } from './phone/phone-shell';
 import FiveHourBar from './phone/usage-bar';
 import UsageSheet from './phone/usage-sheet';
-import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash } from '../../lib/chat';
+import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash, backInBox } from '../../lib/chat';
 import { appFacts } from '../../lib/app-state';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'], opencode: [AGENT_ICON.opencode, 'text-opencode'] };
@@ -109,7 +109,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
       {text && <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="chat-text rounded-2xl rounded-br-md bg-bubble! px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>}
       <div className="msg-actions flex justify-end">
         <Action label="Copy message" onClick={() => copy(text)}><Copy/></Action>
-        {onEdit && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
+        {onEdit && !item.answers && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
         {onRestore && <Action label="Restore files to before this" onClick={() => onRestore(item)}><History/></Action>}
       </div>
     </MessageContent></Message>;
@@ -290,7 +290,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   const stop = async () => {
     if (!id) return;
     const result = await act(`chats/${id}/stop`, {});
-    if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => splitAnswer(q.text).text) }); // back into the box
+    if (result?.queued?.length) setRestore({ messages: backInBox(result.queued) }); // back into the box
   };
   const commands = useCommands({ provider, cwd, project, onCustomize, onDone: () => setCatalogRound((n) => n + 1),
     models: catalog?.models, model: current?.model || '', onSet: (fields) => change(fields),

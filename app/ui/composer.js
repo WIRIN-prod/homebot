@@ -8,7 +8,7 @@ import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, Att
 import { Button } from '@/components/ui/button';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group';
 import { Spinner } from '@/components/ui/spinner';
-import { agentApi, fileName, noImages, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
+import { agentApi, fileName, joinOutside, noImages, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
 import { keepDraft, readDraft } from '../../lib/drafts';
 import { ModelMenu, SettingsControls } from './agent-settings';
 
@@ -47,9 +47,9 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
   const [error, setError] = useState('');
   const box = useRef(null), input = useRef(null), count = useRef(0);
 
-  const fill = (message) => {
+  const fill = (message, outside) => {
     const { text: words, files: paths } = splitAttached(message);
-    setText((old) => (old ? `${old}\n${words}` : words));
+    setText((old) => (outside ? joinOutside(old, words) : old ? `${old}\n${words}` : words));
     setFiles((old) => [...old, ...paths.map((path) => ({ key: path, name: fileName(path), path }))]);
     box.current?.focus();
   };
@@ -61,7 +61,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     const { text: words, files: paths } = splitAttached(readDraft(session.id)); // a fork's draft may carry files
     setText(words); setFiles(paths.map((path) => ({ key: path, name: fileName(path), path })));
   }, [session.id]);
-  useEffect(() => { if (restore) restore.messages.forEach(fill); }, [restore]);
+  useEffect(() => { if (restore) restore.messages.forEach((m) => fill(m, restore.outside)); }, [restore]);
 
   // dictation, where the browser offers it (Chrome does; some app WebViews do not)
   const [canDictate, setCanDictate] = useState(false);

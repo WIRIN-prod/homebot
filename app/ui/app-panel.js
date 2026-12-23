@@ -1,6 +1,7 @@
 'use client';
 
 // One trigger or step of an app, opened from its canvas: beside it on a desktop, a sheet on a phone.
+import { appOutput } from '../../lib/app-state';
 import { useEffect, useState } from 'react';
 import { MessageCircle, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -52,7 +53,7 @@ function Body({ app, graph, run, sel, path, at, onAsk, act, busy }) {
   const secrets = source.secrets || [];
   const ask = () => {
     const where = step ? `the step “${plain(step.name)}” (function ${step.name} in ${step.file}, line ${step.lines[0]})` : `the trigger “${TITLE[sel.trigger]}” of ${path.name} (in ${path.file})`;
-    const why = run && (step ? BAD.includes(one?.state) : ran && BAD.includes(run.state)) ? ` It failed in the run ${run.run} on ${when(run.started)} with: ${error || 'no message'}. Read that run with app_logs.` : '';
+    const why = run && (step ? BAD.includes(one?.state) : ran && BAD.includes(run.state)) ? ` It failed in the run ${run.run} on ${when(run.started)}.${error ? appOutput(error) : ' '}Read that run with app_logs.` : '';
     onAsk(`Change my Homebot app “${app.name}” (id ${app.id}), ${where}.${why} First read it with app_get, test your change with app_test, then app_update. What I want changed: `);
   };
 
