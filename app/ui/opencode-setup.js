@@ -58,10 +58,10 @@ export default function OpencodeSetup({ provider, cwd, onReady, onCustomize, cla
     </div>
     {action}
   </Alert>;
-  if (status?.state === 'missing') return box('OpenCode is not installed', <>Homebot already has OpenCode&apos;s official client, but the client only talks to a running OpenCode server. This download is that server: about 270 MB, once. It is kept in <code className="wrap-anywhere">~/.local/share/homebot/opencode</code> on this server.</>, <Button size="sm" onClick={setUp}>Set up OpenCode</Button>);
+  if (status?.state === 'missing') return box('OpenCode is not installed', <>Homebot already has OpenCode&apos;s official client, but the client only talks to a running OpenCode server. This download is that server: about 270 MB, once. It is kept in <code className="wrap-anywhere">~/.local/share/homebot/opencode</code> on this server.</>, <Button size="sm" className="max-md:h-11" onClick={setUp}>Set up OpenCode</Button>);
   if (status?.state === 'installing') return box('Setting up OpenCode', status.message, <Progress className="w-full" value={status.progress} aria-label="Download"/>);
-  if (status?.state === 'failed') return box('OpenCode did not start', status.message, <Button size="sm" onClick={setUp}>Try again</Button>);
+  if (status?.state === 'failed') return box('OpenCode did not start', status.message, <Button size="sm" className="max-md:h-11" onClick={setUp}>Try again</Button>);
   if (empty) return box('No model provider yet', 'OpenCode needs a provider and its key before it can answer. Add one in the provider settings.',
-    onCustomize && <Button size="sm" variant="outline" onClick={() => onCustomize('providers')}>Provider settings</Button>);
+    onCustomize && <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => onCustomize('providers')}>Provider settings</Button>);
   return null;
 }

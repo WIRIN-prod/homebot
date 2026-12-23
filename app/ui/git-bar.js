@@ -124,7 +124,7 @@ export default function GitBar({ cwd, round, onComment, project }) {
   if (error) return <p className="git-bar px-2 text-xs text-muted-foreground">Git details: {error}</p>;
   if (!info?.repo) return null;
   const [last] = info.commits;
-  return <div className="git-bar flex flex-col gap-1" role="group" aria-label="Git">
+  return <div className={cn('git-bar flex flex-col gap-1', project && 'max-md:[&_:is(a,button)]:min-h-11')} role="group" aria-label="Git">
     <div className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
       <DropdownMenu onOpenChange={(open) => open && reload()}>
         <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="git-branch max-w-56 text-foreground"/>} aria-label={`Branch ${info.branch}. Change branch`}>

@@ -26,7 +26,7 @@ export const isPushed = (route) => PUSHED.some((key) => (key === 'path' ? route.
 
 // the header of every pushed screen: back, a title, a small line under it, a ⋯ menu
 export function PhoneHeader({ title, sub, onBack, menu }) {
-  return <header className="flex h-(--tabs) shrink-0 items-center gap-1 border-b pr-2 pl-1">
+  return <header className="flex h-(--tabs) shrink-0 items-center gap-1 border-b pr-2 pl-1 [&>button]:size-11">
     <BackButton onBack={onBack}/>
     <div className="min-w-0 flex-1">
       <h1 className="truncate text-sm font-semibold">{title}</h1>

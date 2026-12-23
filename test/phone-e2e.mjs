@@ -368,6 +368,13 @@ await check('Overview shows usage, a waiting request with Allow, and a finished 
     assert.deepEqual(await tab.locator('h2').allTextContents(), ['Usage', 'Needs you', 'Idle']);
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
     await p.waitForTimeout(300);
+    // a finger finds 44px on every control, and the card's menu does not lie over its Allow
+    assert.deepEqual(await tab.evaluate((t) => [...t.querySelectorAll('.session-row button:not(.session-open)')].filter((b) => {
+      b.scrollIntoView({ block: 'center' });
+      const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+      return ![-21, 0, 21].every((d) => b.contains(document.elementFromPoint(x, y + d)));
+    }).map((b) => b.getAttribute('aria-label') || b.textContent)), []);
+    await tab.evaluate((t) => t.querySelectorAll('*').forEach((e) => { e.scrollTop = 0; }));
     await p.screenshot({ path: `${SHOTS}/phone-overview.png` });
     // a sideways drag that starts in the request text stays on this tab, either way
     await swipe(p, '.phone-pager section[aria-label=Overview] .ask-detail', -300);

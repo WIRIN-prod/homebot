@@ -61,7 +61,7 @@ function NewChatBox({ project, ready, quote, onQuoted, onCustomize, onCreated, o
   return <div className="shrink-0 border-t p-2">
     <Problem>{error}</Problem>
     <OpencodeSetup provider={provider} cwd={project.cwd} onReady={reload} onCustomize={onCustomize} className="mb-2"/>
-    <InputGroup className="bg-secondary dark:bg-secondary">
+    <InputGroup className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary">
       <InputGroupTextarea value={text} rows={1} className="max-h-32" aria-label={`New chat in ${project.label}`} placeholder={`New ${PROVIDERS[provider]} chat in ${project.label}…`}
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); send(); } }}/>
       <InputGroupAddon align="block-end" className="min-w-0 flex-wrap gap-1">
@@ -102,7 +102,7 @@ export default function ProjectScreen({ id, workspace, terminals, files, onBack,
     <PhoneHeader title={project.label} sub={project.cwd} onBack={onBack}
       menu={id !== 'none' && <ProjectMenu project={project} onArrange={onArrange} onEdit={onEditProject} onMemory={onMemory}/>}/>
     {hasFiles && <div role="group" aria-label="View" className="grid shrink-0 grid-cols-2 gap-1 border-b p-1.5">
-      {[['chats', 'Chats'], ['files', 'Files']].map(([key, label]) => <Button key={key} size="sm" variant={segment === key ? 'secondary' : 'ghost'} aria-pressed={segment === key} onClick={() => pick(key)}>{label}</Button>)}
+      {[['chats', 'Chats'], ['files', 'Files']].map(([key, label]) => <Button key={key} size="sm" variant={segment === key ? 'secondary' : 'ghost'} aria-pressed={segment === key} onClick={() => pick(key)} className="h-11">{label}</Button>)}
     </div>}
     {segment === 'files' && hasFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{files(project.cwd)}</div> : <>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">

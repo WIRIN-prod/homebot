@@ -39,7 +39,7 @@ function NewApp({ hostRoot, ready, onBuild, onCustomize }) {
     <Field><FieldLabel htmlFor="new-app-what">What should it do?</FieldLabel>
       <Textarea id="new-app-what" rows={3} value={what} onChange={(e) => setWhat(e.target.value)} placeholder="Say it in your own words"/>
       <FieldDescription>An agent builds and tests it in a chat, asks only what it must, and you approve it before it is kept.</FieldDescription></Field>
-    <ul className="flex flex-col gap-1.5" aria-label="Examples">{EXAMPLES.map((x) => <li key={x}><Button type="button" variant="outline" size="sm" className="h-auto w-full justify-start py-1.5 text-left font-normal whitespace-normal" onClick={() => setWhat(x)}>{x}</Button></li>)}</ul>
+    <ul className="flex flex-col gap-1.5" aria-label="Examples">{EXAMPLES.map((x) => <li key={x}><Button type="button" variant="outline" size="sm" className="h-auto w-full justify-start py-1.5 max-md:min-h-11 text-left font-normal whitespace-normal" onClick={() => setWhat(x)}>{x}</Button></li>)}</ul>
     <div role="group" aria-label="Agent and settings" className="flex flex-wrap items-center gap-1">
       <AgentMenu provider={provider} onAgent={setProvider} disabled={off}/>
       <SettingsControls provider={provider} {...settings} catalog={catalog} onChange={change} selectClass="max-md:data-[size=sm]:h-11"/>
@@ -47,10 +47,10 @@ function NewApp({ hostRoot, ready, onBuild, onCustomize }) {
     <OpencodeSetup provider={provider} cwd={hostRoot} onReady={reload} onCustomize={onCustomize}/>
     {blocked && <p className="flex flex-wrap items-center gap-2 text-sm" role="status">
       {ready.length ? `${PROVIDERS[provider]} is not set up. Choose another agent.` : 'No agent is set up yet.'}
-      {!ready.length && <Button type="button" size="sm" variant="outline" onClick={() => onCustomize('providers')}>Provider settings</Button>}
+      {!ready.length && <Button type="button" size="sm" variant="outline" className="max-md:h-11" onClick={() => onCustomize('providers')}>Provider settings</Button>}
     </p>}
     <Problem>{error}</Problem>
-    <Button type="submit" className="self-start" disabled={!what.trim() || busy || blocked}>{busy && <Spinner data-icon="inline-start"/>}{busy ? 'Starting' : 'Build it'}</Button>
+    <Button type="submit" className="self-start max-md:h-11" disabled={!what.trim() || busy || blocked}>{busy && <Spinner data-icon="inline-start"/>}{busy ? 'Starting' : 'Build it'}</Button>
   </form>;
 }
 
