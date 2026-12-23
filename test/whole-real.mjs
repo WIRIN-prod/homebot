@@ -35,7 +35,7 @@ const hub = createHub({ claude: fakeProvider('claude') }, { apps });
 board.apps = apps; board.appTool = (key, tool, args) => hub.appTool(hub.terminalId(key), tool, args);
 const workspace = createWorkspace({ hub, notices, file: path.join(STAGE, 'whole-workspace.json') });
 const gate = createGate({ box, key: process.env.AGENTS_KEY, file: path.join(box.dir, '.signed-out.json') });
-const server = createServer({ hub, workspace, apps, gate, notices, key: process.env.AGENTS_KEY });
+const server = createServer({ hub, workspace, apps, gate, notices, ready: () => ['claude'], key: process.env.AGENTS_KEY });
 await new Promise((ok) => server.listen(Number(process.env.AGENTS_PORT), '127.0.0.1', ok));
 const stopWatch = box.watch({}, 10_000);
 

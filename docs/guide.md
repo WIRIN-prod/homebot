@@ -176,7 +176,7 @@ Once, on top of [Chats](#chats) (the agent service must run):
 
 **Apps** in the sidebar (a tab on a phone) shows a card for each app: its state (Running, Sleeping, Starting, Failed or Off), what starts it, when it last ran, and **Open**. A failed app says what is wrong and has **Fix with agent**. **Dashboard** (an overview of all runs), **Runs** and **Flows** sit above the cards.
 
-**New app** asks one thing, "What should it do?", and opens a chat that builds it. The chat shows the build in plain words, then a card to approve: what it does, its page, when it runs, and the secrets and access it needs. After your yes you type any secrets on the card that follows, then **Open**.
+**New app** asks "What should it do?" and opens a chat that builds it. Above **Build it** you choose the agent, model, effort and permissions for that chat. It starts with the agent you used last (or the first one that is set up), its default model and effort, and permissions on Ask. An agent that is not set up is listed but cannot be chosen. The chat shows the build in plain words, then a card to approve: what it does, its page, when it runs, and the secrets and access it needs. After your yes you type any secrets on the card that follows, then **Open**.
 
 Opened from its card, an app shows its **Canvas**: what starts it (page clicks, the schedule, the webhook) and the steps each one leads to, left to right, with what the latest run or an earlier one did to each. Above it are **Open**, **Run** and **Change with agent**, which opens a chat about it.
 

@@ -54,7 +54,7 @@ export function AgentMenu({ provider, onAgent, onTerminal, disabled = [] }) {
     </DropdownMenuTrigger>
     <DropdownMenuContent className="w-48" side="top">
       <DropdownMenuRadioGroup value={provider} onValueChange={onAgent}>
-        {Object.entries(PROVIDERS).map(([key, name]) => { const Mark = AGENT_ICON[key]; return <DropdownMenuRadioItem key={key} value={key} closeOnClick disabled={disabled.includes(key)}><Mark/>{name}</DropdownMenuRadioItem>; })}
+        {Object.entries(PROVIDERS).map(([key, name]) => { const Mark = AGENT_ICON[key]; return <DropdownMenuRadioItem key={key} value={key} closeOnClick disabled={disabled.includes(key)}><Mark/>{name}{disabled.includes(key) && <span className="ml-auto text-xs">not set up</span>}</DropdownMenuRadioItem>; })}
       </DropdownMenuRadioGroup>
       {onTerminal && <><DropdownMenuSeparator/><DropdownMenuItem onClick={onTerminal}><SquareTerminal/>Terminal</DropdownMenuItem></>}
     </DropdownMenuContent>

@@ -11,30 +11,46 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { addresses } from './app-forms';
+import { PROVIDERS } from '../../lib/chat';
+import { AgentMenu, SettingsControls, useAgentSettings } from './agent-settings';
 import { FLOWS, OVERVIEW, RUNS, when } from './apps';
 import { Problem } from './forms';
+import OpencodeSetup from './opencode-setup';
 import StatusDot from './status-dot';
 import { startsBy, stateOf } from '../../lib/app-state';
 
 const EXAMPLES = ['A shopping list my family can open on their phones', 'Every morning at 7, send me the weather as a notification', 'A page where I log my runs and see the week’s total', 'A webhook that notifies me when the washing is done'];
 
-function NewApp({ onBuild }) {
+// ready: the agents that are set up; undefined while nobody has said, which blocks no one
+function NewApp({ hostRoot, ready, onBuild, onCustomize }) {
+  const { provider, setProvider, settings, change, catalog, reload } = useAgentSettings({ ready, cwd: hostRoot });
+  const off = ready ? Object.keys(PROVIDERS).filter((p) => !ready.includes(p)) : [];
+  const blocked = off.includes(provider);
   const [what, setWhat] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const build = async (e) => {
     e.preventDefault();
-    if (!what.trim() || busy) return;
+    if (!what.trim() || busy || blocked) return;
     setBusy(true); setError('');
-    try { await onBuild(what.trim()); } catch (err) { setError(err.message); setBusy(false); }
+    try { await onBuild(what.trim(), { provider, ...settings }); } catch (err) { setError(err.message); setBusy(false); }
   };
   return <form className="new-app flex flex-col gap-3" onSubmit={build}>
     <Field><FieldLabel htmlFor="new-app-what">What should it do?</FieldLabel>
       <Textarea id="new-app-what" rows={3} value={what} onChange={(e) => setWhat(e.target.value)} placeholder="Say it in your own words"/>
       <FieldDescription>An agent builds and tests it in a chat, asks only what it must, and you approve it before it is kept.</FieldDescription></Field>
     <ul className="flex flex-col gap-1.5" aria-label="Examples">{EXAMPLES.map((x) => <li key={x}><Button type="button" variant="outline" size="sm" className="h-auto w-full justify-start py-1.5 text-left font-normal whitespace-normal" onClick={() => setWhat(x)}>{x}</Button></li>)}</ul>
+    <div role="group" aria-label="Agent and settings" className="flex flex-wrap items-center gap-1">
+      <AgentMenu provider={provider} onAgent={setProvider} disabled={off}/>
+      <SettingsControls provider={provider} {...settings} catalog={catalog} onChange={change} selectClass="max-md:data-[size=sm]:h-11"/>
+    </div>
+    <OpencodeSetup provider={provider} cwd={hostRoot} onReady={reload} onCustomize={onCustomize}/>
+    {blocked && <p className="flex flex-wrap items-center gap-2 text-sm" role="status">
+      {ready.length ? `${PROVIDERS[provider]} is not set up. Choose another agent.` : 'No agent is set up yet.'}
+      {!ready.length && <Button type="button" size="sm" variant="outline" onClick={() => onCustomize('providers')}>Provider settings</Button>}
+    </p>}
     <Problem>{error}</Problem>
-    <Button type="submit" className="self-start" disabled={!what.trim() || busy}>{busy && <Spinner data-icon="inline-start"/>}{busy ? 'Starting' : 'Build it'}</Button>
+    <Button type="submit" className="self-start" disabled={!what.trim() || busy || blocked}>{busy && <Spinner data-icon="inline-start"/>}{busy ? 'Starting' : 'Build it'}</Button>
   </form>;
 }
 
@@ -61,8 +77,10 @@ function AppCard({ a, onOpen, onAsk }) {
 }
 
 // title: false where the frame around it already says Apps (the phone's tab)
-export default function AppsHome({ apps, error, reload, onOpen, onAsk, onBuild, nav, title = true }) {
+export default function AppsHome({ apps, error, reload, onOpen, onAsk, onBuild, nav, title = true, hostRoot, ready, onCustomize }) {
   const [making, setMaking] = useState(false);
+  // the dialog closes first: two dialogs beside each other would close one another
+  const form = <NewApp hostRoot={hostRoot} ready={ready} onBuild={onBuild} onCustomize={(tab) => { setMaking(false); onCustomize(tab); }}/>;
   return <section className="apps-home flex h-full min-h-0 flex-col" aria-label="Apps">
     <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2">
       {nav}{title && <h2 className="font-semibold">Apps</h2>}
@@ -74,12 +92,12 @@ export default function AppsHome({ apps, error, reload, onOpen, onAsk, onBuild, 
     <div className="@container min-h-0 flex-1 overflow-auto p-3.5">
       <Problem onRetry={reload}>{error}</Problem>
       {!apps && <div className="grid gap-3 @lg:grid-cols-2" role="status" aria-label="Loading"><Skeleton className="h-36"/><Skeleton className="h-36"/></div>}
-      {apps && !apps.length && !error && <div className="apps-none mx-auto flex max-w-lg flex-col gap-4 py-4"><div><h3 className="text-base font-semibold">No apps yet</h3><p className="text-sm text-muted-foreground">Describe one, and it gets a page and an address of its own.</p></div><NewApp onBuild={onBuild}/></div>}
+      {apps && !apps.length && !error && <div className="apps-none mx-auto flex max-w-lg flex-col gap-4 py-4"><div><h3 className="text-base font-semibold">No apps yet</h3><p className="text-sm text-muted-foreground">Describe one, and it gets a page and an address of its own.</p></div>{form}</div>}
       {apps?.length > 0 && <ul className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3">{apps.map((a) => <li key={a.id} className="flex min-w-0 *:w-full"><AppCard a={a} onOpen={onOpen} onAsk={onAsk}/></li>)}</ul>}
     </div>
     <Dialog open={making} onOpenChange={setMaking}><DialogContent className="max-h-[85dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>New app</DialogTitle><DialogDescription className="sr-only">Describe the app you want.</DialogDescription></DialogHeader>
-      <NewApp onBuild={onBuild}/>
+      {form}
     </DialogContent></Dialog>
   </section>;
 }

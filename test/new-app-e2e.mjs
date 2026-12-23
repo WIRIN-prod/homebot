@@ -29,9 +29,35 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
     await page.screenshot({ path: `${SHOTS}/apps-empty-${size}-${theme}.png` });
   }
   const home = page.locator('.apps-home').filter({ visible: true });
+  // the stand-in says all three agents are ready, so one is taken away here
+  await page.route('**/agents/api/workspace', async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...await res.json(), ready: ['claude', 'codex'] } });
+  });
+  await page.reload();
+  const agent = home.getByRole('button', { name: /^Agent:/ });
+  await agent.click();
+  const opencode = page.getByRole('menuitemradio', { name: /OpenCode/ });
+  assert.match(await opencode.innerText(), /not set up/);
+  assert.equal(await opencode.getAttribute('aria-disabled'), 'true', 'an agent that is not ready cannot be chosen');
+  await page.getByRole('menuitemradio', { name: 'Codex' }).click();
+  await home.getByRole('combobox', { name: 'Permissions' }).click();
+  await page.getByRole('option', { name: 'Allow edits' }).click();
+  // the stand-in's small model has no effort levels, so one size picks the model and the other the effort
+  const want = size === 'desktop' ? { model: 'fake-small', effort: '' } : { model: '', effort: 'high' };
+  await home.getByRole('button', { name: 'Model and effort' }).click();
+  await page.getByRole('menuitemradio', { name: want.effort || 'Fake Small', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.screenshot({ path: `${SHOTS}/apps-new-${size}.png` });
   await home.getByRole('button', { name: 'A shopping list my family can open on their phones' }).click();
   assert.match(await home.getByLabel('What should it do?').inputValue(), /shopping list/);
-  await home.getByRole('button', { name: 'Build it' }).click();
+  const [sent] = await Promise.all([page.waitForRequest((r) => r.url().endsWith('/agents/api/sessions') && r.method() === 'POST'), home.getByRole('button', { name: 'Build it' }).click()]);
+  const { provider, mode, model: chosen, effort, cwd } = sent.postDataJSON();
+  assert.deepEqual({ provider, mode, model: chosen, effort }, { provider: 'codex', mode: 'edits', ...want });
+  assert.ok(cwd, 'in the library');
+  const made = await (await sent.response()).json();
+  assert.equal(made.session.provider, 'codex');
+  assert.equal(await page.evaluate(() => localStorage.getItem('homebot-new-agent')), 'codex');
   await page.locator('.app-build', { hasText: 'trying it out' }).waitFor();
   await page.locator('.app-build', { hasText: 'passed its checks' }).waitFor();
   const ask = page.getByRole('group', { name: /Create the app/ });
@@ -55,6 +81,19 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
     assert.match(await card.innerText(), /Running[\s\S]*Its page[\s\S]*Has not run yet/);
     await page.screenshot({ path: `${SHOTS}/apps-cards-${size}-${theme}.png` });
   }
+  await home.getByRole('button', { name: 'New app' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New app' });
+  await dialog.getByRole('button', { name: /^Agent:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Claude' }).click(); // the menu opens above the dialog
+  await dialog.getByRole('combobox', { name: 'Permissions' }).click();
+  await page.getByRole('option', { name: 'Allow edits' }).click();
+  await dialog.getByRole('button', { name: 'Model and effort' }).click();
+  await page.getByRole('menuitemradio', { name: 'high', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor();
+  assert.ok(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth), 'the dialog does not scroll sideways');
+  await page.screenshot({ path: `${SHOTS}/apps-new-dialog-${size}.png` });
+  await page.keyboard.press('Escape');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll');
   for (const s of (await api(page, 'workspace')).sessions || []) await api(page, `sessions/${s.id}/close`, {});
   await context.close();
