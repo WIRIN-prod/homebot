@@ -2,7 +2,7 @@
 
 // The board, a software factory: start a ticket, answer what its plan step asks, and come back for its pull request. Its card follows
 // the step that is running. Everything about the ticket is in it: the questions, the plan, the tickets inside it, and every step's chat.
-// Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone one column shows at a time.
+// Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone the columns are one list, under folding headings.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, MessageSquarePlus, MessagesSquare, Plus, Settings2, Rocket, SquareKanban, Trash2, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -479,7 +479,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
 
 function Columns({ board, tickets, narrow, onOpen, onMove }) {
   const visible = tickets.filter((t) => !t.nested); // what is inside a ticket shows in it
-  const [col, setCol] = useState(board.columns[0]?.id);
+  const [folded, setFolded] = useState(() => { try { return JSON.parse(localStorage.getItem('homebot-board-folded')) || {}; } catch { return {}; } }); // the phone's headings, by column id
+  const fold = (id, open) => { const next = { ...folded, [id]: !open }; setFolded(next); try { localStorage.setItem('homebot-board-folded', JSON.stringify(next)); } catch {} };
   const [over, setOver] = useState('');
   // sessions running here, as the service counts them for the limit: while a step's findings are fixed, the builder's column has them
   const busy = (c) => tickets.reduce((all, t) => all + Object.entries(t.steps || {}).reduce((n, [id, s]) => {
@@ -487,20 +488,26 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
     return n + (by?.column === c.id ? sessionsOf(s).filter((r) => r.state === 'running').length : 0);
   }, 0), 0);
   const sort = (list) => [...list].sort((a, b) => ['urgent', 'high', 'medium', 'low'].indexOf(a.priority) - ['urgent', 'high', 'medium', 'low'].indexOf(b.priority) || b.updated - a.updated);
-  const column = (c) => { const list = sort(visible.filter((t) => t.column === c.id)); return <section key={c.id} aria-label={c.name}
-    className={`board-column flex min-h-0 flex-col gap-2 rounded-xl bg-muted/40 p-2 ${narrow ? '' : 'w-72 shrink-0'} ${over === c.id ? 'ring-2 ring-ring' : ''}`}
-    onDragOver={(e) => { e.preventDefault(); setOver(c.id); }} onDragLeave={() => setOver('')} onDrop={(e) => { e.preventDefault(); setOver(''); onMove(e.dataTransfer.getData('text/plain'), c.id); }}>
-    {!narrow && <h3 className="flex items-center gap-2 px-1 py-1 text-xs font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>
-      <span className="rounded-full bg-muted px-2 tabular-nums" title={c.wip ? 'Working here / limit' : 'Cards'}>{c.wip ? `${busy(c)}/${c.wip}` : list.length}</span></h3>}
-    <div className="stagger flex min-h-12 flex-col gap-2 overflow-y-auto">{list.map((t) => <Card key={t.id} board={board} t={t} all={tickets} onOpen={onOpen}/>)}</div>
-  </section>; };
-  if (narrow) {
-    const c = board.columns.find((x) => x.id === col) || board.columns[0];
-    return <div className="flex min-h-0 flex-col gap-2">
-      <Pick label="Column" value={c.id} onChange={setCol} items={board.columns.map((x) => [x.id, `${x.name} (${visible.filter((t) => t.column === x.id).length})`])}/>
-      {column(c)}
-    </div>;
-  }
+  const column = (c) => {
+    const list = sort(visible.filter((t) => t.column === c.id));
+    const count = <span className="rounded-full bg-muted px-2 tabular-nums" title={c.wip ? 'Working here / limit' : 'Cards'}>{c.wip ? `${busy(c)}/${c.wip}` : list.length}</span>;
+    const drop = { onDragOver: (e) => { e.preventDefault(); setOver(c.id); }, onDragLeave: () => setOver(''), onDrop: (e) => { e.preventDefault(); setOver(''); onMove(e.dataTransfer.getData('text/plain'), c.id); } };
+    const cards = list.map((t) => <Card key={t.id} board={board} t={t} all={tickets} onOpen={onOpen}/>);
+    const look = `board-column flex flex-col rounded-xl ${over === c.id ? 'ring-2 ring-ring' : ''}`;
+    if (narrow) return <Collapsible key={c.id} open={!folded[c.id]} onOpenChange={(open) => fold(c.id, open)} render={<section aria-label={c.name} className={look} {...drop}/>}>
+      {/* stays at the top while its tickets scroll under it; -top-3 covers the pane's padding */}
+      <h3 className="sticky -top-3 z-10 bg-background">
+        <CollapsibleTrigger render={<Button variant="ghost" className="h-11 w-full justify-start bg-muted/40 text-xs font-semibold text-muted-foreground [&[data-panel-open]>svg]:rotate-90"/>}>
+          <ChevronRight className="transition-transform motion-reduce:transition-none" aria-hidden="true"/><span className="flex-1 text-left">{c.name}</span>{count}</CollapsibleTrigger></h3>
+      <CollapsibleContent>{list.length > 0 && <div className="stagger flex flex-col gap-2 pt-2">{cards}</div>}</CollapsibleContent>
+    </Collapsible>;
+    return <section key={c.id} aria-label={c.name} className={`${look} min-h-0 w-72 shrink-0 gap-2 bg-muted/40 p-2`} {...drop}>
+      <h3 className="flex items-center gap-2 px-1 py-1 text-xs font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>{count}</h3>
+      <div className="stagger flex min-h-12 flex-col gap-2 overflow-y-auto">{cards}</div>
+    </section>;
+  };
+  // a phone: every column in one list, which the pane scrolls
+  if (narrow) return <div className="flex flex-col gap-2">{board.columns.map(column)}</div>;
   return <div className="flex h-full min-h-0 gap-3 overflow-x-auto pb-1">{board.columns.map(column)}</div>;
 }
 
