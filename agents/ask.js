@@ -6,9 +6,11 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 
 const MODELS = new Set(['haiku', 'sonnet', 'opus']);
-const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 // an app's own key: made from ASK_KEY, but it opens only /notify/, /ask/ and /record/<that app>
 export const notifyKey = (key, app) => crypto.createHmac('sha256', key).update(`notify:${app}`).digest('hex');
+// the task flow's key: it opens only /task/*
+export const taskKey = (key) => crypto.createHmac('sha256', key).update('task-flow').digest('hex');
 // where the programs in the Docker network reach this endpoint; empty when it is not set up
 export const askUrl = () => (process.env.ASK_BIND && process.env.ASK_KEY ? `http://${process.env.ASK_BIND}:${Number(process.env.ASK_PORT) || 7692}` : '');
 // run(prompt, model, system): the answer (helpers.js)
@@ -22,18 +24,21 @@ export function createAskServer({ key, run, tasks = null, pipelines = null, apps
     const report = apps?.record && req.url.startsWith('/record/') ? req.url.slice(8) : '';
     const own = app || asking || report;
     if (req.method !== 'POST' || (req.url !== '/ask' && !task && !own)) return reply(res, 404, { error: 'Not found.' });
-    if (!same(String(req.headers.authorization || ''), `Bearer ${own ? notifyKey(key, own) : key}`)) return reply(res, 401, { error: 'Wrong key.' });
+    // ASK_KEY still opens /task/*: a flow run that started before an upgrade holds it until it ends
+    const given = String(req.headers.authorization || ''), opens = (k) => same(given, `Bearer ${k}`);
+    if (!(opens(own ? notifyKey(key, own) : key) || (task && opens(taskKey(key))))) return reply(res, 401, { error: 'Wrong key.' });
     let raw = '';
     req.setEncoding('utf8'); // a character can arrive in two pieces
     req.on('data', (c) => { raw += c; if (raw.length > 400_000) req.destroy(); });
     req.on('end', async () => {
-      let b; try { b = JSON.parse(raw); } catch { return reply(res, 400, { error: 'Send JSON.' }); }
+      let b; try { b = JSON.parse(raw); } catch {}
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return reply(res, 400, { error: 'Send a JSON object.' });
       if (report) { // what ran in an app (app-runs.js)
         try { apps.record(report, b); return reply(res, 200, { ok: true }); }
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }
       }
       if (app) {
-        try { return reply(res, 200, apps.notify(app, b || {})); }
+        try { return reply(res, 200, apps.notify(app, b)); }
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }
       }
       if (task) { // the task flow walking a task's steps, or a pipeline run's (its ids start with p_)

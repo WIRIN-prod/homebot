@@ -33,7 +33,7 @@ const noApp = () => page(404, 'No such app', 'There is no app at this address.')
 export function createGate({ box, key, file, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', now = Date.now, hold = 2000 }) {
   const secret = crypto.createHmac('sha256', key || '').update('app cookies').digest();
   const sign = (...parts) => crypto.createHmac('sha256', secret).update(parts.join('\n')).digest('base64url');
-  const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
   const seconds = () => Math.floor(now() / 1000);
   const tokens = new Map(); // token -> { app, sid, exp, until }; kept in memory, they live a minute
 

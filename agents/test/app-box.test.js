@@ -391,6 +391,10 @@ test('notifications and failed runs: once each, and none from a muted app', asyn
   await box.checkFailed((f) => failed.push(f));
   assert.equal(failed.length, 1);
   assert.equal(box.notify('todo', { title: 'hi' }).sent, false);
+  await box.mute('todo', false);
+  say.failed = [200, Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, flow: 'run', message: 'x' }))];
+  await box.checkFailed((f) => failed.push(f));
+  assert.equal(failed.length, 10, 'failed runs: 10 an hour too');
 });
 
 test('a schedule can be set and taken away without a restart', async () => {

@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { askUrl, notifyKey } from './ask.js';
+import { askUrl, notifyKey, taskKey } from './ask.js';
 import { fail } from './check.js';
 
 export const ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
@@ -32,15 +32,22 @@ export const prefectClient = (api, fetcher = globalThis.fetch) => async function
 };
 
 // what an app may send to the user's phone and Homebot; the app platform holds its apps to the same
+export function hourly(now = Date.now) {
+  const sent = new Map(); // app id: when it was let through in the last hour
+  return (id) => {
+    const at = now(), recent = (sent.get(id) || []).filter((t) => t > at - 3600_000);
+    if (recent.length >= NOTIFY_MAX) return false;
+    sent.set(id, [...recent, at]);
+    return true;
+  };
+}
 export function appNotifier(notices, now = Date.now) {
-  const sent = new Map(); // app id: when it sent its notifications of the last hour
+  const allow = hourly(now);
   return (m, id, { title, text = '', link = '' }) => {
     if (typeof title !== 'string' || !title.trim() || typeof text !== 'string' || typeof link !== 'string') throw fail(400, 'Send a title, and optionally text and link.');
     if (link && !/^\/(\?.*)?$/.test(link)) throw fail(400, 'A link opens a Homebot page, like "/?app=my-app".');
     if (m.muted) return { sent: false, why: 'this app’s notifications are off' };
-    const at = now(), recent = (sent.get(id) || []).filter((t) => t > at - 3600_000);
-    if (recent.length >= NOTIFY_MAX) return { sent: false, why: `an app can send ${NOTIFY_MAX} an hour` };
-    sent.set(id, [...recent, at]);
+    if (!allow(id)) return { sent: false, why: `an app can send ${NOTIFY_MAX} an hour` };
     notices?.add({ kind: 'apps', title: `${m.name}: ${title.trim().slice(0, 100)}`, text, url: link || `/?app=${id}` });
     return { sent: true };
   };
@@ -221,13 +228,13 @@ export function createApps({
     },
     // calls `onFailed({ app, run })` once for each run that fails from now on, except a muted app's
     watch(onFailed, every = 60_000) {
-      const seen = new Set(); let since = new Date().toISOString();
+      const seen = new Set(), allow = hourly(now); let since = new Date().toISOString();
       const tick = async () => {
         const from = since; since = new Date().toISOString();
         try {
           const ds = await deployments(); if (!ds.length) return;
           const failed = await pf('/flow_runs/filter', { deployments: { id: { any_: ds.map((d) => d.id) } }, flow_runs: { state: { type: { any_: ['FAILED', 'CRASHED'] } }, end_time: { after_: from } }, limit: 50 });
-          for (const r of failed) if (!seen.has(r.id)) { seen.add(r.id); const app = ds.find((d) => d.id === r.deployment_id)?.name || 'app'; if (!manifest(app)?.muted) onFailed({ app, run: brief(r) }); }
+          for (const r of failed) if (!seen.has(r.id)) { seen.add(r.id); const app = ds.find((d) => d.id === r.deployment_id)?.name || 'app'; if (!manifest(app)?.muted && allow(app)) onFailed({ app, run: brief(r) }); }
         } catch {}
       };
       const timer = setInterval(tick, every); timer.unref?.();
@@ -250,7 +257,7 @@ export function createApps({
         d = await find();
         if (!d) throw fail(502, 'The task flow was deployed but Prefect does not list it.');
       }
-      await api_.setSecret('homebot-task-key', key); // every time, so a changed ASK_KEY reaches the flow
+      await api_.setSecret('homebot-task-key', taskKey(key)); // never ASK_KEY itself: apps can read this. Every time, so a changed ASK_KEY reaches the flow
       const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message: 'Task' } });
       return { run: r.id };
     },

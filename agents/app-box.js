@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRuns, hider, unfit } from './app-runs.js';
-import { appNotifier, CALL_MAX, HOOK_RE, ID_RE, SECRET_RE, UI_NAME } from './apps.js';
+import { appNotifier, hourly, CALL_MAX, HOOK_RE, ID_RE, SECRET_RE, UI_NAME } from './apps.js';
 import { askUrl, notifyKey } from './ask.js';
 import { fail } from './check.js';
 
@@ -635,7 +635,7 @@ export function createAppBox({
   // a change to app.json that needs no restart: the app reads the file again
   const edit = (id, change) => locked(id, async () => { const m = mustHave(id); change(m); writeJson(appFile(id, 'app.json'), m); });
 
-  const notifier = appNotifier(notices, now);
+  const notifier = appNotifier(notices, now), mayFail = hourly(now); // failed runs have their own count
   const hooks = new Map(); // app id: when its webhook was called in the last minute
   const running = async (id) => { const s = await state(nameOf(id)); return s.serving ? s.ip : ''; };
 
@@ -751,7 +751,7 @@ export function createAppBox({
           const key = `${id} ${run.id}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          if (!m.muted) onFailed({ app: id, flow: String(run.flow).slice(0, 60), message: String(run.message).slice(0, 300) });
+          if (!m.muted && mayFail(id)) onFailed({ app: id, flow: String(run.flow).slice(0, 60), message: String(run.message).slice(0, 300) });
         }
       } catch {} // starting or busy; the same time is asked about again
     }
