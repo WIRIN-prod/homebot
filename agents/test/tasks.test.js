@@ -88,6 +88,7 @@ test('a ticket can run a workflow its type has not, or none; added to a working 
 
 test('fire and forget: plan asks once, every sub-ticket gets its own session, and you hear of the pull request', async (t) => {
   const { tasks, workspace, hub, told } = setup(t, { pr: { url: 'https://github.com/o/r/pull/7' } });
+  tasks.saveBoard({ ...BOARD, sessions: 1 }); // one after another, in the shared folder
   const s = await story(tasks);
   await tasks.move(s.id, 'planning');
   await tasks.start(s.id, 'plan');
@@ -99,6 +100,7 @@ test('fire and forget: plan asks once, every sub-ticket gets its own session, an
   assert.equal((await tasks.status(s.id, 'plan')).state, 'waiting', 'the turn that asked ending does not finish the step');
   assert.deepEqual([card(tasks, s.id).column, card(tasks, s.id).needs, card(tasks, s.id).line], ['needs', true, 'Has questions for you']);
   assert.match(told[0].text, /2 questions/);
+  assert.deepEqual([tasks.nameOf(plan), tasks.nameOf('claude:someone-else')], ['#1 Add dark mode · Plan', ''], 'what the deploy dialog calls this chat');
   await assert.rejects(tasks.answer(s.id, 'plan', ['Black']), /every question/);
   await tasks.answer(s.id, 'plan', ['Black', 'In the header']);
   assert.equal(card(tasks, s.id).column, 'planning');
@@ -209,6 +211,7 @@ test('a step can still wait for your OK', async (t) => {
 
 test('a failed step sends the card to Needs you; Continue resumes there with your note, in the same worktree', async (t) => {
   const { tasks, hub } = setup(t);
+  tasks.saveBoard({ ...BOARD, sessions: 1 }); // one after another, in the shared folder
   const s = await story(tasks);
   await assert.rejects(tasks.resume(s.id), /not waiting to continue/);
   await tasks.move(s.id, 'planning');
@@ -364,6 +367,7 @@ test('a step cannot use the ask tools (nobody answers, and its turn ending moves
 
 test('a finished run says its ticket is done, once; the tickets it worked through stay quiet', async (t) => {
   const { tasks, notices, done } = setup(t, { pr: { url: 'https://github.com/o/r/pull/7' } });
+  tasks.saveBoard({ ...BOARD, sessions: 1 }); // one after another, in the shared folder
   const epic = await tasks.add({ project: 'p', title: 'Accounts', type: 'epic' });
   const s = await story(tasks, { parent: epic.id });
   const [a, b] = [await tasks.add({ project: 'p', title: 'one', type: 'task', parent: s.id }), await tasks.add({ project: 'p', title: 'two', type: 'task', parent: s.id })];
@@ -477,4 +481,78 @@ test('merging from Homebot marks the ticket at once; a failing gh changes nothin
   assert.equal(card(tasks, s.id).merged, undefined, 'another pull request');
   tasks.merged('https://github.com/o/r/pull/7');
   assert.deepEqual([card(tasks, s.id).column, card(tasks, s.id).line, !!card(tasks, s.id).merged], ['done', 'Merged', true]);
+});
+
+test('progress counts story points done of the total, and tickets while any is unsized', async (t) => {
+  const { tasks } = setup(t);
+  const add = (type, parent, points) => tasks.add({ project: 'p', title: type, type, parent: parent?.id || '', points });
+  const of = (x) => card(tasks, x.id).progress;
+  const epic = await add('epic');
+  assert.deepEqual(of(epic), { done: 0, total: 0, unit: 'points' }, 'nothing inside');
+
+  const feature = await add('feature', epic);
+  const story3 = await add('story', feature, 3);
+  const story5 = await add('story', feature, 5);
+  assert.deepEqual(of(epic), { done: 0, total: 8, unit: 'points' }, 'all sized, through a nested Feature');
+  await tasks.move(story3.id, 'done');
+  assert.deepEqual(of(epic), { done: 3, total: 8, unit: 'points' }, 'moves when an inside ticket is finished');
+
+  await add('task', story5);
+  await add('task', story5);
+  assert.deepEqual(of(epic), { done: 3, total: 8, unit: 'points' }, 'a sized Story counts once, its unsized Tasks not at all');
+  assert.deepEqual(of(story5), { done: 0, total: 2, unit: 'tickets' });
+
+  const own = await tasks.add({ project: 'p', title: 'own run', type: 'story', parent: feature.id, points: 2, workflow: 'software-factory', column: 'planning' });
+  assert.equal(own.state, 'running');
+  assert.deepEqual(of(epic), { done: 3, total: 10, unit: 'points' }, 'one with its own run counts like any other');
+
+  const unsized = await add('story', feature);
+  assert.deepEqual(of(epic), { done: 1, total: 4, unit: 'tickets' });
+  await tasks.move(unsized.id, 'done');
+  assert.deepEqual(of(epic), { done: 2, total: 4, unit: 'tickets' });
+});
+
+test('a ticket says what it waits for: only its own tree, never in a circle, inherited, and dropped when forgotten', async (t) => {
+  const { tasks } = setup(t);
+  const add = (type, parent, after) => tasks.add({ project: 'p', title: type, type, parent: parent?.id || '', after });
+  const after = (x, list) => tasks.edit(x.id, { after: list });
+  const epic = await add('epic'), f1 = await add('feature', epic), f2 = await add('feature', epic);
+  const a = await add('story', f1), b = await add('story', f2), c = await add('story', f2), other = await add('epic');
+  const far = await add('feature', other);
+
+  assert.deepEqual(after(b, [a.n, `#${a.n}`, a.id, c.n]).after, [a.id, c.id], 'numbers or ids, stored once as ids');
+  assert.deepEqual(after(b, []).after, []);
+  assert.throws(() => after(b, 'x'), /list of up to/);
+  assert.throws(() => after(b, [999]), /No such ticket/);
+  assert.throws(() => after(b, [b.n]), /cannot wait for itself/);
+  assert.throws(() => after(b, [epic.n]), /which it is inside/);
+  assert.throws(() => after(f2, [b.n]), /which is inside it/);
+  assert.throws(() => after(b, [far.n]), /same outermost ticket/);
+  assert.throws(() => after(other, [a.n]), /same outermost ticket/);
+
+  after(b, [c.n]);
+  assert.throws(() => after(c, [b.n]), { message: `#${c.n} waits for #${b.n}, which waits for #${c.n}.` });
+  after(c, [a.n]);
+  assert.throws(() => after(a, [b.n]), { message: `#${a.n} waits for #${b.n}, which waits for #${c.n}, which waits for #${a.n}.` });
+  after(b, []); after(c, []);
+
+  after(f2, [f1.n]); // waiting for a Feature is waiting for all in it, and all in f2 wait too
+  assert.throws(() => after(a, [b.n]), { message: `#${a.n} waits for #${b.n}, which waits for #${f1.n}, which holds #${a.n}.` });
+  assert.throws(() => after(a, [f2.n]), /waits for .* which waits for/);
+  await assert.rejects(add('story', f1, [b.n]), /waits for/);
+  assert.equal(tasks.view().tasks.length, 8, 'a refused ticket is not added');
+
+  after(a, []);
+  assert.throws(() => tasks.edit(f2.id, { parent: other.id }), /same outermost ticket/, 'checked again on a move');
+  await assert.rejects(tasks.tool({ key: 'claude:x', cwd: '/' }, 'ticket_update', { id: c.n, after: [c.n] }), /./);
+
+  await assert.rejects(tasks.move(tasks.edit(b.id, { workflow: 'software-factory' }).id, 'planning'), new RegExp(`waits for #${f1.n}\\. Start it`), 'inherited from its Feature');
+  assert.equal(card(tasks, b.id).column, 'backlog');
+  await tasks.move(a.id, 'done'); // the one Story in f1
+  assert.equal((await tasks.move(b.id, 'planning')).state, 'running');
+  assert.equal(card(tasks, b.id).started, true);
+  assert.throws(() => after(b, [c.n]), /already started/);
+
+  tasks.remove(f1.id);
+  assert.deepEqual(card(tasks, f2.id).after, []);
 });

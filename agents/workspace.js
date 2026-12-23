@@ -239,6 +239,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     },
     async send(id, { text, mode, files = [], steer = false, decline = false, answers }) {
       const s = get(id);
+      if (!isFolder(s.cwd)) throw fail(409, `The folder this chat worked in is gone (${s.cwd}), so it can be read but not continued. A sub-ticket’s folder goes once its work is on the ticket’s branch.`);
       if (busy.has(id)) throw fail(409, 'It is still starting.');
       if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); }
       // writing yourself takes over from the wait

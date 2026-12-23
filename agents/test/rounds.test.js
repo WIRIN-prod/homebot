@@ -89,6 +89,7 @@ test('after three rounds it needs you, and Continue gives three more', async (t)
 
 test('a builder with one chat per sub-ticket gets one chat for the fixes', async (t) => {
   const { tasks, workspace } = setup(t);
+  tasks.saveBoard({ ...BOARD, sessions: 1 }); // one after another, in the shared folder
   const s = await tasks.add({ project: 'p', title: 'Two parts' });
   for (const title of ['a', 'b']) await tasks.add({ project: 'p', type: 'task', parent: s.id, title });
   await tasks.move(s.id, 'planning');

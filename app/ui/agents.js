@@ -114,7 +114,7 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
 
   useEffect(() => {
     if (!loaded) return;
-    const step = agentNews(seen.current, agents.filter((a) => !/^[st]_/.test(a.key))); // chats and tickets come as the service's notices, below
+    const step = agentNews(seen.current, agents.filter((a) => !/^[stp]_/.test(a.key))); // chats and tickets come as the service's notices, below
     seen.current = step.seen;
     const watching = watched(latest.current.term);
     const fresh = step.news.filter((n) => n.session !== watching && wanted(latest.current, n)).map((n) => ({ ...n, id: `${n.key}:${n.kind}:${n.since}` }));

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ASKED, check, imagePaths, unmarked } from './ui-tools.js';
@@ -53,11 +54,35 @@ export function fakeRun(home) {
 export const board = { tool: null, workflow: null, ticket: null }; // the staging stack's ticket, workflow and New ticket draft tools, set by server.js
 // walks a ticket's workflow as task-flow.py does, one step after another
 export async function fakeFlow(tasks, id) {
-  for (const { id: step } of tasks.order(id).steps) {
-    let s = await tasks.start(id, step);
-    while (['waiting', 'running'].includes(s.state)) { await new Promise((r) => setTimeout(r, 200)); s = await tasks.status(id, step); }
-    if (s.state !== 'done') return;
+  const started = {}; // as task-flow.py: a step begins once all it waits for went well, so other branches carry on past a failure
+  for (const { id: step, after } of tasks.order(id).steps) {
+    started[step] = (async () => {
+      if ((await Promise.all(after.map((a) => started[a]))).includes(false)) return false;
+      let s = await tasks.start(id, step);
+      while (['waiting', 'running'].includes(s.state)) { await new Promise((r) => setTimeout(r, 200)); s = await tasks.status(id, step); }
+      return s.state === 'done' || s.state === 'later'; // 'later' ends the step without failing it
+    })();
   }
+  await Promise.all(Object.values(started));
+}
+
+// An epic "built in parallel" on the stand-in: two stories that wait for nothing and one that waits for both, each committing a file.
+async function parallelPart(text, cwd, use) {
+  if (/^You are the "Plan"/.test(text)) {
+    const make = async (title, points, after = []) => Number(/#(\d+)/.exec(await use('ticket_create', { type: 'story', title, points, after }))[1]);
+    const first = await make('Part one', 3), second = await make('Part two', 5);
+    await make('Part three', 5, [first, second]);
+    return use('ticket_report', { notes: 'Three parts; the third waits for the first two.' });
+  }
+  const part = /^You are the "Implement"[\s\S]*get their own sessions:\nStory #\d+: Part (\w+)/.exec(text)?.[1];
+  if (part) {
+    await new Promise((r) => setTimeout(r, 12_000)); // long enough for both to be seen, pictured and opened
+    const missing = part === 'three' ? ['one', 'two'].filter((x) => !fs.existsSync(path.join(cwd, `part-${x}.txt`))) : [];
+    if (missing.length) return use('ticket_report', { failed: true, notes: `Missing part ${missing.join(' and ')}.` });
+    fs.writeFileSync(path.join(cwd, `part-${part}.txt`), `part ${part}\n`);
+    for (const args of [['add', `part-${part}.txt`], ['commit', '-qm', `part ${part}`]]) execFileSync('git', ['-C', cwd, ...args]);
+  }
+  return use('ticket_report', { notes: `Did my part. ${/^You are the "Publish"/.test(text) ? 'https://github.com/example/board-repo/pull/12' : ''}` });
 }
 
 // A stand-in provider for tests and the test copy: no model, no cost. The words in a message pick what it does.
@@ -101,7 +126,7 @@ export function fakeProvider(name) {
         chat.items.get(key).text = text;
         for (const part of text.match(/[\s\S]{1,8}/g)) emit({ type: 'delta', id: key, text: part });
       };
-      const step = (text) => /^You are the ".+" step of ticket/.test(text); // its prompt is full of the words below
+      const step = (text) => /^(You are the ".+" step of ticket|Your work could not be added to the ticket)/.test(text); // its prompt is full of the words below
       const run = async (text) => {
         if (text === 'ask choice and wait') { // an element shown while the turn goes on, as a model that ignores "end your turn" would
           item({ id: `t${++n}`, kind: 'tool', name: 'mcp__homebot__ask_choice', summary: 'ask_choice', files: [], status: 'ok', output: ASKED, ui: { tool: 'ask_choice', data: UI_SAMPLES.ask_choice } });
@@ -134,12 +159,13 @@ export function fakeProvider(name) {
           catch (e) { say(`That did not work: ${e.message}`); }
           emit({ type: 'state', state: 'idle' }); return;
         }
-        if (/wait/.test(text)) return;
+        if (/wait/.test(text) && !step(text)) return; // a step's prompt says "waits for"
         if (board.tool && (step(text) || /^My answers:/.test(text))) { // on the staging stack it plays its part of a ticket
           const use = (tool, args) => board.tool({ key: `${name}:${chatId}`, cwd: chat.cwd }, tool, args);
           await new Promise((r) => setTimeout(r, 400));
           if (stopped) return;
-          if (/^You are the "Plan"/.test(text) && !/The user already decided/.test(text)) await use('ticket_ask', { questions: [{ question: 'Which colour should it be?', options: ['Blue', 'Green'] }, { question: 'What should it say?' }] });
+          if (step(text) && /built in parallel/i.test(text)) await parallelPart(text, chat.cwd, use);
+          else if (/^You are the "Plan"/.test(text) && !/The user already decided/.test(text)) await use('ticket_ask', { questions: [{ question: 'Which colour should it be?', options: ['Blue', 'Green'] }, { question: 'What should it say?' }] });
           else {
             if (!step(text)) for (const title of ['Build the first part', 'Build the second part']) await use('ticket_create', { title });
             // its review sends the work back once
@@ -241,7 +267,7 @@ export function fakeProvider(name) {
           if (turn) { if (!/exhaust/.test(turn)) say(`You said: ${unmarked(text)}`); return; }
           stopped = false; abort = new AbortController(); turn = text;
           emit({ type: 'state', state: 'working' });
-          setTimeout(() => finish(text).finally(() => { if (!/wait/.test(text) || stopped) turn = ''; }), 30);
+          setTimeout(() => finish(text).finally(() => { if (!/wait/.test(text) || step(text) || stopped) turn = ''; }), 30);
         },
         setMode: async (m) => { mode = m; },
         stop() { turn = ''; stopped = true; abort.abort(); item({ id: `s${++n}`, kind: 'note', text: 'Stopped' }); emit({ type: 'state', state: 'idle' }); },

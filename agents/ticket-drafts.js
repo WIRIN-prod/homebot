@@ -64,9 +64,9 @@ export function createTicketDrafts({ workspace, hub, tasks, helpers = { agent: (
       const given = Object.fromEntries(FIELDS.filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
       if (!Object.keys(given).length) throw fail(400, `Give the fields of the ticket: ${FIELDS.join(', ')}.`);
       // what it leaves out stays as the form has it; the form's project is the chat's
-      const merged = { type: 'story', priority: 'medium', ...was, ...given, labels: labelsOf(given.labels ?? was.labels), project: state.project };
+      const merged = { type: 'story', priority: 'medium', ...was, ...given, labels: labelsOf(given.labels ?? was.labels), project: state.project, after: given.parent === undefined ? was.after : [] };
       const clean = tasks.checkTicket({ ...merged, points: merged.points === '' ? null : merged.points });
-      const ticket = { project: state.project, type: clean.type, title: clean.title, text: clean.text, points: clean.points ?? '', priority: clean.priority, labels: clean.labels.join(', '), parent: clean.parent, workflow: clean.chosen || '' };
+      const ticket = { project: state.project, type: clean.type, title: clean.title, text: clean.text, points: clean.points ?? '', priority: clean.priority, labels: clean.labels.join(', '), parent: clean.parent, ...(was.after || clean.after.length ? { after: clean.after } : {}), workflow: clean.chosen || '' };
       const edited = Object.keys(ticket).filter((k) => String(ticket[k] ?? '') !== String(was[k] ?? ''));
       if (!edited.length) return 'That is what the form already says, so nothing changed.';
       put({ ticket, note: was.title ? `changed ${edited.join(', ')}` : 'filled in the form' });

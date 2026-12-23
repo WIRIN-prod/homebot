@@ -240,3 +240,6 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
 .skeleton-shimmer { background: linear-gradient(90deg, var(--muted) 25%, color-mix(in oklab, var(--muted), var(--foreground) 8%) 50%, var(--muted) 75%) 0 0 / 200% 100%; animation: shimmer 1.4s linear infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .skeleton-shimmer { animation: none; } }
+
+/* the live view until you zoom in (app/ui/live-view.js): a finger on it scrolls the page */
+.live-view.still .react-flow__pane { touch-action: auto; }

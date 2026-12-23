@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { githubRepo, mergePullRequest, prDetail, pullBranch, pullRequest, pushBranch, repo, switchBranch } from '../git.js';
+import { addWorktree, closeWorktree, githubRepo, joinWorktree, mergePullRequest, prDetail, pullBranch, pullRequest, pushBranch, repo, switchBranch } from '../git.js';
 
 function made() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-'));
@@ -146,4 +146,135 @@ test('push needs a branch and somewhere to send it', async () => {
   await assert.rejects(pushBranch(a.root), (e) => e.status === 400 && /remote/i.test(e.message));
   a.run('checkout', '-q', '--detach');
   await assert.rejects(pushBranch(a.root), (e) => e.status === 400);
+});
+
+// ---- a sub-ticket's worktree, joined back into its parent's
+
+// a project with a parent ticket's worktree, as the board makes it
+async function family() {
+  const project = made();
+  project.run('config', 'user.name', 't'); project.run('config', 'user.email', 't@t');
+  project.write('shared.txt', '1\n2\n3\n4\n5\n6\n7\n8\n9\n'); project.run('add', '.'); project.run('commit', '-qm', 'Shared');
+  const parent = await addWorktree(project.root, 'epic');
+  const at = (dir) => ({
+    dir,
+    run: (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'pipe', env: { ...process.env, GIT_EDITOR: 'true' } }).toString(),
+    write: (name, text) => fs.writeFileSync(path.join(dir, name), text),
+    read: (name) => fs.readFileSync(path.join(dir, name), 'utf8'),
+  });
+  return { project, parent: at(parent), sub: async (name) => at(await addWorktree(parent, name, { sub: true })) };
+}
+const commit = (w, name, text) => { w.write(name, text); w.run('add', '-A'); w.run('commit', '-qm', `Edit ${name}`); };
+const linear = (w) => assert.equal(w.run('rev-list', '--merges', 'HEAD'), '');
+
+test('a sub-ticket starts from the parent branch, next to it, and opening it again returns it', async () => {
+  const { project, parent, sub } = await family();
+  commit(parent, 'parent.txt', 'from the parent\n');
+  const one = await sub('65');
+  assert.equal(path.dirname(one.dir), path.dirname(parent.dir));
+  assert.equal(one.read('parent.txt'), 'from the parent\n');
+  assert.equal(fs.existsSync(path.join(project.root, 'parent.txt')), false);
+  assert.match(one.run('branch', '--show-current'), /^homebot\/epic-\w+--65\n$/);
+  one.write('wip.txt', 'still here');
+  assert.equal((await sub('65')).dir, one.dir);
+  assert.equal(one.read('wip.txt'), 'still here');
+  // the folder was lost but the branch was not: its commits come back
+  one.run('add', '-A'); one.run('commit', '-qm', 'Wip');
+  fs.rmSync(one.dir, { recursive: true });
+  assert.equal((await sub('65')).read('wip.txt'), 'still here');
+});
+
+test('two branches with different files both arrive, uncommitted and new files too, with no merge commit', async () => {
+  const { parent, sub } = await family();
+  const one = await sub('1'), two = await sub('2');
+  commit(one, 'one.txt', 'one\n');
+  two.write('a.txt', 'changed, not committed\n'); two.write('new.txt', 'new\n');
+  assert.deepEqual(await joinWorktree(parent.dir, one.dir, 'One'), { state: 'joined' });
+  assert.deepEqual(await joinWorktree(parent.dir, two.dir, 'Two'), { state: 'joined' });
+  assert.deepEqual([parent.read('one.txt'), parent.read('a.txt'), parent.read('new.txt')], ['one\n', 'changed, not committed\n', 'new\n']);
+  linear(parent);
+});
+
+test('the same file changed in different places merges by itself', async () => {
+  const { parent, sub } = await family();
+  const one = await sub('1'), two = await sub('2');
+  commit(one, 'shared.txt', 'ONE\n2\n3\n4\n5\n6\n7\n8\n9\n');
+  commit(two, 'shared.txt', '1\n2\n3\n4\n5\n6\n7\n8\nTWO\n');
+  await joinWorktree(parent.dir, one.dir, 'One');
+  assert.deepEqual(await joinWorktree(parent.dir, two.dir, 'Two'), { state: 'joined' });
+  assert.equal(parent.read('shared.txt'), 'ONE\n2\n3\n4\n5\n6\n7\n8\nTWO\n');
+  linear(parent);
+});
+
+test('nothing to join', async () => {
+  const { parent, sub } = await family();
+  const one = await sub('1');
+  assert.deepEqual(await joinWorktree(parent.dir, one.dir, 'One'), { state: 'nothing' });
+  commit(parent, 'p.txt', 'p\n');
+  assert.deepEqual(await joinWorktree(parent.dir, one.dir, 'One'), { state: 'nothing' });
+});
+
+test('a conflict leaves the parent alone, is refused until resolved, then joins', async () => {
+  const { parent, sub } = await family();
+  const one = await sub('1'), two = await sub('2');
+  commit(one, 'a.txt', 'first\n');
+  commit(two, 'a.txt', 'second\n'); commit(two, 'shared.txt', 'two\n'); // a second commit that will also clash
+  await joinWorktree(parent.dir, one.dir, 'One');
+  commit(parent, 'shared.txt', 'parent\n');
+  const before = parent.run('rev-parse', 'HEAD');
+  const conflict = { state: 'conflict', files: ['a.txt'] };
+  assert.deepEqual(await joinWorktree(parent.dir, two.dir, 'Two'), conflict);
+  assert.equal(parent.run('rev-parse', 'HEAD'), before);
+  assert.deepEqual(await joinWorktree(parent.dir, two.dir, 'Two'), conflict); // still open
+  assert.equal((await closeWorktree(parent.dir, two.dir)).closed, false);
+  two.write('a.txt', 'both\n'); two.run('add', 'a.txt');
+  assert.throws(() => two.run('rebase', '--continue')); // stops again, at the second commit
+  // committed with the markers still in it
+  two.run('add', 'shared.txt'); two.run('rebase', '--continue');
+  assert.deepEqual(await joinWorktree(parent.dir, two.dir, 'Two'), { state: 'conflict', files: ['shared.txt'] });
+  assert.equal(parent.run('rev-parse', 'HEAD'), before);
+  two.write('shared.txt', 'both\n'); // fixed, left uncommitted
+  assert.deepEqual(await joinWorktree(parent.dir, two.dir, 'Two'), { state: 'joined' });
+  assert.deepEqual([parent.read('a.txt'), parent.read('shared.txt')], ['both\n', 'both\n']);
+  linear(parent);
+});
+
+test('two joins at once both arrive', async () => {
+  const { parent, sub } = await family();
+  const one = await sub('1'), two = await sub('2');
+  one.write('one.txt', '1'); two.write('two.txt', '2');
+  assert.deepEqual(await Promise.all([joinWorktree(parent.dir, one.dir, 'One'), joinWorktree(parent.dir, two.dir, 'Two')]), [{ state: 'joined' }, { state: 'joined' }]);
+  assert.deepEqual([parent.read('one.txt'), parent.read('two.txt')], ['1', '2']);
+  linear(parent);
+});
+
+test('changes in the way in the parent worktree are never overwritten', async () => {
+  const { parent, sub } = await family();
+  const one = await sub('1');
+  commit(one, 'a.txt', 'theirs\n');
+  parent.write('a.txt', 'unsaved\n');
+  await assert.rejects(joinWorktree(parent.dir, one.dir, 'One'), (e) => e.status === 409 && /a\.txt/.test(e.message));
+  assert.equal(parent.read('a.txt'), 'unsaved\n');
+  parent.run('checkout', 'a.txt');
+  assert.deepEqual(await joinWorktree(parent.dir, one.dir, 'One'), { state: 'joined' });
+});
+
+test('close removes only what the parent already has', async () => {
+  const { parent, sub } = await family();
+  const one = await sub('1');
+  const branch = one.run('branch', '--show-current').trim();
+  one.run('config', 'status.showUntrackedFiles', 'no'); // must not hide new work
+  one.write('new.txt', 'x');
+  let got = await closeWorktree(parent.dir, one.dir);
+  assert.deepEqual([got.closed, /uncommitted/.test(got.why), one.read('new.txt')], [false, true, 'x']);
+  one.run('add', '-A'); one.run('commit', '-qm', 'New');
+  got = await closeWorktree(parent.dir, one.dir);
+  assert.deepEqual([got.closed, /not.*joined/.test(got.why)], [false, true]);
+  await joinWorktree(parent.dir, one.dir, 'One');
+  assert.deepEqual(await closeWorktree(parent.dir, one.dir), { closed: true });
+  assert.equal(fs.existsSync(one.dir), false);
+  assert.equal(parent.run('branch', '--list', branch), '');
+  // never the parent itself, or a folder that is not one of its sub-tickets
+  assert.equal((await closeWorktree(parent.dir, parent.dir)).closed, false);
+  await assert.rejects(joinWorktree(parent.dir, parent.dir, 'x'), (e) => e.status === 400);
 });

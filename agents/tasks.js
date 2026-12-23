@@ -9,6 +9,7 @@ import path from 'node:path';
 import { askUrl } from './ask.js';
 import { STEP_SETUP } from '../lib/chat.js';
 import { fail, EFFORT_RE, KEEPS, modeFits, MODEL_RE } from './check.js';
+import { closeWorktree, joinWorktree } from './git.js';
 
 export const STEP_ID = /^[a-z][a-z0-9-]{0,30}$/; // a workflow's id too
 export const NO_WORKFLOW = '_none'; // a ticket's chosen workflow: none, it is worked inside its parent (no workflow id can look like this)
@@ -22,6 +23,7 @@ const MAX_INSIDE = 60; // sub-tickets one run works through
 const QUIET = 2 * 60_000, QUIET_BUSY = 15 * 60_000; // a running step whose chat has said nothing this long has lost its turn (longer with work in the background)
 const MAX_ROUNDS = 3; // of fixes, before a step that sends work back gives up and the ticket needs you
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
+const SESSIONS = 6; // running at once on the board, unless its settings say otherwise
 
 // back: the earlier step that fixes what this one finds. each: one session per sub-ticket. questions: the step may ask you (ticket_ask). gate: it waits for your OK before it starts.
 const step = (id, name, x, column, prompt, more = {}) => ({ id, name, provider: 'claude', model: '', effort: '', mode: 'auto', skills: [], prompt, x, y: 0, column, gate: false, each: false, questions: false, back: '', ...more });
@@ -48,6 +50,7 @@ export const BOARD = {
     type('story', 'Story', 'green', ['feature', 'epic'], 'software-factory', true), type('bug', 'Bug', 'red', ['feature', 'epic'], 'software-factory', true),
     type('task', 'Task', 'gray', ['story', 'bug'], '', false)],
   points: [1, 2, 3, 5, 8, 13],
+  sessions: SESSIONS,
 };
 
 // the steps in an order where each comes after the ones it waits for; throws on a loop
@@ -179,15 +182,17 @@ export function checkBoard(b, workflows) {
   if (ids.size !== types.length) throw fail(400, 'Two ticket types share an id.');
   for (const t of types) if (!t.parents.every((p) => ids.has(p) && p !== t.id)) throw fail(400, `${t.name}: a parent type is not on the board.`);
   if (!Array.isArray(b.points) || b.points.length > 15 || !b.points.every((p) => Number.isFinite(p) && p >= 0 && p <= 1000)) throw fail(400, 'Story points are up to 15 numbers from 0 to 1000.');
-  return { columns, types, points: [...new Set(b.points)].sort((x, y) => x - y) };
+  const sessions = b.sessions ?? SESSIONS;
+  if (!Number.isInteger(sessions) || sessions < 1 || sessions > 20) throw fail(400, 'Sessions at once is a whole number from 1 to 20.');
+  return { columns, types, points: [...new Set(b.points)].sort((x, y) => x - y), sessions };
 }
 
-export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, checkBranch = null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
+export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, merged = null, checkBranch = null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
   homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
   let state;
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
-    state = { workflows: [structuredClone(DEFAULT)], tasks: [], board: structuredClone(BOARD), v: 3 };
+    state = { workflows: [structuredClone(DEFAULT)], tasks: [], board: structuredClone(BOARD), v: 4 };
   }
   // tasks from before the board become stories that have run; the board is added
   if (!state.board) {
@@ -211,6 +216,9 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   }
   // the second one ran every step on the default model, and review fixed what it found
   if (state.v < 3) { state.v = 3; state.workflows = state.workflows.map((w) => (untouched(w, SECOND) ? structuredClone(DEFAULT) : w)); }
+  // runs that had started before sub-tickets could be built at once stay one at a time: their plans never said what waits for what
+  if (state.v < 4) { state.v = 4; for (const t of state.tasks) if (t.steps) t.serial = true; }
+  state.board.sessions ||= SESSIONS;
   state.next ||= 1;
   for (const t of [...state.tasks].reverse()) t.n ||= state.next++;
   const save = () => {
@@ -236,13 +244,22 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const roundsNow = (s) => (s.rounds?.length || 0) - (s.since || 0); // since your last Continue
   const children = (t) => state.tasks.filter((x) => x.parent === t.id);
   const notesFile = (t, id) => path.join(t.cwd, NOTES, `${id}.md`);
-  const stepChat = (t, chat) => Object.entries(t.steps || {}).find(([, s]) => s.chat && s.chat === chat);
+  // the sessions of a step: one for each sub-ticket being built at once, else the step's own record
+  const records = (s) => s.open || [s];
+  // [step id, the session's record, the step] of a chat
+  const stepChat = (t, chat) => {
+    for (const [id, s] of Object.entries(t.steps || {})) for (const r of records(s)) if (r.chat && r.chat === chat) return [id, r, s];
+    return undefined;
+  };
   const ticketOfChat = (chat) => state.tasks.find((t) => t.chats?.includes(chat) || stepChat(t, chat));
   for (const t of state.tasks) {
-    for (const s of Object.values(t.steps || {})) {
-      if (s.session) workspace.claim?.(s.session, t.id);
-      s.fresh = false;
-      if (s.state === 'running') Object.assign(s, { quiet: 1, nudged: false }); // this service restarted under it: the next status call sends it on
+    for (const step of Object.values(t.steps || {})) {
+      if (step.open) step.open = step.open.filter((r) => r.chat || r.state !== 'running'); // one that never got its chat is started again
+      for (const s of records(step)) {
+        if (s.session) workspace.claim?.(s.session, t.id);
+        s.fresh = false;
+        if (s.state === 'running') Object.assign(s, { quiet: 1, nudged: false }); // this service restarted under it: the next status call sends it on
+      }
     }
   }
   const workflowFor = (t) => (t.chosen === NO_WORKFLOW ? '' : t.chosen || typeOf(t).workflow);
@@ -259,6 +276,48 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // the smallest tickets inside one, in the order they were made; one that ran by itself counts as one
   const leaves = (t) => children(t).flatMap((k) => (!k.steps && children(k).length ? leaves(k) : [k])).sort((a, b) => a.n - b.n);
   const under = (t, depth = 0) => children(t).sort((a, b) => a.n - b.n).flatMap((k) => [{ t: k, depth }, ...under(k, depth + 1)]);
+  // story points done of the total: the first ticket down that has points, or nothing inside, is what counts. One unsized among them: count tickets.
+  const progress = (t) => {
+    const down = (x) => children(x).flatMap((k) => (k.points != null || !children(k).length ? [k] : down(k)));
+    const counted = down(t);
+    const unit = counted.every((k) => k.points != null) ? 'points' : 'tickets';
+    const sum = (list) => (unit === 'points' ? list.reduce((n, k) => n + k.points, 0) : list.length);
+    return { done: sum(counted.filter(isDone)), total: sum(counted), unit };
+  };
+  // the unfinished tickets one waits for: its own and those of what it is inside
+  const waitingFor = (t) => [...new Set(upFrom(t).flatMap((x) => x.after || []))].map(find).filter((x) => x && !isDone(x));
+  const numbers = (ids) => ids.map((id) => `#${find(id)?.n}`).join(', ');
+  const started = (t) => !!(t.steps || t.work) || children(t).some(started);
+  // what a ticket waits for is inside the same outermost ticket and never leads back to it. Waiting for a ticket is waiting
+  // for all inside it, and what is inside one waits for what that one waits for.
+  function checkWaits(list, changed) {
+    if (!list.some((x) => x.after?.length)) return;
+    const by = new Map(list.map((x) => [x.id, x]));
+    const chain = (x) => { const all = []; for (; x; x = by.get(x.parent)) all.push(x); return all; };
+    for (const x of list) for (const id of x.after || []) {
+      const on = by.get(id), mine = chain(x), theirs = chain(on);
+      if (on === x) throw fail(400, `#${x.n} cannot wait for itself.`);
+      if (mine.includes(on)) throw fail(400, `#${x.n} cannot wait for #${on.n}, which it is inside.`);
+      if (theirs.includes(x)) throw fail(400, `#${x.n} cannot wait for #${on.n}, which is inside it.`);
+      if (mine.at(-1) !== theirs.at(-1)) throw fail(400, `#${x.n} can only wait for tickets inside the same outermost ticket, and #${on.n} is not.`);
+    }
+    const seen = new Set(), path = [];
+    const visit = (x) => {
+      const at = path.findIndex((s) => s.x === x);
+      if (at >= 0) {
+        const loop = path.slice(at), mine = loop.findIndex((s) => s.x.id === changed), from = mine >= 0 ? mine : Math.max(loop.findIndex((s) => s.how === 'waits for'), 0);
+        const turned = [...loop.slice(from), ...loop.slice(0, from)];
+        throw fail(400, `#${turned[0].x.n} ${turned.map((s, i) => `${s.how} #${turned[(i + 1) % turned.length].x.n}`).join(', which ')}.`);
+      }
+      if (seen.has(x)) return;
+      const step = { x };
+      path.push(step);
+      for (const id of chain(x).flatMap((u) => u.after || [])) { step.how = 'waits for'; visit(by.get(id)); }
+      for (const k of list.filter((y) => y.parent === x.id)) { step.how = 'holds'; visit(k); }
+      path.pop(); seen.add(x);
+    };
+    [by.get(changed), ...list].forEach(visit);
+  }
   const todo = (t) => leaves(t).filter((k) => !k.steps && !isDone(k));
   const within = (t, top) => { for (let up = t; up; up = up.parent && find(up.parent)) if (up === top) return true; return false; };
 
@@ -291,12 +350,15 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // the step that publishes: nothing comes after it, and an earlier step did the work
   const publishes = (t, id) => t.workflow.worktree !== false && !nodeOf(t, id).back && !t.workflow.edges.some((e) => e.from === id) && t.workflow.edges.some((e) => e.to === id);
 
+  // a step that failed over sub-tickets has said so already, when each of them failed
+  const toldAlready = (t) => Object.values(t.steps || {}).some((s) => s.state === 'failed' && s.lost?.length);
+
   // the run is over, one way or the other: you hear about it once
   function ended(t) {
     if (t.finished || stateOf(t) === 'running') return;
     t.finished = now();
     const bad = Object.entries(t.steps).find(([, s]) => s.state === 'failed');
-    if (bad) return tell('needs', t, `${actor(t, bad[0]).name} could not finish. ${bad[1].line || ''}`.trim());
+    if (bad) return toldAlready(t) ? undefined : tell('needs', t, `${actor(t, bad[0]).name} could not finish. ${bad[1].line || ''}`.trim());
     const done = reached(t); // now: while the pull request is looked up, another ticket may reach Done
     Promise.resolve(t.branch ? pullRequest(t.cwd) : null).catch(() => null).then((pr) => {
       const link = pr?.url || Object.values(t.steps).map((s) => (s.notes || '').match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0]).findLast(Boolean);
@@ -308,8 +370,10 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   }
 
   // a pull request merged here or on GitHub: the ticket says so and goes to Done, wherever you had put it
-  function markMerged(t) {
+  function markMerged(t, base) {
     if (t.merged) return;
+    // before the ticket says merged: a stop in between asks again, and the pipeline starts once for a pull request
+    try { merged?.({ ticket: t.id, n: t.n, title: t.title, project: t.project, pr: t.pr, base }); } catch (e) { console.error(e); }
     const was = doneFrom(t);
     Object.assign(t, { merged: now(), updated: now() });
     if (!isDone(t)) Object.assign(t, { column: firstOf('done').id, moved: now() });
@@ -321,18 +385,42 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   function checkMerged(t, every) {
     if (!t.pr || t.merged || !t.cwd || now() - (t.asked || 0) < every) return;
     t.asked = now();
-    Promise.resolve().then(() => pullRequest(t.cwd, t.pr)).then((pr) => { if (pr?.state === 'MERGED' && find(t.id) === t) markMerged(t); }, () => {});
+    Promise.resolve().then(() => pullRequest(t.cwd, t.pr)).then((pr) => { if (pr?.state === 'MERGED' && find(t.id) === t) markMerged(t, pr.baseRefName); }, () => {});
   }
 
   // a step's chat has nobody to answer an act element, and its turn ending moves the workflow on
   hub.noAsks?.((chat) => state.tasks.some((t) => ['running', 'asking'].includes(stepChat(t, chat)?.[1].state)));
 
-  // the turn ended in an error (a key, a quota, a model, the connection): the step fails with it, and is neither nudged nor done
-  function broke(t, s, why) {
-    const sub = s.sub && find(s.sub), chat = s.chat;
-    if (sub) sub.work = { state: 'failed', session: s.session, started: sub.work?.started, ended: now(), notes: why };
+  // one of the sessions building at once could not be done: its work stays in its folder, the others carry on
+  function lose(t, id, r, notes) {
+    const s = t.steps[id], sub = find(r.sub);
+    if (!s.open?.includes(r)) return;
+    s.open.splice(s.open.indexOf(r), 1);
+    s.lost.push(r.sub);
+    if (sub) {
+      sub.work = { state: 'failed', session: r.session, started: sub.work?.started, ended: now(), notes };
+      const line = `#${sub.n} ${sub.title} could not be built. The others carry on.`;
+      tell('needs', t, line);
+      notices?.add({ kind: 'blocked', title: `Needs you: #${t.n} ${t.title}`, text: line, url: `/?s=${t.id}`, session: t.id });
+    }
+    t.updated = now(); save(); letGo(r.chat);
+    again(t, id);
+  }
+  const again = (t, id) => setImmediate(() => api.status(t.id, id).catch((e) => console.error(e)));
+
+  // a session cannot go on: its step fails, or only its sub-ticket where others build beside it
+  function drop(t, id, r, why) {
+    const s = t.steps[id];
+    if (r !== s) return lose(t, id, r, why);
     Object.assign(s, { state: 'failed', ended: now(), line: why, questions: [] });
-    t.updated = now(); ended(t); save(); letGo(chat);
+    t.updated = now(); ended(t); save();
+  }
+
+  // the turn ended in an error (a key, a quota, a model, the connection): it fails with it, and is neither nudged nor done
+  function broke(t, id, r, why) {
+    const s = t.steps[id], sub = r === s && s.sub && find(s.sub);
+    if (sub) sub.work = { state: 'failed', session: s.session, started: sub.work?.started, ended: now(), notes: why };
+    drop(t, id, r, why); letGo(r.chat);
   }
 
   hub.onEnd((chat, limit, failed) => {
@@ -340,36 +428,52 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const t = state.tasks.find((x) => stepChat(x, chat));
     if (!t || t.stopped) return;
     const [id, s] = stepChat(t, chat);
-    if (failed && ['running', 'asking'].includes(s.state)) return broke(t, s, failed);
+    if (failed && ['running', 'asking'].includes(s.state)) return broke(t, id, s, failed);
     if (s.state === 'asking') {
       if (s.fresh) { s.fresh = false; save(); } // the turn that asked; the next one is your answer, given in the chat itself
-      else if (s.notes) close(t, id);
-    } else if (s.state === 'running' && (reported(t, id) || !hub.background?.(chat))) close(t, id);
+      else if (s.notes) close(t, id, s);
+    } else if (s.state === 'running' && (reported(t, id, s) || !hub.background?.(chat))) close(t, id, s);
   });
 
-  const reported = (t, id) => {
-    const s = t.steps[id];
+  const reported = (t, id, s) => {
     if (s.notes) return s.notes;
     if (t.workflow.worktree !== false && !s.sub && !s.fix) try { return fs.readFileSync(notesFile(t, id), 'utf8').slice(0, NOTE_MAX); } catch {}
     return '';
   };
   const NUDGE = 'Your turn ended, or Homebot restarted, before you reported on this step. Carry on where you left off, checking what is already done before repeating anything, and finish by calling ticket_report.';
 
-  // a step's turn is over: done, failed, on to the next sub-ticket, or (once) sent back because it never reported
-  function close(t, id) {
-    const s = t.steps[id], said = reported(t, id), sub = s.sub && find(s.sub), chat = s.chat;
+  // the whole step is over: what every sub-ticket said, or what its one session did
+  function finish(t, id, failed, line, said) {
+    const all = nodeOf(t, id).each ? under(t).map((k) => k.t).filter((k) => k.work?.notes) : [];
+    Object.assign(t.steps[id], { state: failed ? 'failed' : 'done', ended: now(), line, notes: all.length ? all.map((k) => `### #${k.n} ${k.title}\n\n${k.work.notes}`).join('\n\n').slice(0, NOTE_MAX) : said });
+    t.updated = now(); ended(t); save();
+  }
+  const tooMany = `It worked through ${MAX_INSIDE} sub-tickets and there are still more. Continue takes the next ones.`;
+  const built = (sub, work) => {
+    sub.work = { state: 'done', session: work.session, started: sub.work?.started, ended: now(), notes: work.notes };
+    Object.assign(sub, { column: firstOf('done').id, moved: now(), updated: now() });
+  };
+
+  // a session's turn is over: done, failed, on to the next sub-ticket, or (once) sent back because it never reported
+  function close(t, id, s) {
+    const step = t.steps[id], said = reported(t, id, s), sub = s.sub && find(s.sub), chat = s.chat;
     if (!said && !s.nudged) {
       s.nudged = true; s.quiet = 0; save();
-      setImmediate(() => workspace.send(s.session, { text: NUDGE }).catch((e) => { if (s.chat === chat && s.state === 'running') { Object.assign(s, { state: 'failed', line: e.message }); ended(t); save(); } }));
+      setImmediate(() => workspace.send(s.session, { text: s.conflict ? clash(t, s) : NUDGE }).catch((e) => { if (s.chat === chat && s.state === 'running') drop(t, id, s, e.message); }));
       return;
     }
     const failed = !said || s.failed || (!s.changes && /^STATUS:\s*failed\b/im.test(said));
     const line = !said ? 'It stopped twice without a report.' : failed ? 'Its report says why.' : '';
+    if (s !== step) { // one of several: its work is brought back first, so what waits for it starts with it
+      if (failed) return lose(t, id, s, [s.said, said || line].filter(Boolean).join('\n\n'));
+      Object.assign(s, { state: 'joining', notes: said, conflict: null, questions: [] }); save();
+      return void join(t, id, s);
+    }
     // a checking step's "ready" is not taken on its word: what Homebot finds goes back like the step's own findings
     if (checkBranch && !failed && !s.fix && !s.changes && !s.checked && nodeOf(t, id).back) return verify(t, id, (r) => {
       if (s.chat !== chat || s.state !== 'running') return;
       Object.assign(s, { checked: true, notes: `${said}\n\n${r.text}`.slice(0, NOTE_MAX), changes: !r.ok && !r.broken, failed: !!r.broken });
-      close(t, id);
+      close(t, id, s);
     });
     // what it found goes to the builder, and what the builder fixed comes back to be checked; Prefect sees a step that is not done yet
     if (!failed && (s.fix || (s.changes && roundsNow(s) < MAX_ROUNDS))) {
@@ -387,28 +491,64 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       return;
     }
     if (sub) {
-      sub.work = { state: failed ? 'failed' : 'done', session: s.session, started: sub.work?.started, ended: now(), notes: said };
-      if (!failed) Object.assign(sub, { column: firstOf('done').id, moved: now(), updated: now() });
+      if (failed) sub.work = { state: 'failed', session: s.session, started: sub.work?.started, ended: now(), notes: said };
+      else built(sub, { session: s.session, notes: said });
     }
     s.built = (s.built || 0) + 1; s.questions = [];
     const more = !failed && nodeOf(t, id).each && todo(t).length;
-    if (more && s.built >= MAX_INSIDE) Object.assign(s, { state: 'failed', notes: said, line: `It worked through ${MAX_INSIDE} sub-tickets and there are still more. Continue takes the next ones.` });
-    else if (more) { Object.assign(s, { state: 'waiting', notes: '', sub: '' }); setImmediate(() => api.status(t.id, id).catch(() => {})); }
-    else {
-      const all = nodeOf(t, id).each ? under(t).map((k) => k.t).filter((k) => k.work?.notes) : [];
-      Object.assign(s, { state: failed ? 'failed' : 'done', ended: now(), line, notes: all.length ? all.map((k) => `### #${k.n} ${k.title}\n\n${k.work.notes}`).join('\n\n').slice(0, NOTE_MAX) : said });
-    }
-    t.updated = now();
-    ended(t);
-    save();
+    if (more && s.built >= MAX_INSIDE) Object.assign(s, { state: 'failed', notes: said, line: tooMany });
+    else if (more) { Object.assign(s, { state: 'waiting', notes: '', sub: '' }); again(t, id); }
+    if (more) { t.updated = now(); ended(t); save(); }
+    else finish(t, id, failed, line, said);
     // its agent process goes; the conversation stays, and opening it from the ticket brings it back
     letGo(chat);
   }
-  const letGo = (chat) => setTimeout(() => { if (hub.state(chat).state !== 'working') hub.release(chat); }, 1000).unref?.();
+
+  const TRIES = 3; // at resolving a conflict, before the sub-ticket counts as failed
+  const clash = (t, r) => `Your work could not be added to the ticket's branch ${t.branch}: it changes the same places as work that is already there. Files: ${r.conflict.join(', ')}.\n\nIn your folder ${r.cwd}: finish the rebase onto ${t.branch} (if none is open and the files have no leftover conflict markers, run git rebase ${t.branch}). Keep the intent of both sides, git add what you resolved and git rebase --continue until it is finished. Then run the tests, commit, and call ticket_report again.`;
+
+  const joining = new Set();
+  // the sub-ticket's own chat, which knows its work, is asked to sort it out; then it reports and is joined again
+  async function resolve(t, id, r, files) {
+    const said = [r.said, r.notes].filter(Boolean).join('\n\n');
+    if ((r.tries || 0) >= TRIES) return lose(t, id, r, `${said}\n\nIts work conflicts with what is already on the ticket's branch, in: ${files.join(', ')}. It is kept in ${r.cwd}.`);
+    Object.assign(r, { state: 'running', tries: (r.tries || 0) + 1, said, notes: '', conflict: files, nudged: false, quiet: 0 });
+    save();
+    try { await workspace.send(r.session, { text: clash(t, r) }); } catch (e) { lose(t, id, r, `${said}\n\nIts chat could not be asked to resolve a conflict: ${e.message}`); }
+  }
+
+  async function join(t, id, r) {
+    const sub = find(r.sub), s = t.steps[id];
+    if (joining.has(r) || !sub) return;
+    joining.add(r);
+    let res;
+    try { res = await joinWorktree(t.cwd, r.cwd, `#${sub.n} ${sub.title}`); }
+    catch (e) { return lose(t, id, r, `${r.notes}\n\nIts work could not be joined: ${e.message}`); }
+    finally { joining.delete(r); }
+    if (find(t.id) !== t) return;
+    if (res.state === 'conflict') {
+      if (!t.stopped && s.open?.includes(r)) await resolve(t, id, r, res.files); // stopped: it stays as it is
+      return;
+    }
+    built(sub, { session: r.session, notes: [r.said, r.notes].filter(Boolean).join('\n\n') });
+    s.built++;
+    if (s.open?.includes(r)) s.open.splice(s.open.indexOf(r), 1); // a stop meanwhile has emptied it
+    save(); letGo(r.chat);
+    const closed = await closeWorktree(t.cwd, r.cwd);
+    if (!closed.closed) console.error(`${r.cwd} stays: ${closed.why}`);
+    again(t, id);
+  }
+  const letGo = (chat) => setTimeout(() => { if (chat && hub.state(chat).state !== 'working') hub.release(chat); }, 1000).unref?.();
 
   const answeredInChat = (s) => s.state === 'asking' && !s.fresh && hub.state(s.chat)?.state === 'working';
-  const asksYou = (s) => s.state === 'gated' || (s.state === 'asking' && !answeredInChat(s)) || (s.state === 'running' && !!s.chat && hub.state(s.chat)?.state === 'needs');
+  const waitsOnYou = (s) => (s.state === 'asking' && !answeredInChat(s)) || (s.state === 'running' && !!s.chat && hub.state(s.chat)?.state === 'needs');
+  const asksYou = (s) => s.state === 'gated' || records(s).some(waitsOnYou);
   const needsYou = (t) => Object.values(t.steps || {}).some(asksYou);
+  // the agents at work in a step, or waiting on you: what cards and the live view show
+  const agentsIn = (t, id) => (t.stopped ? [] : records(t.steps[id]).filter((r) => r.chat && ['running', 'asking'].includes(r.state)).map((r) => {
+    const node = actor(t, id), sub = r.sub && find(r.sub);
+    return { agent: node.provider, step: node.name, ...(sub ? { sub: { n: sub.n, title: sub.title } } : {}), state: waitsOnYou(r) ? 'needs' : 'working', session: r.session };
+  }));
   // where the card shows: a running ticket follows its step; a finished one goes to Done, a failed one to Needs you, unless you moved it since
   function columnOf(t) {
     const st = stateOf(t);
@@ -431,27 +571,35 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const name = actor(t, id).name;
     if (s.state === 'failed') return `${name} could not finish`;
     if (s.state === 'gated') return `${name} waits for your OK`;
-    if (s.state === 'asking') return asksYou(s) ? 'Has questions for you' : name;
-    if (asksYou(s)) return `${name} asks for permission`;
+    if (records(s).some((x) => x.state === 'asking' && waitsOnYou(x))) return 'Has questions for you';
+    const here = agentsIn(t, id), lost = s.lost?.length ? `${numbers(s.lost)} could not be built · ` : '';
+    if (here.length > 1) {
+      const asks = here.filter((x) => x.state === 'needs').length, works = here.length - asks;
+      return `${lost}${name}: ${[works && `${works} working`, asks && `${asks} ${asks === 1 ? 'needs' : 'need'} you`].filter(Boolean).join(', ')}`;
+    }
+    const r = records(s).find(waitsOnYou) || records(s).find((x) => x.state === 'asking');
+    if (r) return r.state !== 'asking' ? `${name} asks for permission` : name;
     if (s.fix) return `${name}: fixing, round ${roundsNow(s)} of ${MAX_ROUNDS}`;
-    const sub = s.sub && find(s.sub);
-    return sub ? `${name}: #${sub.n} ${sub.title}` : name;
+    const subs = records(s).map((x) => x.sub && find(x.sub)).filter(Boolean);
+    return `${lost}${subs.length > 1 ? `${name}: ${numbers(subs.map((x) => x.id))}` : subs[0] ? `${name}: #${subs[0].n} ${subs[0].title}` : name}`;
   }
-  const busy = (columnId) => state.tasks.filter((t) => t.steps && Object.entries(t.steps).some(([id, s]) => s.state === 'running' && actor(t, id)?.column === columnId)).length;
+  // the step sessions running now, in one column or on the whole board
+  const busy = (columnId) => state.tasks.reduce((n, t) => n + Object.entries(t.steps || {}).reduce((m, [id, s]) => m + (!columnId || actor(t, id)?.column === columnId ? records(s).filter((r) => r.state === 'running').length : 0), 0), 0);
   const full = (columnId) => { const c = column(columnId); return !!c?.wip && busy(columnId) >= c.wip; };
+  const noRoom = (columnId) => full(columnId) || busy() >= state.board.sessions;
 
-  function prompt(t, id, sub) {
+  function prompt(t, id, sub, own) {
     const wf = t.workflow, s = t.steps[id], node = actor(t, id), earlier = before(wf, node.id), round = s.rounds?.at(-1);
     if (s.fix) earlier.add(node.id); // it fixes what it, or chats like it, reported before
     const parent = t.parent && find(t.parent);
     const head = (x) => `${typeOf(x).name} #${x.n}: ${x.title}${x.points != null ? ` (${x.points} points)` : ''}`;
-    const inside = under(t).map(({ t: k, depth }) => `${'  '.repeat(depth)}- ${head(k)}${isDone(k) ? ' (done)' : k.steps ? ' (has its own run: leave it alone)' : ''}`);
+    const inside = under(t).map(({ t: k, depth }) => `${'  '.repeat(depth)}- ${head(k)}${isDone(k) ? ' (done)' : k.steps ? ' (has its own run: leave it alone)' : ''}${k.after?.length ? ` (waits for ${numbers(k.after)})` : ''}`);
     const around = []; for (let up = sub?.parent && find(sub.parent); up && up !== t; up = up.parent && find(up.parent)) around.push(up);
     const ahead = !s.fix && wf.nodes.some((n) => n.each && !earlier.has(n.id)); // a step still to finish builds what is inside
     return [
       `You are the "${node.name}" step of ticket #${t.n} on Homebot's board, a software factory: the user started this ticket and expects to hear of it again when it is ready. Each step is a separate agent; all of them work in this same folder.`,
       `${head(t)}${parent ? `\nPart of ${head(parent)}` : ''}`, t.text,
-      wf.worktree !== false ? `This folder is the ticket's own git worktree, on branch ${t.branch}. Work only here, and commit what you change. Push or open a pull request only if your part below says so; that step may, also where the project's rules say to ask first, since the user approved it by starting the ticket. Nothing else is approved: never push to another branch, merge, release or deploy.` : 'This is the project folder itself. Do not change files here.',
+      own ? `This folder, ${own.cwd}, is your own git worktree, on branch ${own.branch}, made from the ticket's branch ${t.branch}. Others are building other tickets beside you in their own folders, so change only what yours needs. Work only here, and commit what you change; your commits are added to the ticket's branch when you report. Do not push, open a pull request, merge, release or deploy.` : wf.worktree !== false ? `This folder is the ticket's own git worktree, on branch ${t.branch}. Work only here, and commit what you change. Push or open a pull request only if your part below says so; that step may, also where the project's rules say to ask first, since the user approved it by starting the ticket. Nothing else is approved: never push to another branch, merge, release or deploy.` : 'This is the project folder itself. Do not change files here.',
       t.qa?.length ? `The user already decided:\n${t.qa.map(({ q, a }) => `- ${q}\n  ${a}`).join('\n')}` : '',
       ...order(wf).filter((o) => earlier.has(o.id)).map((o) => `Report of the "${o.name}" step:\n${t.steps[o.id]?.notes || '(none)'}`),
       inside.length ? `Tickets inside this one:\n${inside.join('\n')}` : '',
@@ -459,7 +607,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       !s.fix && round ? `You, or a chat like you, checked this before and found:\n${round.found}\n\nWhat the "${nodeOf(t, node.back).name}" step says it did about that:\n${round.fixed || '(nothing: it was interrupted)'}\n\nCheck those points, and that the fixes broke nothing else.` : '',
       s.last && !s.fix ? `An earlier try at this step ended like this:\n${s.last}` : '',
       t.note ? `The user says about this: ${t.note}` : '',
-      'You have ticket tools: ticket_list, ticket_create, ticket_update and ticket_report. Tickets you create go inside this ticket' + (ahead ? ', and its run works through them.' : '; nothing builds them in this run, so add one only for follow-up work the user should know about.'),
+      'You have ticket tools: ticket_list, ticket_create, ticket_update and ticket_report. Tickets you create go inside this ticket' + (ahead ? ', and its run works through them. Tickets inside are built at the same time unless `after` says otherwise: give `after` (with ticket_create or ticket_update) for each one that needs another’s work or changes the same files.' : '; nothing builds them in this run, so add one only for follow-up work the user should know about.'),
       'When you finish, call ticket_report with what you did and anything the next steps need; that report is what the user reads on the ticket. Report failed: true only if the step really cannot be done, and say what you would need.',
       node.questions ? 'If you need the user to decide something, call ticket_ask once with all your questions, then end your turn. The answers arrive as the next message.' : 'Nobody answers questions during this step. Make a sensible choice and say in your report what you chose.',
       'Do not use AskUserQuestion or the ask_choice, ask_confirm and ask_form tools: nobody sees them here.',
@@ -502,16 +650,25 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         out.parent = p.id;
       } else out.parent = '';
     }
+    if ('after' in f) {
+      if (!Array.isArray(f.after) || f.after.length > MAX_INSIDE) throw fail(400, `after is a list of up to ${MAX_INSIDE} ticket numbers.`);
+      out.after = [...new Set(f.after.map((x) => get(x).id))];
+      if (t && started(t) && out.after.some((id) => !t.after?.includes(id))) throw fail(409, 'It has already started, so it cannot be made to wait any more.');
+    }
+    if ('parent' in f || 'after' in f) {
+      const next = { parent: '', n: state.next, ...t, ...out, id: t?.id || 'new' };
+      checkWaits(t ? state.tasks.map((x) => (x === t ? next : x)) : [...state.tasks, next], next.id);
+    }
     return out;
   }
 
   // a new ticket's fields, checked, with what is left out at its default
-  const fieldsOf = (f) => checkFields({ type: f.type || 'story', priority: f.priority || 'medium', labels: f.labels || [], points: f.points ?? null, text: f.text || '', ...('workflow' in f ? { workflow: f.workflow } : {}), project: f.project, title: f.title, parent: f.parent || '' });
+  const fieldsOf = (f) => checkFields({ type: f.type || 'story', priority: f.priority || 'medium', labels: f.labels || [], points: f.points ?? null, text: f.text || '', ...('workflow' in f ? { workflow: f.workflow } : {}), project: f.project, title: f.title, parent: f.parent || '', after: f.after || [] });
   // the whole ticket in plain words, for the person to say yes to
   const spelled = (f, start) => {
     const wf = state.workflows.find((w) => w.id === workflowFor(f));
     return [`${typeOf(f).name}: ${f.title}`, `Priority: ${f.priority}`, ...(f.points != null ? [`Points: ${f.points}`] : []), ...(f.labels.length ? [`Labels: ${f.labels.join(', ')}`] : []),
-      ...(f.parent ? [`Inside: #${find(f.parent).n} ${find(f.parent).title}`] : []), `Workflow: ${wf ? `${wf.name}${f.chosen ? '' : ' (its type’s)'}` : 'none, worked inside its parent'}`,
+      ...(f.parent ? [`Inside: #${find(f.parent).n} ${find(f.parent).title}`] : []), ...(f.after.length ? [`Waits for: ${numbers(f.after)}`] : []), `Workflow: ${wf ? `${wf.name}${f.chosen ? '' : ' (its type’s)'}` : 'none, worked inside its parent'}`,
       start ? 'Starts at once.' : 'Waits in the Backlog until you start it.', ...(f.text ? ['', f.text] : [])].join('\n');
   };
 
@@ -551,13 +708,19 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // a step's chat starts: one for the step, or one for the next sub-ticket
   async function begin(t, id) {
     const s = t.steps[id], node = actor(t, id), each = node.each && !s.fix; // fixes are one chat for the whole branch: findings cross sub-tickets
-    const sub = each ? todo(t)[0] : null;
+    if (each) keepWaits(t, s);
+    const sub = each ? ready(t, s)[0] : null;
     // every sub-ticket was done before this try: nothing is left to build
-    if (each && !sub && leaves(t).length) { Object.assign(s, { state: 'done', ended: now(), line: 'Everything inside was already done.' }); ended(t); return save(); }
+    if (each && !sub && leaves(t).length) {
+      const held = coming(t, s);
+      if (held) { s.line = held; return save(); }
+      Object.assign(s, todo(t).length ? { state: 'failed', ended: now(), line: stuck(t, s) } : { state: 'done', ended: now(), line: 'Everything inside was already done.' });
+      ended(t); return save();
+    }
     Object.assign(s, { state: 'running', started: s.started || now(), sub: sub?.id || '', chat: '', session: '', notes: '', failed: false, changes: false, checked: false, fix: !!s.fix, nudged: false, quiet: 0, line: '' });
     if (sub) sub.work = { state: 'running', started: now() };
     try {
-      const session = workspace.createSession({ provider: node.provider, cwd: t.cwd, project: t.project, name: `#${sub?.n || t.n} ${sub?.title || t.title} · ${node.name}${s.fix ? ' (fixes)' : ''}`, mode: node.mode, model: node.model, effort: node.effort, ticket: t.id, setup: setupOf(node) });
+      const session = newSession(t, id, sub, t.cwd);
       s.session = session.id; if (sub) sub.work.session = session.id;
       save();
       const { chat } = await workspace.send(session.id, { text: prompt(t, id, sub) });
@@ -567,23 +730,91 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     save();
   }
 
-  // a running step whose chat went silent: the service restarted, its process died, or it waits on something in the background
-  function watch(t, id) {
+  const newSession = (t, id, sub, cwd) => {
+    const node = actor(t, id);
+    return workspace.createSession({ provider: node.provider, cwd, project: t.project, name: `#${sub?.n || t.n} ${sub?.title || t.title} · ${node.name}${t.steps[id].fix ? ' (fixes)' : ''}`, mode: node.mode, model: node.model, effort: node.effort, ticket: t.id, setup: setupOf(node) });
+  };
+
+  // the sub-tickets that wait for nothing unfinished inside this run, in number order
+  // what waits for what is taken as it was when the step started: a change made during the run counts from the next start
+  const keepWaits = (t, s) => { s.after ||= Object.fromEntries(under(t).map(({ t: k }) => [k.id, k.after || []])); };
+  const waitsInside = (t, k, s) => [...new Set(upFrom(k).filter((x) => x !== t && within(x, t)).flatMap((x) => s.after?.[x.id] ?? x.after ?? []))].map(find).filter((x) => x && !isDone(x));
+  const ready = (t, s) => todo(t).filter((k) => !waitsInside(t, k, s).length);
+  const waits = (k, on, how) => `#${k.n} waits for ${numbers(on.map((x) => x.id))}, which ${how}.`;
+  const stuck = (t, s) => {
+    const lost = s.lost || [], left = todo(t).filter((k) => !lost.includes(k.id));
+    return [lost.length ? `${numbers(lost)} could not be built.` : '', ...left.map((k) => waits(k, waitsInside(t, k, s), waitsInside(t, k, s).length > 1 ? 'are not done' : 'is not done'))].filter(Boolean).join(' ');
+  };
+  // something waited for is being built by a run of its own (its own, one around it or one inside it), so it may yet be done
+  const coming = (t, s) => {
+    for (const k of todo(t)) {
+      const on = waitsInside(t, k, s).filter((x) => [...upFrom(x).filter((y) => !within(t, y)), ...under(x).map((u) => u.t)].some((y) => stateOf(y) === 'running'));
+      if (on.length && !s.lost?.includes(k.id)) return waits(k, on, on.length > 1 ? 'are still running' : 'is still running');
+    }
+    return '';
+  };
+  // several at once, each in a worktree of its own; a limit of 1, no worktree, or a run from before this: one after another
+  const together = (t, id) => {
     const s = t.steps[id];
-    if (s.state !== 'running' || !s.chat || t.stopped) return;
-    const session = workspace.view().sessions.find((x) => x.id === s.session);
-    if (!session) { Object.assign(s, { state: 'failed', line: 'Its chat was closed.' }); ended(t); return save(); }
-    if (session.resume || ['working', 'needs'].includes(session.state)) { s.quiet = 0; return; } // a used-up limit carries on by itself
-    s.quiet ||= now();
-    if (now() - s.quiet > (hub.background?.(s.chat) ? QUIET_BUSY : QUIET)) close(t, id);
+    return !!s.open || (s.state === 'waiting' && !s.fix && !t.serial && nodeOf(t, id).each && t.workflow.worktree !== false && state.board.sessions > 1 && todo(t).length > 0);
+  };
+
+  async function openOne(t, id, sub) {
+    const s = t.steps[id];
+    const r = { state: 'running', sub: sub.id, cwd: '', chat: '', session: '', notes: '', failed: false, nudged: false, quiet: 0, questions: [] };
+    s.open.push(r);
+    Object.assign(s, { state: 'running', started: s.started || now(), line: '' });
+    sub.work = { state: 'running', started: now() };
+    save();
+    const gone = () => t.stopped || t.steps[id] !== s;
+    try {
+      r.cwd = await addWorktree(t.cwd, String(sub.n), { sub: true });
+      if (gone()) return;
+      const session = newSession(t, id, sub, r.cwd);
+      r.session = s.session = sub.work.session = session.id;
+      save();
+      const { chat } = await workspace.send(session.id, { text: prompt(t, id, sub, { cwd: r.cwd, branch: `${t.branch}--${sub.n}` }) });
+      r.chat = chat; (t.chats ||= []).push(chat);
+      if (gone()) hub.stop(chat); // stopped while it was starting
+    } catch (e) { lose(t, id, r, e.message); }
+    save();
   }
 
+  // starts every sub-ticket that is ready while there is room; the step is over when nothing is open or left to open
+  async function fill(t, id) {
+    const s = t.steps[id];
+    if (!s.open) Object.assign(s, { open: [], lost: [], built: s.built || 0, sub: '', chat: '', fix: false, notes: '' });
+    keepWaits(t, s);
+    for (const r of s.open) if (r.state === 'joining') join(t, id, r); // a restart came between the report and the join
+    const live = () => !t.stopped && t.steps[id] === s && ['waiting', 'running'].includes(s.state);
+    const next = () => ready(t, s).filter((k) => !s.lost.includes(k.id) && !s.open.some((r) => r.sub === k.id));
+    while (live() && next().length && s.built + s.open.length < MAX_INSIDE && !noRoom(actor(t, id).column)) await openOne(t, id, next()[0]);
+    if (!live() || s.open.length) return;
+    if (next().length && s.built < MAX_INSIDE) { Object.assign(s, { state: 'waiting', line: '' }); return save(); } // no room yet
+    const held = coming(t, s);
+    if (held) { Object.assign(s, { state: 'waiting', line: held }); return save(); }
+    const left = todo(t).length;
+    finish(t, id, !!left, !left ? '' : next().length ? tooMany : stuck(t, s), '');
+  }
+
+  // a running step whose chat went silent: the service restarted, its process died, or it waits on something in the background
+  function watch(t, id, s) {
+    if (s.state !== 'running' || !s.chat || t.stopped) return;
+    const session = workspace.view().sessions.find((x) => x.id === s.session);
+    if (!session) return drop(t, id, s, 'Its chat was closed.');
+    if (session.resume || ['working', 'needs'].includes(session.state)) { s.quiet = 0; return; } // a used-up limit carries on by itself
+    s.quiet ||= now();
+    if (now() - s.quiet > (hub.background?.(s.chat) ? QUIET_BUSY : QUIET)) close(t, id, s);
+  }
+
+  const slim = ({ notes, last, after, said, ...s }) => ({ ...s, reported: !!notes, ...(s.state === 'running' && s.chat ? { live: hub.state(s.chat) } : {}) });
   const brief = (t) => {
     const all = leaves(t);
     return { ...t, chats: undefined, work: t.work && { ...t.work, notes: undefined },
-      steps: t.steps && Object.fromEntries(Object.entries(t.steps).map(([id, s]) => { const { notes, last, ...rest } = s; return [id, { ...rest, ...(s.rounds ? { rounds: s.rounds.map(({ found, fixed, ...r }) => r) } : {}), reported: !!notes, ...(s.state === 'running' && s.chat ? { live: hub.state(s.chat) } : {}) }]; })),
+      steps: t.steps && Object.fromEntries(Object.entries(t.steps).map(([id, s]) => [id, { ...slim(s), ...(s.rounds ? { rounds: s.rounds.map(({ found, fixed, ...r }) => r) } : {}), ...(s.open ? { open: s.open.map(slim) } : {}) }])),
       state: stateOf(t), column: columnOf(t), needs: needsYou(t), line: lineOf(t), nested: !!t.parent && !t.steps, workflowId: t.steps ? t.workflow.id : workflowFor(t),
-      children: all.length, closed: all.filter(isDone).length, childPoints: all.reduce((n, k) => n + (k.points || 0), 0) };
+      after: t.after || [], started: started(t), agents: Object.keys(t.steps || {}).flatMap((id) => agentsIn(t, id)),
+      children: all.length, closed: all.filter(isDone).length, progress: progress(t) };
   };
   // the project an agent's ticket tools work on: its ticket's, or the project whose folder the chat is in
   const projectOfChat = (chat) => {
@@ -595,7 +826,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     return p.id;
   };
 
-  const standing = () => state.tasks.filter((t) => t.steps).map((t) => ({ id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' }));
+  const standing = () => state.tasks.filter((t) => t.steps).map((t) => ({ told: !t.stopped && toldAlready(t), id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' }));
   const needy = (list) => new Set(list.filter((x) => x.state === 'needs').map((x) => x.id));
   let needing = needy(standing()); // what already waited when the service started is not news
 
@@ -610,6 +841,11 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       return { ...brief(t), steps: t.steps && Object.fromEntries(Object.entries(brief(t).steps).map(([k, s]) => [k, { ...s, notes: t.steps[k].notes || '', rounds: t.steps[k].rounds || [] }])), work: t.work, inside: under(t).map((k) => ({ ...brief(k.t), depth: k.depth })) };
     },
     stateOf,
+    // what a chat of a ticket is called to someone about to stop it, or ''
+    nameOf(chat) {
+      const t = ticketOfChat(chat), at = t && stepChat(t, chat), sub = at?.[1].sub && find(at[1].sub);
+      return t ? `#${sub?.n || t.n} ${sub?.title || t.title}${at ? ` · ${actor(t, at[0]).name}` : ''}` : '';
+    },
     // a ticket the chat beside the New ticket form proposes, checked as Add will check it; nothing is created
     checkTicket: (f) => fieldsOf(f),
     // what that chat can choose from on a project
@@ -617,16 +853,17 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       workflows: state.workflows.map(({ id, name }) => ({ id, name })), tickets: state.tasks.filter((t) => t.project === project).slice(0, 200).map((t) => ({ n: t.n, type: t.type, title: t.title })) }),
     // every minute or so, from the service: tickets whose pull request may have been merged on GitHub
     sweep: () => state.tasks.forEach((t) => checkMerged(t, SWEEP)),
+    projectOfPr: (url) => state.tasks.find((t) => t.pr === url && !t.merged)?.project || '',
     // merged from Homebot: the ticket knows at once
-    merged: (url) => state.tasks.filter((t) => t.pr === url).forEach(markMerged),
+    merged: (url, base) => state.tasks.filter((t) => t.pr === url).forEach((t) => markMerged(t, base)),
     // a chat of some ticket's run: it is reached from the ticket and left out of the chat lists
     owns: (chat) => !!ticketOfChat(chat),
     // tickets as the page wants them. One that started needing you since the last call gets its notice here: pages and apps call this every few seconds.
     news() {
       const list = standing();
-      for (const x of list) if (x.state === 'needs' && !needing.has(x.id)) notices?.add({ kind: 'blocked', title: `Needs you: ${x.name}`, text: x.line, url: `/?s=${x.id}`, session: x.id });
+      for (const x of list) if (x.state === 'needs' && !x.told && !needing.has(x.id)) notices?.add({ kind: 'blocked', title: `Needs you: ${x.name}`, text: x.line, url: `/?s=${x.id}`, session: x.id });
       needing = needy(list);
-      return list;
+      return list.map(({ told, ...x }) => x);
     },
     saveWorkflow(wf) {
       const clean = checkWorkflow(wf, hub.providers);
@@ -670,6 +907,8 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       if (!c) throw fail(400, 'No such column.');
       const st = stateOf(t);
       if (st === 'running') throw fail(409, 'This ticket is running; it moves by itself. Stop it to move it.');
+      const waits = (c.role === 'work' || c.start) && st !== 'done' && !t.steps && workflowFor(t) ? waitingFor(t) : [];
+      if (waits.length) throw fail(409, `#${t.n} waits for ${numbers(waits.map((x) => x.id))}. Start it once that is done.`);
       const was = doneFrom(t);
       Object.assign(t, { column: c.id, moved: Date.now(), updated: Date.now() });
       save();
@@ -685,8 +924,8 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     },
     // your answers to a step's questions, one per question; the step carries on and the later steps are told too
     async answer(id, stepId, answers) {
-      const t = get(id), s = stepOf(t, stepId);
-      if (s.state !== 'asking' || t.stopped) throw fail(409, 'That step is not asking anything.');
+      const t = get(id), s = records(stepOf(t, stepId)).find((x) => x.state === 'asking');
+      if (!s || t.stopped) throw fail(409, 'That step is not asking anything.');
       if (!Array.isArray(answers) || answers.length !== s.questions.length || !answers.every((a) => text(a, 4000) && a.trim())) throw fail(400, 'Answer every question, up to 4,000 characters each.');
       const said = s.questions.map((q, i) => ({ q: q.question, a: answers[i].trim() }));
       Object.assign(s, { state: 'running', fresh: false, notes: '', nudged: false, quiet: 0 }); // before the send: its turn may end during it
@@ -716,22 +955,26 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       }
       return api.status(id, stepId);
     },
-    // a step Prefect has asked for begins once it is approved and its column is under its limit
+    // a step Prefect has asked for begins once it is approved and there is room for it
     async status(id, stepId) {
       const t = get(id), s = stepOf(t, stepId);
-      watch(t, stepId);
-      if (s.state === 'waiting' && s.asked && !t.stopped && !full(actor(t, stepId).column)) {
-        if (!checkBranch || s.cleared || !publishes(t, stepId)) await begin(t, stepId);
-        else verify(t, stepId, (r) => { // the last look before anything is pushed
-          if (r.ok) s.cleared = true;
-          else { Object.assign(s, { state: 'failed', ended: now(), notes: r.text, line: 'Homebot’s check of the branch says why.' }); ended(t); }
-          save();
-        });
+      for (const r of [...records(s)]) watch(t, stepId, r);
+      if (s.asked && !t.stopped) {
+        if (together(t, stepId)) { if (['waiting', 'running'].includes(s.state)) await fill(t, stepId); }
+        else if (s.state === 'waiting' && !noRoom(actor(t, stepId).column)) {
+          if (!checkBranch || s.cleared || !publishes(t, stepId)) await begin(t, stepId);
+          else verify(t, stepId, (r) => { // the last look before anything is pushed
+            if (r.ok) s.cleared = true;
+            else { Object.assign(s, { state: 'failed', ended: now(), notes: r.text, line: 'Homebot’s check of the branch says why.' }); ended(t); }
+            save();
+          });
+        }
       }
-      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : s.state === 'asking' ? 'Waiting for your answers.' : underCheck(t, stepId) ? 'Homebot is checking the branch.' : s.state === 'waiting' && s.asked ? 'Waiting for room in its column.' : s.line || '';
-      const state = t.stopped && s.state !== 'done' ? 'failed' : s.state === 'gated' || s.state === 'asking' ? 'waiting' : s.state, sub = s.state === 'running' && s.sub && find(s.sub);
-      // what Prefect names its task run (the step, the sub-ticket it builds, or the fixes it waits for) and publishes when the step is over
-      const name = `${nodeOf(t, stepId).name}${s.fix ? ` · fixes by ${actor(t, stepId).name}, round ${roundsNow(s)}` : ''}${sub ? ` · #${sub.n} ${sub.title}` : ''}`.slice(0, 200);
+      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : records(s).some((r) => r.state === 'asking') ? 'Waiting for your answers.' : underCheck(t, stepId) ? 'Homebot is checking the branch.' : s.state === 'waiting' && s.asked ? s.line || (full(actor(t, stepId).column) ? 'Waiting for room in its column.' : 'Waiting for a free session.') : s.line || '';
+      const state = t.stopped && s.state !== 'done' ? 'failed' : s.state === 'gated' || s.state === 'asking' ? 'waiting' : s.state;
+      const subs = s.state === 'running' ? records(s).map((r) => r.sub && find(r.sub)).filter(Boolean) : [];
+      // what Prefect names its task run (the step, the sub-tickets it builds, or the fixes it waits for) and publishes when the step is over
+      const name = `${nodeOf(t, stepId).name}${s.fix ? ` · fixes by ${actor(t, stepId).name}, round ${roundsNow(s)}` : ''}${subs.length > 1 ? ` · ${numbers(subs.map((x) => x.id))}` : subs[0] ? ` · #${subs[0].n} ${subs[0].title}` : ''}`.slice(0, 200);
       return { state, line, name, ...(['done', 'failed'].includes(state) && s.notes ? { report: s.notes } : {}) };
     },
     stop(id) {
@@ -739,8 +982,11 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       if (stateOf(t) !== 'running') throw fail(409, 'This ticket is not running.');
       t.stopped = true; t.finished = now(); stopChecks(t);
       for (const s of Object.values(t.steps)) if (['running', 'asking', 'gated'].includes(s.state)) {
-        if (s.chat) { try { hub.stop(s.chat); } catch {} letGo(s.chat); } // stop throws when it is not running any more
-        const sub = s.sub && find(s.sub); if (sub?.work) sub.work.state = 'stopped';
+        for (const r of records(s)) {
+          if (r.chat) { try { hub.stop(r.chat); } catch {} letGo(r.chat); } // stop throws when it is not running any more
+          const sub = r.sub && find(r.sub); if (sub?.work) sub.work.state = 'stopped';
+        }
+        if (s.open) s.open = [];
         s.state = 'failed'; s.line = 'Stopped.';
       }
       save();
@@ -754,14 +1000,17 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const take = (x) => { gone.add(x); for (const k of children(x)) if (k.steps) k.parent = ''; else take(k); };
       take(t);
       for (const s of workspace.view().sessions) if (s.ticket === t.id) workspace.closeSession(s.id);
-      state.tasks = state.tasks.filter((x) => !gone.has(x)); save();
+      state.tasks = state.tasks.filter((x) => !gone.has(x));
+      // nothing waits for a forgotten ticket, or for one that is now in another tree
+      for (const x of state.tasks) if (x.after) x.after = x.after.filter((id) => find(id) && upFrom(find(id)).at(-1) === upFrom(x).at(-1));
+      save();
     },
     // the agents' ticket tools; chat is { key, cwd } of the calling chat
     async tool(chat, name, a = {}) {
       const project = projectOfChat(chat);
       const own = ticketOfChat(chat.key);
       const mine = (id) => { const t = get(id); if (t.project !== project) throw fail(404, 'No such ticket on this project.'); return t; };
-      const line = (t) => `#${t.n} ${typeOf(t).name} · ${column(columnOf(t))?.name} · ${t.title}${t.points != null ? ` · ${t.points} pts` : ''}${t.parent ? ` · in #${find(t.parent)?.n}` : ''}`;
+      const line = (t) => `#${t.n} ${typeOf(t).name} · ${column(columnOf(t))?.name} · ${t.title}${t.points != null ? ` · ${t.points} pts` : ''}${t.parent ? ` · in #${find(t.parent)?.n}` : ''}${t.after?.length ? ` · waits for ${numbers(t.after)}` : ''}`;
       if (name === 'ticket_list') return state.tasks.filter((t) => t.project === project).map(line).join('\n') || 'The board has no tickets for this project yet.';
       if (name === 'ticket_create') {
         if (state.tasks.filter((t) => t.author === 'ai' && t.created > Date.now() - 3_600_000).length >= 100) throw fail(429, 'That is 100 tickets in an hour. Stop and report.');
@@ -770,7 +1019,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         if (own && !within(parent, own)) throw fail(400, `A step adds tickets only inside its own ticket, #${own.n}.`);
         const kind = a.type || state.board.types.find((x) => parent && x.parents.includes(parent.type))?.id || 'story';
         if (own && !typeOf({ type: kind }).parents.includes(parent.type)) throw fail(400, `Inside a ${typeOf(parent).name} you can add: ${state.board.types.filter((x) => x.parents.includes(parent.type)).map((x) => x.id).join(', ') || 'nothing, so add it to the ticket around it'}.`);
-        const f = { title: a.title, text: a.text, points: a.points, priority: a.priority, labels: a.labels, type: kind, project, parent: parent && typeOf({ type: kind }).parents.includes(parent.type) ? parent.id : '' };
+        const f = { title: a.title, text: a.text, points: a.points, priority: a.priority, labels: a.labels, after: a.after, type: kind, project, parent: parent && typeOf({ type: kind }).parents.includes(parent.type) ? parent.id : '' };
         if (own) return `Created ${line(find((await api.add(f, 'ai')).id))}`; // a step's ticket goes inside its own; nobody is asked
         // anywhere else the person says yes first, unless the chat is in Auto mode; that yes is also their OK to start it
         if (a.workflow !== undefined) f.workflow = a.workflow;
@@ -790,9 +1039,9 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         const t = mine(a.id);
         if (t !== own && t.parent !== own?.id && stateOf(t) === 'running') throw fail(409, 'That ticket is running in its own workflow.');
         const { done, id, ...fields } = a, was = doneFrom(t);
-        for (const k of Object.keys(fields)) if (!['title', 'text', 'points', 'priority', 'labels'].includes(k)) throw fail(400, `You cannot change “${k}”.`);
+        for (const k of Object.keys(fields)) if (!['title', 'text', 'points', 'priority', 'labels', 'after'].includes(k)) throw fail(400, `You cannot change “${k}”.`);
         Object.assign(t, checkFields(fields, t), { updated: Date.now() });
-        if (typeof done === 'boolean' && !t.steps) Object.assign(t, { column: (done ? firstOf('done') : firstOf('todo') || inbox()).id, moved: Date.now() });
+        if (typeof done === 'boolean' && !t.steps && t.work?.state !== 'running') Object.assign(t, { column: (done ? firstOf('done') : firstOf('todo') || inbox()).id, moved: Date.now() });
         save();
         tellDone(reached(t, was));
         return `Updated ${line(t)}`;

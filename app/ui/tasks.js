@@ -3,13 +3,14 @@
 // The board, a software factory: start a ticket, answer what its plan step asks, and come back for its pull request. Its card follows
 // the step that is running. Everything about the ticket is in it: the questions, the plan, the tickets inside it, and every step's chat.
 // Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone one column shows at a time.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ReactFlowProvider } from '@xyflow/react';
-import { ArrowDown, ArrowUp, Bot, ChevronLeft, MessageSquarePlus, MessagesSquare, Plus, Settings2, SquareKanban, Trash2, Workflow } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, MessageSquarePlus, MessagesSquare, Plus, Settings2, Rocket, SquareKanban, Trash2, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Problem, Rows } from './forms';
@@ -18,8 +19,14 @@ import StatusDot from './status-dot';
 import { when } from './apps';
 import { Preview } from './files';
 import MergeButton from './merge-pr';
-import { DOT, Field, Graph, NONE, Pick, themeNow, Toggle, WorkflowEditor } from './workflow-editor';
-import { agentApi } from '../../lib/chat';
+import { DOT, Field, NONE, Pick, Toggle, useTheme, WorkflowEditor } from './workflow-editor';
+import { AGENT_ICON } from './projects';
+import LiveView from './live-view';
+import RunView, { RunState } from './pipeline-run';
+import Pipelines from './pipelines';
+import { mayLeave } from '../../lib/unsaved';
+import { ticketGraph } from '../../lib/live';
+import { agentApi, PROVIDERS } from '../../lib/chat';
 
 const ROLES = [['backlog', 'Backlog (new tickets land here)'], ['todo', 'To-do (waiting to start)'], ['work', 'Working (dropping a card here starts it)'], ['needs', 'Needs you'], ['done', 'Done']];
 const COLORS = ['gray', 'blue', 'green', 'amber', 'red', 'violet', 'teal'];
@@ -42,7 +49,7 @@ function useBoard() {
   return { data, error, load, setData };
 }
 
-const Markdown = ({ text }) => <div className="text-sm"><Preview file={{ path: '', content: text }} onOpenFile={() => {}} theme={themeNow()}/></div>;
+const Markdown = ({ text }) => <div className="text-sm"><Preview file={{ path: '', content: text }} onOpenFile={() => {}} theme={useTheme()}/></div>;
 
 // ---------- board settings ----------
 
@@ -59,7 +66,9 @@ function Settings({ board, workflows, onSaved }) {
   return <div className="flex flex-col gap-4">
     <section className="flex flex-col gap-2">
       <h3 className="font-semibold">Columns</h3>
-      <p className="text-xs text-muted-foreground">Cards move left to right. Dropping a card in a working column starts its workflow; each workflow step says which column its card sits in. A limit caps how many steps work in a column at once; the rest wait.</p>
+      <p className="text-xs text-muted-foreground">Cards move left to right. Dropping a card in a working column starts its workflow; each workflow step says which column its card sits in. A limit caps how many sessions work in a column at once; the rest wait.</p>
+      <div className="flex items-center gap-2"><Label htmlFor="board-sessions">Sessions at once</Label><Input id="board-sessions" className="w-20" type="number" min={1} max={20} value={b.sessions} onChange={(e) => setB({ ...b, sessions: Number(e.target.value) || 0 })}/></div>
+      <p className="text-xs text-muted-foreground">How many agent sessions the whole board runs at once. Tickets inside one that do not wait for each other are built at the same time, each in its own git worktree; 1 builds them one after another.</p>
       {b.columns.map((c, i) => <div key={c.id} className="grid grid-cols-[1fr_auto] gap-2 rounded border p-2 sm:grid-cols-[1.2fr_1.6fr_5rem_13rem_auto]">
         <Input aria-label="Column name" value={c.name} maxLength={30} onChange={(e) => setCol(i, { name: e.target.value })}/>
         <div className="flex gap-1 sm:order-last">
@@ -116,6 +125,58 @@ function TypeTag({ board, t }) {
   return <span className={`text-xs font-semibold ${TINT[ty.color] || ''}`}>{ty.name} #{t.n}</span>;
 }
 
+// what a ticket inside `parent` can wait for: the other tickets of the outermost one, but not those it is inside or that are inside it
+function waitChoices(tickets, parent, self = '') {
+  const by = new Map(tickets.map((x) => [x.id, x]));
+  const chain = (x) => { const all = []; for (; x; x = by.get(x.parent)) all.push(x); return all; };
+  const above = chain(by.get(parent)), top = above.at(-1);
+  return top ? tickets.filter((x) => { const up = chain(x); return up.at(-1) === top && !above.includes(x) && !up.some((y) => y.id === self); }).sort((a, b) => a.n - b.n) : [];
+}
+
+function WaitsFor({ board, choices, value = [], onChange }) {
+  if (!choices.length) return null;
+  return <fieldset className="flex min-w-0 flex-col gap-1 sm:col-span-2">
+    <legend className="mb-1 text-xs text-muted-foreground">Waits for (it starts once these are done)</legend>
+    <div className="flex max-h-40 flex-col overflow-y-auto rounded border px-2 py-1">{choices.map((x) => <label key={x.id} className="flex min-h-7 items-center gap-2 text-sm max-md:min-h-11">
+      <input type="checkbox" checked={value.includes(x.id)} onChange={(e) => onChange(e.target.checked ? [...value, x.id] : value.filter((id) => id !== x.id))}/>
+      <span className="min-w-0 truncate">{typeOf(board, x).name} #{x.n} {x.title}</span></label>)}</div>
+  </fieldset>;
+}
+
+// "Waits for #12, #13", each a link to that ticket
+function Waits({ ids, tickets, onOpen }) {
+  const list = (ids || []).map((id) => tickets.find((x) => x.id === id)).filter(Boolean);
+  return <span>Waits for {list.map((x, i) => <span key={x.id}>{i > 0 && ', '}<button type="button" className="underline max-md:min-h-11 max-md:px-1" title={x.title} onClick={() => onOpen(x.id)}>#{x.n}</button></span>)}</span>;
+}
+
+// how far the tickets inside one have got, in story points (in tickets while some are unsized)
+function Inside({ progress: { done, total, unit } }) {
+  const text = `${done} of ${total} ${total === 1 ? unit.slice(0, -1) : unit}`;
+  return <Progress value={done} max={total || 1} aria-label="Done inside" getAriaValueText={() => text} className="w-full gap-1">
+    <span className="text-xs text-muted-foreground tabular-nums">{text}</span>
+  </Progress>;
+}
+
+// a step's sessions: one for each ticket inside being built at once, else the step's own
+const sessionsOf = (s) => s?.open || (s ? [s] : []);
+
+const AGENT_TINT = { claude: 'text-claude', codex: 'text-codex', opencode: 'text-opencode' };
+
+// one mark for each agent at work, those that need you first; a "!" as well as the colour
+function Agents({ list }) {
+  if (!list?.length) return null;
+  const sorted = [...list].sort((a, b) => (b.state === 'needs') - (a.state === 'needs'));
+  const what = (a) => `${PROVIDERS[a.agent]}: ${a.sub ? `#${a.sub.n} ${a.sub.title}` : a.step}`;
+  const word = (a) => (a.state === 'needs' ? 'needs you' : 'working');
+  const more = sorted.slice(3);
+  return <span className="card-agents flex items-center gap-1">
+    {sorted.slice(0, 3).map((a) => { const Icon = AGENT_ICON[a.agent]; return <span key={a.session} className={`flex items-center ${AGENT_TINT[a.agent]}`} title={what(a)}>
+      <Icon className="size-3.5" aria-hidden="true"/>{a.state === 'needs' && <span className="text-xs font-bold text-warning" aria-hidden="true">!</span>}
+      <span className="sr-only">{what(a)}, {word(a)}. </span></span>; })}
+    {more.length > 0 && <span className="text-xs text-muted-foreground tabular-nums" title={more.map(what).join('\n')}><span aria-hidden="true">+{more.length}</span><span className="sr-only">{more.map((a) => `${what(a)}, ${word(a)}`).join('. ')}. </span></span>}
+  </span>;
+}
+
 function Card({ board, t, all, onOpen, onDrag }) {
   const parent = t.parent && all.find((x) => x.id === t.parent);
   return <button type="button" draggable={t.state !== 'running'} onDragStart={(e) => { e.dataTransfer.setData('text/plain', t.id); onDrag?.(t.id); }} onClick={() => onOpen(t.id)}
@@ -125,20 +186,19 @@ function Card({ board, t, all, onOpen, onDrag }) {
       {t.points != null && <span className="rounded-full bg-muted px-2 text-xs tabular-nums" title="Story points">{t.points}</span>}
       {t.priority === 'urgent' || t.priority === 'high' ? <span className="rounded-full bg-destructive/10 px-2 text-xs text-destructive" title={`${t.priority} priority`}>{t.priority === 'urgent' ? '!!' : '!'}</span> : null}
       <span className="flex-1"/>
+      <Agents list={t.agents}/>
       {t.author === 'ai' && <Bot className="size-3.5 text-muted-foreground" aria-label="Added by the AI"/>}
       {t.state !== 'idle' && <StatusDot state={DOT[t.needs ? 'needs' : t.state]}/>}
     </div>
     <span className="line-clamp-2 text-sm">{t.title}</span>
-    {(parent || t.children > 0) && <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      {parent && <span className="min-w-0 truncate">in {typeOf(board, parent).name} #{parent.n}</span>}
-      <span className="flex-1"/>
-      {t.children > 0 && <span className="tabular-nums" title="Done inside / inside">{t.closed}/{t.children}{t.childPoints ? ` · ${t.childPoints} pts` : ''}</span>}
-    </div>}
+    {parent && <span className="truncate text-xs text-muted-foreground">in {typeOf(board, parent).name} #{parent.n}</span>}
+    {t.children > 0 && <Inside progress={t.progress}/>}
+    {t.run && <span className="card-run flex items-center gap-1 text-xs"><RunState state={t.run.state}/></span>}
     {t.line && <span className={`truncate text-xs ${t.needs || t.state === 'failed' ? 'text-warning' : t.pr ? 'text-success' : 'text-muted-foreground'}`}>{t.line}</span>}
   </button>;
 }
 
-const blankTicket = (projects, initial) => ({ project: projects.filter((p) => p.cwd)[0]?.id || '', type: 'story', parent: '', title: '', text: '', points: '', priority: 'medium', labels: '', workflow: '', ...initial });
+const blankTicket = (projects, initial) => ({ project: projects.filter((p) => p.cwd)[0]?.id || '', type: 'story', parent: '', after: [], title: '', text: '', points: '', priority: 'medium', labels: '', workflow: '', ...initial });
 
 // value and onChange: the form is the New ticket screen's draft, shared with the chat beside it
 function TicketForm({ board, workflows, projects, tickets, initial, value, onChange, onDone, onCancel }) {
@@ -159,11 +219,12 @@ function TicketForm({ board, workflows, projects, tickets, initial, value, onCha
     catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
-    <Field id="tk-project" label="Project"><Pick id="tk-project" value={f.project} onChange={(project) => setF({ ...f, project, parent: '' })} items={usable.map((p) => [p.id, p.label])}/></Field>
-    <Field id="tk-type" label="Type"><Pick id="tk-type" value={f.type} onChange={(type) => setF({ ...f, type, parent: '' })} items={board.types.map((t) => [t.id, t.name])}/></Field>
+    <Field id="tk-project" label="Project"><Pick id="tk-project" value={f.project} onChange={(project) => setF({ ...f, project, parent: '', after: [] })} items={usable.map((p) => [p.id, p.label])}/></Field>
+    <Field id="tk-type" label="Type"><Pick id="tk-type" value={f.type} onChange={(type) => setF({ ...f, type, parent: '', after: [] })} items={board.types.map((t) => [t.id, t.name])}/></Field>
     <Field id="tk-title" label="Title" className="sm:col-span-2"><Input id="tk-title" value={f.title} maxLength={100} required onChange={(e) => setF({ ...f, title: e.target.value })}/></Field>
     <Field id="tk-text" label="What it is and what done looks like (Markdown)" className="sm:col-span-2"><Textarea id="tk-text" rows={6} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })}/></Field>
-    {ty.parents.length > 0 && <Field id="tk-parent" label="Inside"><Pick id="tk-parent" value={f.parent || NONE} onChange={(p) => setF({ ...f, parent: p === NONE ? '' : p })} items={[[NONE, 'Nothing'], ...parents.map((t) => [t.id, `${typeOf(board, t).name} #${t.n} ${t.title}`])]}/></Field>}
+    {ty.parents.length > 0 && <Field id="tk-parent" label="Inside"><Pick id="tk-parent" value={f.parent || NONE} onChange={(p) => setF({ ...f, parent: p === NONE ? '' : p, after: [] })} items={[[NONE, 'Nothing'], ...parents.map((t) => [t.id, `${typeOf(board, t).name} #${t.n} ${t.title}`])]}/></Field>}
+    {f.parent && <WaitsFor board={board} choices={waitChoices(tickets, f.parent)} value={f.after} onChange={(after) => setF({ ...f, after })}/>}
     {ty.points && <Field id="tk-points" label="Story points"><Pick id="tk-points" value={String(f.points || NONE)} onChange={(p) => setF({ ...f, points: p === NONE ? '' : p })} items={[[NONE, 'Not sized'], ...board.points.map((p) => [String(p), String(p)])]}/></Field>}
     {!f.parent && <Field id="tk-workflow" label="Workflow"><Pick id="tk-workflow" value={f.workflow || NONE} onChange={(w) => setF({ ...f, workflow: fromPick(w) })} items={workflowItems(board, workflows, f.type)}/></Field>}
     <Field id="tk-priority" label="Priority"><Pick id="tk-priority" value={f.priority} onChange={(priority) => setF({ ...f, priority })} items={PRIORITIES}/></Field>
@@ -254,20 +315,42 @@ function Questions({ questions, onSend }) {
   const set = (i, v) => setAnswers((old) => old.map((a, j) => (j === i ? v : a)));
   return <form className="ticket-questions flex flex-col gap-3 rounded-xl border border-l-2 border-l-warning p-3" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await onSend(answers); setBusy(false); }}>
     <h4 className="font-semibold">{questions.length > 1 ? `${questions.length} questions before it goes on` : 'One question before it goes on'}</h4>
-    {questions.map((q, i) => <div key={i} className="flex flex-col gap-1.5">
+    <div className={`grid gap-3 ${questions.length > 1 ? 'lg:grid-cols-2' : ''}`}>{questions.map((q, i) => <div key={i} className="flex min-w-0 flex-col gap-1.5">
       <Label htmlFor={`q-${i}`} className="text-sm whitespace-pre-wrap">{q.question}</Label>
       {q.options.length > 0 && <div className="flex flex-wrap gap-1.5" role="group" aria-label="Suggested answers">{q.options.map((o) => <Button key={o} type="button" size="sm" variant={answers[i] === o ? 'default' : 'outline'} className="h-auto min-h-7 max-w-full whitespace-normal text-left" aria-pressed={answers[i] === o} onClick={() => set(i, o)}>{o}</Button>)}</div>}
-      <Textarea id={`q-${i}`} rows={q.options.length ? 1 : 2} maxLength={4000} value={answers[i]} placeholder={q.options.length ? 'Pick one, or write your own answer' : 'Your answer'} onChange={(e) => set(i, e.target.value)}/>
-    </div>)}
+      <Textarea id={`q-${i}`} rows={q.options.length ? 1 : 2} className={q.options.length ? 'min-h-9' : ''} maxLength={4000} value={answers[i]} placeholder={q.options.length ? 'Pick one, or write your own answer' : 'Your answer'} onChange={(e) => set(i, e.target.value)}/>
+    </div>)}</div>
     <div><Button type="submit" disabled={busy || !answers.every((a) => a.trim())}>Send answers</Button></div>
   </form>;
 }
 
+// closed until you press it; the button says what it holds. It stays open through the refreshes.
+function Part({ label, className = '', children }) {
+  return <Collapsible className={`rounded-lg bg-muted/40 ${className}`}>
+    <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="h-auto min-h-7 w-full justify-start whitespace-normal text-left max-md:min-h-11 [&[data-panel-open]>svg]:rotate-90"/>}>
+      <ChevronRight className="transition-transform motion-reduce:transition-none" aria-hidden="true"/>{label}</CollapsibleTrigger>
+    <CollapsibleContent className="px-2 pb-2">{children}</CollapsibleContent>
+  </Collapsible>;
+}
+
+// a long description of a ticket under way shows its first lines
+function Description({ text, started }) {
+  const [all, setAll] = useState(false);
+  const long = started && (text.length > 300 || text.split('\n').length > 5);
+  if (!text) return <p className="text-sm text-muted-foreground">No description.</p>;
+  return <div className="ticket-text flex flex-col items-start gap-1">
+    <div className={`w-full ${long && !all ? 'max-h-24 overflow-hidden' : ''}`}><Markdown text={text}/></div>
+    {long && <Button size="sm" variant="ghost" className="max-md:min-h-11" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show less of the description' : 'Show the whole description'}</Button>}
+  </div>;
+}
+
 // it stopped: carry on where it was, with a word of advice if you like
 function Resume({ t, onSend }) {
+  const why = (t.workflow?.nodes || []).filter((n) => t.steps?.[n.id]?.state === 'failed' && t.steps[n.id].line).map((n) => `${n.name}: ${t.steps[n.id].line}`);
   const [note, setNote] = useState('');
   return <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3">
     <p className="text-sm">{t.line}</p>
+    {why.map((w) => <p key={w} className="text-sm break-words text-destructive">{w}</p>)}
     <Field id="tk-note" label="Anything it should know? (optional)"><Textarea id="tk-note" rows={2} maxLength={4000} value={note} onChange={(e) => setNote(e.target.value)}/></Field>
     <div><Button size="sm" onClick={() => onSend(note)}>Continue</Button></div>
   </div>;
@@ -286,13 +369,22 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const saveEdit = () => act('edit', { fields: { ...edit, ...('labels' in edit ? { labels: edit.labels.split(',').map((l) => l.trim()).filter(Boolean) } : {}) } }).then((ok) => ok && setEdit(null));
   const firstWork = board.columns.find((c) => c.role === 'work');
   const runnable = !!(t.steps || t.workflowId);
-  const asking = t.workflow?.nodes.find((n) => t.steps[n.id]?.state === 'asking');
-  const permit = t.steps && Object.values(t.steps).find((s) => s.live?.ask?.kind === 'permission');
+  const asking = t.workflow?.nodes.map((n) => ({ id: n.id, at: sessionsOf(t.steps[n.id]).find((r) => r.state === 'asking') })).find((x) => x.at);
+  // a session that waits for you: the one asking for permission first, as that can be answered here
+  const sessions = t.steps ? Object.values(t.steps).flatMap(sessionsOf) : [];
+  const needy = sessions.find((s) => s.live?.ask?.kind === 'permission') || sessions.find((s) => s.live?.state === 'needs');
+  const permit = needy?.live.ask?.kind === 'permission' && needy;
+  const gated = t.workflow?.nodes.filter((n) => t.steps?.[n.id]?.state === 'gated') || [];
   const done = board.columns.find((c) => c.role === 'done')?.id;
   const parent = t.parent && tickets.find((x) => x.id === t.parent);
   const childTypes = board.types.filter((x) => x.parents.includes(t.type));
   const set = (k) => (v) => setEdit({ ...edit, [k]: v });
-  return <div className="flex flex-col gap-6">
+  // tickets this run gave up on while it carries on with the others
+  const lost = t.state === 'running' ? t.inside.filter((k) => k.work?.state === 'failed' && k.column !== done) : [];
+  const reported = t.steps ? t.workflow.nodes.filter((n) => t.steps[n.id]?.notes || t.steps[n.id]?.rounds?.length) : [];
+  const graph = t.steps && ticketGraph(t, done);
+  const live = graph?.nodes.map(({ session, ticket, ...n }) => ({ ...n, onOpen: session ? () => onSession(session) : ticket ? () => onOpen(ticket) : undefined }));
+  return <div className="flex flex-col gap-4">
     <div className="flex flex-wrap items-center gap-2">
       <TypeTag board={board} t={t}/>
       {t.author === 'ai' && <Badge variant="outline"><Bot/>Added by the AI</Badge>}
@@ -306,17 +398,12 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         : <div className="w-44"><Pick label="Move to" value={t.column} onChange={(column) => act('move', { column })} items={board.columns.map((c) => [c.id, c.id === t.column ? `In ${c.name}` : `Move to ${c.name}`])}/></div>}
       {t.state !== 'running' && <Button size="sm" variant="ghost" onClick={() => { if (t.children && !sure) return setSure(true); act('remove').then((ok) => ok && onOpen(parent ? parent.id : '')); }}><Trash2/>{sure ? `Forget it and the ${t.inside.length} inside?` : 'Forget'}</Button>}
     </div>
-    {asking && <Questions key={t.steps[asking.id].questions.map((q) => q.question).join()} questions={t.steps[asking.id].questions} onSend={(answers) => act('answer', { step: asking.id, answers })}/>}
-    {permit && <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="text-sm font-semibold">{permit.live.ask.title}</p>
-      {permit.live.ask.detail && <pre className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{permit.live.ask.detail}</pre>}
-      <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
-        <Button size="sm" variant="ghost" onClick={() => onSession(permit.session)}>Open chat</Button></div></div>}
-    {(t.state === 'failed' || t.state === 'stopped') && <Resume t={t} onSend={(note) => act('continue', { note })}/>}
     {edit ? <div className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2">
       <Field id="ed-title" label="Title" className="sm:col-span-2"><Input id="ed-title" value={edit.title} maxLength={100} onChange={(e) => set('title')(e.target.value)}/></Field>
       <Field id="ed-text" label="Description (Markdown)" className="sm:col-span-2"><Textarea id="ed-text" rows={8} value={edit.text} onChange={(e) => set('text')(e.target.value)}/></Field>
       <Field id="ed-type" label="Type"><Pick id="ed-type" value={edit.type} onChange={set('type')} items={board.types.map((x) => [x.id, x.name])}/></Field>
-      <Field id="ed-parent" label="Inside"><Pick id="ed-parent" value={edit.parent || NONE} onChange={(p) => set('parent')(p === NONE ? '' : p)} items={[[NONE, 'Nothing'], ...tickets.filter((x) => x.project === t.project && x.id !== t.id && typeOf(board, edit).parents.includes(x.type)).map((x) => [x.id, `${typeOf(board, x).name} #${x.n} ${x.title}`])]}/></Field>
+      <Field id="ed-parent" label="Inside"><Pick id="ed-parent" value={edit.parent || NONE} onChange={(p) => { const parent = p === NONE ? '' : p; setEdit({ ...edit, parent, after: parent === t.parent ? t.after : [] }); }} items={[[NONE, 'Nothing'], ...tickets.filter((x) => x.project === t.project && x.id !== t.id && typeOf(board, edit).parents.includes(x.type)).map((x) => [x.id, `${typeOf(board, x).name} #${x.n} ${x.title}`])]}/></Field>
+      {edit.parent && !t.started && <WaitsFor board={board} choices={waitChoices(tickets, edit.parent, t.id)} value={edit.after} onChange={set('after')}/>}
       {typeOf(board, edit).points && <Field id="ed-points" label="Story points"><Pick id="ed-points" value={edit.points == null || edit.points === '' ? NONE : String(edit.points)} onChange={(p) => set('points')(p === NONE ? '' : p)} items={[[NONE, 'Not sized'], ...board.points.map((p) => [String(p), String(p)])]}/></Field>}
       <Field id="ed-priority" label="Priority"><Pick id="ed-priority" value={edit.priority} onChange={set('priority')} items={PRIORITIES}/></Field>
       <Field id="ed-labels" label="Labels, separated by commas"><Input id="ed-labels" value={edit.labels} onChange={(e) => set('labels')(e.target.value)}/></Field>
@@ -324,49 +411,62 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       <div className="flex gap-2 sm:col-span-2"><Button size="sm" onClick={saveEdit}>Save</Button><Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Cancel</Button></div>
     </div> : <div className="flex flex-col gap-1">
       <div className="flex items-start gap-2"><h3 className="min-w-0 flex-1 text-lg font-semibold tracking-tight">{t.title}</h3>
-        <Button size="sm" variant="ghost" onClick={() => setEdit({ title: t.title, text: t.text, type: t.type, parent: t.parent, points: t.points, priority: t.priority, labels: (t.labels || []).join(', '), ...(!t.steps ? { workflow: t.chosen || '' } : {}) })}>Edit</Button></div>
+        <Button size="sm" variant="ghost" onClick={() => setEdit({ title: t.title, text: t.text, type: t.type, parent: t.parent, after: t.after, points: t.points, priority: t.priority, labels: (t.labels || []).join(', '), ...(!t.steps ? { workflow: t.chosen || '' } : {}) })}>Edit</Button></div>
       <p className="text-xs text-muted-foreground">
         {projects.find((p) => p.id === t.project)?.label || t.project}{parent && <> · in <button type="button" className="underline" onClick={() => onOpen(parent.id)}>{typeOf(board, parent).name} #{parent.n}</button></>}
         {t.points != null && ` · ${t.points} points`} · {t.priority} priority{t.labels?.length ? ` · ${t.labels.join(', ')}` : ''} · added {when(t.created)}
         {t.branch && <> · branch <code>{t.branch}</code></>}
       </p>
-      {t.text ? <Markdown text={t.text}/> : <p className="text-sm text-muted-foreground">No description.</p>}
+      {t.after.length > 0 && <p className="ticket-waits text-xs text-muted-foreground"><Waits ids={t.after} tickets={tickets} onOpen={onOpen}/></p>}
+      {!t.started && <Description text={t.text}/>}
     </div>}
+    {asking && <Questions key={asking.at.questions.map((q) => q.question).join()} questions={asking.at.questions} onSend={(answers) => act('answer', { step: asking.id, answers })}/>}
+    {permit && <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="text-sm font-semibold">{permit.live.ask.title}</p>
+      {permit.live.ask.detail && <pre className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{permit.live.ask.detail}</pre>}
+      <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
+        <Button size="sm" variant="ghost" onClick={() => onSession(permit.session)}>Open chat</Button></div></div>}
+    {needy && !permit && <div className="ticket-needs flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm break-words">Needs you: {needy.live.line}</p><Button size="sm" onClick={() => onSession(needy.session)}>Open chat</Button></div>}
+    {gated.map((n) => <div key={n.id} className="ticket-gate flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm">{n.name} waits for your OK to start.</p><Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button></div>)}
+    {(t.state === 'failed' || t.state === 'stopped') && <Resume t={t} onSend={(note) => act('continue', { note })}/>}
+    {lost.length > 0 && <p className="ticket-lost rounded-xl border border-l-2 border-l-destructive p-3 text-sm">Could not be built: {lost.map((k, i) => <span key={k.id}>{i > 0 && ', '}<button type="button" className="underline max-md:min-h-11 max-md:px-1" onClick={() => onOpen(k.id)}>#{k.n} {k.title}</button></span>)}</p>}
     <Problem>{error || t.error}</Problem>
-    {t.qa?.length > 0 && <details className="rounded-lg bg-muted/40 px-3 py-2"><summary className="cursor-pointer text-xs">What you decided ({t.qa.length})</summary>
-      <dl className="flex flex-col gap-1 py-1 text-sm">{t.qa.map((x, i) => <div key={i}><dt className="text-muted-foreground">{x.q}</dt><dd>{x.a}</dd></div>)}</dl></details>}
-    {t.work?.notes && <section className="flex flex-col gap-1"><div className="flex items-center gap-2"><h4 className="flex-1 text-xs font-semibold text-muted-foreground">What was built</h4>{t.work.session && <Button size="sm" variant="ghost" onClick={() => onSession(t.work.session)}>Open chat</Button>}</div><Markdown text={t.work.notes}/></section>}
-
+    {(t.steps || t.children > 0) && <section className="ticket-run flex flex-col gap-2">
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-1">
+        {t.steps && <h4 className="text-xs font-semibold text-muted-foreground">Workflow · {t.workflow.name}</h4>}
+        {t.children > 0 && <div className="min-w-40 flex-1"><Inside progress={t.progress}/></div>}
+      </div>
+      {t.steps && <LiveView nodes={live} links={graph.links} label="Live view of the run"/>}
+    </section>}
+    {t.run && <section className="ticket-pipeline flex flex-col gap-2" aria-label="Build and deploy">
+      <h4 className="text-xs font-semibold text-muted-foreground">Build and deploy</h4>
+      <RunView key={t.run.id} id={t.run.id} onOpen={onOpen} onChanged={load}/>
+    </section>}
+    {!edit && t.started && <Description text={t.text} started/>}
+    {(reported.length > 0 || t.work?.notes || t.qa?.length > 0) && <div className="ticket-parts flex flex-col gap-1">
+      {reported.map((n) => { const s = t.steps[n.id]; return <Fragment key={n.id}>
+        {s.notes && <Part label={`${n.name}’s report`}><Markdown text={s.notes}/></Part>}
+        {s.rounds?.map((r, i) => <Part key={i} className="ticket-round" label={`${n.name} sent it back (${i + 1}): ${r.fixed ? 'fixed' : s.fix && s.state === 'running' && i === s.rounds.length - 1 ? 'being fixed' : 'not fixed yet'}`}>
+          <div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {n.name} found</h5>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div><Markdown text={r.found}/>
+          {r.fixed && <><div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {t.workflow.nodes.find((x) => x.id === n.back)?.name} did about it</h5>{r.fixedBy && <Button size="xs" variant="ghost" onClick={() => onSession(r.fixedBy)}>Open chat</Button>}</div><Markdown text={r.fixed}/></>}
+        </Part>)}
+      </Fragment>; })}
+      {t.work?.notes && <Part label="What was built">{t.work.session && <Button size="sm" variant="ghost" onClick={() => onSession(t.work.session)}>Open chat</Button>}<Markdown text={t.work.notes}/></Part>}
+      {t.qa?.length > 0 && <Part label={`What you decided (${t.qa.length})`}>
+        <dl className="flex flex-col gap-1 py-1 text-sm">{t.qa.map((x, i) => <div key={i}><dt className="text-muted-foreground">{x.q}</dt><dd>{x.a}</dd></div>)}</dl></Part>}
+    </div>}
     {(t.inside.length > 0 || childTypes.length > 0) && <section className="flex flex-col gap-1">
-      <div className="flex items-center gap-2"><h4 className="flex-1 text-xs font-semibold text-muted-foreground">Inside ({t.closed}/{t.children} done{t.childPoints ? ` · ${t.childPoints} points` : ''})</h4>
+      <div className="flex items-center gap-2"><h4 className="flex-1 text-xs font-semibold text-muted-foreground">Inside</h4>
         {childTypes.length > 0 && <Button size="sm" variant="ghost" onClick={() => setAdding(!adding)}><Plus/>Add inside</Button>}</div>
       {adding && <div className="rounded border p-3"><TicketForm board={board} workflows={workflows} projects={projects} tickets={tickets} initial={{ project: t.project, type: childTypes[0].id, parent: t.id }}
         onDone={() => { setAdding(false); load(); onChanged('add'); }} onCancel={() => setAdding(false)}/></div>}
-      <ul className="ticket-inside flex flex-col divide-y rounded-xl border empty:hidden">{t.inside.map((k) => { const chat = k.work?.session || (k.steps && Object.values(k.steps).findLast((s) => s.session)?.session); return <li key={k.id} className="flex items-center pr-1 hover:bg-accent" style={{ paddingLeft: `${k.depth}rem` }}>
+      <ul className="ticket-inside flex flex-col divide-y rounded-xl border empty:hidden">{t.inside.map((k) => { const chat = k.work?.session || (k.steps && Object.values(k.steps).findLast((s) => s.session)?.session); return <li key={k.id} className="flex flex-wrap items-center pr-1 hover:bg-accent" style={{ paddingLeft: `${k.depth}rem` }}>
         <button type="button" className="flex min-h-[var(--row)] min-w-0 flex-1 items-center gap-2 px-3 py-1 text-left" onClick={() => onOpen(k.id)}>
           <StatusDot state={k.column === done ? 'finished' : DOT[k.work?.state || k.state]}/><TypeTag board={board} t={k}/><span className="min-w-0 flex-1 truncate text-sm">{k.title}</span>
           <span className="text-xs text-muted-foreground">{k.column === done ? 'Done' : { running: 'Building', failed: 'Failed', stopped: 'Stopped' }[k.work?.state] || (k.steps ? k.line || k.state : '')}</span></button>
-        {chat && <Button size="xs" variant="ghost" onClick={() => onSession(chat)}>Open chat</Button>}</li>; })}</ul>
+        {chat && <Button size="xs" variant="ghost" onClick={() => onSession(chat)}>Open chat</Button>}
+        {k.after.length > 0 && <p className="basis-full px-3 pb-1 text-xs text-muted-foreground"><Waits ids={k.after} tickets={tickets} onOpen={onOpen}/></p>}</li>; })}</ul>
     </section>}
 
-    {t.steps && <section className="flex flex-col gap-2">
-      <h4 className="text-xs font-semibold text-muted-foreground">Workflow · {t.workflow.name}</h4>
-      <ReactFlowProvider><Graph wf={t.workflow} board={board} states={t.steps} onSelect={(sid) => t.steps[sid]?.session && onSession(t.steps[sid].session)}/></ReactFlowProvider>
-      <ol className="flex flex-col divide-y rounded-xl border">{t.workflow.nodes.map((n) => { const s = t.steps[n.id] || {}; return <li key={n.id} className="flex flex-col gap-1 px-3 py-2">
-        <div className="flex items-center gap-2">
-          <StatusDot state={DOT[s.live?.state === 'needs' ? 'needs' : s.state] || ''}/>
-          <div className="min-w-0 flex-1"><div className="text-sm font-medium">{n.name}</div>
-            <div className={`text-xs text-muted-foreground ${s.state === 'failed' ? 'break-words' : 'truncate'}`}>{s.state === 'gated' ? 'Waiting for your OK to start' : s.state === 'asking' ? 'Waiting for your answers' : s.state === 'running' && (s.sub || s.fix) ? t.line : s.live?.state === 'needs' ? `Needs you: ${s.live.line}` : s.live?.line || s.line || s.state}</div></div>
-          {s.state === 'gated' && <Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button>}
-          {s.session && <Button size="sm" variant="ghost" onClick={() => onSession(s.session)}>Open chat</Button>}
-        </div>
-        {s.rounds?.map((r, i) => <details key={i} className="ticket-round rounded bg-muted/40 px-2 py-1"><summary className="cursor-pointer text-xs">Sent back {i + 1}: {r.fixed ? 'fixed' : s.fix && s.state === 'running' && i === s.rounds.length - 1 ? 'being fixed' : 'not fixed yet'}</summary>
-          <div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {n.name} found</h5>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div><Markdown text={r.found}/>
-          {r.fixed && <><div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {t.workflow.nodes.find((x) => x.id === n.back)?.name} did about it</h5>{r.fixedBy && <Button size="xs" variant="ghost" onClick={() => onSession(r.fixedBy)}>Open chat</Button>}</div><Markdown text={r.fixed}/></>}
-        </details>)}
-        {s.notes && <details open={n.id === t.workflow.nodes[0].id} className="rounded bg-muted/40 px-2 py-1"><summary className="cursor-pointer text-xs">Report</summary><Markdown text={s.notes}/></details>}
-      </li>; })}</ol>
-    </section>}
     {!t.steps && runnable && !t.parent && <p className="text-xs text-muted-foreground">Not started. Press Start: it is planned, asks you what it needs to know, and runs “{workflows.find((w) => w.id === t.workflowId)?.name}” in its own worktree to a pull request.</p>}
   </div>;
 }
@@ -377,7 +477,11 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
   const visible = tickets.filter((t) => !t.nested); // what is inside a ticket shows in it
   const [col, setCol] = useState(board.columns[0]?.id);
   const [over, setOver] = useState('');
-  const busy = (c) => tickets.filter((t) => t.steps && Object.entries(t.steps).some(([id, s]) => s.state === 'running' && t.workflow.nodes.find((n) => n.id === id)?.column === c.id)).length;
+  // sessions running here, as the service counts them for the limit: while a step's findings are fixed, the builder's column has them
+  const busy = (c) => tickets.reduce((all, t) => all + Object.entries(t.steps || {}).reduce((n, [id, s]) => {
+    const node = t.workflow.nodes.find((x) => x.id === id), by = s.fix ? t.workflow.nodes.find((x) => x.id === node?.back) : node;
+    return n + (by?.column === c.id ? sessionsOf(s).filter((r) => r.state === 'running').length : 0);
+  }, 0), 0);
   const sort = (list) => [...list].sort((a, b) => ['urgent', 'high', 'medium', 'low'].indexOf(a.priority) - ['urgent', 'high', 'medium', 'low'].indexOf(b.priority) || b.updated - a.updated);
   const column = (c) => { const list = sort(visible.filter((t) => t.column === c.id)); return <section key={c.id} aria-label={c.name}
     className={`board-column flex min-h-0 flex-col gap-2 rounded-xl bg-muted/40 p-2 ${narrow ? '' : 'w-72 shrink-0'} ${over === c.id ? 'ring-2 ring-ring' : ''}`}
@@ -400,10 +504,11 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
 export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSession, onAnswer, ticket, onTicket, drawChat, refresh }) {
   const { data, error, load, setData } = useBoard();
   const narrow = useNarrow();
-  const [screen, setScreen] = useState('board'); // board | new | workflows | settings
-  const view = ticket ? 'ticket' : screen;
-  useEffect(() => { if (newTicket) { setScreen('new'); onNewTicket?.(); } }, [newTicket, onNewTicket]); // the palette's New ticket
-  const setView = (v) => { setScreen(v); if (ticket) onTicket(''); };
+  const [screen, setScreen] = useState('board'); // board | new | workflows | pipelines | settings
+  const run = ticket.startsWith('p_') ? ticket : ''; // a notice about a run no ticket started
+  const view = run ? 'pipelines' : ticket ? 'ticket' : screen;
+  useEffect(() => { if (newTicket) { if (mayLeave()) setScreen('new'); onNewTicket?.(); } }, [newTicket, onNewTicket]); // the palette's New ticket
+  const setView = (v) => { if (!mayLeave()) return; setScreen(v); if (ticket) onTicket(''); }; // a pipeline's unsaved steps ask first
   const openTicket = (id) => { setScreen('board'); onTicket(id); };
   const [project, setProject] = useState('');
   const [query, setQuery] = useState('');
@@ -420,6 +525,7 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
         <Input aria-label="Filter tickets" className="h-8 w-36 max-md:h-11 max-md:w-auto max-md:flex-1" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)}/>
       </div>}
       <Button size="sm" variant={view === 'workflows' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'workflows' ? 'board' : 'workflows')}><Workflow/>Workflows</Button>
+      <Button size="sm" variant={view === 'pipelines' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'pipelines' ? 'board' : 'pipelines')}><Rocket/>Pipelines</Button>
       <Button size="sm" variant={view === 'settings' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'settings' ? 'board' : 'settings')} aria-label="Board settings"><Settings2/></Button>
       <Button size="sm" onClick={() => setView('new')}><Plus/>New ticket</Button>
     </header>
@@ -431,8 +537,9 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
         : <Empty className="tickets-empty border"><EmptyHeader><EmptyMedia variant="icon"><SquareKanban/></EmptyMedia><EmptyTitle>No tickets yet</EmptyTitle><EmptyDescription>Say what you want and start it. The AI plans it, asks what it needs to know, builds and reviews it, and opens a pull request.</EmptyDescription></EmptyHeader><EmptyContent><Button onClick={() => setView('new')}><Plus data-icon="inline-start"/>New ticket</Button></EmptyContent></Empty>)}
       {data && view === 'new' && <NewTicket board={data.board} workflows={data.workflows} projects={projects} tickets={data.tasks} initial={project ? { project } : {}} narrow={narrow} drawChat={drawChat} refresh={refresh} onDone={(t) => { load(); openTicket(t.id); }} onCancel={() => setView('board')}/>}
       {data && view === 'workflows' && <WorkflowEditor workflows={data.workflows} board={data.board} narrow={narrow} onSaved={setData} drawChat={drawChat} refresh={refresh}/>}
+      {data && view === 'pipelines' && <Pipelines projects={projects} initial={project} run={run} onOpen={openTicket}/>}
       {data && view === 'settings' && <Settings board={data.board} workflows={data.workflows} onSaved={(d) => { setData(d); setView('board'); }}/>}
-      {data && ticket && <TicketDetail key={ticket} id={ticket} board={data.board} workflows={data.workflows} projects={projects} tickets={data.tasks} onOpen={openTicket} onSession={onSession} onAnswer={onAnswer} onChanged={() => load()}/>}
+      {data && view === 'ticket' && <TicketDetail key={ticket} id={ticket} board={data.board} workflows={data.workflows} projects={projects} tickets={data.tasks} onOpen={openTicket} onSession={onSession} onAnswer={onAnswer} onChanged={() => load()}/>}
     </div>
   </section>;
 }

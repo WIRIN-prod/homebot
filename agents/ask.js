@@ -1,5 +1,5 @@
 // A one-question endpoint for apps: text in, a model's answer out. No tools, no files, no sessions.
-// With `tasks`, also the three calls the task flow makes to walk a task's steps. With `apps`, also the notifications the apps send.
+// With `tasks`, also the three calls the task flow makes to walk a task's steps (or, with `pipelines`, a pipeline run's). With `apps`, also the notifications the apps send.
 // It listens on the Docker network's gateway only, so the apps' worker can reach it and nothing else can.
 import crypto from 'node:crypto';
 import http from 'node:http';
@@ -11,7 +11,7 @@ export const notifyKey = (key, app) => crypto.createHmac('sha256', key).update(`
 // where the programs in the Docker network reach this endpoint; empty when it is not set up
 export const askUrl = () => (process.env.ASK_BIND && process.env.ASK_KEY ? `http://${process.env.ASK_BIND}:${Number(process.env.ASK_PORT) || 7692}` : '');
 // run(prompt, model, system): the answer (helpers.js)
-export function createAskServer({ key, run, tasks = null, apps = null }) {
+export function createAskServer({ key, run, tasks = null, pipelines = null, apps = null }) {
   if (!key || key.length < 16) throw new Error('ASK_KEY must be at least 16 characters.');
   const reply = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   return http.createServer((req, res) => {
@@ -27,8 +27,9 @@ export function createAskServer({ key, run, tasks = null, apps = null }) {
         try { return reply(res, 200, apps.notify(app, b || {})); }
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }
       }
-      if (task) { // the task flow walking a task's steps
-        try { return reply(res, 200, await (task === 'order' ? tasks.order(String(b.task)) : tasks[task](String(b.task), String(b.step)))); }
+      if (task) { // the task flow walking a task's steps, or a pipeline run's (its ids start with p_)
+        const walked = pipelines && String(b.task).startsWith('p_') ? pipelines : tasks;
+        try { return reply(res, 200, await (task === 'order' ? walked.order(String(b.task)) : walked[task](String(b.task), String(b.step)))); }
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }
       }
       const model = b.model || 'sonnet';
@@ -40,11 +41,11 @@ export function createAskServer({ key, run, tasks = null, apps = null }) {
 }
 
 // listens when ASK_BIND (the gateway address) and ASK_KEY are set; keeps trying while that address does not exist yet
-export function listenAsk({ bind = process.env.ASK_BIND, key = process.env.ASK_KEY, port = Number(process.env.ASK_PORT) || 7692, log = console.log, run, tasks = null, apps = null } = {}) {
+export function listenAsk({ bind = process.env.ASK_BIND, key = process.env.ASK_KEY, port = Number(process.env.ASK_PORT) || 7692, log = console.log, run, tasks = null, pipelines = null, apps = null } = {}) {
   if (!bind || !key) return () => {};
   let stopped = false, server, timer;
   const start = () => {
-    server = createAskServer({ key, run, tasks, apps });
+    server = createAskServer({ key, run, tasks, pipelines, apps });
     server.once('error', (e) => { log(`ask endpoint on ${bind}:${port}: ${e.code || e.message}; trying again in 30 s`); if (!stopped) timer = setTimeout(start, 30_000); });
     server.listen(port, bind, () => log(`ask endpoint on ${bind}:${port}`));
   };

@@ -305,3 +305,13 @@ test('Codex: effort and images go with the turn; context, MCP, compact and fork 
   assert.equal(await codex.fork('t1', 'i1'), '');
   assert.deepEqual(codexItem({ type: 'reasoning', id: 'r', summary: ['Thinking it through'], content: [] }), { id: 'r', kind: 'thinking', text: 'Thinking it through' });
 });
+
+test('the service knows which chats a restart would stop', async (t) => {
+  const { hub } = setup(t);
+  assert.deepEqual(hub.active(), []);
+  await hub.create({ provider: 'claude', cwd: '/', text: 'please wait', mode: 'ask' }); // the stand-in never answers this
+  const [busy] = hub.active();
+  assert.deepEqual([hub.state(busy.chat).state, busy.title], ['working', 'please wait']);
+  hub.release(busy.chat);
+  assert.deepEqual(hub.active(), []);
+});
