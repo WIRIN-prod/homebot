@@ -2,12 +2,12 @@
 // notices. Two checks, and both must pass: the rules here, and row-level security, which says which rows are theirs.
 // permissions.js says what a role may do at all; this says on whose records.
 import { fail } from './check.js';
-import { may, roleOf } from './permissions.js';
+import { may, roleOf, SERVER_WIDE } from './permissions.js';
 
 const BOARD = (s) => !!(s.ticket || s.workflow || s.newTicket); // a chat of the board's: its team's, not one person's
 const yes = () => true;
 // no accounts (stand-ins and tests): there is nobody to keep anything from
-export const EVERYTHING = { user: undefined, can: yes, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, byRank: () => false, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes, seeApp: yes, useApp: yes, leadsApp: yes, runsServer: true };
+export const EVERYTHING = { user: undefined, can: yes, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, byRank: () => false, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes, seeApp: yes, useApp: yes, leadsApp: yes, runsServer: true, home: true };
 
 export function createAccess({ db, workspace, stored = () => false, saved = async () => {}, appOwners = null }) {
   return async (who) => {
@@ -39,8 +39,8 @@ function person(user, { org, owner, home, teams, projects, sessions, schedules, 
   const ofProject = (p) => (p.team ? member(p.team) : mine(p));
   const shared = (x) => !!x.team && (admin || member(x.team));
   const me = {
-    user, role, admin, mine, owner,
-    can: (permission) => may(role, permission),
+    user, role, admin, mine, owner, home,
+    can: (permission) => may(role, permission) && (home || !SERVER_WIDE.includes(permission)),
     // the server's own things that are nobody's in particular (Prefect): the first organisation's administrators
     runsServer: home && admin,
     // an app: the database lists those of their own and their teams'. One Prefect still runs (no row) is the server's

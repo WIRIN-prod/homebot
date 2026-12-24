@@ -529,3 +529,8 @@ What this note settles beyond the ticket titles, so no part is left between two 
   app secrets in, as a removed app goes to a trash folder). `/api/secrets` sets, lists and removes; screens come with
   #124, as does a read for the server itself, with nobody signed in (mail). `hide()` cleans errors, the service's error
   log, notices and pipeline output; agents' tool answers lose only values read from the store.
+- #115: `agents/test/boundaries.test.js` tries every route of the list as the wrong person (two organisations, two teams,
+  each role), and `test/stage.sh boundaries` does it through Caddy. What is the server's own (terminals, the file library
+  and project files, the shared agent settings and sign-ins, whole-server figures, Prefect; `SERVER_WIDE` in
+  `permissions.js`) is the first organisation's only, until workspaces divide it. Still open until part 6: whoever may
+  chat or use a terminal reaches any folder on the server, and a project may name any folder.

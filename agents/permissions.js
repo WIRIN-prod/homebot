@@ -32,6 +32,10 @@ export const PERMISSIONS = Object.keys(TABLE);
 // routes that are no person's: they check for themselves (public), or take an agent's tool call, believed by the chat's own key
 export const OPEN = ['public', 'tool'];
 
+// What these open is this server's own, shared by everyone on it: its shell, its files, the agents' one set of settings
+// and sign-ins. Until workspaces (part 6) divide it, it is the first organisation's and no other's.
+export const SERVER_WIDE = ['terminal', 'files', 'tools', 'providers', 'cost.all', 'server'];
+
 export const may = (role, permission) => !!TABLE[permission]?.[ROLES.indexOf(role)];
 export const allowed = (role) => PERMISSIONS.filter((p) => may(role, p));
 

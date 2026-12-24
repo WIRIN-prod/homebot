@@ -49,7 +49,7 @@ import { createGate } from './gate.js';
 import { createAuth } from './auth.js';
 import { appsFor, createAppOwners } from './app-owners.js';
 import { createTeams } from './teams.js';
-import { allowed, may, OPEN, PERMISSIONS, reason, roleFor } from './permissions.js';
+import { allowed, may, OPEN, PERMISSIONS, reason, roleFor, SERVER_WIDE } from './permissions.js';
 import { createAudit, ROUTES, targetOf } from './audit.js';
 import { createLive, handOver, owned, stopPerson } from './removal.js';
 import { terminalProxy } from './terminal-proxy.js';
@@ -105,7 +105,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const providers = opencode &&createProviders({ oc: opencode, config: opencodeConfig, tasks });
   // asked at every request, so a changed role counts from the next one
   const roleOf = (who) => { if (!db) throw fail(503, 'What you may do cannot be checked without the database.'); return roleFor(db, who); };
-  const refused = (permission) => Object.assign(fail(403, reason(permission)), { permission });
+  const refused = (permission, why = reason(permission)) => Object.assign(fail(403, why), { permission });
+  // the role says what kind of thing; what is the server's own is also only the first organisation's
+  const holds = async (who, permission, role) => may(role || await roleOf(who), permission) && (!SERVER_WIDE.includes(permission) || (await access(who)).home);
   // what goes to an agent never carries a value from the secret store
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data, res.toAgent ? (k, v) => (typeof v === 'string' ? hideKnown(v) : v) : undefined)); };
 
@@ -300,6 +302,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     try {
       who = await auth.who(req.headers);
       if (who) can = allowed(await roleOf(who));
+      if (who && !(await access(who)).home) can = can.filter((p) => !SERVER_WIDE.includes(p));
     } catch (e) { if (!pages) throw e; who = null; }
     if (!pages) {
       const h = (name) => req.headers[name];
@@ -518,7 +521,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   });
   const inFolder = async (url, me) => folder(url.searchParams.get('cwd'), await me());
   get('/api/catalog', 'see', async ({ res, url, me }) => send(res, 200, await hub.catalog(url.searchParams.get('provider'), await inFolder(url, me))));
-  get('/api/usage', 'see', async ({ res, url }) => send(res, 200, { windows: await hub.usage(url.searchParams.get('provider')) }));
+  get('/api/usage', 'see', async ({ res, url, me }) => { // what is left of the server's own sign-ins
+    if (!(await me()).home) throw fail(403, 'These figures are for the organisation this server belongs to.');
+    send(res, 200, { windows: await hub.usage(url.searchParams.get('provider')) });
+  });
   get('/api/usage/history', 'cost.all', async ({ res, url }) => send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode)));
   get('/api/files', 'files', async ({ res, url, me }) => send(res, 200, { files: await findFiles(await inFolder(url, me), (url.searchParams.get('q') || '').slice(0, 200)) }));
   get('/api/changes', 'files', async ({ res, url, me }) => send(res, 200, await changes(await inFolder(url, me))));
@@ -822,7 +828,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     let role, asked;
     const by = who ? { user: who.user, org: who.org, session: who.id } : chat ? { actor: 'agent', ref: chat.key, ...chatBy(chat.key) } : {};
     const entry = { ...by, address: chat ? '' : addressOf(req), request: crypto.randomUUID() };
-    const need = async (permission) => { if (who && !may(await (role ||= roleOf(who)), permission)) throw refused(permission); };
+    const need = async (permission) => {
+      if (!who || await holds(who, permission, await (role ||= roleOf(who)))) return;
+      throw may(await role, permission) ? refused(permission, 'This belongs to the organisation this server is for.') : refused(permission);
+    };
     let action = found.audit;
     try {
       if (!['account', 'tool'].includes(found.permission)) await need(found.permission);
@@ -856,7 +865,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (res.headersSent) return res.end();
     send(res, e.status || 500, { error: hide(e.status ? e.message : `Something went wrong: ${e.message}`), permission: e.permission });
   }));
-  const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), record, allowed: async (who) => may(await roleOf(who), 'terminal') });
+  const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), record, allowed: (who) => holds(who, 'terminal') });
   Object.assign(server, { routes, register: on, secrets });
   server.on('upgrade', (req, socket, head) => terminal(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
   return server;

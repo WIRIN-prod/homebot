@@ -50,8 +50,11 @@ test('a private project, chat and schedule are there for their person only', { s
     assert.deepEqual((await s.json(other, '/api/chats')).chats, [], other.email);
     assert.deepEqual((await s.json(other, '/api/chats/search?q=zebra')).chats, [], other.email);
     assert.deepEqual(await s.json(other, '/api/build?project=mine'), { build: null });
-    assert.deepEqual(await s.json(other, `/api/git?cwd=${encodeURIComponent(cwd)}`), { repo: false });
-    for (const route of reads) assert.equal(await s.status(other, route), 404, `${other.email} reads ${route}`);
+    // another organisation is refused the server's files and settings outright, before any question of whose
+    const elsewhere = other === s.eve, files = /^\/api\/(files|changes|memory|diff)\?/;
+    if (elsewhere) assert.equal(await s.status(other, `/api/git?cwd=${encodeURIComponent(cwd)}`), 403);
+    else assert.deepEqual(await s.json(other, `/api/git?cwd=${encodeURIComponent(cwd)}`), { repo: false });
+    for (const route of reads) assert.equal(await s.status(other, route), elsewhere && files.test(route) ? 403 : 404, `${other.email} reads ${route}`);
     for (const [route, body] of writes) assert.ok([400, 403, 404].includes(await s.status(other, route, body)), `${other.email} writes ${route} ${JSON.stringify(body)}`);
     // saving their own list neither touches nor takes over hers
     assert.equal(await s.status(other, '/api/projects', { projects: [] }), 200);

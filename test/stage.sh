@@ -4,6 +4,7 @@
 #   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits, the fence)
 #   | gate (apps at their own addresses, in a browser; needs `up` first) | move (an old app moved over, on a throwaway Prefect)
 #   | whole (one app's whole life with real containers, in a browser; needs `up` first)
+#   | boundaries (every route tried through Caddy signed out, as a viewer and from another site; needs `up` first)
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
@@ -87,7 +88,7 @@ apps_down() { # only containers and networks carrying the stage's label
   docker network ls -q --filter "label=homebot.app=$HOMEBOT_APP_PREFIX" | xargs -r docker network rm
 }
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
-case "${1:-}" in up|down|apps|gate|move|whole|engine-stop|engine-start) not_taken ;; esac
+case "${1:-}" in up|down|apps|gate|move|whole|boundaries|engine-stop|engine-start) not_taken ;; esac
 case "${1:-}" in apps|move|whole) no_apps ;; esac
 case "${1:-}" in
   up)
@@ -124,8 +125,9 @@ AGENT
   engine-start) engine_start ;;
   apps) node test/app-box-real.mjs ;;
   gate) node test/gate-e2e.mjs ;;
+  boundaries) node test/boundaries-e2e.mjs ;;
   move) node test/move-apps-real.mjs ;;
   whole) # its own agent service, on the stage's port, with the real app platform
     agents_stop; node test/whole-real.mjs || { agents_start; exit 1; }; agents_start ;;
-  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate|move|whole" >&2; exit 2 ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate|move|whole|boundaries" >&2; exit 2 ;;
 esac
