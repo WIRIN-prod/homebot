@@ -43,6 +43,7 @@ import { createNotices } from './notices.js';
 import { createAppBox } from './app-box.js';
 import { createGate } from './gate.js';
 import { createAuth } from './auth.js';
+import { createTeams } from './teams.js';
 import { createLive, handOver, owned, stopPerson } from './removal.js';
 import { terminalProxy } from './terminal-proxy.js';
 import { createMail, siteAddress } from './mail.js';
@@ -80,7 +81,7 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 25_000, terminals = '127.0.0.1:7681',library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 25_000, terminals = '127.0.0.1:7681',library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
   const live = createLive(auth, streamCheck);
@@ -271,6 +272,12 @@ export function createServer({ hub, workspace, key, auth = null, identityKey = '
     const act = auth && post && url.pathname.match(/^\/api\/people\/(remove|suspend|restore|data)$/);
     if (act) return person(req, res, act[1], who);
     if (auth && (url.pathname === '/api/account' || url.pathname.startsWith('/api/account/'))) return account(req, res, url.pathname.slice('/api/account/'.length), who);
+    if (teams && url.pathname === '/api/teams' && get) return send(res, 200, await teams.list(who));
+    const team = teams && post && url.pathname.match(/^\/api\/teams(?:\/(rename|archive|members|members\/remove))?$/);
+    if (team) {
+      const change = { rename: teams.rename, archive: teams.archive, members: teams.setMember, 'members/remove': teams.removeMember }[team[1]] || teams.create;
+      return send(res, 200, await change(who, await body(req)) || {});
+    }
     if (auth && url.pathname === '/api/people/reset-link' && post) return send(res, 200, await auth.resetLink(who, String((await body(req)).id)));
     if (auth && url.pathname === '/api/people/reset-two-step' && post) { const id = String((await body(req)).id); await auth.resetTwoStep(who, id); live.cut((it) => it.user === id); return send(res, 200, {}); }
     if (auth && url.pathname === '/api/two-step' && get) return send(res, 200, await auth.twoStep(who));
@@ -626,7 +633,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
   const gate = createGate({ box: doors, key: AGENTS_KEY, auth });
-  createServer({ hub, workspace, auth, identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681',opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  createServer({ hub, workspace, auth, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681',opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }

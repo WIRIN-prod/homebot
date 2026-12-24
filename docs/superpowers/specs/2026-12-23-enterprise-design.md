@@ -425,6 +425,12 @@ What this note settles beyond the ticket titles, so no part is left between two 
   in the last 15 minutes) is needed to set two-step up, require it, reset another person's, invite an administrator or
   make a password reset link; turning on roles and budgets (#112, #126) uses the same check. TOTP secrets are stored
   as they are until #124 moves them into the secret store.
+- #108: `agents/teams.js` and migration 007. A table of owned records is given to `homebot_protect` in the migration
+  that makes it: it adds the foreign keys to the person and team and the row-level policies (private: its person;
+  team: its members, viewers reading only; the organisation's administrator: all). `agents/owned.js` is the way to
+  such a table, for the person asking. `agents/mover.js` takes the JSON files in once each (noted in `moved_files`) and
+  writes them back; its list of files is empty until #109 to #111, which also call it. Memberships, teams and team
+  members can only be written by who may manage them.
 - #107: the account page and `agents/removal.js`, migration 006. Removing or suspending a person goes through
   `stopPerson` there; later parts add what they start (workspaces, secrets) to it. A suspended person is a removed one
   with `users.suspended`, so every sign-in lookup refuses both. Until records have owners (#108 to #111), a chat, a

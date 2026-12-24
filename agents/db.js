@@ -78,14 +78,15 @@ export function createDb(url) {
         console.error(`database: ${e.message}`);
         throw fail(503, 'Nobody can sign in: the database cannot be reached. Check that it is running, then try again.');
       }
+      let broken; // a connection that may still be in this person's transaction is thrown away, not used again
       try {
         const result = await work(client);
         await client.query('commit');
         return result;
       } catch (e) {
-        await client.query('rollback').catch(() => {});
+        await client.query('rollback').catch((lost) => { broken = lost; });
         throw e;
-      } finally { client.release(); }
+      } finally { client.release(broken); }
     },
     close: async () => { await pool?.end(); },
   };

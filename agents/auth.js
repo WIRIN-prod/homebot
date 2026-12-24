@@ -369,7 +369,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
         if (it.role === 'admin' && !others) throw fail(409, 'The last administrator cannot be removed or suspended.');
         if (id === session.user) throw fail(409, 'Another administrator has to do that.');
         await c.query('update users set removed = now(), suspended = $2 where id = $1', [id, suspend]);
-        for (const table of ['auth_sessions', 'resets', ...(suspend ? [] : ['identities', 'two_step', 'recovery_codes'])]) await c.query(`delete from ${table} where user_id = $1`, [id]);
+        for (const table of ['auth_sessions', 'resets', ...(suspend ? [] : ['identities', 'two_step', 'recovery_codes', 'team_members'])]) await c.query(`delete from ${table} where user_id = $1`, [id]);
         // links they made or were handed must not be a way back in
         await c.query('delete from invitations where invited_by = $1 and used is null', [id]);
         if (it.role === 'admin') await c.query('delete from resets where used is null');

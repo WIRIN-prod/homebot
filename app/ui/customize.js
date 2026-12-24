@@ -18,6 +18,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Muted, Problem, Row, Rows, useLast } from './forms';
 import OpencodeSettings from './opencode-settings';
 import People from './people';
+import Teams from './teams';
 import Account from './account';
 import { mayLeave } from '../../lib/unsaved';
 import Providers from './providers';
@@ -236,7 +237,7 @@ function Plugins({ onAsk }) {
   </div>;
 }
 
-const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins], providers: ['Providers', Providers], opencode: ['OpenCode', OpencodeSettings], people: ['People', People], security: ['Account', Account] };
+const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins], providers: ['Providers', Providers], opencode: ['OpenCode', OpencodeSettings], people: ['People', People], teams: ['Teams', Teams], security: ['Account', Account] };
 
 // the tabs without the dialog, for a phone's Settings screens; one tab shows without the tab list
 export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
@@ -244,7 +245,7 @@ export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
   const [open, setOpen] = useState(only.includes(tab) ? tab : only[0]);
   return <>
     <Tabs value={open} onValueChange={(next) => mayLeave() && setOpen(next)} className="min-h-0 flex-1">
-      {only.length > 1 && <TabsList>{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
+      {only.length > 1 && <TabsList className="max-w-full justify-start overflow-x-auto">{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
       {only.map((key) => { const Pane = PANES[key][1]; return <TabsContent key={key} value={key} className="min-h-0 overflow-auto"><Pane onAsk={setAsk}/></TabsContent>; })}
     </Tabs>
     <Confirm ask={ask} onClose={() => setAsk(null)}/>
@@ -253,7 +254,7 @@ export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
 
 export default function Customize({ open, onClose, tab = 'mcp' }) {
   return <Dialog open={open} onOpenChange={(next) => !next && mayLeave() && onClose()}>
-    <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-2xl">
+    <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-3xl">
       <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What the agents on this server can use, and how people sign in.</DialogDescription></DialogHeader>
       <CustomizeTabs tab={tab}/>
     </DialogContent>
