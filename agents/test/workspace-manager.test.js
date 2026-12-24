@@ -9,13 +9,26 @@ import { appOps } from '../app-ops.js';
 import { managerAttach, managerClient } from '../manager-client.js';
 import { VERSION as OPENCODE } from '../opencode-server.js';
 import { createManager, listen } from '../workspace-manager.js';
-import { createWorkspaces } from '../workspaces.js';
+import { createWorkspaces, running } from '../workspaces.js';
+
+// `ps -e -o pid=,ppid=,stat=,args=` of a workspace where a terminal is open and nothing runs in it
+const IDLE_PS = `      1     0 Ss /usr/bin/tini -- sh -c while :; do node /opt/homebot/agents/runner.js serve; sleep 1; done
+      7     1 S  sh -c while :; do node /opt/homebot/agents/runner.js serve; sleep 1; done
+      8     7 Sl node /opt/homebot/agents/runner.js serve
+     20     8 Sl /usr/local/bin/node /opt/homebot/tmuxlab/server.js
+     21    20 Ss+ tmux attach -t main~tl1
+     22    20 S  git status
+     28     1 Ss tmux new-session -d -s main
+     30    28 Ss+ -bash
+     50     0 Ss node /opt/homebot/agents/runner.js bridge
+     60     0 Rs ps -e -o pid=,ppid=,stat=,args=
+`;
 
 const interfaces = () => ({ lo: [{ family: 'IPv4', address: '127.0.0.1', cidr: '127.0.0.1/8' }], wan: [{ family: 'IPv4', address: '203.0.113.7', cidr: '203.0.113.7/24' }] });
 
 // a stand-in docker that keeps containers, networks and volumes
 function fakeDocker() {
-  const d = { containers: new Map(), networks: new Set(), volumes: new Map(), ran: [], quota: false, runtimes: 'runc runsc', processes: 'tini\nsh\nnode\n', kb: 1000, fenceFails: false, addresses: interfaces };
+  const d = { containers: new Map(), networks: new Set(), volumes: new Map(), ran: [], quota: false, runtimes: 'runc runsc', processes: IDLE_PS, kb: 1000, fenceFails: false, addresses: interfaces };
   const ok = (out = '') => ({ code: 0, out }), no = (out) => ({ code: 1, out });
   d.exec = async (cmd, args) => {
     assert.equal(cmd, 'docker');
@@ -106,12 +119,12 @@ test('sleeps when unused and nothing runs; wakes on use; a restarted manager cou
   const { docker, clock, call, workspaces, stateDir } = setup();
   await call('make', { id: 'ana' });
   await call('start', { id: 'ana' });
-  docker.processes = 'tini\nsh\nnode\nnode\n';
+  docker.processes = `${IDLE_PS}40 30 S sleep 600\n`;
   clock.at += 31 * 60_000;
   await workspaces.sweep();
   assert.equal(docker.containers.get('t-ana').running, true, 'something runs in it');
   assert.equal((await call('sleep', { id: 'ana' })).slept, false);
-  docker.processes = 'tini\nsh\nnode\n';
+  docker.processes = IDLE_PS;
   const restarted = createWorkspaces({ exec: docker.exec, stateDir, prefix: 't', dns: ['192.168.1.1'], interfaces, now: () => clock.at });
   await restarted.sweep();
   assert.equal(docker.containers.get('t-ana').running, true, 'the half hour counts from the restart');
@@ -231,4 +244,13 @@ test('the workspace image carries the versions Homebot pins', () => {
   assert.ok(sdk, 'the chats’ SDK');
   assert.match(file, /^ARG CLAUDE_CODE=\d+\.\d+\.\d+$/m);
   assert.match(file, /^ARG CODEX=\d+\.\d+\.\d+$/m);
+});
+
+test('what counts as something running in a workspace', () => {
+  assert.equal(running(IDLE_PS), false, 'an idle terminal, one being watched and a list being asked for do not');
+  for (const [what, line] of [['a program in a terminal', '40 30 S+ claude'], ['one in place of the shell', '40 28 S+ vim notes'], ['a script of shell builtins', '40 28 S+ bash loop.sh'],
+    ['a shell that is busy', '40 28 R+ -bash'], ['one left behind', '40 1 S node server.js'], ['a `!` command', '40 8 S bash -c sleep 9'], ['a job in the background of an idle shell', '40 30 S sleep 99']]) {
+    assert.equal(running(`${IDLE_PS}${line}\n`), true, what);
+  }
+  assert.equal(running(''), true, 'what cannot be read counts as busy');
 });

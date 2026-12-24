@@ -318,7 +318,6 @@ test('a second organisation gets nothing that is this server’s own', { skip: !
   const { can } = readIdentity(signed.headers.get(IDENTITY_HEADER), 'i'.repeat(32));
   assert.deepEqual(can.filter((p) => SERVERS.includes(p)), []);
   assert.ok(can.includes('chat'));
-  assert.equal(await s.status(s.eve, '/auth?terminal'), 403);
   assert.equal(await s.status(s.eve, '/auth?prefect'), 403);
 });
 

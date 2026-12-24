@@ -10,7 +10,7 @@ import { changes, findFiles } from './folder.js';
 import * as git from './git.js';
 import { managerAttach, managerClient } from './manager-client.js';
 import { openPipe } from './pipe.js';
-import { messages, prove, same, within } from './runner.js';
+import { messages, prove, same, terminalKey, within } from './runner.js';
 import { run, screen, shell } from './terminal.js';
 
 export const host = { ...git, changes, findFiles, latestBuild, run, screen, shell };
@@ -68,12 +68,12 @@ const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest'
 // ---- the service's side of a runner ----
 
 // `connect`: a new stream to the runner. `env`: what SIGNED requests carry, asked for each time
-export function remote({ connect, key, root, env = async () => ({}), pause = 500 }) {
+export function remote({ connect, peek = connect, key, root, env = async () => ({}), pause = 500 }) {
   const schema = answers(root);
 
-  // one request on one connection
-  async function once(op, args, extra, out, ms) {
-    const socket = await connect();
+  // one request on one connection. `raw`: a good answer hands the connection over instead of ending it
+  async function once(op, args, extra, out, ms, { dial = connect, raw = false } = {}) {
+    const socket = await dial();
     const take = out?.();
     return new Promise((resolve, reject) => {
       const mine = crypto.randomBytes(16).toString('hex');
@@ -85,7 +85,7 @@ export function remote({ connect, key, root, env = async () => ({}), pause = 500
         clearTimeout(timer);
         reject(failed?.status ? failed : Object.assign(fail(502, 'The connection to the workspace was lost. Check what happened before trying again.'), { lost: true }));
       });
-      messages(socket, BIG[op] || {}, (m) => {
+      const stop = messages(socket, BIG[op] || {}, (m) => {
         if (typeof m.error === 'string') return end(reject, Object.assign(new Error(m.error.slice(0, 2000)), Number.isInteger(m.status) && m.status >= 400 && m.status < 600 ? { status: m.status } : {}));
         if (step === 0) {
           theirs = String(m.nonce);
@@ -98,6 +98,7 @@ export function remote({ connect, key, root, env = async () => ({}), pause = 500
           return void send({ op, args, env: extra });
         }
         if (typeof m.out === 'string') return take?.(m.out);
+        if (raw && m.result === null) { clearTimeout(timer); stop(); return resolve(socket); }
         const read = schema[op].safeParse(m.result);
         if (read.success) end(resolve, read.data);
         else end(reject, fail(502, 'The workspace sent an answer that cannot be right.'));
@@ -126,6 +127,9 @@ export function remote({ connect, key, root, env = async () => ({}), pause = 500
     };
     return call('shell', [{ job: crypto.randomBytes(16).toString('hex'), command, cwd, ms }], { out, ms: ms + 30_000, until: Date.now() + ms + 30_000 });
   };
+  // a connection to the terminal server in the workspace; without `wake`, one that is asleep refuses with 409
+  space.terminals = ({ wake = true } = {}) => once('terminals', [], undefined, undefined, 60_000, { dial: wake ? connect : peek, raw: true });
+  space.terminalKey = terminalKey(key);
   space.suggestMessage = (cwd, ask) => git.suggestMessage(cwd, ask, space);
   // an agent's process there, with `back` answering what it asks (pipe.js)
   space.pipe = async (back) => openPipe({ connect, key, back });
@@ -171,7 +175,13 @@ export function createPlaces({ isolated = false, secret = '', envFor = async () 
       if (!isolated) return host;
       if (!secret || !who?.org || !who.user) throw fail(503, 'Whose workspace this is cannot be said.');
       const id = team ? idOf('p', who.org, team.project) : idOf('u', who.org, who.user);
-      return { id, team, runtime: async () => (await manager('workspace.status', { id }))?.runtime, ...remote({ connect: () => connect(id), key: runnerKey(secret, id), root, env: () => envFor(who, team) }) };
+      return {
+        id, team,
+        runtime: async () => (await manager('workspace.status', { id }))?.runtime,
+        // marks it as in use, waking it if need be
+        awake: () => manager('workspace.start', { id }),
+        ...remote({ connect: () => connect(id), peek: () => attach(id, runnerKey(secret, id)), key: runnerKey(secret, id), root, env: () => envFor(who, team) }),
+      };
     },
   };
 }

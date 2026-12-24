@@ -161,6 +161,8 @@ Five wrong tries from one address, or 20 for one account, stop sign-in there for
 Locking the library in one tab does not cut a terminal already open on another device until that page next checks (within seconds while visible).
 Never expose Homebot to the internet.
 
+Through Homebot, tmuxlab’s own device keys and share links are refused: they know nothing about accounts. tmuxlab opened directly keeps them.
+
 Setup: add to `.env`
 
 - `TMUXLAB_KEY`: a device key from tmuxlab, made with `POST /api/devices` using its server token. Revoke it in tmuxlab to cut Homebot off.

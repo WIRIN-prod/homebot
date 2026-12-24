@@ -17,14 +17,30 @@ const DEFAULTS = { cpus: 2, memoryMb: 4096, processes: 512, diskGb: 10 };
 const BOUNDS = { cpus: [0.25, 64], memoryMb: [64, 262_144], processes: [16, 16_384], diskGb: [0.001, 2000] };
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,49}$/;
 const IDLE = 30 * 60_000, MEASURE = 5 * 60_000, ONLY = 100;
-const IDLING = 3; // the processes of a workspace with nothing running: tini, the shell that keeps the runner up, and the runner
 const SERVE = 'while :; do node /opt/homebot/agents/runner.js serve; sleep 1; done';
 // the key arrives on the first line of stdin, so it is in no command line, image or `docker inspect`
 const BRIDGE = 'read -r key && (umask 077; printf %s "$key" > /tmp/homebot-runner.key) && exec node /opt/homebot/agents/runner.js bridge';
-// what runs inside, to count them without starting another
-const COUNT = 'for p in /proc/[0-9]*; do [ "${p#/proc/}" = $$ ] || { read -r name < "$p/comm" && echo "$name"; } 2>/dev/null; done';
+const COUNT = 'ps -e -o pid=,ppid=,stat=,args=';
 const clip = (s) => (s.length > 2000 ? `… (cut)\n${s.slice(-2000)}` : s);
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// Whether something runs in a workspace, from `ps`. Not counted: what Homebot itself runs there (what `docker exec`
+// started, which has no parent inside; the runner; the terminal server), tmux, and a shell waiting at its prompt. So
+// an open terminal does not keep a workspace awake, and a program running in one does.
+export function running(ps) {
+  const all = ps.split('\n').map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
+    .map(([, pid, ppid, stat, args]) => ({ pid: +pid, ppid: +ppid, stat, args, tmux: /^(\S*\/)?tmux( |:|$)/.test(args) }));
+  const under = (p) => all.filter((c) => c.ppid === p.pid);
+  const busy = (p) => {
+    if (/^\S*node \/opt\/homebot\/tmuxlab\/server\.js$/.test(p.args)) return false;
+    const children = under(p);
+    const prompt = /^-?(\S*\/)?(bash|sh|dash|zsh)( -l| -i)?$/.test(p.args) && !p.stat.startsWith('R') && all.some((x) => x.pid === p.ppid && x.tmux);
+    const ours = p.pid === 1 || p.tmux || prompt || /runner\.js serve/.test(p.args) || (p.args === 'sleep 1' && all.some((x) => x.pid === p.ppid && /runner\.js serve/.test(x.args)));
+    return !ours || children.some(busy);
+  };
+  const init = all.find((p) => p.pid === 1);
+  return !init || busy(init); // unreadable counts as busy
+}
 
 // the DNS servers this machine really asks (not a resolver on its loopback, which a container cannot reach)
 function hostDns() {
@@ -79,7 +95,7 @@ export function createWorkspaces({
     if (!out.trim().split(/\s+/).includes(runtime)) throw fail(503, `Docker has no runtime called ${runtime}, so no workspace is started. Install gVisor (runsc) as the guide says; HOMEBOT_WORKSPACE_RUNTIME=runc allows the weaker hardened container.`);
   }).catch((e) => { checked = undefined; throw e; }));
   const folder = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
-  const contexts = [['apps', 'apps-runtime'], ['agents', 'agents'], ['tmuxlab', 'tmuxlab/lib']].flatMap(([as, at]) => ['--build-context', `${as}=${folder(at)}`]);
+  const contexts = [['apps', 'apps-runtime'], ['agents', 'agents'], ['tmuxlab', 'tmuxlab']].flatMap(([as, at]) => ['--build-context', `${as}=${folder(at)}`]);
   const build = () => (built ??= must(['build', '-q', '-t', image, ...contexts, folder('workspaces')], 'Building the workspace image failed', 1_800_000)
     .catch((e) => { built = undefined; throw e; }));
 
@@ -168,7 +184,7 @@ export function createWorkspaces({
 
   const busy = async (id) => {
     const r = await docker(['exec', '--user', `${UID}:${UID}`, nameOf(id), 'sh', '-c', COUNT]);
-    return !!r.code || r.out.trim().split('\n').length > IDLING; // unreadable counts as busy
+    return !!r.code || running(r.out);
   };
   const halt = (id) => must(['stop', '-t', '5', nameOf(id)], 'Stopping the workspace failed');
 
@@ -263,7 +279,6 @@ export function createWorkspaces({
   async function attach(id, key) {
     if (!/^[0-9a-f]{64}$/.test(key || '')) throw fail(400, 'Not a request the manager takes: the key.');
     if (!(await there(id))?.running) throw fail(409, `The workspace ${id} is not running.`);
-    used.set(id, now());
     const child = spawn('docker', ['exec', '-i', '--user', `${UID}:${UID}`, nameOf(id), 'sh', '-c', BRIDGE], { stdio: ['pipe', 'pipe', 'ignore'] });
     child.stdin.on('error', () => {});
     child.stdin.write(`${key}\n`);

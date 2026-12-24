@@ -32,6 +32,37 @@ export function useSessions() {
 
 const folderName = (cwd = '') => cwd.split('/').filter(Boolean).pop() || '/';
 
+// whether terminals are in a workspace of your own, which sleeps when nothing runs in it
+export function useWorkspaceTerminals() {
+  const [on, setOn] = useState(false);
+  useEffect(() => { tmux('/api/workspace').then((r) => setOn(r.workspace), () => {}); }, []);
+  return on;
+}
+export const SLEEPS = 'With no terminal open and nothing running, your workspace sleeps after 30 minutes. Idle terminals then close, and you are offered to reopen them.';
+
+// What a sleep closed, offered back. Shown only where the person is using a terminal anyway: asking wakes the workspace.
+export function ClosedTerminals({ className = '', onReopened }) {
+  const [closed, setClosed] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { tmux('/api/restore').then((r) => setClosed(r?.sessions?.length ? r.sessions : null), () => {}); }, []);
+  async function answer(reopen) {
+    setBusy(true); setError('');
+    try {
+      await tmux('/api/restore', reopen ? { method: 'POST', body: {} } : { method: 'DELETE' });
+      setClosed(null);
+      if (reopen) onReopened?.();
+    } catch (e) { setError(e.message); }
+    setBusy(false);
+  }
+  return closed && <div className={`flex flex-wrap items-center gap-2 text-sm ${className}`} role="status">
+    <span className="min-w-40 flex-1 wrap-anywhere">Closed when your workspace slept: {closed.map((s) => s.name).join(', ')}</span>
+    <Button type="button" size="sm" variant="ghost" onClick={() => answer(false)} disabled={busy}>Dismiss</Button>
+    <Button type="button" size="sm" variant="secondary" onClick={() => answer(true)} disabled={busy}>Reopen</Button>
+    <Problem>{error}</Problem>
+  </div>;
+}
+
 // which group of the list a terminal belongs in, and the agent inside it that says so
 export function terminalState(s) {
   const agents = listAgents([s]); // an agent inside says more than the program name
@@ -65,12 +96,13 @@ export function SessionDialog({ dialog, hostRoot, projects, onDone }) {
   const [presets, setPresets] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const sleeps = useWorkspaceTerminals();
 
   useEffect(() => {
     if (!dialog) return;
-    setName(dialog.type === 'rename' ? dialog.name : ''); setCwd(dialog.cwd || hostRoot); setCmd(''); setProject(dialog.project || ''); setError(''); setBusy(false);
+    setName(dialog.type === 'rename' ? dialog.name : ''); setCwd(dialog.cwd || (sleeps ? '~' : hostRoot)); setCmd(''); setProject(dialog.project || ''); setError(''); setBusy(false);
     if (dialog.type === 'new') tmux('/api/presets').then(setPresets, (e) => setError(e.message));
-  }, [dialog, hostRoot]);
+  }, [dialog, hostRoot, sleeps]);
 
   async function submit(event) {
     event?.preventDefault();
@@ -119,6 +151,8 @@ export function SessionDialog({ dialog, hostRoot, projects, onDone }) {
             </Field>
           </>}
           <Field><FieldLabel htmlFor="term-project">Project</FieldLabel><ProjectSelect id="term-project" value={project} onChange={setProject} projects={projects}/></Field>
+          {type === 'new' && sleeps && <p className="text-xs text-muted-foreground">{SLEEPS}</p>}
+          {type === 'new' && sleeps && <ClosedTerminals className="rounded-lg border p-2" onReopened={() => onDone(null)}/>}
           <Problem>{error}</Problem>
           <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" disabled={busy}>{type === 'rename' ? 'Rename' : 'Start session'}</Button></DialogFooter>
         </FieldGroup>

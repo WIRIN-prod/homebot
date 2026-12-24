@@ -56,43 +56,16 @@
 			}
 		}
 
-		# the terminal server on the host: only signed-in requests get through, and Caddy adds its key
+		# terminals, all by way of the agent service: it asks who is signed in and whether they may, sends each to the
+		# terminal server in their own workspace (or this server's), and closes it when their session ends
 		handle_path /tmux/* {
-			# a terminal's WebSocket goes by way of the agent service, which closes it when the person's session ends
-			@terminal path /ws
-			handle @terminal {
-				route {
-					forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
-						uri /auth?terminal
-						header_up Authorization "Bearer {$AGENTS_KEY}"
-						header_up -Connection
-						header_up -Upgrade
-					}
-					request_header Authorization "Bearer {$TMUXLAB_KEY}"
-					request_header X-Homebot-Key "{$AGENTS_KEY}"
-					rewrite * /terminal/ws
-					reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
-				}
-			}
-			@engine path /api/*
+			@engine path /ws /api/* /p/*
 			handle @engine {
 				route {
-					forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
-						uri /auth?terminal
-						header_up Authorization "Bearer {$AGENTS_KEY}"
-						# this is a plain question, even about a WebSocket: Next.js drops requests that ask to upgrade
-						header_up -Connection
-						header_up -Upgrade
-					}
 					request_header Authorization "Bearer {$TMUXLAB_KEY}"
-					reverse_proxy {$TMUXLAB_UPSTREAM:127.0.0.1:7681} {
-						# a 401 here means our key is wrong, not that you are signed out: passing it on would reload the page forever
-						@refused status 401
-						handle_response @refused {
-							header Content-Type application/json
-							respond `{"error":"The terminal server refused Homebot’s key. Check TMUXLAB_KEY."}` 403
-						}
-					}
+					request_header X-Homebot-Key "{$AGENTS_KEY}"
+					rewrite * /terminal{uri}
+					reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
 				}
 			}
 			respond 404

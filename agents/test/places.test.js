@@ -1,6 +1,8 @@
 // Which workspace a request is answered by, and what it carries there.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
 import { createPlaces, envOf, host } from '../places.js';
 import { project, setup, url } from './two-orgs.js';
 
@@ -60,4 +62,75 @@ test('a request is answered by the workspace of whose chat or project it is', { 
   assert.equal((await run(s.dave, tree)).output, 'project redp');
   // another team's, or another person's, is not there at all
   for (const cwd of [own, tree]) assert.equal(await s.status(s.bob, '/api/shell', { command: 'pwd', cwd }), 404);
+});
+
+test('terminals are the signed-in person’s own, or a team project’s for who leads the team', { skip: !url }, async (t) => {
+  // one stand-in terminal server, told which workspace each connection came through by its key
+  const seen = [], sockets = new Set();
+  const tmux = http.createServer((req, res) => { seen.push(`${req.method} ${req.url} ${req.headers.authorization} ${req.headers.cookie || req.headers['x-homebot-key'] || 'no secrets'}`); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify([{ name: req.headers.authorization }])); });
+  tmux.on('upgrade', (req, socket) => { sockets.add(socket); socket.on('error', () => {}); socket.end(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Workspace: ${req.headers.authorization}\r\n\r\n`); });
+  await new Promise((ok) => tmux.listen(0, '127.0.0.1', ok));
+  t.after(() => { for (const x of sockets) x.destroy(); tmux.closeAllConnections(); tmux.close(); });
+  const asleep = new Set(), woken = [];
+  const spaces = {
+    isolated: true,
+    stop: async (who) => { woken.push(`stop ${who.user}`); },
+    of: (who, team) => {
+      const name = team ? `project-${team.project}` : who.user;
+      return { team, terminalKey: name, awake: async () => {},
+        terminals: async ({ wake = true } = {}) => {
+          if (asleep.has(name)) { if (!wake) throw Object.assign(new Error('asleep'), { status: 409 }); woken.push(name); asleep.delete(name); }
+          return net.connect(tmux.address().port, '127.0.0.1');
+        } };
+    },
+  };
+  const s = await setup(t, { board: true, server: { spaces } });
+  const web = s.folder('web');
+  assert.equal(await s.status(s.admin, '/api/projects', { projects: [project('redp', web, s.red)] }), 200);
+  const port = s.server.address().port, key = 'k'.repeat(16);
+  const headers = (p, more) => ({ 'x-homebot-key': key, authorization: 'Bearer host-key', origin: 'https://home.test', host: 'home.test', ...(p ? { cookie: p.cookie } : {}), ...more });
+  const ask = (p, at, method = 'GET', more) => new Promise((ok, no) => {
+    http.request({ port, host: '127.0.0.1', path: at, method, headers: headers(p, more) }, (res) => {
+      let body = '';
+      res.on('data', (d) => { body += d; }).on('end', () => ok({ status: res.statusCode, body: JSON.parse(body) }));
+    }).on('error', no).end();
+  });
+  const open = (p, at) => new Promise((ok, no) => {
+    const req = http.request({ port, host: '127.0.0.1', path: at, headers: headers(p, { connection: 'Upgrade', upgrade: 'websocket' }) });
+    req.on('upgrade', (res, socket) => { socket.destroy(); ok(res.headers['x-workspace']); }).on('response', (res) => { res.resume(); ok(res.statusCode); }).on('error', no).end();
+  });
+
+  // the same name, id and address from two people reach two terminal servers, each with that workspace's own key
+  for (const at of ['/terminal/api/sessions', '/terminal/api/windows/main/0/capture']) {
+    for (const p of [s.ann, s.bob]) assert.deepEqual((await ask(p, at)).body, [{ name: `Bearer ${p.id}` }], at);
+  }
+  assert.ok(seen.every((line) => line.endsWith('no secrets')), 'neither the cookie nor Homebot’s key goes on');
+  for (const p of [s.ann, s.bob]) assert.equal(await open(p, '/terminal/ws?s=main'), `Bearer ${p.id}`);
+  // a team project's: not for another team, not for a member who does not lead it, not one that is not there
+  await s.teams.setMember(s.admin.who, { team: s.red, person: s.dave.id, role: 'member' });
+  for (const p of [s.bob, s.dave]) {
+    assert.equal((await ask(p, '/terminal/p/redp/api/sessions')).status, 404);
+    assert.equal(await open(p, '/terminal/p/redp/ws?s=main'), 404);
+  }
+  assert.equal((await ask(s.admin, '/terminal/p/nothing/api/sessions')).status, 404);
+  await s.teams.setMember(s.admin.who, { team: s.red, person: s.dave.id, role: 'admin' });
+  assert.deepEqual((await ask(s.dave, '/terminal/p/redp/api/sessions')).body, [{ name: 'Bearer project-redp' }]);
+  assert.equal(await open(s.dave, '/terminal/p/redp/ws?s=main'), 'Bearer project-redp');
+  // signed out, from elsewhere, or by tmuxlab's own ways in
+  assert.equal((await ask(null, '/terminal/api/sessions')).status, 401);
+  assert.equal((await ask(s.ann, '/terminal/api/sessions', 'POST', { origin: 'https://evil.test' })).status, 403);
+  assert.equal(await open(null, '/terminal/ws?s=main'), 401);
+  const before = seen.length;
+  for (const [method, at] of [['GET', 'devices'], ['POST', 'devices'], ['POST', 'share'], ['POST', 'token/rotate'], ['GET', 'proof?id=x'], ['POST', 'ports/3000/open']]) assert.equal((await ask(s.ann, `/terminal/api/${at}`, method)).status, 403, at);
+  assert.equal(seen.length, before, 'none of them reached a terminal server');
+  // the list being asked for leaves a sleeping workspace asleep; anything else wakes it
+  asleep.add(s.ann.id);
+  assert.deepEqual((await ask(s.ann, '/terminal/api/sessions')).body, []);
+  assert.deepEqual(woken, []);
+  assert.deepEqual((await ask(s.ann, '/terminal/api/workspace')).body, { workspace: true });
+  await ask(s.ann, '/terminal/api/restore');
+  assert.deepEqual(woken, [s.ann.id]);
+  // removing a person stops their workspace
+  assert.equal(await s.status(s.admin, '/api/people/remove', { id: s.bob.id, data: 'keep' }), 200);
+  assert.ok(woken.includes(`stop ${s.bob.id}`));
 });

@@ -576,5 +576,13 @@ What this note settles beyond the ticket titles, so no part is left between two 
   `OPENAI_API_KEY`, added through `/api/secrets` until #124 gives them screens. Claude and Codex are signed in under
   **Account**; OpenCode's sign-in is a terminal program, so it takes a key there. Under `runc` Codex's sandbox is off.
   A replaced shared key counts for processes started after it. Not yet: chats begun in a workspace terminal are not
-  listed (#120), uploads other than pictures do not reach the agent (#121), older chats are read only (#123), and
+  listed (nor since #120; no ticket yet), uploads other than pictures do not reach the agent (#121), older chats are read only (#123), and
   project commands and settings changes are not noticed in a chat already open.
+- #120: `agents/terminal-proxy.js` is every way to a terminal: Caddy passes all of `/tmux/*` to the agent service, which
+  asks who, checks `terminal`, records, refuses tmuxlab's device keys, share links and proof, and picks the server.
+  With workspaces on it is tmuxlab inside the workspace, started by the runner (`terminals` hands the runner's
+  connection over to it) with a key derived from the workspace's; `/tmux/p/<project>/…` is a team project's, for who
+  leads the team (no screen links to it yet). The session list, asked for every few seconds, neither wakes a workspace
+  nor keeps one awake; an open terminal does both. A workspace is busy when anything runs besides Homebot's own
+  processes, tmux and shells at their prompt. A sleep closes idle terminals, which are then offered back. Removing a
+  person stops their workspace. A typed terminal is not given stored secrets: sign in with `gh auth login` there.

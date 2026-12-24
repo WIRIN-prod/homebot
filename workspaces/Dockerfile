@@ -29,7 +29,10 @@ COPY --from=agents package.json package-lock.json /opt/homebot/agents/
 RUN cd /opt/homebot/agents && npm ci --omit=dev --omit=optional --no-audit --no-fund && npm cache clean --force
 COPY --from=agents runner.js git.js folder.js build.js terminal.js check.js claude.js config.js ui-tools.js homebot-tools.js terminal-mcp.js opencode-trust.js /opt/homebot/agents/
 COPY --from=agents opencode-plugin /opt/homebot/agents/opencode-plugin
-COPY --from=tmuxlab git-safe.js /opt/homebot/tmuxlab/lib/
+# the terminal server, started by the runner when a terminal is first asked for
+COPY --from=tmuxlab package.json package-lock.json server.js /opt/homebot/tmuxlab/
+COPY --from=tmuxlab lib /opt/homebot/tmuxlab/lib/
+RUN cd /opt/homebot/tmuxlab && npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm rebuild node-pty && npm cache clean --force
 RUN echo '{"type":"module"}' > /opt/homebot/package.json \
   && git config --system credential.https://github.com.helper '!gh auth git-credential'
 

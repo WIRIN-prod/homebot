@@ -9,7 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { latestBuild } from './build.js';
 import { fail, isFolder } from './check.js';
 import { changes, findFiles } from './folder.js';
@@ -25,12 +25,15 @@ export const BRIDGE = '.homebot/opencode/tools.json'; // where OpenCode's plugin
 export const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 export const within = (p, dir) => p === dir || p.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
 
-// one JSON message a line; a line or a connection that grows past its limit ends the connection
+// one JSON message a line; a line or a connection that grows past its limit ends the connection. Returns what stops
+// the reading, for a connection that goes on as something else (the terminal server's)
 export function messages(socket, limits = {}, take) { // `limits` may be changed while it runs
   let held = [], size = 0, all = 0;
   const bad = () => socket.destroy(fail(502, 'The workspace sent more than it may, or something unreadable.'));
-  socket.setEncoding('utf8').on('data', (part) => {
+  const text = new StringDecoder();
+  const read = (data) => {
     const { line = 8_000_000, total = 16_000_000 } = limits;
+    const part = text.write(data);
     if ((all += part.length) > total) return bad();
     const [first, ...rest] = part.split('\n');
     held.push(first);
@@ -44,7 +47,28 @@ export function messages(socket, limits = {}, take) { // `limits` may be changed
       take(message);
     }
     if (size > line) bad();
+  };
+  socket.on('data', read);
+  return () => socket.off('data', read);
+}
+
+// ---- the workspace's own terminal server (tmuxlab), started when first asked for; tmux and it outlive Homebot ----
+
+export const terminalKey = (key) => prove(key, 'tmuxlab');
+const PORT = 7681;
+
+async function tmuxlab(key) {
+  const connect = () => new Promise((resolve, reject) => {
+    const s = net.connect(PORT, '127.0.0.1', () => { s.off('error', reject); resolve(s); }).once('error', reject);
   });
+  try { return await connect(); } catch {}
+  const env = { ...process.env, HOST: '127.0.0.1', PORT: String(PORT), TMUXLAB_TOKEN: terminalKey(key), TMUXLAB_CONTAINER: '1', SHELL: '/bin/bash' };
+  for (const name of ENV) delete env[name]; // what one request carried is not every terminal's
+  spawn(process.execPath, [fileURLToPath(new URL('../tmuxlab/server.js', import.meta.url))], { detached: true, stdio: 'ignore', env }).unref();
+  for (let i = 0; ; i++) {
+    await new Promise((ok) => setTimeout(ok, 100));
+    try { return await connect(); } catch (e) { if (i > 100) throw fail(502, `The terminal server in the workspace did not start: ${e.message}`); }
+  }
 }
 
 // ---- `!` commands: a job of files, so neither a lost connection nor a runner that starts again loses it ----
@@ -224,7 +248,7 @@ const OPS = {
 };
 
 // `programs`: the agents' programs, by name (a test gives stand-ins)
-export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.join(root, '.homebot', 'jobs'), programs = {} } = {}) {
+export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.join(root, '.homebot', 'jobs'), programs = {}, terminals = tmuxlab } = {}) {
   // a folder of this workspace, by where it really is: a link out of it does not count
   const inside = (cwd) => {
     if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.');
@@ -256,9 +280,9 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
     let step = 0, open = null, early = [];
     const limits = { line: 1_000_000, total: 1_100_000 };
     socket.on('error', () => {});
-    messages(socket, limits, (m) => {
+    let key = '';
+    const stop = messages(socket, limits, (m) => {
       if (step === 0) {
-        let key = '';
         try { key = fs.readFileSync(keyFile, 'utf8').trim(); } catch {}
         if (!key || !same(m.proof, prove(key, 'service', nonce, m.nonce))) return refuse(fail(403, 'That is not this workspace’s key.'));
         step = 1;
@@ -274,6 +298,13 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
         }, refuse);
       } else if (step === 1) {
         step = 2;
+        // from the answer on, the connection is the terminal server's, byte for byte
+        if (m.op === 'terminals') return void terminals(key).then((up) => {
+          stop();
+          send({ result: null });
+          up.on('error', () => socket.destroy()).on('close', () => socket.end());
+          socket.on('close', () => up.destroy()).pipe(up).pipe(socket);
+        }, refuse);
         call(m, (text) => send({ out: text }), () => socket.destroyed)
           .then((result) => { send({ result: result ?? null }); socket.end(); }, refuse);
       } else if (open) open.take(m);

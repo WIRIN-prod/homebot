@@ -146,6 +146,44 @@ print(n)'`);
   await new Promise((ok) => setTimeout(ok, 1500));
   inside(cleo.id, 'pkill -f "^node /opt/homebot"; true');
   assert.deepEqual(await running, { output: 'one\ntwo', exit: 0, timedOut: false }, 'the runner started again; the command went on');
+
+  // the terminal server in the workspace, over the runner: a session, its WebSocket, and what keeps a workspace awake
+  const through = async (method, url, body) => {
+    const stream = await cleo.terminals();
+    return new Promise((resolve, reject) => {
+      const req = http.request({ createConnection: () => stream, method, path: url, headers: { authorization: `Bearer ${cleo.terminalKey}`, 'content-type': 'application/json', connection: 'close' } }, (res) => {
+        let text = '';
+        res.on('data', (d) => { text += d; }).on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text) }));
+      }).on('error', reject);
+      req.end(body && JSON.stringify(body));
+    });
+  };
+  assert.equal((await through('POST', '/api/sessions', { name: 'mine', cwd: '~' })).status, 200);
+  assert.ok((await through('GET', '/api/sessions')).body.some((s) => s.name === 'mine'));
+  const socketTo = await cleo.terminals();
+  const seen = await new Promise((resolve, reject) => {
+    let text = '';
+    const timer = setTimeout(() => reject(new Error(`the terminal did not answer: ${text}`)), 20_000);
+    socketTo.on('data', (d) => { text += d.toString(); if (/typed-42/.test(text)) { clearTimeout(timer); resolve(text); } });
+    socketTo.write(`GET /ws?s=mine HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16).toString('base64')}\r\nAuthorization: Bearer ${cleo.terminalKey}\r\n\r\n`);
+    setTimeout(() => { // one masked text frame, with a mask of zeroes
+      const keys = Buffer.from('echo typed-$((6*7))\r');
+      socketTo.write(Buffer.concat([Buffer.from([0x81, 0x80 | keys.length, 0, 0, 0, 0]), keys]));
+    }, 2000);
+  });
+  assert.match(seen, /^HTTP\/1\.1 101/);
+  socketTo.destroy();
+  await new Promise((ok) => setTimeout(ok, 4000)); // the `!` command's own processes are gone
+  assert.equal((await through('POST', '/api/windows/mine/0/keys', { text: 'sleep 300', keys: ['Enter'] })).status, 200);
+  await new Promise((ok) => setTimeout(ok, 500));
+  assert.equal((await ask('workspace.sleep', { id: cleo.id })).slept, false, 'a program runs in a terminal');
+  await through('POST', '/api/windows/mine/0/keys', { keys: ['C-c'] });
+  await new Promise((ok) => setTimeout(ok, 35_000)); // the terminal server writes down what is open every 30 s
+  assert.equal((await ask('workspace.sleep', { id: cleo.id })).slept, true, `only an idle terminal: ${inside(cleo.id, 'ps -e -o pid=,ppid=,stat=,args=').out}`);
+  await assert.rejects(cleo.terminals({ wake: false }), { status: 409 });
+  assert.equal((await ask('workspace.status', { id: cleo.id })).state, 'asleep', 'looking does not wake it');
+  assert.ok((await through('GET', '/api/restore')).body?.sessions.some((x) => x.name === 'mine'), 'woken, it offers back what the sleep closed');
+  console.log('terminals: OK');
   await ask('workspace.remove', { id: cleo.id, data: true });
   console.log('runner: OK');
 

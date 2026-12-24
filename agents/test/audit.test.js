@@ -94,14 +94,14 @@ test('each kind of event is recorded, with who and from where, and no secret', {
   await s.tool(mine.id, '/api/terminal/run', { command: `echo ${SECRET}` });
   await has(s, 'command.run', { actor: 'agent', ref: mine.id, user_id: ann.id });
 
-  // terminals: a request Caddy asks about, and the WebSocket that passes through
-  const auth = (p, method, uri) => fetch(`${s.base}/auth?terminal`, { headers: { authorization: `Bearer ${'k'.repeat(16)}`, cookie: p.cookie, 'x-forwarded-method': method, 'x-forwarded-uri': uri, origin: 'https://home.test', 'x-forwarded-host': 'home.test' } });
+  // terminals: a request and the WebSocket, both passed through
+  const auth = (p, method, uri) => fetch(`${s.base}${uri.replace('/tmux', '/terminal')}`, { method, headers: { 'x-homebot-key': 'k'.repeat(16), cookie: p.cookie, origin: 'https://home.test', 'x-forwarded-host': 'home.test' } });
   await auth(ann, 'POST', `/tmux/api/sessions?token=${SECRET}`);
   await has(s, 'terminal.request', { target: 'POST /tmux/api/sessions', user_id: ann.id });
   await auth(vic, 'GET', '/tmux/api/sessions');
   await has(s, 'refused', { user_id: vic.id, result: 'refused' });
   await new Promise((done) => {
-    const req = http.request(`${s.base}/terminal/ws?session=main`, { headers: { connection: 'Upgrade', upgrade: 'websocket', 'x-homebot-key': 'k'.repeat(16), cookie: ann.cookie, origin: 'https://home.test', 'x-forwarded-host': 'home.test' } });
+    const req = http.request(`${s.base}/terminal/ws?s=main`, { headers: { connection: 'Upgrade', upgrade: 'websocket', 'x-homebot-key': 'k'.repeat(16), cookie: ann.cookie, origin: 'https://home.test', 'x-forwarded-host': 'home.test' } });
     req.on('response', done).on('upgrade', done).on('error', done);
     req.end();
   });

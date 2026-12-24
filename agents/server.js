@@ -328,7 +328,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   // Caddy's forward_auth, for every way in but apps' own addresses (/gate). ?prefect: its screens. ?pages: the reader, which also shows the
   // sign-in page, so it is let through without a name.
-  async function whoIs(req, res, pages, prefect, terminal) {
+  async function whoIs(req, res, pages, prefect) {
     let who = null, can = [];
     try {
       who = await auth.who(req.headers);
@@ -341,12 +341,6 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       if (who && prefect && !(await access(who)).runsServer) throw fail(403, 'Only an organisation administrator can see Prefect.');
       const { status, error } = terminalAccess({ signedIn: !!who, uri: h('x-forwarded-uri') || '', method: h('x-forwarded-method') || 'GET', origin: h('origin'), host: h('x-forwarded-host') ?? h('host') });
       if (error) throw fail(status, error);
-      if (terminal && !can.includes('terminal')) throw Object.assign(refused('terminal'), { who });
-      // everything that changes something (not scrolling, looking, or the ticket a page takes to open a terminal)
-      const method = h('x-forwarded-method') || 'GET', at = (h('x-forwarded-uri') || '').split('?')[0];
-      if (terminal && !['GET', 'HEAD', 'OPTIONS'].includes(method) && !/\/(scroll|select|unread|ws-ticket)$/.test(at)) {
-        await record({ action: 'terminal.request', target: `${method} ${at}`, user: who.user, org: who.org, session: who.id, address: addressOf(req) });
-      }
     }
     res.writeHead(200, who ? { [IDENTITY_HEADER]: signIdentity({ ...who, can }, identityKey) } : {});
     res.end();
@@ -411,7 +405,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // Caddy's /hooks/*, the one way in without signing in
   if (apps) post('/hook/:app/:token', 'public', async ({ req, res, params }) => send(res, 202, await apps.hooked(params.app, params.token, (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8'))));
   if (auth) {
-    get('/auth', 'public', ({ req, res, url }) => whoIs(req, res, url.searchParams.has('pages'), url.searchParams.has('prefect'), url.searchParams.has('terminal')));
+    get('/auth', 'public', ({ req, res, url }) => whoIs(req, res, url.searchParams.has('pages'), url.searchParams.has('prefect')));
     get('/api/auth/state', 'public', ({ req, res }) => signIn(req, res, 'state'));
     for (const action of ['login', 'setup', 'logout', 'invitation', 'join', 'forgot', 'reset', 'two-step', 'two-step/start', 'two-step/confirm']) post(`/api/auth/${action}`, 'public', ({ req, res }) => signIn(req, res, action));
 
@@ -928,14 +922,21 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     }
   }
 
-  const server = http.createServer((req, res) => route(req, res).catch((e) => {
+  // terminals are passed on whole, so they are not among the routes above
+  const server = http.createServer((req, res) => (req.url.startsWith('/terminal/') ? terminal.request(req, res) : route(req, res)).catch((e) => {
     if (!e.status) console.error(hide(e.stack || e));
     if (res.headersSent) return res.end();
     send(res, e.status || 500, { error: hide(e.status ? e.message : `Something went wrong: ${e.message}`), permission: e.permission });
   }));
-  const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), record, allowed: (who) => holds(who, 'terminal') });
+  // whose terminals: the signed-in person's own workspace, or a team project's for who leads that team
+  const terminalSpace = async (who, project) => {
+    const lead = project && (await access(who)).leads(projectTeam(project));
+    if (project && (!spaces.isolated || !projectTeam(project) || !lead)) throw fail(404, 'There is no such terminal.');
+    return spaces.isolated ? spaces.of(who, project ? { project, team: projectTeam(project) } : null) : null;
+  };
+  const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), record, allowed: (who) => holds(who, 'terminal'), spaceFor: terminalSpace });
   Object.assign(server, { routes, register: on, secrets });
-  server.on('upgrade', (req, socket, head) => terminal(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
+  server.on('upgrade', (req, socket, head) => terminal.upgrade(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
   return server;
 }
 

@@ -12,7 +12,7 @@ import { remote, runnerKey } from '../places.js';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const KEY = runnerKey('secret', 'u-ana');
 
-async function setup(t, { key = KEY } = {}) {
+async function setup(t, { key = KEY, terminals } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rn-'));
   const root = path.join(base, 'home'), keyFile = path.join(base, 'key'), socket = path.join(base, 's');
   fs.mkdirSync(root);
@@ -20,7 +20,7 @@ async function setup(t, { key = KEY } = {}) {
   const open = new Set();
   let server;
   const start = async () => {
-    server = createRunner({ root, keyFile, jobs: path.join(base, 'jobs') }).on('connection', (c) => { open.add(c); c.on('close', () => open.delete(c)); });
+    server = createRunner({ root, keyFile, jobs: path.join(base, 'jobs'), terminals }).on('connection', (c) => { open.add(c); c.on('close', () => open.delete(c)); });
     await new Promise((ok) => server.listen(socket, ok));
   };
   const drop = () => { for (const c of open) c.destroy(); };
@@ -136,4 +136,21 @@ test('nothing else in the agent service runs a user’s command or git', () => {
       assert.ok(!runs && !terminal, `${file}: ${line}`);
     }
   }
+});
+
+test('a connection to the terminal server is handed over byte for byte, and only to who holds the key', async (t) => {
+  const echo = net.createServer((c) => c.pipe(c));
+  await new Promise((ok) => echo.listen(0, '127.0.0.1', ok));
+  let dialled = 0;
+  const { at } = await setup(t, { terminals: async () => { dialled++; return net.connect(echo.address().port, '127.0.0.1'); } });
+  t.after(() => echo.close());
+  const stream = await at().terminals();
+  const sent = Buffer.from([0x81, 0x00, 0xff, 0x0a, 0xc3, 0x0a, 0x7b]); // a frame: neither text nor lines
+  const got = await new Promise((ok) => { let all = Buffer.alloc(0); stream.on('data', (d) => { all = Buffer.concat([all, d]); if (all.length >= sent.length) ok(all); }); stream.write(sent); });
+  stream.destroy();
+  assert.deepEqual(got, sent);
+  await assert.rejects(at({ key: runnerKey('secret', 'u-bo') }).terminals(), /key/);
+  assert.equal(dialled, 1);
+  // looking without waking goes the other way in
+  await assert.rejects(at({ peek: async () => { throw Object.assign(new Error('asleep'), { status: 409 }); } }).terminals({ wake: false }), { status: 409 });
 });

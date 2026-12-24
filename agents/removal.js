@@ -27,7 +27,7 @@ export async function stopPerson(user, { live, workspace, tasks, apps, owners, s
   tasks?.stopFor(user, why); // before the chats, so a ticket does not take a stopped chat for a failure
   workspace.stopFor(user, why);
   signin?.forget(user);
-  await stop?.(user);
+  await stop?.(user); // their workspace, with their terminals and what runs in it
   // their own apps' schedules and webhooks; a team's are the team's
   for (const id of owners?.privateOf(user) || []) await apps.pause(id, true).catch((e) => console.error(`apps: ${id}: ${e.message}`));
 }

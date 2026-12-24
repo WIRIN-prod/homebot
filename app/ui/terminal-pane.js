@@ -9,6 +9,7 @@ import StatusDot from './status-dot';
 import KeyBar from './key-bar';
 import { tmux, W } from '../../lib/terminal/api';
 import { Refused, useWhy } from './me';
+import { ClosedTerminals, SLEEPS, useWorkspaceTerminals } from './sessions';
 
 const asks = (p) => p.prompt || p.agent?.state === 'blocked';
 const dotOf = (windows = []) => (windows.some((w) => (w.panes || []).some(asks)) ? 'asking' : windows.some((w) => w.running) ? 'running' : '');
@@ -21,6 +22,7 @@ export default function Terminal(props) {
 }
 
 function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
+  const sleeps = useWorkspaceTerminals();
   const host = useRef(null);
   const engine = useRef(null);
   const view = useRef(null);
@@ -94,6 +96,10 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
         {data.windows.map((w) => <TabsTrigger key={w.index} value={String(w.index)} title={w.cwd}><StatusDot state={dotOf([w])}/><span className="text-muted-foreground">{w.index}</span>{w.name}</TabsTrigger>)}
       </TabsList>
     </Tabs>}
+    {sleeps && <>
+      <p className="shrink-0 border-b bg-background px-3 py-1 text-xs text-muted-foreground">{SLEEPS}</p>
+      <ClosedTerminals className="shrink-0 border-b bg-background px-3 py-2" onReopened={refresh}/>
+    </>}
     {asking && <div className="term-ask flex shrink-0 items-center gap-3 border-b bg-background px-3 py-2 text-sm" role="status">
       <StatusDot state="asking"/>
       <span className="min-w-0 flex-1 truncate">{askWindow !== win && <b>{askWindow.name} </b>}{asking.prompt?.question || asking.status?.last || 'Waiting for you'}</span>

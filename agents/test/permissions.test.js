@@ -153,20 +153,19 @@ test('a change for everyone takes an administrator, one held to a project does n
   }
 });
 
-test('the edge says what a role may do: the signed name, the terminals and Prefect', { skip: !url }, async (t) => {
+test('the edge says what a role may do: the signed name and Prefect', { skip: !url }, async (t) => {
   const s = await setup(t);
   await run(s.dbUrl, "update memberships set role = 'viewer' where user_id = $1", [s.vic.id]);
   const named = async (p) => readIdentity((await s.ask(p, '/auth?pages')).headers.get(IDENTITY_HEADER), 'i'.repeat(32));
   assert.deepEqual((await named(s.ann)).can, allowed('member'));
   assert.deepEqual((await named(s.vic)).can, allowed('viewer'));
-  assert.equal(await s.status(s.ann, '/auth?terminal'), 200);
-  assert.equal(await s.status(s.vic, '/auth?terminal'), 403);
   assert.equal(await s.status(s.ann, '/auth?prefect'), 403);
   assert.equal(await s.status(s.admin, '/auth?prefect'), 200);
   // Caddy asks with these words
   const caddy = fs.readFileSync(new URL('../../Caddyfile', import.meta.url), 'utf8');
   const tmux = caddy.slice(caddy.indexOf('handle_path /tmux/*'), caddy.indexOf('handle_path /agents/*'));
-  assert.deepEqual(tmux.match(/uri \/auth\S*/g), ['uri /auth?terminal', 'uri /auth?terminal']);
+  assert.match(tmux, /rewrite \* \/terminal\{uri\}[\s\S]*reverse_proxy 127\.0\.0\.1:\{\$AGENTS_PORT/);
+  assert.doesNotMatch(tmux, /TMUXLAB_UPSTREAM/, 'nothing but the agent service reaches a terminal server');
 });
 
 // --- the reader
