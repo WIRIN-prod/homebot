@@ -104,8 +104,9 @@ def run(city: str = "Delhi", ask_url: str = ""):
   createApps({ dir: apps, api, worker, homebot: ask, key: askKey }); // writes homebot.py, with the app's key for notify
   fs.writeFileSync(path.join(folder, 'prefect.yaml'), JSON.stringify({ name: 'digest', 'prefect-version': '3.0.0', pull: [{ 'prefect.deployments.steps.set_working_directory': { directory: '/apps/digest' } }],
     deployments: [{ name: 'digest', entrypoint: 'main.py:run', work_pool: { name: 'homebot' }, parameters, schedules: [{ cron, timezone: 'Asia/Kolkata', slug: 'main' }], tags: ['homebot-app'] }] }));
-  const deploy = () => docker('exec', '-w', '/apps/digest', worker, 'prefect', '--no-prompt', 'deploy', '--all');
-  deploy();
+  // not the blocking docker(): it would keep Node from seeing Prefect close an idle connection, which the next call would then use
+  const deploy = () => run('docker', ['exec', '-w', '/apps/digest', worker, 'prefect', '--no-prompt', 'deploy', '--all']);
+  await deploy();
   for (const [name, value] of [['made-up-login', 'open-sesame'], ['made-up-token', 'token'], ['homebot-ask-key', askKey]]) await old.setSecret(name, value);
   const { run: first } = await old.run('digest', parameters);
   await until('the old app', async () => (await pf(`/flow_runs/${first}`)).state_type === 'COMPLETED');
@@ -136,7 +137,7 @@ def run(city: str = "Delhi", ask_url: str = ""):
   // going back, as the guide says it
   await box.remove('digest');
   fs.renameSync(path.join(apps, '.trash', fs.readdirSync(path.join(apps, '.trash'))[0]), folder);
-  deploy();
+  await deploy();
   await old.pause('digest', true); // the Pause button on the old app's page
   const [back] = await pf('/deployments/filter', { deployments: { tags: { all_: ['homebot-app'] } } });
   assert.equal(back.paused, true);

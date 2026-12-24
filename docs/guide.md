@@ -682,6 +682,17 @@ npm run dev
 
 The development server serves the pages only: files are read by the agent service. Signing in goes through Caddy and the agent service, so to try the app signed in, use `test/stage.sh up` (account `stage@example.test`, password `stage-passphrase-0123`).
 
+Tests:
+
+```sh
+npm test                      # and in agents/; give agents/ a throwaway Postgres in TEST_DATABASE_URL, or its database tests are skipped
+CHROME_PATH=… test/all.sh     # everything, twice, each time from a clean stage that is taken down again
+test/stage.sh up && test/stage.sh company   # one company from its first account to a removal, on a phone and a desktop
+test/stage.sh up && test/stage.sh upgrade   # a one-person Homebot made by `UPGRADE_FROM` (main), upgraded, compared and taken back
+```
+
+`test/all.sh` needs `npm ci` in the root, `agents/` and `tmuxlab/`, Docker, and about an hour a round. The real-OpenCode suite is skipped unless `OPENCODE_DOWNLOAD=1` or `OPENCODE_DIR` is set.
+
 ## License
 
 MIT, see [`LICENSE`](../LICENSE).

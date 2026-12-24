@@ -159,7 +159,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     assert.ok(await submit.isEnabled(), 'Send is ready once Name is filled');
     await submit.click();
     await form.getByText('Answered: Name: Robo').waitFor();
-    const reply = await pane.locator('.msg-agent', { hasText: 'You said: Name: Robo' }).innerText();
+    const reply = await pane.locator('.msg-agent', { hasText: 'Use git: Yes' }).innerText(); // the whole of it, not while it is still coming in
     for (const part of ['Name: Robo', 'Port: 3000', 'Use git: Yes']) assert.ok(reply.includes(part), `${part} in ${reply}`);
     assert.equal(await said('Name: Robo\nPort: 3000\nUse git: Yes'), 1);
     await form.scrollIntoViewIfNeeded();

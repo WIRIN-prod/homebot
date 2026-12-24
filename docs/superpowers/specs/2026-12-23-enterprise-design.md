@@ -691,3 +691,7 @@ What this note settles beyond the ticket titles, so no part is left between two 
 - #135: `docs/soc2.md` (controls, evidence, gaps; no claim of compliance). The access list is `GET /api/people/access`
   (CSV, permission `people`, recorded), downloaded from **People**. Migration 022 keeps `users.seen`, the last use,
   because sessions are deleted at sign-out.
+- #137: `test/company-e2e.mjs` (a company from its first account to a removal, on the stage's addresses, with real
+  workspaces and apps and a stand-in model and Prefect), `test/upgrade-e2e.mjs` (a one-person Homebot made by `main`,
+  upgraded, compared, turned back with `agents/move-back.js` and compared) and `test/all.sh` (every check, twice). The
+  turn back by restoring a backup, above, is checked by the backup tests; the upgrade check covers `move-back.js`.

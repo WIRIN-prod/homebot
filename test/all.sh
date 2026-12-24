@@ -19,8 +19,8 @@ run() { # name, seconds, command…
 unit_db() {
   docker rm -f "$DB" >/dev/null 2>&1
   docker run -d --name "$DB" --label homebot.test=all --tmpfs /var/lib/postgresql/data -p 127.0.0.1:15499:5432 \
-    -e POSTGRES_USER=homebot -e POSTGRES_PASSWORD=test postgres:17-alpine -c fsync=off -c max_connections=400 >/dev/null
-  for _ in $(seq 60); do docker exec "$DB" pg_isready -q -h 127.0.0.1 -U homebot && return 0; sleep 1; done
+    -e POSTGRES_PASSWORD=test postgres:17-alpine -c fsync=off -c max_connections=400 >/dev/null
+  for _ in $(seq 60); do docker exec "$DB" pg_isready -q -h 127.0.0.1 -U postgres && return 0; sleep 1; done
   return 1
 }
 trap 'docker rm -f "$DB" >/dev/null 2>&1' EXIT
@@ -29,7 +29,7 @@ for round in $(seq "${1:-2}"); do
   test/stage.sh down > "$LOGS/$round-down.log" 2>&1 || { echo "the stage cannot be taken: see $LOGS/$round-down.log"; exit 1; }
   run unit 600 npm test
   unit_db || { echo 'the test database did not start'; exit 1; }
-  run unit-agents 1200 env TEST_DATABASE_URL=postgres://homebot:test@127.0.0.1:15499/homebot HOMEBOT_DB_CONTAINER="$DB" \
+  run unit-agents 1200 env TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:15499/postgres HOMEBOT_DB_CONTAINER="$DB" \
     sh -c 'cd agents && node --require ../test/tmp-dir.js --test --test-concurrency=4 test/*.test.js'
   docker rm -f "$DB" >/dev/null 2>&1
   run stage-up 1800 test/stage.sh up

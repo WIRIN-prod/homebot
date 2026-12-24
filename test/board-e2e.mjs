@@ -693,7 +693,8 @@ await check('on the phone, by touch: a step is added, moved, saved and removed',
   for (const name of ['Lint', 'Tests', 'Ship']) await phone.getByRole('button', { name: `Remove ${name}` }).tap();
   await phone.getByRole('button', { name: 'Save', exact: true }).tap();
   await phone.getByRole('button', { name: /Add its test command/ }).waitFor();
-  await phone.getByText('Saved.', { exact: true }).waitFor(); // the button shows as soon as the list is empty, before it is saved
+  // the button shows as soon as the list is empty, before it is saved, and an empty pipeline says nothing when it is
+  for (let i = 0; i < 50 && (await names()).length; i++) await phone.waitForTimeout(100);
   assert.deepEqual(await names(), []);
 });
 

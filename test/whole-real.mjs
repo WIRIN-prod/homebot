@@ -3,6 +3,7 @@
 // its webhook and its schedule, and still there while another app crashes. Run it: test/stage.sh up && test/stage.sh whole
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
@@ -18,6 +19,8 @@ import { createDb } from '../agents/db.js';
 import { createHub } from '../agents/hub.js';
 import { createNotices } from '../agents/notices.js';
 import { createServer } from '../agents/server.js';
+import { createStore } from '../agents/store.js';
+import { createTables } from '../agents/tables.js';
 import { createTeams } from '../agents/teams.js';
 import { createWorkspace } from '../agents/workspace.js';
 
@@ -27,7 +30,8 @@ const HOME = 'https://localhost:18444', STAGE = path.dirname(process.env.HOMEBOT
 // the agent service as server.js puts it together, with the real app platform and the stand-in agent
 const askKey = 'stage-ask-key-0123456789';
 const bridge = Object.entries(os.networkInterfaces()).find(([n]) => /^(docker|br-)/.test(n))[1].find((a) => a.family === 'IPv4').address;
-const notices = createNotices();
+const notices = createNotices({ keep: (...a) => tables.keepNotices(...a) }); // who sees a notice is read from the database
+fs.rmSync(path.join(STAGE, 'whole-workspace.json'), { force: true }); // an earlier run's chats are another database's
 let box;
 const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } });
 await new Promise((ok) => askServer.listen(0, bridge, ok));
@@ -36,10 +40,12 @@ await testManager({ ask });
 box = createAppBox({ notices, ask, askKey });
 // the old apps' side gets an empty folder and no Prefect: nothing here may reach the live one
 const apps = createAppApi({ box, old: createApps({ dir: path.join(STAGE, 'old-apps'), api: 'http://127.0.0.1:9', notices }) });
-const hub = createHub({ claude: fakeProvider('claude') }, { apps });
-board.apps = apps; board.appTool = (key, tool, args) => hub.appTool(hub.terminalId(key), tool, args);
-const workspace = createWorkspace({ hub, notices, file: path.join(STAGE, 'whole-workspace.json') });
 const db = createDb(`postgres://homebot:${process.env.DB_PASSWORD}@127.0.0.1:${process.env.DB_PORT}/homebot`);
+// who each chat is, as the service keeps it: without it nobody may write in one
+const store = createStore(db), tables = createTables(db, STAGE);
+const hub = createHub({ claude: fakeProvider('claude') }, { store, apps });
+board.apps = apps; board.appTool = (key, tool, args) => hub.appTool(hub.terminalId(key), tool, args);
+const workspace = createWorkspace({ hub, notices, tables, record: store.own, file: path.join(STAGE, 'whole-workspace.json') });
 const auth = createAuth(db);
 const gate = createGate({ box, key: process.env.AGENTS_KEY, auth });
 const server = createServer({ hub, workspace, auth, db, teams: createTeams(db), identityKey: process.env.AUTH_SECRET, apps, gate, notices, ready: () => ['claude'], key: process.env.AGENTS_KEY });

@@ -191,6 +191,9 @@ try {
     await page.goto(byPort);
     assert.equal(await page.title(), 'To-do');
     await page.goto(HOME);
+    await page.waitForLoadState('networkidle');
+    const told = page.getByRole('button', { name: 'I understand' }); // the notice about who reads chats, when an earlier suite added people
+    if (await told.isVisible()) await told.click();
     await page.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Lock library' }).click();
     await page.getByLabel('Email').waitFor();

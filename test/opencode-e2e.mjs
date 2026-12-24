@@ -80,8 +80,9 @@ const api = http.createServer(async (req, res) => {
 // ---- the pretend Prefect: a flow run walks the ticket's steps over the service's own ask endpoint, as agents/task-flow.py does ----
 const ASK_KEY = secret('ask');
 let askPort;
+const flowKeys = new Map(); // each run has a key of its own, kept as a Secret block
 async function walk(task) {
-  const ask = (what, b) => fetch(`http://127.0.0.1:${askPort}/task/${what}`, { method: 'POST', headers: { authorization: `Bearer ${ASK_KEY}` }, body: JSON.stringify(b) }).then((r) => r.json());
+  const ask = (what, b) => fetch(`http://127.0.0.1:${askPort}/task/${what}`, { method: 'POST', headers: { authorization: `Bearer ${flowKeys.get(task.replace('_', '-'))}` }, body: JSON.stringify(b) }).then((r) => r.json());
   for (const { id: step } of (await ask('order', { task })).steps) {
     let s = await ask('start', { task, step });
     while (['waiting', 'running'].includes(s.state)) { await sleep(300); s = await ask('status', { task, step }); }
@@ -92,6 +93,8 @@ const prefect = http.createServer(async (req, res) => {
   let body = ''; for await (const c of req) body += c;
   const b = body ? JSON.parse(body) : {};
   const out = (data) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(data)); };
+  const named = /homebot-run-([\w-]+)/.exec(body);
+  if (named && b.data) flowKeys.set(named[1], b.data.value);
   if (req.url === '/deployments/filter') return out(b.deployments?.tags?.all_?.[0] === 'homebot-task' ? [{ id: 'd1' }] : []);
   if (req.url === '/block_types/slug/secret') return out({ id: 't' });
   if (req.url === '/block_schemas/filter') return out([{ id: 's' }]);
