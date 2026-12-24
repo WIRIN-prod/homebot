@@ -7,7 +7,7 @@ import { may, roleOf, SERVER_WIDE } from './permissions.js';
 const BOARD = (s) => !!(s.ticket || s.workflow || s.newTicket); // a chat of the board's: its team's, not one person's
 const yes = () => true;
 // no accounts (stand-ins and tests): there is nobody to keep anything from
-export const EVERYTHING = { user: undefined, can: yes, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, byRank: () => false, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes, seeApp: yes, useApp: yes, leadsApp: yes, runsServer: true, home: true };
+export const EVERYTHING = { user: undefined, can: yes, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, byRank: () => false, readsOthers: () => false, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes, seeApp: yes, useApp: yes, leadsApp: yes, runsServer: true, home: true };
 
 export function createAccess({ db, workspace, stored = () => false, saved = async () => {}, appOwners = null }) {
   return async (who) => {
@@ -22,6 +22,9 @@ export function createAccess({ db, workspace, stored = () => false, saved = asyn
         teams: new Map((await c.query('select team_id, role from homebot_teams()')).rows.map((r) => [r.team_id, r.role])),
         projects: await ids('select id from projects'), sessions: await ids('select id from open_chats'),
         schedules: await ids('select id from schedules'), notices: await ids('select id from notices'), chats: await ids('select key as id from chats'),
+        // those in a project of a team this person leads, whoever's they are
+        led: await ids(`select c.key as id from chats c join projects p on p.org_id = c.org_id and p.id = c.project and p.team_id = c.project_team
+          join homebot_teams() h on h.team_id = p.team_id and h.role = 'admin'`),
         apps: new Map((await c.query('select id, team_id, user_id from apps')).rows.map((r) => [r.id, r])),
       };
     });
@@ -30,7 +33,7 @@ export function createAccess({ db, workspace, stored = () => false, saved = asyn
   };
 }
 
-function person(user, { org, owner, home, teams, projects, sessions, schedules, notices, chats, apps }, workspace, stored) {
+function person(user, { org, owner, home, teams, projects, sessions, schedules, notices, chats, led, apps }, workspace, stored) {
   const role = roleOf({ org, teams: teams.values() }), admin = role === 'admin';
   const writes = may(role, 'chat'); // false for a viewer, whose own things from before are theirs to read
   const mine = (x) => (x.by ? x.by === user : owner); // what nobody is named for is the owner's
@@ -58,6 +61,12 @@ function person(user, { org, owner, home, teams, projects, sessions, schedules, 
       if (key && stored(key) && !chats.has(key)) return false;
       const it = s || workspace.chatOwner(key);
       return mine(it) || shared(it);
+    },
+    // another's chat that is not shared with them, open to them read-only by rank: the organisation's
+    // administrator any, a team's those in its projects. Nothing but reading asks this (server.js).
+    readsOthers(key) {
+      // one the database has no copy of is known only to this server's files, which are the first organisation's
+      return may(role, 'chats.others') && (led.has(key) || (org === 'admin' && (chats.has(key) || (home && !stored(key)))));
     },
     // another's chat that only their rank shows them: each such reading is recorded
     byRank(key, s = workspace.sessionOf(key)) {

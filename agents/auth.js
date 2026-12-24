@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { COOKIE_NAME, SESSION_SECONDS } from '../lib/auth.js';
 import { fail } from './check.js';
 import { base32, otpauth, stepOf } from './totp.js';
+import { MAX_DAYS, MIN_DAYS } from './audit-log.js';
 
 const scrypt = promisify(crypto.scrypt);
 const COST = { N: 2 ** 17, r: 8, p: 1 };
@@ -345,10 +346,21 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       return deliver(...resetMail(found.subject, token));
     },
 
+    // shortening it loses records, so it takes a fresh sign-in
+    async setAuditDays(session, days) {
+      if (!Number.isInteger(days) || days < MIN_DAYS || days > MAX_DAYS) throw fail(400, `Keep the audit log between ${MIN_DAYS} and ${MAX_DAYS} days.`);
+      await asAdmin(session, (c) => c.query('update orgs set audit_days = $2 where id = $1', [session.org, days]), true);
+    },
+
+    async toldReads(session) {
+      await db.as(session, (c) => c.query('update users set told_reads = coalesce(told_reads, now()) where id = $1', [session.user]));
+    },
+
     // your own account: who you are here, and where you are signed in
     async account(session) {
       return db.as(session, async (c) => ({
-        ...(await c.query('select email, name from users where id = $1', [session.user])).rows[0],
+        // a person alone has nobody to read their chats; anyone else is told once
+        ...(await c.query('select email, name, told_reads is null and exists (select 1 from users o where o.id <> users.id and o.removed is null) as "tellReads" from users where id = $1', [session.user])).rows[0],
         sessions: (await c.query("select id, address, agent, created, seen, id = $2 as current from auth_sessions where user_id = $1 and not pending and expires > now() and seen > now() - interval '7 days' order by seen desc", [session.user, session.id])).rows,
       }));
     },

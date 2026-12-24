@@ -112,9 +112,9 @@ export function createQueue({ limits = limitsFrom(), now = Date.now, every = 200
 // ---- requests a minute, per person, on the routes that cost the most ----
 
 export const RATES = { search: 30, history: 120, files: 600, exports: 10 };
-const COSTLY = { '/api/chats/search': 'search', '/library/search': 'search', '/api/files': 'files', '/api/chats': 'history',
+const COSTLY = { '/api/chats/search': 'search', '/api/chats/others': 'search', '/library/search': 'search', '/api/files': 'files', '/api/chats': 'history',
   '/api/chats/:id/older': 'history', '/api/chats/:id/inside': 'history', '/api/usage/history': 'history' };
-export const costOf = (route, url) => COSTLY[route] || (route.startsWith('/library/') ? 'files' : route === '/api/usage/report' && url.searchParams.get('format') === 'csv' ? 'exports' : '');
+export const costOf = (route, url) => COSTLY[route] || (route === '/api/audit/export' ? 'exports' : route.startsWith('/library/') ? 'files' : route === '/api/usage/report' && url.searchParams.get('format') === 'csv' ? 'exports' : '');
 
 // returns fn(person, what): 0 to go on, else the seconds to wait
 export function createRate({ now = Date.now, rates = RATES } = {}) {

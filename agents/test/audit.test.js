@@ -88,7 +88,7 @@ test('each kind of event is recorded, with who and from where, and no secret', {
   await s.json(ann, `/api/chats/${mine.id}/last`);
   assert.ok(!(await rows(s)).some((r) => r.action === 'chat.read'), 'a team member reading a team chat is not recorded');
   await s.json(admin, `/api/chats/${mine.id}/last`);
-  await has(s, 'chat.read', { user_id: admin.id, target: `chat=${mine.id}`, team_id: s.red });
+  await has(s, 'chat.read', { user_id: admin.id, target: `chat=${mine.id} whose=${ann.id}`, team_id: s.red });
 
   // an agent's command
   await s.tool(mine.id, '/api/terminal/run', { command: `echo ${SECRET}` });

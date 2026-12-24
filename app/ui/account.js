@@ -11,6 +11,7 @@ import { Spinner } from '@/components/ui/spinner';
 import AgentAccounts from './agent-accounts';
 import { Problem, Row, Rows } from './forms';
 import TwoStep from './two-step';
+import { READS } from './reads-notice';
 import { agentApi, ago } from '../../lib/chat';
 import { device } from '../../lib/device';
 
@@ -56,6 +57,8 @@ export default function Account({ onAsk }) {
     <Heading>Two-step sign-in</Heading>
     <TwoStep onAsk={onAsk}/>
     <AgentAccounts heading={Heading}/>
+    <Heading>Your chats</Heading>
+    <p className="reads-note text-sm text-muted-foreground">{READS}</p>
     <Heading>Signed in</Heading>
     {data.sessions.map((s) => <Row key={s.id}>
       <div className="min-w-0 flex-1"><div className="truncate font-medium">{device(s.agent)}</div>

@@ -14,7 +14,7 @@ const figures = (rows) => rows.reduce((a, r) => {
 }, { tokens: 0, exact: null, estimate: null, unknown: 0 });
 
 // quoted, and nothing a spreadsheet would run as a formula
-const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`;
+export const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`;
 
 export function createUsageReport({ db, spend, workspace, tasks = null, now = Date.now }) {
   const projectName = (id) => workspace.view().projects.find((p) => p.id === id)?.label || id;

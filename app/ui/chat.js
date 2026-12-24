@@ -215,7 +215,7 @@ function Older({ onLoad }) {
   return <Button ref={here} variant="ghost" size="sm" className="older-messages self-center" disabled={busy} onClick={() => load.current()}>{busy ? 'Loading…' : 'Show older messages'}</Button>;
 }
 
-export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, hello, phone, project, onTicket }) {
+export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, hello, phone, project, onTicket, reading }) {
   const [view, setView] = useState(null);
   const why = useWhy('chat');
   const [started, setStarted] = useState('');
@@ -240,9 +240,9 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   // settings are shown as soon as they are picked; the session list catches up
   const [picked, setPicked] = useState({});
   const current = session && { ...session, ...picked };
-  const [past, setPast] = useState(null); // a past chat's title, folder, and whether its original is gone
+  const [past, setPast] = useState(reading || null); // a past chat's title, folder, and whether its original is gone
   useEffect(() => {
-    if (session || !chatId) return;
+    if (session || !chatId || reading) return;
     let stale = false;
     agentApi('chats').then((d) => { if (!stale) setPast(d.chats.find((c) => c.id === chatId) || null); }, () => {});
     return () => { stale = true; };
@@ -452,7 +452,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     </ElementContext>
     </div>
     <div className="mx-auto flex w-full max-w-[792px] shrink-0 flex-col gap-2 p-3 pt-0">
-      {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => answerAsk(ask, reply)}/>)}
+      {!(session || past)?.readOnly && view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => answerAsk(ask, reply)}/>)}
       {session?.waiting && <Alert className="chat-waiting flex flex-wrap items-center gap-2" role="status">
         <AlertDescription className="min-w-48 flex-1">{session.waiting.why}<span className="block truncate text-muted-foreground">{session.waiting.text}</span></AlertDescription>
         <Button size="sm" variant="outline" className="max-md:h-11" onClick={async () => { if (await act(`sessions/${session.id}/unwait`, {})) refresh(); }}>Cancel</Button>
@@ -479,7 +479,8 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}
             {running > 0 && <button type="button" className="tasks-running shrink-0 cursor-pointer text-xs text-link hover:underline" onClick={() => showPanel(true)}>{running} {running === 1 ? 'task' : 'tasks'} running</button>}
           </> }}/>
-        : past?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">{why || 'Shared with your team. You can read this chat, not write in it.'}</p>
+        : reading ? <p className="self-center text-center text-sm text-muted-foreground">Read only. That you opened this chat is in the audit log.</p>
+        : past?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">{why || 'You can read this chat, not write in it.'}</p>
         : past?.archived ? <p className="self-center text-center text-sm text-muted-foreground">The original chat was deleted. This copy can only be read.</p>
         : <Button variant="outline" className="self-center" onClick={onReopen}><RotateCcw data-icon="inline-start"/>Reopen as session</Button>}
     </div>

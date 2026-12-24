@@ -26,7 +26,7 @@ const Section = ({ title, className, empty, children }) => <section className={c
 function useLastSaid(chat) {
   const [got, setGot] = useState(null);
   useEffect(() => {
-    if (!chat) return;
+    if (!chat || chat.byRank) return; // another's: asking would be reading it, and is recorded
     let stale = false;
     agentApi(`chats/${chat.id}/last`).then((d) => { if (!stale) setGot({ id: chat.id, text: d.text }); }, () => {}); // the title stands in
     return () => { stale = true; };

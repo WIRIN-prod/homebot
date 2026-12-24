@@ -659,6 +659,14 @@ What this note settles beyond the ticket titles, so no part is left between two 
   `HOMEBOT_WORKSPACES_AWAKE` (and `_AWAKE_TEAM` of one team's projects), and `HOMEBOT_WORKSPACE_ROOM_MB` of free memory
   to wake one; idle ones are put to sleep first, and a wait is given up after 2 minutes. Requests a minute per person:
   search 30, history 120, files 600, CSV exports 10, then 429 with `Retry-After`.
+- #128: `agents/audit-log.js` (list and export), `access.readsOthers` with migration 020, **Audit log** and **Members’
+  chats** in Customize and phone Settings. A chat keeps its project and whose team's that was; a team's lead reads it
+  while both still hold, so chats closed before this version are the organisation administrator's only. Each request
+  that returns another's words records one `chat.read` (`whose=`, and `via=search` for a result), so opening one chat
+  on screen is several rows. The list of other people's chats has no titles and records nothing; in the ordinary lists,
+  another's chat that only rank opens is shown without its title or last line. The export records itself; a longer or
+  shorter time takes a fresh sign-in; the purge writes an `audit.purge` row. **For #134:** an export of somebody's
+  chats must record the same way.
 - #123: `agents/host-workspace.js`, `agents/upgrade.js`, migration 019. Which side a Homebot is on is `orgs.host_workspace`,
   said once at the first start: kept where `workspace.json` was already there and at most one person has an account,
   else off (`HOMEBOT_WORKSPACES=on` still forces workspaces). While it is on, invitations, joining and restoring are

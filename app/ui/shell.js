@@ -2,6 +2,7 @@
 
 // The frame around everything: the side bar, the title bar's search, the two tab groups, the status bar and the address bar (?path= ?file= ?term= ?s= ?chat= ?new= ?app= ?memory=, and ?ticket= on the board). With none of them it is Home.
 // Below 1000px it is the phone (./phone): ?tab= picks the tab, and the same keys (plus ?project= ?set=) are pushed screens over it.
+import ReadsNotice from './reads-notice';
 import { said } from '@/lib/said';
 import { lock } from '../../lib/lock';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -567,6 +568,7 @@ export default function Shell({ hostRoot: serverRoot, home }) {
       </Command>
     </CommandDialog>
     {customizing && <Customize open tab={customizing} onClose={() => setCustomizing('')}/>}
+    <ReadsNotice/>
     <ChatDialog dialog={chatDialog} projects={projects} onDone={(result)=>{
       setChatDialog(null); if(!result)return; workspace.refresh();
       if(result.closed&&result.closed===sid)navigate({s:''},{replace:true});

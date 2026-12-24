@@ -439,8 +439,14 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const said = items.findLast((i) => i.kind === 'assistant' && i.text && !i.parent);
       return plain(said?.text || '').slice(0, 240);
     },
-    async search(text, who = null) {
-      const found = await db('search', text, who);
+    // other people's chats as the database shows them to `who`
+    async others(who) {
+      const found = await db('others', who);
+      if (found === null) throw fail(503, 'Listing conversations needs the chat database, which is not answering.');
+      return found.map(({ key, ...rest }) => ({ id: key, ...rest }));
+    },
+    async search(text, who = null, others = false) {
+      const found = await db('search', text, who, others);
       if (found === null) throw fail(503, 'Searching conversations needs the chat database, which is not answering.');
       return found.map(({ key, ...rest }) => ({ id: key, ...rest }));
     },
@@ -732,7 +738,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       return copied;
     },
     // sends the current state, then every change; returns the way to stop
-    async subscribe(key, fn) {
+    // quiet: someone else is reading, so their looking is not the owner's having seen it
+    async subscribe(key, fn, { quiet = false } = {}) {
       const chat = live.get(key);
       let first;
       if (chat) first = snapshot([...chat.items.values()], chat);
@@ -742,7 +749,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         const now = live.get(key); // it may have started while we were reading
         first = snapshot(now ? [...now.items.values()] : items, now);
       }
-      if (ended.get(key) === 'done') ended.delete(key);
+      if (!quiet && ended.get(key) === 'done') ended.delete(key);
       if (!watchers.has(key)) watchers.set(key, new Set());
       fn(first);
       watchers.get(key).add(fn);

@@ -45,7 +45,7 @@ export const ROUTES = {
   'GET /api/defaults': NOT, 'POST /api/defaults': 'defaults.change',
 
   // reading someone else's chat is recorded where it happens (server.js, `seen`)
-  'GET /api/chats': NOT, 'GET /api/chats/search': NOT, 'GET /api/chats/:id/events': NOT, 'GET /api/chats/:id/last': NOT, 'GET /api/chats/:id/older': NOT, 'GET /api/chats/:id/inside': NOT,
+  'GET /api/chats': NOT, 'GET /api/chats/search': NOT, 'GET /api/chats/others': NOT, 'GET /api/chats/:id/events': NOT, 'GET /api/chats/:id/last': NOT, 'GET /api/chats/:id/older': NOT, 'GET /api/chats/:id/inside': NOT,
   'POST /api/chats/:id/stop': NOT, 'POST /api/chats/:id/unqueue': NOT, 'POST /api/chats/:id/restart': NOT, 'POST /api/chats/:id/control': NOT, 'POST /api/chats/:id/answer': 'approval.answer',
   'GET /api/build': NOT, 'GET /api/workspace': NOT, 'GET /api/notices': NOT, 'POST /api/uploads': NOT, 'GET /api/catalog': NOT, 'GET /api/usage': NOT, 'GET /api/usage/history': NOT, 'GET /api/usage/report': NOT, 'GET /api/prices': NOT, 'POST /api/prices': 'price.change',
   'GET /api/budgets': NOT, 'POST /api/budgets': (b) => (b.remove ? 'budget.remove' : 'budget.set'),
@@ -71,6 +71,9 @@ export const ROUTES = {
 
   'GET /api/account/agents': NOT, 'POST /api/account/agents/signin': 'agent.signin', 'POST /api/account/agents/code': NOT,
   'POST /api/account/agents/signout': 'agent.signout', 'POST /api/org/personal-signin': 'agent.signin.allow',
+  // the export records itself (server.js), with what was asked for
+  'GET /api/audit': NOT, 'GET /api/audit/export': NOT, 'POST /api/audit/retention': 'audit.retention',
+  'POST /api/account/notice': NOT,
   'GET /api/secrets': NOT, 'POST /api/secrets': 'secret.set', 'POST /api/secrets/remove': 'secret.remove',
   'GET /api/pipelines': NOT, 'POST /api/pipelines': 'pipeline.edit', 'POST /api/pipelines/start': 'pipeline.start', 'GET /api/pipelines/:id': NOT,
   'POST /api/pipelines/:id/ok': 'deploy.ok', 'POST /api/pipelines/:id/stop': NOT, 'POST /api/pipelines/:id/again': 'pipeline.start',
@@ -83,7 +86,7 @@ export const ROUTES = {
 
 // what a request was about, from the fields that name things. Anything that may carry a secret or a message
 // (value, password, code, key, token, command, text) is not one of them.
-const NAMES = ['id', 'model', 'person', 'team', 'role', 'to', 'data', 'project', 'name', 'kind', 'owner', 'app', 'tool', 'agent', 'scope', 'cwd', 'chat', 'sid', 'pr', 'branch', 'action', 'step', 'run', 'decision', 'on', 'archived', 'shared', 'email', 'period', 'money', 'tokens', 'warnAt', 'stopRunning', 'unknown', 'remove'];
+const NAMES = ['id', 'model', 'person', 'team', 'role', 'to', 'data', 'project', 'name', 'kind', 'owner', 'app', 'tool', 'agent', 'scope', 'cwd', 'chat', 'sid', 'pr', 'branch', 'action', 'step', 'run', 'decision', 'on', 'archived', 'shared', 'email', 'period', 'money', 'tokens', 'warnAt', 'stopRunning', 'unknown', 'remove', 'days', 'whose', 'via'];
 export function targetOf(...found) {
   const all = Object.assign({}, ...found);
   return NAMES.filter((n) => ['string', 'number', 'boolean'].includes(typeof all[n]) && all[n] !== '').map((n) => `${n}=${String(all[n]).slice(0, 120)}`).join(' ');

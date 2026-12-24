@@ -44,10 +44,13 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   // a chat stays its person's after it is closed
   // a board's chat in a team's project runs in that project's workspace
   const workOf = (s) => ((s.ticket || s.workflow || s.newTicket) && s.team && s.project) || '';
+  const projectOf = (id) => state.projects.find((p) => p.id === id);
   const keepOwner = (s) => {
     if (!s.chat || (!s.by && !chats.has(s.chat))) return;
     const work = workOf(s) || chats.get(s.chat)?.work;
-    const owner = { ...(s.by ? { by: s.by } : {}), ...(s.team ? { team: s.team } : {}), ...(work ? { work } : {}) };
+    // the project it is in, and whose team's: that team's lead may read it
+    const placed = 'project' in s ? { project: s.project, lead: projectOf(s.project)?.team } : chats.get(s.chat);
+    const owner = { ...(s.by ? { by: s.by } : {}), ...(s.team ? { team: s.team } : {}), ...(work ? { work } : {}), ...(placed?.project ? { project: placed.project, lead: placed.lead } : {}) };
     chats.set(s.chat, owner);
     if (record) recording = recording.then(() => record(s.chat, owner, { provider: s.provider, cwd: s.cwd, title: s.name, created: s.created })).then(() => recorded.add(s.chat), (e) => console.error(`database: ${e.message}`));
   };
@@ -60,7 +63,6 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   const save = () => (keep ? keep(state, writeFile) : writeFile());
   save();
   for (const s of state.sessions) keepOwner(s); // those opened before chats had a lasting owner
-  const projectOf = (id) => state.projects.find((p) => p.id === id);
   // away: chats work in workspaces, where only the runner can look for a folder
   const there = away ? (p) => typeof p === 'string' && path.isAbsolute(p) : isFolder;
   // whose a board or a draft is: a team's id, a person's, or '' for the first owner (and where there are no accounts)
@@ -336,9 +338,12 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       const next = list.map(project);
       // an unchanged folder may have vanished since; only new or changed ones must exist
       for (const p of next) if (p.cwd && state.projects.find((o) => o.id === p.id)?.cwd !== p.cwd && !there(p.cwd)) throw fail(400, `That folder does not exist: ${p.cwd}`);
+      const teams = new Map(state.projects.map((p) => [p.id, p.team]));
       state.projects = next;
       for (const s of state.sessions) if (!next.some((p) => p.id === s.project)) s.project = '';
       save();
+      // who leads a chat's project may read it: kept with the chat, so said again when a project changes team
+      for (const s of state.sessions) if (teams.get(s.project) !== projectOf(s.project)?.team) keepOwner(s);
     },
     createSession({ provider, cwd, project: id, name, mode = 'ask', model = '', effort = '', ticket = '', workflow = '', newTicket = '', setup = null, by = '' }) {
       if (!hub.providers.includes(provider)) throw fail(400, 'Unknown agent.');

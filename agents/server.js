@@ -62,6 +62,7 @@ import { appsFor, createAppOwners } from './app-owners.js';
 import { createTeams } from './teams.js';
 import { allowed, may, OPEN, PERMISSIONS, reason, roleFor, SERVER_WIDE } from './permissions.js';
 import { createAudit, ROUTES, targetOf } from './audit.js';
+import { createAuditLog, filtersOf } from './audit-log.js';
 import { createLive, handOver, owned, stopPerson } from './removal.js';
 import { terminalProxy } from './terminal-proxy.js';
 import { createMail, siteAddress, storedMail } from './mail.js';
@@ -106,6 +107,8 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 export const SPACE_HOME = '/home/homebot', SPACE_UPLOADS = `${SPACE_HOME}/${UPLOAD_DIR}`;
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
+
+const OTHERS_CHAT = 'Another person’s chat';
 
 export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, spaced = null, isolated = process.env.HOMEBOT_WORKSPACES === 'on', hostKept = false, monitor = null, queue = createQueue(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
@@ -329,13 +332,16 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     return { ...view, ...tasks.boardView(own), own, boards: all, scopes, tasks: view.tasks.filter((t) => me.seeWork(t.project)) };
   }
 
-  // reading a chat that is another's by rank alone
-  const seen = async (mine, who, key, req) => {
-    if (who && mine.byRank(key)) await record({ action: 'chat.read', target: targetOf({ chat: key }), user: who.user, org: who.org, team: workspace.chatOwner(key).team, session: who.id, address: addressOf(req) });
+  // reading a chat that is another's by rank alone: each time, and before anything of it is given
+  const seen = async (mine, who, key, req, via) => {
+    if (!who || !mine.byRank(key)) return;
+    const { by, team, lead } = workspace.chatOwner(key);
+    await record({ action: 'chat.read', target: targetOf({ chat: key, whose: by || workspace.firstUser(), via }), user: who.user, org: who.org, team: team || lead, session: who.id, address: addressOf(req) });
   };
+  const opens = (me, id) => me.seeChat(id) || me.readsOthers(id);
   // an open chat or a chat by its key, as this person may act on it: not theirs to see is the same as not there
   const myChat = (me, id, write) => {
-    if (!me.seeChat(id)) throw fail(404, 'No such chat.');
+    if (!opens(me, id)) throw fail(404, 'No such chat.');
     if (write && !me.writeChat(id)) throw fail(403, 'This is someone else’s chat: you can read it, not write in it.');
   };
   const mySession = (me, id) => {
@@ -349,9 +355,11 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (!me.user) return s;
     const project = workspace.view().projects.find((p) => p.id === s.project);
     const write = me.writeChat(s.chat, s);
-    return { ...s, ...(write ? {} : { readOnly: true, ask: undefined, resume: undefined, waiting: undefined }), ...(s.team ? { shared: true } : {}), ...(write && me.mine(s) && project?.team && !boardOnly(s) ? { canShare: true } : {}) };
+    const unnamed = !write && !!s.chat && me.byRank(s.chat, s);
+    return { ...s, ...(unnamed ? { name: OTHERS_CHAT, line: undefined, byRank: true } : {}), ...(write ? {} : { readOnly: true, ask: undefined, resume: undefined, waiting: undefined }), ...(s.team ? { shared: true } : {}), ...(write && me.mine(s) && project?.team && !boardOnly(s) ? { canShare: true } : {}) };
   };
   const chatsFor = (me, chats) => chats.filter((c) => !onBoard(c.id) && me.seeChat(c.id)).map((c) => (me.writeChat(c.id) ? c : { ...c, readOnly: true }));
+  const listed = (me, chats) => chatsFor(me, chats).map((c) => (c.readOnly && me.byRank(c.id) ? { ...c, title: OTHERS_CHAT, line: '', byRank: true } : c));
 
   // signing in: what Caddy lets through without a session, so these check for themselves that Homebot's own page asks
   async function signIn(req, res, action) {
@@ -517,6 +525,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       signin('signout', (who, b) => spaced.signin.out(who, String(b.agent)));
       post('/api/org/personal-signin', 'providers', async ({ res, who, input }) => { await auth.allowPersonalSignin(who, (await input()).on); send(res, 200, {}); });
     }
+    post('/api/account/notice', 'account', async ({ res, who }) => { await auth.toldReads(who); send(res, 200, {}); });
     get('/api/two-step', 'account', async ({ res, who }) => send(res, 200, await auth.twoStep(who)));
     const from = (req) => ({ address: String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim() });
     post('/api/two-step/off', 'account', async ({ req, res, who }) => send(res, 200, await auth.twoStepOff(who, await body(req), from(req)) || {}));
@@ -534,6 +543,25 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     post('/api/two-step/require', 'people', async ({ req, res, who }) => { await auth.requireTwoStep(who, (await body(req)).on); send(res, 200, {}); });
     post('/api/invitations', 'people', async ({ req, res, who }) => { if (hostKept) throw fail(409, HOST_KEPT); send(res, 200, await auth.invite(who, await body(req))); });
     post('/api/invitations/cancel', 'people', async ({ req, res, who }) => { await auth.cancelInvitation(who, String((await body(req)).id)); send(res, 200, {}); });
+  }
+  if (auth && db) {
+    const log = createAuditLog(db);
+    get('/api/audit', 'audit', async ({ res, url, who }) => send(res, 200, await log.list(who, url.searchParams)));
+    get('/api/audit/export', 'audit', async ({ req, res, url, who }) => {
+      const format = url.searchParams.get('format') === 'jsonl' ? 'jsonl' : 'csv', filters = filtersOf(url.searchParams);
+      await record({ action: 'audit.export', target: new URLSearchParams({ format, ...filters }).toString(), user: who.user, org: who.org, session: who.id, address: addressOf(req) });
+      res.writeHead(200, { 'content-type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="homebot-audit.${format}"` });
+      try {
+        await log.export(who, filters, format, (text) => new Promise((ok, no) => {
+          if (res.destroyed) return no(new Error('The download was stopped.'));
+          if (res.write(text)) return ok();
+          const done = () => { res.off('drain', done); res.off('close', done); ok(); };
+          res.on('drain', done).on('close', done);
+        }));
+        res.end();
+      } catch (e) { console.error(`audit export: ${e.message}`); res.destroy(); } // cut off, so it cannot pass for the whole log
+    });
+    post('/api/audit/retention', 'audit', async ({ res, who, input }) => { await auth.setAuditDays(who, (await input()).days); send(res, 200, {}); });
   }
   if (teams) {
     get('/api/teams', 'see', async ({ res, who }) => send(res, 200, await teams.list(who)));
@@ -663,10 +691,23 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   }
 
   // past conversations; a ticket's and a workflow's are on the board
-  get('/api/chats', 'see', async ({ res, me }) => { const l = await hub.list(), mine = await me(); send(res, 200, { ...l, chats: chatsFor(mine, l.chats) }); });
+  get('/api/chats', 'see', async ({ res, me }) => { const l = await hub.list(), mine = await me(); send(res, 200, { ...l, chats: listed(mine, l.chats) }); });
   get('/api/chats/search', 'see', async ({ req, res, url, me, who }) => {
     const mine = await me(), chats = chatsFor(mine, await hub.search(url.searchParams.get('q') || '', who));
     for (const c of chats) await seen(mine, who, c.id, req); // a result shows the chat's words
+    send(res, 200, { chats });
+  });
+  // other people's chats, for whoever may read them: which there are (no words of theirs, so nothing to record), or
+  // those that say `q`, each of which is a reading
+  get('/api/chats/others', 'chats.others', async ({ req, res, url, me, who }) => {
+    const mine = await me(), q = (url.searchParams.get('q') || '').trim().slice(0, 100);
+    const theirs = (c) => !onBoard(c.id) && opens(mine, c.id) && !mine.mine(workspace.chatOwner(c.id));
+    const names = new Map(workspace.view().projects.map((p) => [p.id, p.label]));
+    const all = (await hub.others(who)).filter(theirs);
+    if (q.length < 2) return send(res, 200, { chats: all.map(({ project, by, ...c }) => ({ ...c, project: names.get(project) || '' })) });
+    const found = new Map(all.map((c) => [c.id, c]));
+    const chats = (await hub.search(q, who, true)).filter(theirs).map(({ cwd, ...c }) => ({ ...c, person: found.get(c.id)?.person || '', project: names.get(found.get(c.id)?.project) || '' }));
+    for (const c of chats) await seen(mine, who, c.id, req, 'search'); // a result shows the chat's words
     send(res, 200, { chats });
   });
   get('/api/build', 'see', async ({ res, url, me, who }) => {
@@ -1027,7 +1068,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   chatRoute('GET', 'events', 'see', async (id, { res, who }) => {
     const queued = [];
     let write = (e) => queued.push(e);
-    const stop = await hub.subscribe(id, (e) => write(e));
+    const stop = await hub.subscribe(id, (e) => write(e), { quiet: !!who && !(await access(who)).writeChat(id) });
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
     res.flushHeaders();
     write = (e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
@@ -1038,7 +1079,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     traced(undefined, () => {
     const timer = !who && setInterval(ping, streamCheck);
     // shortcut: asked again for every open stream every few seconds; answer once per person and tick if many are open
-    const still = async () => may(await roleOf(who), 'see') && (await access(who)).seeChat(id);
+    const still = async () => may(await roleOf(who), 'see') && opens(await access(who), id);
     const release = who ? live.hold(who, () => res.end(), { ping, chat: id, still }) : () => clearInterval(timer);
     res.on('close', () => { release(); stop(); });
     });

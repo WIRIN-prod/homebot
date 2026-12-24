@@ -63,13 +63,12 @@ test('a private project, chat and schedule are there for their person only', { s
   assert.equal(s.workspace.view().projects[0].cwd, cwd);
   assert.equal(s.workspace.view().sessions.length, 1);
   assert.equal(s.workspace.view().schedules.length, 1);
-  // the administrator sees the project, not the chat: reading others' chats comes with its record (#128)
+  // the administrator sees the project; the chat is not among theirs, and reading it is another matter (admin-reads.test.js)
   assert.deepEqual(await seen(s, s.admin), { projects: ['mine'], sessions: [], schedules: 0 });
-  assert.equal(await s.status(s.admin, `/api/chats/${mine.id}/older`), 404);
   assert.deepEqual((await s.json(s.admin, '/api/chats/search?q=zebra')).chats, []);
   // closed, it is still hers alone
   await s.status(s.ann, `/api/sessions/${mine.sid}/close`, {});
-  for (const other of [s.bob, s.eve, s.admin]) assert.equal(await s.status(other, `/api/chats/${mine.id}/older`), 404);
+  for (const other of [s.bob, s.eve]) assert.equal(await s.status(other, `/api/chats/${mine.id}/older`), 404);
   assert.equal(await s.status(s.ann, `/api/chats/${mine.id}/older`), 200);
   assert.equal(await s.status(s.ann, '/api/sessions', { chat: mine.id }), 200);
 });
