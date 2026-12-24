@@ -74,6 +74,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   });
 
   let permit = null; // guard
+  let afford = null; // budget
   const get = (id) => { const s = state.sessions.find((x) => x.id === id); if (!s) throw fail(404, 'That session is closed.'); return s; };
   const projectId = (id) => { if (id && !state.projects.some((p) => p.id === id)) throw fail(400, 'No such project.'); return id || ''; };
   const holding = (cwd) => state.projects.filter((p) => p.cwd && (cwd === p.cwd || cwd.startsWith(`${p.cwd.replace(/\/$/, '')}/`))).sort((a, b) => b.cwd.length - a.cwd.length)[0]?.id || '';
@@ -165,6 +166,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       save();
       await hub.send(s.chat, CONTINUE, s.mode);
     } catch (e) {
+      if (e.budget) { hub.note(s.chat, e.message); s.tries--; s.resume = { at: now() + 3_600_000 }; return save(); }
       console.error(e);
       schedule(s, backoff(s.tries || 0));
     } finally { busy.delete(s.id); }
@@ -176,6 +178,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     running.add(sc.id);
     try {
       await permit?.(sc); // before anything is opened for it
+      await afford?.(sc);
       let s = sc.chat && state.sessions.find((x) => x.chat === sc.chat);
       if (sc.chat) s ||= await api.reopen(sc.chat);
       else s = api.createSession({ provider: sc.provider, cwd: sc.cwd, project: sc.project, mode: sc.mode, name: sc.text, by: sc.by });
@@ -186,6 +189,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (sc.repeat === 'daily') sc.at += DAY * Math.ceil((now() - sc.at + 1) / DAY); // the next one, not every day that was missed
       else state.schedules = state.schedules.filter((x) => x !== sc);
     } catch (e) {
+      if (e.budget) { sc.error = e.message; sc.at = now() + HOUR; return; } // waits for room, however long
       sc.error = e.message; sc.tries = (sc.tries || 0) + 1;
       if (sc.tries >= 3) { sc.failed = true; } else sc.at = now() + HOUR;
     } finally { running.delete(sc.id); save(); }
@@ -203,6 +207,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
 
   const api = {
     tick,
+    // fn(schedule) throws where a budget has no room, before anything is opened for it
+    budget(fn) { afford = fn; },
     // with accounts: fn({ by, project, mode }) throws when that person may not have an agent work there
     guard(fn) {
       permit = fn;

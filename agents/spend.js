@@ -110,6 +110,7 @@ const PRICE = ['input', 'output', 'cacheRead', 'cacheWrite', 'cacheWrite1h'];
 
 export function createSpend({ db }) {
   let chain = Promise.resolve();
+  let recorded = null; // see onRecorded
   // one after another, so two reports of a chat never read the same mark
   const later = (work) => (chain = chain.then(work).catch((e) => console.error(`usage: ${e.message}`)));
 
@@ -140,13 +141,18 @@ export function createSpend({ db }) {
 
   return {
     saved: () => chain,
-    add: (bill, rows) => later(() => db.service((c) => insert(c, bill, rows))),
+    // fn(bill) after use is written: budgets.js
+    onRecorded(fn) { recorded = fn; },
+    add: (bill, rows) => later(async () => { await db.service((c) => insert(c, bill, rows)); await recorded?.(bill); }),
     // `session`: Claude's id of the chat; `skip`: the key is a shared one, which the proxy counts
-    claude: (bill, session, report, skip = false) => later(() => db.service(async (c) => {
-      const found = claudeRows(report, await marked(c, `claude:${session}`));
-      await mark(c, `claude:${session}`, found.mark);
-      if (!skip) await insert(c, bill, found.rows);
-    })),
+    claude: (bill, session, report, skip = false) => later(async () => {
+      await db.service(async (c) => {
+        const found = claudeRows(report, await marked(c, `claude:${session}`));
+        await mark(c, `claude:${session}`, found.mark);
+        if (!skip) await insert(c, bill, found.rows);
+      });
+      if (!skip) await recorded?.(bill);
+    }),
 
     // what was used per day before turns were counted (usage-history.js), for the owner; taken in once
     // Read outside the queue: it takes minutes on a long history, and turns are recorded meanwhile.
@@ -211,13 +217,24 @@ export function createBilling({ spend, hub, workspace, tasks = null, projectTeam
     const bill = (chat.bill = { ...chat.bill, ...given({ by: owner.by, team: owner.team, project: session?.project || owner.work || owner.project, ticket: session?.ticket || tasks?.ticketOf?.(chat.key) }) });
     return { by: '', project: '', ticket: '', ...bill, team: projectTeam(bill.project) || bill.team || '' };
   }
+  // whose a request at the model proxy is. `use`: the account and whose it is; `session`: what the request says it is
+  // from, which counts only when that chat is this person's, as a workspace can say anything
+  function proxied({ agent, kind, owner = {} }, session) {
+    const mine = (key) => workspace.chatOwner?.(key)?.by === owner.by;
+    const replying = () => hub.replying(agent).filter((c) => billOf(c).by === owner.by);
+    let key = /^[\w-]{1,100}$/.test(session || '') && mine(`${agent}:${session}`) ? `${agent}:${session}` : '';
+    // shortcut: an agent that names no chat is counted to one only while that person has just one replying
+    if (!key) { const all = replying(); if (all.length === 1) key = all[0].key; }
+    const bill = key ? billOf({ key, owner }) : billOf({ key: '', owner });
+    return { ...bill, by: owner.by, chat: key || (owner.app ? `app:${owner.app}` : ''), agent, account: kind };
+  }
   return {
     // a chat's turn (hub.js). With a shared key the proxy counts, and what the agent says of that provider is left out.
     turn(chat, event) {
       const bill = { ...billOf(chat), chat: chat.key, agent: chat.provider, account: chat.paid?.kind || 'server' };
-      const proxied = (model) => !!chat.paid?.proxied?.includes(VENDOR[chat.provider]?.(model));
-      if (event.claude) return void spend.claude(bill, event.session || chat.key.slice(7), event.claude, proxied());
-      const rows = (event.rows || []).filter((r) => !proxied(r.model));
+      const shared = (model) => !!chat.paid?.proxied?.includes(VENDOR[chat.provider]?.(model));
+      if (event.claude) return void spend.claude(bill, event.session || chat.key.slice(7), event.claude, shared());
+      const rows = (event.rows || []).filter((r) => !shared(r.model));
       if (rows.length) spend.add(bill, rows);
     },
     // one question (helpers.js). `owner`: who it was for; `app`: the app that asked
@@ -225,17 +242,12 @@ export function createBilling({ spend, hub, workspace, tasks = null, projectTeam
       if (account === 'proxied') return; // the proxy counted it
       spend.add({ by, team: team || projectTeam(project), project, chat: app ? `app:${app}` : '', agent, account }, rows);
     },
-    // one request the model proxy passed on. `use`: the account and whose it is; `session`: what the request says it is
-    // from, which counts only when that chat is this person's, as a workspace can say anything
-    request({ agent, kind, owner = {} }, { session, id, ...counts }) {
-      const mine = (key) => workspace.chatOwner?.(key)?.by === owner.by;
-      const replying = () => hub.replying(agent).filter((c) => billOf(c).by === owner.by);
-      let key = /^[\w-]{1,100}$/.test(session || '') && mine(`${agent}:${session}`) ? `${agent}:${session}` : '';
-      // shortcut: an agent that names no chat is counted to one only while that person has just one replying
-      if (!key) { const all = replying(); if (all.length === 1) key = all[0].key; }
-      const bill = key ? billOf({ key, owner }) : billOf({ key: '', owner });
-      spend.add({ ...bill, by: owner.by, chat: key || (owner.app ? `app:${owner.app}` : ''), agent, account: kind }, [{ ...counts, source: `proxy:${id || crypto.randomUUID()}`, request: true }]);
+    // one request the model proxy passed on
+    request(use, { session, id, ...counts }) {
+      spend.add(proxied(use, session), [{ ...counts, source: `proxy:${id || crypto.randomUUID()}`, request: true }]);
     },
+    proxied,
+    billOf,
   };
 }
 

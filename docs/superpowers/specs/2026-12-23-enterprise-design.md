@@ -624,3 +624,15 @@ What this note settles beyond the ticket titles, so no part is left between two 
   secrets (`GH_TOKEN`, a project's own). **An agent or program that is given a secret can read it and send it to any
   public address, or print it changed so that it is not hidden;** only shared model keys stay out of its reach. Left in
   their own files: the agent programs' sign-ins, MCP and OpenCode provider settings, and old apps' Prefect secrets.
+- #126: `agents/budgets.js` and migration 017 (`budgets`); `GET` and `POST /api/budgets`, screens in #127. Budgets are
+  by the **day or month** (UTC), in money, tokens or both, for the organisation, a team, a person (all their use, or
+  their use in one team) or a project. Every one that applies must have room. Asked at `hub.js` (new chat, message,
+  queued message, steer, compact, a turn an agent starts by itself), `helpers.js` (commit messages, apps that ask) and
+  the model proxy; a refused schedule waits, a refused board step pauses the run for **Continue**. A turn that is let
+  through holds an estimate (the average of the last 100 rows, at least $0.25 and 50,000 tokens) until its use is
+  written; the holds are in the service's memory. So a budget can be passed by what the running turns use above their
+  estimates. The proxy (shared keys) refuses above 110%, or 100% where `stopRunning` is set, leaving only requests in
+  flight; a subscription or own key has no such stop, and Claude and Codex report a turn's use at its end, so
+  `stopRunning` cannot cut such a turn short on its own use. `unknown`: `count` (the default) counts work of unknown
+  cost in tokens only, so a money-only budget does not see it; `refuse` refuses under a money budget that holds any.
+  A warning is sent once a period, and again after the budget is changed. Terminals are not counted or stopped.

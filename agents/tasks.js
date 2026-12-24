@@ -427,6 +427,9 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   }
   const again = (t, id) => setImmediate(() => api.status(t.id, id).catch((e) => console.error(e)));
 
+  // a budget with no room pauses the run, with the reason; Continue goes on once there is room
+  const pause = (t, why) => { if (!t.stopped && stateOf(t) === 'running') api.stop(t.id, why); save(); };
+
   // a session cannot go on: its step fails, or only its sub-ticket where others build beside it
   function drop(t, id, r, why) {
     const s = t.steps[id];
@@ -478,7 +481,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const step = t.steps[id], said = reported(t, id, s), sub = s.sub && find(s.sub), chat = s.chat;
     if (!said && !s.nudged) {
       s.nudged = true; s.quiet = 0; save();
-      setImmediate(() => workspace.send(s.session, { text: s.conflict ? clash(t, s) : NUDGE }).catch((e) => { if (s.chat === chat && s.state === 'running') drop(t, id, s, e.message); }));
+      setImmediate(() => workspace.send(s.session, { text: s.conflict ? clash(t, s) : NUDGE }).catch((e) => { if (s.chat === chat && s.state === 'running') e.budget ? pause(t, e.message) : drop(t, id, s, e.message); }));
       return;
     }
     const failed = !said || s.failed || (!s.changes && /^STATUS:\s*failed\b/im.test(said));
@@ -533,7 +536,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if ((r.tries || 0) >= TRIES) return lose(t, id, r, `${said}\n\nIts work conflicts with what is already on the ticket's branch, in: ${files.join(', ')}. It is kept in ${r.cwd}.`);
     Object.assign(r, { state: 'running', tries: (r.tries || 0) + 1, said, notes: '', conflict: files, nudged: false, quiet: 0 });
     save();
-    try { await workspace.send(r.session, { text: clash(t, r) }); } catch (e) { lose(t, id, r, `${said}\n\nIts chat could not be asked to resolve a conflict: ${e.message}`); }
+    try { await workspace.send(r.session, { text: clash(t, r) }); } catch (e) { if (e.budget) return pause(t, e.message); lose(t, id, r, `${said}\n\nIts chat could not be asked to resolve a conflict: ${e.message}`); }
   }
 
   async function join(t, id, r) {
@@ -763,7 +766,10 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const { chat } = await workspace.send(session.id, { text: prompt(t, id, sub) });
       s.chat = chat; (t.chats ||= []).push(chat);
       if (t.stopped) hub.stop(chat); // stopped while it was starting
-    } catch (e) { Object.assign(s, { state: 'failed', line: e.message }); if (sub) sub.work.state = 'failed'; ended(t); }
+    } catch (e) {
+      if (e.budget) return pause(t, e.message);
+      Object.assign(s, { state: 'failed', line: e.message }); if (sub) sub.work.state = 'failed'; ended(t);
+    }
     save();
   }
 
@@ -813,7 +819,13 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const { chat } = await workspace.send(session.id, { text: prompt(t, id, sub, { cwd: r.cwd, branch: `${t.branch}--${sub.n}` }) });
       r.chat = chat; (t.chats ||= []).push(chat);
       if (gone()) hub.stop(chat); // stopped while it was starting
-    } catch (e) { lose(t, id, r, e.message); }
+    } catch (e) {
+      if (!e.budget) lose(t, id, r, e.message);
+      else if (s.open?.some((x) => x !== r)) { // what runs beside it finishes first; then this pauses the run
+        s.open.splice(s.open.indexOf(r), 1); delete sub.work; s.line = e.message; save();
+        return false;
+      } else pause(t, e.message);
+    }
     save();
   }
 
@@ -825,7 +837,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     for (const r of s.open) if (r.state === 'joining') join(t, id, r); // a restart came between the report and the join
     const live = () => !t.stopped && t.steps[id] === s && ['waiting', 'running'].includes(s.state);
     const next = () => ready(t, s).filter((k) => !s.lost.includes(k.id) && !s.open.some((r) => r.sub === k.id));
-    while (live() && next().length && s.built + s.open.length < MAX_INSIDE && !noRoom(t, actor(t, id).column)) await openOne(t, id, next()[0]);
+    while (live() && next().length && s.built + s.open.length < MAX_INSIDE && !noRoom(t, actor(t, id).column)) if (await openOne(t, id, next()[0]) === false) break;
     if (!live() || s.open.length) return;
     if (next().length && s.built < MAX_INSIDE) { Object.assign(s, { state: 'waiting', line: '' }); return save(); } // no room yet
     const held = coming(t, s);

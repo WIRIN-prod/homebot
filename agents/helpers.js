@@ -34,6 +34,7 @@ export function createHelpers({ opencode = null, spaced = null, env = process.en
   const ready = () => (spaced ? ['claude', 'codex', 'opencode'] : [...(claudeReady() ? ['claude'] : []), ...readyAgents({ env, home, platform: 'linux', opencode }).filter((a) => a !== 'claude')]);
   const agent = () => (spaced || claudeReady() ? 'claude' : opencode?.installed() ? 'opencode' : '');
   let spent = null; // see onUsage
+  let budget = null; // see onBudget
 
   // Your settings files are not loaded (they can allow tools and name MCP servers), so the sign-in part of them is handed over.
   const withClaude = (prompt, model, system, timeout, owner) => new Promise((resolve, reject) => {
@@ -85,18 +86,23 @@ export function createHelpers({ opencode = null, spaced = null, env = process.en
     ready,
     // what a question used (spend.js): fn(owner, agent, account, rows)
     onUsage(fn) { spent = fn; },
+    // fn(owner) throws where a budget has no room, else returns what gives its hold back
+    onBudget(fn) { budget = fn; },
     // one question, one answer: no tools, no files, no session
     async ask(prompt, { model = 'sonnet', system = '', timeout, for: owner } = {}) {
-      if (spaced) {
-        try { return await spaced.askClaude(prompt, { model, system, timeout, owner }); }
-        catch (e) {
-          if (e.status !== 409 && e.status !== 403) throw e; // no Claude account: theirs for OpenCode may do
-          return spaced.withOpencode(owner, (oc, kind) => withOpencode(prompt, model, system, timeout || 120_000, owner, oc, kind)).catch(() => { throw e; });
+      const done = await budget?.(owner);
+      try {
+        if (spaced) {
+          try { return await spaced.askClaude(prompt, { model, system, timeout, owner }); }
+          catch (e) {
+            if (e.status !== 409 && e.status !== 403) throw e; // no Claude account: theirs for OpenCode may do
+            return await spaced.withOpencode(owner, (oc, kind) => withOpencode(prompt, model, system, timeout || 120_000, owner, oc, kind)).catch(() => { throw e; });
+          }
         }
-      }
-      const who = agent();
-      if (!who) throw noModel();
-      return (who === 'claude' ? withClaude : withOpencode)(prompt, model, system, timeout, owner);
+        const who = agent();
+        if (!who) throw noModel();
+        return await (who === 'claude' ? withClaude : withOpencode)(prompt, model, system, timeout, owner);
+      } finally { done?.(); }
     },
   };
 }

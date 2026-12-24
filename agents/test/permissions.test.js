@@ -87,7 +87,7 @@ test('every route against every role, as the table says', { skip: !url }, async 
   // what the administrator alone may do, and all a viewer may send
   const posts = (list) => list.filter((x) => x.startsWith('POST '));
   const needs = (permissions) => s.server.routes.filter((r) => permissions.includes(r.permission)).map((r) => `${r.method} ${r.path}`);
-  assert.deepEqual(refused.member.sort(), needs([...ADMIN_ONLY, 'team.members']).sort());
+  assert.deepEqual(refused.member.sort(), needs([...ADMIN_ONLY, 'team.members', 'budgets']).sort());
   assert.deepEqual(refused.teamAdmin.sort(), needs(ADMIN_ONLY).sort());
   assert.deepEqual(posts(s.server.routes.filter((r) => !['public', 'tool'].includes(r.permission)).map((r) => `${r.method} ${r.path}`).filter((x) => !refused.viewer.includes(x))).sort(),
     posts(needs(['account', 'see'])).sort());

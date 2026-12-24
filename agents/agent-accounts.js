@@ -53,8 +53,9 @@ const json = (status, error) => ({ status, headers: { 'content-type': 'applicati
 
 // `token`: what a shared key is stood in for by, in this one process. `keys`: the shared keys, by vendor.
 // `mine(pass)`: whether that chat key is of a chat in this workspace. `self()`: where the agent service listens
+// `full(session)`: why a budget lets no more through, or ''
 // `spent(used)`: told what each request to a model used, which is counted here where the workspace cannot change it
-export function createBack({ token, keys = {}, mine, self, upstream = UPSTREAM, spent = null }) {
+export function createBack({ token, keys = {}, mine, self, upstream = UPSTREAM, spent = null, full = null }) {
   return async ({ method, url, headers, body, signal }) => {
     const bearer = String(headers.authorization || '').replace(/^Bearer /, '');
     if (method === 'POST' && TOOLS.test(url)) {
@@ -65,6 +66,9 @@ export function createBack({ token, keys = {}, mine, self, upstream = UPSTREAM, 
     const [, vendor, path, query = ''] = url.match(MODEL) || [];
     if (!vendor || !['GET', 'POST'].includes(method) || !Object.hasOwn(keys, vendor)) return json(404, 'Homebot does not pass that on.');
     if (!same(headers['x-api-key'] || bearer, token)) return json(401, 'Wrong key.');
+    const session = headers['x-claude-code-session-id'] || headers.session_id || headers['session-id'] || headers.conversation_id;
+    const why = method === 'POST' && !path.endsWith('count_tokens') ? await full?.(session) : '';
+    if (why) return json(403, why);
     const sent = Object.fromEntries(Object.entries(headers).filter(([k]) => PASSED.test(k)));
     if (vendor === 'anthropic') sent['x-api-key'] = keys[vendor];
     else sent.authorization = `Bearer ${keys[vendor]}`;
@@ -75,7 +79,6 @@ export function createBack({ token, keys = {}, mine, self, upstream = UPSTREAM, 
     const got = Object.fromEntries([...r.headers].filter(([k]) => !['content-encoding', 'content-length', 'transfer-encoding', 'connection', 'set-cookie'].includes(k)));
     // asking which models there are, or how long a text is, costs nothing
     if (!spent || method !== 'POST' || !r.ok || !r.body || path.endsWith('count_tokens')) return { status: r.status, headers: got, body: r.body };
-    const session = headers['x-claude-code-session-id'] || headers.session_id || headers['session-id'] || headers.conversation_id;
     let asked = '';
     try { asked = JSON.parse(body).model || ''; } catch {}
     const counted = meter(vendor, r.body, (used) => spent({ ...used, model: used.model || String(asked), session }));

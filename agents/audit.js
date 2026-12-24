@@ -46,6 +46,7 @@ export const ROUTES = {
   'GET /api/chats': NOT, 'GET /api/chats/search': NOT, 'GET /api/chats/:id/events': NOT, 'GET /api/chats/:id/last': NOT, 'GET /api/chats/:id/older': NOT, 'GET /api/chats/:id/inside': NOT,
   'POST /api/chats/:id/stop': NOT, 'POST /api/chats/:id/unqueue': NOT, 'POST /api/chats/:id/restart': NOT, 'POST /api/chats/:id/control': NOT, 'POST /api/chats/:id/answer': 'approval.answer',
   'GET /api/build': NOT, 'GET /api/workspace': NOT, 'GET /api/notices': NOT, 'POST /api/uploads': NOT, 'GET /api/catalog': NOT, 'GET /api/usage': NOT, 'GET /api/usage/history': NOT, 'GET /api/prices': NOT, 'POST /api/prices': 'price.change',
+  'GET /api/budgets': NOT, 'POST /api/budgets': (b) => (b.remove ? 'budget.remove' : 'budget.set'),
   'GET /library/files': NOT, 'GET /library/read': NOT, 'GET /library/raw': NOT, 'GET /library/asset': NOT, 'GET /library/page': NOT, 'GET /library/search': NOT,
   'GET /api/files': NOT, 'GET /api/changes': NOT, 'GET /api/git': NOT, 'GET /api/memory': NOT, 'POST /api/memory': 'memory.change',
   'GET /api/diff': NOT, 'GET /api/git/pr': NOT, 'GET /api/git/prs': NOT, 'GET /api/git/pr/detail': NOT, 'POST /api/git/message': NOT,
@@ -80,7 +81,7 @@ export const ROUTES = {
 
 // what a request was about, from the fields that name things. Anything that may carry a secret or a message
 // (value, password, code, key, token, command, text) is not one of them.
-const NAMES = ['id', 'model', 'person', 'team', 'role', 'to', 'data', 'project', 'name', 'kind', 'owner', 'app', 'tool', 'agent', 'scope', 'cwd', 'chat', 'sid', 'pr', 'branch', 'action', 'step', 'run', 'decision', 'on', 'archived', 'shared', 'email'];
+const NAMES = ['id', 'model', 'person', 'team', 'role', 'to', 'data', 'project', 'name', 'kind', 'owner', 'app', 'tool', 'agent', 'scope', 'cwd', 'chat', 'sid', 'pr', 'branch', 'action', 'step', 'run', 'decision', 'on', 'archived', 'shared', 'email', 'period', 'money', 'tokens', 'warnAt', 'stopRunning', 'unknown', 'remove'];
 export function targetOf(...found) {
   const all = Object.assign({}, ...found);
   return NAMES.filter((n) => ['string', 'number', 'boolean'].includes(typeof all[n]) && all[n] !== '').map((n) => `${n}=${String(all[n]).slice(0, 120)}`).join(' ');

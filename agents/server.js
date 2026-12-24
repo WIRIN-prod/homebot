@@ -63,6 +63,7 @@ import { COOKIE_NAME, IDENTITY_HEADER, signIdentity } from '../lib/auth.js';
 import { sameOrigin, terminalAccess } from '../lib/guard.js';
 import { forApp } from '../lib/notify.js';
 import { createBilling, createSpend } from './spend.js';
+import { createBudgets } from './budgets.js';
 import { usageHistory } from './usage-history.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
@@ -220,6 +221,15 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const spend = auth && db ? createSpend({ db }) : null;
   const billing = spend && createBilling({ spend, hub, workspace, tasks, projectTeam });
   if (billing) { hub.onUsage?.(billing.turn); helpers.onUsage?.(billing.question); }
+  // how much may be used (budgets.js): asked before every turn and question
+  const budgets = spend && createBudgets({ db, spend, notices, projects: () => workspace.view().projects, halt: (key, why) => hub.halt(key, why),
+    running: () => (hub.providers || []).flatMap((p) => hub.replying(p)).map((c) => ({ key: c.key, who: billing.billOf(c) })) });
+  if (budgets) {
+    spend.onRecorded(budgets.recorded);
+    hub.budget?.((chat, reserve) => (reserve ? budgets.start(billing.billOf(chat)) : budgets.check(billing.billOf(chat))));
+    helpers.onBudget?.((owner) => budgets.start({ by: owner?.by, team: owner?.team, project: owner?.project }));
+    workspace.budget?.((schedule) => budgets.check(schedule));
+  }
 
   // an agent's tool does what the chat's person may do, and no more
   const toolMay = async (chat, permission) => {
@@ -247,7 +257,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // whose a chat that runs in a workspace is: kept with it, so it is known after it is closed
   const orgOf = async (user) => (await db.query('select homebot_org_of($1) as id', [user]))[0]?.id;
   if (spaced) spaced.connect({
-    spaces, orgOf, projectTeam, denied, spent: (use, counts) => billing?.request(use, counts), question: (...a) => billing?.question(...a), accounts: createAccounts({ db, secrets }), defaults: createDefaults(db, secrets).of,
+    spaces, orgOf, projectTeam, denied, spent: (use, counts) => billing?.request(use, counts), full: (use, session) => budgets?.over(billing.proxied(use, session)), question: (...a) => billing?.question(...a), accounts: createAccounts({ db, secrets }), defaults: createDefaults(db, secrets).of,
     placeOf: (key) => workspace.chatOwner(key), listed: (agent) => hub.kept(agent),
     self: () => `http://127.0.0.1:${server.address().port}`,
     // a chat's key opens the tools only from the workspace that chat is in
@@ -690,6 +700,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const priced = () => { if (!spend) throw fail(503, 'Costs are counted once there are accounts and a database.'); return spend; };
   get('/api/prices', 'cost', async ({ res, who }) => send(res, 200, { prices: await priced().prices(who) }));
   post('/api/prices', 'prices', async (c) => { await priced().setPrice(c.who, await c.input()); send(c.res, 200, { prices: await spend.prices(c.who) }); });
+  const budgeted = () => { if (!budgets) throw fail(503, 'Budgets need accounts and a database.'); return budgets; };
+  get('/api/budgets', 'cost', async ({ res, who }) => send(res, 200, { budgets: await budgeted().list(who) }));
+  post('/api/budgets', 'budgets', async ({ res, who, input }) => { await budgeted().set(who, await input()); send(res, 200, { budgets: await budgets.list(who) }); });
   get('/api/usage/history', 'cost.all', async ({ res, url }) => send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode)));
   // the folder a request names, and the workspace it is in
   const spot = async ({ url, me, who }) => { const cwd = await inFolder(url, me); return [placeFor(who, await me(), cwd), cwd]; };
@@ -1063,7 +1076,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     return spaces.isolated ? spaces.of(who, project ? { project, team: projectTeam(project) } : null) : null;
   };
   const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), record, allowed: (who) => holds(who, 'terminal'), spaceFor: terminalSpace });
-  Object.assign(server, { routes, register: on, secrets, spend, billing });
+  Object.assign(server, { routes, register: on, secrets, spend, billing, budgets });
   server.on('upgrade', (req, socket, head) => terminal.upgrade(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
   return server;
 }

@@ -45,7 +45,8 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
   }
   // `use`: whose the requests are, for what a shared key spends
   const backFor = (space, account, token, use) => createBack({ token, keys: account.proxy, upstream, self: deps.self, mine: (pass) => deps.mine(pass, space.id),
-    spent: use && ((counts) => deps.spent?.({ ...use, kind: account.kind }, counts)) });
+    spent: use && ((counts) => deps.spent?.({ ...use, kind: account.kind }, counts)),
+    full: use && ((session) => deps.full?.({ ...use, kind: account.kind }, session)) });
   const paid = (use) => ({ kind: use.kind, proxied: Object.keys(use.proxy) });
 
   // ---- Claude: one process for each chat ----

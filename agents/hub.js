@@ -74,6 +74,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const tellers = []; // see onNews
   const askless = []; // see noAsks
   let spent = null; // see onUsage
+  let charge = null; // see budget
   const unattended = (chat) => askless.some((f) => f(chat.key));
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
@@ -130,7 +131,24 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     info(chat.key).then((meta) => db('save', chat.key, { ...meta, cwd: chat.cwd }, 'kept', items)).catch((e) => console.error(`copying ${chat.key}: ${e.message}`));
   }
 
+  // what a turn holds of the budgets, given back when it is over
+  function free(chat) { chat.turn++; chat.hold?.(); chat.hold = null; }
+  async function hold(chat) {
+    if (!charge) return;
+    free(chat);
+    const turn = chat.turn, release = await charge(chat, true);
+    if (chat.turn === turn) chat.hold = release; else release?.(); // it ended while we asked
+  }
+  // stopped for a budget: what waits in the queue stays, and is refused in its turn
+  function halt(chat, why) {
+    if (chat.halted === chat.turn) return;
+    chat.halted = chat.turn;
+    note(chat, why);
+    chat.session?.stop();
+  }
+
   function settle(chat) {
+    free(chat);
     chat.working = false;
     for (const a of chat.asks.values()) a.resolve({ decision: 'deny' });
     chat.asks.clear();
@@ -208,15 +226,19 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       // the mode may have changed while the agent was starting: it must not get the message with the old one
       while (chat.session && chat.opened.set !== wanted(chat).set) { drop(chat); await connect(chat, split(chat.key)[1]).opened; }
       spent?.(chat, { rows: [] }); // whose it is, noted while its session is surely there
+      await hold(chat);
       chat.session.send(text, files);
-    } catch (e) { chat.working = false; throw e; }
+    } catch (e) { free(chat); chat.working = false; if (e.budget) rest(chat); throw e; }
   }
 
   function next(chat) {
     const message = chat.queue.shift();
     if (!message) return;
     queueList(chat);
-    const failed = (e) => { note(chat, e.message); tell(chat.key, { type: 'state', state: 'idle' }); };
+    const failed = (e) => {
+      if (e.budget) { chat.queue.unshift(message); queueList(chat); } // not lost: it goes after the next reply
+      note(chat, e.message); tell(chat.key, { type: 'state', state: 'idle' });
+    };
     if (!gate) return void dispatch(chat, message).catch(failed);
     chat.working = true; // claimed while asking, as dispatch does
     Promise.resolve(gate(chat.key)).then(
@@ -244,6 +266,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         if (event.type === 'state') {
           // a turn the limit refused before it streamed (one Claude started by itself) never said working, but it ended too
           const finished = (chat.working || !!chat.limit) && event.state === 'idle';
+          // a turn the agent started by itself is a new one too
+          if (event.state === 'working' && !chat.working && !chat.hold && chat.key) hold(chat).catch((e) => halt(chat, e.message));
           chat.working = event.state === 'working';
           if (finished) {
             settle(chat); askList(chat);
@@ -302,7 +326,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   }
 
   // kind: 'workflow' is the chat that sets up a workflow, which has only the tools for that; setup: a board step's extra settings (tasks.js checkSetup)
-  const blank = (provider, cwd, mode, model, effort = '', kind = '', setup = null) => ({ key: '', kind, setup, provider, cwd, mode, model, effort, queue: [], gen: 0, opened: null, items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null, tid: `hb-${Math.random().toString(36).slice(2, 10)}`,
+  const blank = (provider, cwd, mode, model, effort = '', kind = '', setup = null) => ({ key: '', kind, setup, provider, cwd, mode, model, effort, queue: [], turn: 0, hold: null, gen: 0, opened: null, items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null, tid: `hb-${Math.random().toString(36).slice(2, 10)}`,
     // the only thing this chat's tools are believed by; it goes when the chat stops running
     pass: crypto.randomBytes(32).toString('base64url') });
 
@@ -337,6 +361,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     onEnd(fn) { enders.push(fn); },
     // what a turn used (spend.js): fn(chat, event)
     onUsage(fn) { spent = fn; },
+    // fn(chat, reserve) throws where a budget has no room, else returns what gives its hold back
+    budget(fn) { charge = fn; },
+    halt(key, why) { const chat = live.get(key); if (chat?.working) halt(chat, why); },
     // the chats of an agent that are replying now, for a request that does not say which it is from
     replying: (provider) => [...live.values()].filter((c) => c.provider === provider && c.working && c.key),
     // a chat needs you ('blocked') or finished ('done'): fn(key, kind)
@@ -401,10 +428,13 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     async create({ provider, cwd, text, files, mode, model, effort, kind, setup, owner }) {
       const chat = blank(provider, cwd, mode, model, effort, kind, setup);
       chat.owner = owner; // whose it is, before there is a chat to look that up by
-      const { opened, known } = connect(chat);
-      await opened;
-      chat.session.send(text, files);
-      return known;
+      await hold(chat);
+      try {
+        const { opened, known } = connect(chat);
+        await opened;
+        chat.session.send(text, files);
+        return await known;
+      } catch (e) { free(chat); throw e; }
     },
     async send(key, text, mode, files, { steer = false, decline = false, answer = false } = {}) {
       const chat = await load(key);
@@ -417,6 +447,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       // Claude and OpenCode take it into the turn that is running; Codex and a waiting question queue it
       // an act element's answer is not: Claude Code stores a steered message as an attachment, not as a user message, so it would not show as answered after a reload
       if (chat.provider !== 'codex' && chat.working && !chat.asks.size && chat.session && !answer) {
+        await charge?.(chat, false);
         chat.session.send(text, files);
         (chat.steered ||= []).push({ id: `q${++queued}`, text, files: files || [] }); // kept until the turn ends, in case the limit refuses it
         return { queued: false, steered: true };
@@ -468,6 +499,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!chat.session) await connect(chat, split(key)[1]).opened;
       rest(chat);
       if (!chat.session.control) throw fail(400, 'That is not supported here.');
+      if (action === 'compact') await charge?.(chat, false);
       try { return await chat.session.control(action, args || {}); }
       catch (e) { throw e.status ? e : fail(502, e.message); }
     },
