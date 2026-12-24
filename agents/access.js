@@ -89,6 +89,15 @@ function person(user, { org, owner, home, teams, projects, sessions, schedules, 
   return me;
 }
 
+// Work goes on as whoever it was started for, as they stand now. `user`: nobody named is the first owner, and until
+// there is an account there is nobody to keep anything from. null: they may no longer use Homebot.
+export const actingAs = (db, access) => async (user) => {
+  const by = user || (await db.query('select user_id from homebot_first_owner()'))[0]?.user_id;
+  if (!by) return EVERYTHING;
+  const [{ id: org }] = await db.query('select homebot_org_of($1) as id', [by]);
+  return org ? access({ org, user: by }) : null;
+};
+
 // may this person still work in that project: asked before a run goes on as whoever started it
 export const mayWork = (db, workspace) => async (user, project) => {
   await workspace.saved();

@@ -50,6 +50,7 @@ export const plain = (text) => flat(text.replace(/```[\s\S]*?(```|$)/g, ' ').rep
 
 export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = realTerminal, bridge = null, notify = null, apps = null } = {}) {
   let forChat = null; // guardApps
+  let gate = null; // before
   const lists = new Map();
   const listed = (name) => {
     const hit = lists.get(name);
@@ -205,7 +206,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     const message = chat.queue.shift();
     if (!message) return;
     queueList(chat);
-    dispatch(chat, message).catch((e) => { note(chat, e.message); tell(chat.key, { type: 'state', state: 'idle' }); });
+    const failed = (e) => { note(chat, e.message); tell(chat.key, { type: 'state', state: 'idle' }); };
+    if (!gate) return void dispatch(chat, message).catch(failed);
+    chat.working = true; // claimed while asking, as dispatch does
+    Promise.resolve(gate(chat.key)).then(
+      () => { chat.working = false; if (live.get(chat.key) === chat) return dispatch(chat, message); },
+      (e) => { chat.working = false; chat.queue = []; queueList(chat); throw e; }).catch(failed);
   }
 
   function handlers(chat, identified) {
@@ -276,13 +282,15 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     known.catch(() => {});
     chat.opened = wanted(chat);
     const gen = chat.gen;
-    const opened = providers[chat.provider].open({ id, cwd: chat.cwd, mode: chat.mode, model: chat.model, effort: chat.effort, kind: chat.kind, setup: chat.setup, uploads, ...(bridge ? { terminal: { ...bridge, term: chat.tid } } : {}), ...handlers(chat, identified) })
+    const opened = providers[chat.provider].open({ id, cwd: chat.cwd, mode: chat.mode, model: chat.model, effort: chat.effort, kind: chat.kind, setup: chat.setup, uploads, ...(bridge ? { terminal: { ...bridge, key: chat.pass, term: chat.tid } } : {}), ...handlers(chat, identified) })
       .then((session) => { if (gen === chat.gen) chat.session = session; else session.close(); }, (e) => { identified(null, e.message); throw fail(502, e.message); });
     return { opened, known };
   }
 
   // kind: 'workflow' is the chat that sets up a workflow, which has only the tools for that; setup: a board step's extra settings (tasks.js checkSetup)
-  const blank = (provider, cwd, mode, model, effort = '', kind = '', setup = null) => ({ key: '', kind, setup, provider, cwd, mode, model, effort, queue: [], gen: 0, opened: null, items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null, tid: `hb-${Math.random().toString(36).slice(2, 10)}` });
+  const blank = (provider, cwd, mode, model, effort = '', kind = '', setup = null) => ({ key: '', kind, setup, provider, cwd, mode, model, effort, queue: [], gen: 0, opened: null, items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null, tid: `hb-${Math.random().toString(36).slice(2, 10)}`,
+    // the only thing this chat's tools are believed by; it goes when the chat stops running
+    pass: crypto.randomBytes(32).toString('base64url') });
 
   async function load(key) {
     let chat = live.get(key);
@@ -518,6 +526,15 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!chat) throw fail(404, 'That chat is not running.');
       return { key: chat.key, cwd: chat.cwd, mode: chat.mode, ask: (a) => raise(chat, a) }; // ask: puts a question to the person, for tools that need their yes
     },
+    // a chat's own tool key, and the running chat a key belongs to
+    toolKey: (key) => live.get(key)?.pass,
+    keyed(given) {
+      const hash = (s) => crypto.createHash('sha256').update(s).digest(), wanted = hash(given || '');
+      const chat = [...live.values()].find((c) => crypto.timingSafeEqual(hash(c.pass), wanted));
+      return chat && { key: chat.key, tid: chat.tid, mode: chat.mode };
+    },
+    // fn(key) throws when a queued message may no longer go
+    before(fn) { gate = fn; },
     // with accounts, the server says what each chat's person may see of the apps (app-owners.js)
     guardApps(fn) { forChat = fn; },
     // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode

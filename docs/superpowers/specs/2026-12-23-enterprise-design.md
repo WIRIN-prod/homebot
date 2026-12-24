@@ -498,3 +498,13 @@ What this note settles beyond the ticket titles, so no part is left between two 
   change not held to one project takes `providers`. `POST /api/people/role` changes an organisation role (fresh
   sign-in, never your own). Still to come: agent tool routes, live connections and app addresses (#113); the switch that
   turns Auto mode and terminals off for everyone (#136).
+- #113: each running chat has its own random key (`hub.js`); it is the only thing the tool routes accept, the chat is
+  the key's whatever id is sent, and it goes when the chat stops running (closed, or idle and not open). It has no clock
+  of its own. OpenCode's one server reads each chat's key from `opencode-bridge/chats/<session>`: its rules keep its
+  file tools out, but its shell runs as the same user, so that wall comes with workspaces (part 6). A tool is checked
+  against the chat's person at every call, and so is the person at everything that starts an agent by itself (scheduled
+  and queued messages, usage-limit waits, board steps), and whoever gave a pipeline's OK at each deploy step
+  (`actingAs` in `access.js`). Chat streams and terminals are asked again every 5 seconds whether their session and
+  right still hold. The ask endpoint's shared key opens `/ask` only while an app not yet moved off Prefect exists, and
+  `/task/*` only for runs started before runs had keys. Still to come: an app's own open WebSocket is not closed at
+  once (Caddy ends it within an hour).

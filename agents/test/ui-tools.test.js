@@ -166,15 +166,15 @@ test('POST /api/ui/<tool>: text for a good call, 400 with the limit for a bad on
   const server = createServer({ hub, workspace, key: 'test-key-0123456789' });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => { server.close(); hub.close(); });
-  const term = hub.terminalId(await hub.create({ provider: 'claude', cwd: os.tmpdir(), text: 'hi', mode: 'ask' }));
-  const post = async (tool, args, key = 'test-key-0123456789') => {
-    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/ui/${tool}`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ term, args }) });
+  const chat = await hub.create({ provider: 'claude', cwd: os.tmpdir(), text: 'hi', mode: 'ask' });
+  const post = async (tool, args, key = hub.toolKey(chat)) => {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/ui/${tool}`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ args }) });
     return { status: r.status, body: await r.json() };
   };
   assert.deepEqual(await post('show_card', UI_SAMPLES.show_card), { status: 200, body: { text: 'Shown to the user.' } });
   const big = await post('show_table', { columns: ['a'], rows: Array(51).fill(['x']) });
   assert.equal(big.status, 400); assert.match(big.body.error, /50/);
-  assert.equal((await post('show_card', UI_SAMPLES.show_card, 'wrong-key-0123456789')).status, 401);
+  for (const key of ['wrong-key-0123456789', 'test-key-0123456789']) assert.equal((await post('show_card', UI_SAMPLES.show_card, key)).status, 401);
   // a 1.5 MB picture gets through; two of them are refused with the limit, not "too long"
   const png = (mb) => `data:image/png;base64,${'A'.repeat(Math.floor(mb * 1024 * 1024 / 3) * 4)}`;
   assert.deepEqual(await post('show_image', { images: [{ src: png(1.5) }] }), { status: 200, body: { text: 'Shown to the user.' } });

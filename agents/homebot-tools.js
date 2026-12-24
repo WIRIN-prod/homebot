@@ -1,6 +1,5 @@
 // Homebot's own tools (terminal, apps, tickets, UI elements): their list, and how a call is forwarded to the agent service.
 // The MCP server (Claude, Codex) and the OpenCode plugin both use it.
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,16 +86,25 @@ export function callTool(to, term, name, args) {
   return send('terminal/read', { term });
 }
 
-// OpenCode cannot be handed the service's key: any command its agent runs reads its environment. It gets a key that opens
-// only the tool routes, in a file of its own.
-export const toolKey = (key) => crypto.createHmac('sha256', key).update('homebot-tools').digest('base64url');
-export const TOOL_ROUTES = /^\/api\/(terminal\/(run|read)|ui\/[a-z_]+|(apps|tickets|workflows|ticket-draft)\/tool)$/;
-// how Claude's and Codex's tool server reaches the service: with the tool-only key too
-export const mcpBridge = (url, key) => ({ script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url, key: toolKey(key) });
-export function writeBridge(dir, { url, key }) {
+// Each running chat has its own key (hub.js), which opens the tool routes and nothing else. Claude's and Codex's tool
+// server is started with it; OpenCode has one server for every chat, so its plugin reads each chat's from a file.
+export const mcpBridge = (url) => ({ script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url });
+const keys = (bridge) => path.join(path.dirname(bridge), 'chats');
+export const keyFile = (bridge, session) => {
+  if (!/^[\w-]+$/.test(session)) throw new Error('Bad session id.');
+  return path.join(keys(bridge), session);
+};
+export function writeBridge(dir, { url }) {
   const file = path.join(dir, 'tools.json');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.rmSync(file, { force: true }); // so the mode below is the file's, whatever was there
-  fs.writeFileSync(file, JSON.stringify({ url, key: toolKey(key) }), { mode: 0o600 });
+  fs.rmSync(keys(file), { recursive: true, force: true }); // no key outlives the service that made it
+  fs.writeFileSync(file, JSON.stringify({ url }), { mode: 0o600 });
   return file;
+}
+export function writeKey(bridge, session, key) {
+  const file = keyFile(bridge, session);
+  fs.mkdirSync(keys(bridge), { recursive: true, mode: 0o700 });
+  fs.rmSync(file, { force: true });
+  fs.writeFileSync(file, key, { mode: 0o600 });
 }

@@ -68,6 +68,9 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     try { Promise.resolve(notify?.({ kind: sent, title: titled(run), text, project: run.project })).catch(() => {}); } catch {}
   };
 
+  let approves = null; // guard
+  const NOT_APPROVER = 'Whoever gave the OK may no longer approve a deploy of this project.';
+  const refused = async (run) => !!(approves && run.okBy) && !await approves(run.okBy, run.project);
   function end(run, how, line = '') {
     Object.assign(run, { state: how, line, finished: now() });
     for (const s of run.steps) if (s.state === 'running') Object.assign(s, { state: 'failed', ended: now() });
@@ -221,6 +224,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       const p = project(run.project);
       if (!p) throw new Error('The project has no folder.');
       if (step.group === 'deploy') {
+        if (await refused(run)) throw new Error(NOT_APPROVER);
         const found = await repo(p.cwd);
         if (found.branch !== found.main || await git(p.cwd, 'rev-parse', 'HEAD') !== run.sha) throw new Error('The project’s folder moved off the tested commit.');
         // before the first deploy step only: a later one may find what an earlier one wrote
@@ -246,7 +250,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       save();
       throw fail(409, why);
     };
-    const why = begun ? '' : await bring(run);
+    const why = await refused(run) ? NOT_APPROVER : begun ? '' : await bring(run);
     if (why) back(why);
     if (run.state !== 'deploying') return;
     const unreached = await launch(run);
@@ -282,7 +286,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     } catch (e) { return [`The worktrees could not be checked: ${e.message}`]; }
   }
 
-  const slim = ({ dir, runId, ...r }) => ({ ...r, steps: r.steps.map(({ command, ...s }) => s) });
+  const slim = ({ dir, runId, okBy, ...r }) => ({ ...r, steps: r.steps.map(({ command, ...s }) => s) });
   // a replaced run is contained in the next newer one that was not itself replaced
   const nextOf = (run) => (run.state === 'replaced' ? of(run.project).slice(0, of(run.project).indexOf(run)).findLast((r) => r.state !== 'replaced') : undefined);
   // the pull requests in this run that no earlier deploy had
@@ -312,6 +316,8 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   }
 
   const api = {
+    // with accounts: fn(user, project) says whether they may still approve a deploy there
+    guard(fn) { approves = fn; },
     view: (projectId = '') => (projectId
       ? { steps: state.pipelines[projectId] || [], runs: of(projectId).map(slim) }
       : { pipelines: state.pipelines, runs: state.runs.map(slim) }),
@@ -342,14 +348,14 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       return slim(create(old.project, { ticket: old.ticket, n: old.n, title: old.title, pr: old.pr, by: 'you' }));
     },
     // your OK: nothing else starts a deploy. when: 'now' does not wait before a step that restarts Homebot
-    async ok(id, { when = 'quiet' } = {}) {
+    async ok(id, { when = 'quiet' } = {}, by = '') {
       needKey();
       const run = get(id);
       if (run.state !== 'waiting' && !(run.state === 'quiet' && when === 'now')) throw fail(409, 'This run is not waiting for your OK.');
       const list = of(run.project), others = list.filter((r) => r !== run && ['quiet', 'deploying'].includes(r.state));
       if (others.some((r) => r.state === 'deploying' || list.indexOf(r) < list.indexOf(run))) throw fail(409, 'A deploy of this project is already running.');
       for (const r of others) end(r, 'replaced', 'A newer run was given the OK.');
-      Object.assign(run, { ok: now(), quiet: when !== 'now' && restartLeft(run) });
+      Object.assign(run, { ok: now(), okBy: by, quiet: when !== 'now' && restartLeft(run) });
       const names = run.quiet ? working() : [];
       if (names.length) hold(run, names);
       else await deploy(run);

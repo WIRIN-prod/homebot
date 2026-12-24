@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { CHAT_PROMPTS, clip, imageFiles, summarize } from './claude.js';
 import { fail, KEEPS, denied } from './check.js';
 export { denied };
-import { toolsFor } from './homebot-tools.js';
+import { keyFile, toolsFor, writeKey } from './homebot-tools.js';
 import { guard } from './opencode-trust.js';
 import { SET_UP } from './setup-text.js';
 import { UI_NAMES } from './ui-tools.js';
@@ -121,7 +121,7 @@ export function narrowed(base, only) {
     ...only.filter((r) => r.effect === 'deny')];
 }
 
-const CLOSED = [rule('read', '*opencode-bridge/tools.json', 'deny'), rule('edit', '*opencode-bridge/tools.json', 'deny'), rule('external_directory', '*/opencode-bridge/*', 'deny')];
+const CLOSED = [rule('read', '*opencode-bridge/*', 'deny'), rule('edit', '*opencode-bridge/*', 'deny'), rule('external_directory', '*/opencode-bridge/*', 'deny')];
 
 // The last matching rule wins and session rules beat the config, so what the user configured is said again after the mode's rules.
 // a board step's allowed or blocked tools (tasks.js checkSetup) as rules: shell, or narrowed as shell(git push *)
@@ -321,7 +321,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
       await c.session.update({ sessionID: made.id, permissions: narrowed(sessionRules('ask', configured), configured.only), metadata: { ...metadata, homebot: { always: [] } } });
       return made.id;
     },
-    async open({ id, cwd, mode, model, effort, kind, setup, uploads, emit, ask }) {
+    async open({ id, cwd, mode, model, effort, kind, setup, uploads, terminal, emit, ask }) {
       let c = await oc.client();
       let location = { directory: cwd }, session, sessionID = id;
       let current = mode, always = [], metadata = {};
@@ -348,6 +348,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         session = await c.session.create({ location, permissions: await rules(), ...(ref && (model || effort) ? { model: ref } : {}) });
         sessionID = session.id;
       }
+      if (terminal && oc.bridge) writeKey(oc.bridge, sessionID, terminal.key);
 
       const running = new Set(), children = new Map(); // child session -> its agent
       const msgs = new Map(), asks = new Map();
@@ -636,6 +637,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         },
         close() {
           closed = true;
+          if (terminal && oc.bridge) fs.rmSync(keyFile(oc.bridge, sessionID), { force: true });
           clearTimeout(timer);
           unsubscribe();
           for (const signal of asks.values()) signal.abort();

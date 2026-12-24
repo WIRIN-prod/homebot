@@ -13,7 +13,7 @@ import { createOpencode } from '../opencode-server.js';
 import { createServer } from '../server.js';
 import { createWorkspace } from '../workspace.js';
 import { createTasks, DEFAULT } from '../tasks.js';
-import { writeBridge } from '../homebot-tools.js';
+import { mcpBridge, writeBridge } from '../homebot-tools.js';
 
 const KEY = 'service-key-SECRET-0123456789';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -61,12 +61,12 @@ test('with the real OpenCode: a ticket runs Plan to Publish in Auto, denies and 
     providers: { acme: { name: 'Acme', package: '@opencode/ai/providers/openai-compatible', settings, models: { m1: { name: 'M One' } } } } }));
 
   let hub, tasks;
-  const proxy = { terminal: (...a) => hub.terminal(...a), ui: (...a) => hub.ui(...a), chatOf: (x) => hub.chatOf(x), appTool: (...a) => hub.appTool(...a) };
+  const proxy = { keyed: (k) => hub.keyed(k), terminal: (...a) => hub.terminal(...a), ui: (...a) => hub.ui(...a), chatOf: (x) => hub.chatOf(x), appTool: (...a) => hub.appTool(...a) };
   const service = createServer({ hub: proxy, workspace: {}, tasks: { tool: (...a) => tasks.tool(...a), owns: () => false }, key: KEY, poll: 500 });
   await new Promise((r) => service.listen(0, '127.0.0.1', r));
-  const bridge = writeBridge(path.join(home, '.config/homebot/opencode-bridge'), { url: `http://127.0.0.1:${service.address().port}`, key: KEY });
+  const bridge = writeBridge(path.join(home, '.config/homebot/opencode-bridge'), { url: `http://127.0.0.1:${service.address().port}` });
   const oc = createOpencode({ home, dir: path.resolve(process.env.OPENCODE_DIR), env: { PATH: process.env.PATH, HOME: home }, bridge });
-  hub = createHub({ opencode: opencodeProvider(oc, { settle: 3000 }) }, { uploads: path.join(home, 'uploads'), cacheMs: 0 });
+  hub = createHub({ opencode: opencodeProvider(oc, { settle: 3000 }) }, { uploads: path.join(home, 'uploads'), cacheMs: 0, bridge: mcpBridge('http://unused') });
   const asked = [];
   oc.subscribe((e) => { if (e.type === 'permission.asked' || e.type === 'form.created') asked.push(e); });
   t.after(async () => {

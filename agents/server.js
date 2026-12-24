@@ -15,7 +15,7 @@ import { createOpencode } from './opencode-server.js';
 import { createOpencodeConfig } from './opencode-config.js';
 import { createSettings } from './opencode-settings.js';
 import { guard, trust } from './opencode-trust.js';
-import { toolKey, writeBridge, mcpBridge } from './homebot-tools.js';
+import { writeBridge, mcpBridge } from './homebot-tools.js';
 import { opencodeProvider } from './opencode.js';
 import { createProviders } from './opencode-providers.js';
 import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
@@ -40,7 +40,7 @@ import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { checkBranch } from './branch-check.js';
 import { createNotices } from './notices.js';
-import { createAccess, EVERYTHING, mayWork, mergeProjects, ownersOnly } from './access.js';
+import { actingAs, createAccess, EVERYTHING, mayWork, mergeProjects, ownersOnly } from './access.js';
 import { createTables } from './tables.js';
 import { createAppBox } from './app-box.js';
 import { createGate } from './gate.js';
@@ -85,9 +85,9 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 25_000, terminals = '127.0.0.1:7681',library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681',library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
-  const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
+  const expected = digest(`Bearer ${key}`);
   const live = createLive(auth, streamCheck);
   // with accounts, the database says who may see what: without it nothing owned is served
   const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
@@ -100,12 +100,12 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // a tool call that waits for the person answers "still waiting" after `poll`, and the tool server asks again with the same askId,
   // so no fetch or MCP client in between ever sees a request with no answer for minutes
   const waits = new Map();
-  async function longPoll(res, askId, start) {
+  async function longPoll(res, askId, term, start) {
     let w = askId && waits.get(askId);
-    if (askId && !w) throw fail(404, 'That question is no longer waiting (the agent service restarted). Ask again.');
+    if (askId && w?.term !== term) throw fail(404, 'That question is no longer waiting (the agent service restarted). Ask again.');
     if (!w) {
       askId = crypto.randomUUID(); // never reused, not even after a restart, so no poll can pick up another chat's answer
-      w = { result: start().then((text) => ({ text }), (error) => ({ error })) };
+      w = { term, result: start().then((text) => ({ text }), (error) => ({ error })) };
       waits.set(askId, w);
       w.result.then(() => setTimeout(() => waits.delete(askId), 600_000).unref()); // an answer nobody came back for is dropped
     }
@@ -138,6 +138,27 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   // the folders you work in, for what is set up per project
   const folders = (me) => { const w = workspace.view(); return [...new Set([...w.projects.filter(me.useProject), ...w.sessions.filter((s) => me.writeChat(s.chat, s))].map((x) => x.cwd).filter((c) => c && isFolder(c) && apart(c)))]; };
+  const acting = db && actingAs(db, access);
+  // Auto mode and the project are checked where work starts, whatever started it: a message, a schedule, a board step
+  const permit = async ({ by, project, mode }) => {
+    if (!acting) throw fail(503, 'Who may do this cannot be checked without the database.');
+    const me = await acting(by);
+    const p = project && workspace.view().projects.find((x) => x.id === project);
+    if (!me?.can('chat') || (mode === 'auto' && !me.can('auto')) || (p && !me.useProject(p))) throw fail(403, 'Whoever this is for may no longer start this.');
+    return me;
+  };
+  if (auth) {
+    workspace.guard?.(permit);
+    pipelines?.guard?.(async (user, project) => { const me = await acting(user); return !!me?.can('deploy') && me.runsWork(project); });
+  }
+  // an agent's tool does what the chat's person may do, and no more
+  const toolMay = async (chat, permission) => {
+    if (!auth) return;
+    const s = workspace.sessionOf(chat.key), { by } = workspace.chatOwner(chat.key);
+    if (!s && !by) throw fail(403, 'Whose chat this is is not known.');
+    const me = await permit({ by, project: s?.project, mode: chat.mode });
+    if (!me.can(permission)) throw refused(permission);
+  };
   // an agent's app tools act as whoever its chat is, and what they make is their team's in a team's project
   if (auth && apps) hub.guardApps(async (key) => {
     const chat = key && workspace.chatOwner(key);
@@ -501,26 +522,31 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     send(res, 200, await shell(b.command, folder(b.cwd, await me(), true)));
   });
 
-  // the agents' own tools: their key, and the chat they name (#113 gives them permissions)
-  for (const what of ['run', 'read']) post(`/api/terminal/${what}`, 'tool', async ({ res, input }) => { // the terminal tools
+  // the agents' own tools. `chat` is the one whose key came with the call: an id in the body is not believed.
+  for (const what of ['run', 'read']) post(`/api/terminal/${what}`, 'tool', async ({ res, input, chat }) => { // the terminal tools
     const b = await input();
-    await longPoll(res, b.askId, () => hub.terminal(String(b.term), what, { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }));
+    await toolMay(chat, 'terminal');
+    await longPoll(res, b.askId, chat.tid, () => hub.terminal(chat.tid, what, { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }));
   });
-  post('/api/ui/:name', 'tool', async ({ req, res, params }) => { // the UI tools
+  post('/api/ui/:name', 'tool', async ({ req, res, params, chat }) => { // the UI tools
     if (!/^\w{1,40}$/.test(params.name)) throw fail(404, 'Not found.');
     const b = await body(req, 3_000_000, fail(400, 'data: images can be up to 2 MB in total per call. Send more calls, or use files from the chat folder.')); // room for 2 MB as base64; the model is told the limit
-    send(res, 200, { text: await hub.ui(String(b.term), params.name, args(b)) }); // never waits: an ask_* answer comes as the next message
+    await toolMay(chat, 'chat');
+    send(res, 200, { text: await hub.ui(chat.tid, params.name, args(b)) }); // never waits: an ask_* answer comes as the next message
   });
-  post('/api/apps/tool', 'tool', async ({ res, input }) => { // the app tools
+  const LOOKS = ['guide', 'list', 'get', 'logs', 'secrets']; // secrets: their names only
+  post('/api/apps/tool', 'tool', async ({ res, input, chat }) => { // the app tools
     const b = await input();
-    await longPoll(res, b.askId, () => hub.appTool(String(b.term), String(b.tool), args(b)));
+    await toolMay(chat, LOOKS.includes(b.tool) ? 'see' : 'apps');
+    await longPoll(res, b.askId, chat.tid, () => hub.appTool(chat.tid, String(b.tool), args(b)));
   });
-  if (tasks) post('/api/tickets/tool', 'tool', async ({ res, req }) => { // the ticket tools
+  if (tasks) post('/api/tickets/tool', 'tool', async ({ res, req, chat }) => { // the ticket tools
     const b = await body(req);
-    await longPoll(res, b.askId, () => tasks.tool(hub.chatOf(String(b.term)), String(b.tool), args(b))); // ticket_create may wait for the person's yes
+    await toolMay(chat, b.tool === 'ticket_list' ? 'see' : 'work');
+    await longPoll(res, b.askId, chat.tid, () => tasks.tool(hub.chatOf(chat.tid), String(b.tool), args(b))); // ticket_create may wait for the person's yes
   });
   if (drafts) { // workflows being changed, in the editor and the chat beside it
-    post('/api/workflows/tool', 'tool', async ({ req, res }) => { const b = await body(req); send(res, 200, { text: await drafts.tool(hub.chatOf(String(b.term)), String(b.tool), args(b)) }); });
+    post('/api/workflows/tool', 'tool', async ({ req, res, chat }) => { const b = await body(req); await toolMay(chat, 'work'); send(res, 200, { text: await drafts.tool(hub.chatOf(chat.tid), String(b.tool), args(b)) }); });
     // the person's own draft, of a workflow on the board named (their own without one)
     const whose = async (url, me, write) => { const mine = await me(), user = workspace.personKey(mine.user); return { user, scope: myBoard(mine, url.searchParams.get('board') ?? user, write) }; };
     get('/api/workflows/options', 'work', async ({ res, url, me }) => send(res, 200, await drafts.options((await whose(url, me)).scope)));
@@ -533,7 +559,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     get('/api/ticket-draft', 'work', async ({ res, me }) => send(res, 200, ticketDrafts.view(await user(me))));
     post('/api/ticket-draft', 'work', async ({ res, me, input }) => { const b = await input(); send(res, 200, b.drop ? ticketDrafts.drop(await user(me)) : ticketDrafts.edit(b, await user(me))); });
     post('/api/ticket-draft/chat', 'work', async ({ res, me, who, input }) => { const b = await input(); useProject(await me(), String(b.project || '')); const session = ticketDrafts.chat(String(b.project || ''), { again: b.again === true }, await user(me)); if (who) workspace.own(session.id, who.user); send(res, 200, { session }); });
-    post('/api/ticket-draft/tool', 'tool', async ({ req, res }) => { const b = await body(req); send(res, 200, { text: await ticketDrafts.tool(hub.chatOf(String(b.term)), String(b.tool), args(b)) }); });
+    post('/api/ticket-draft/tool', 'tool', async ({ req, res, chat }) => { const b = await body(req); await toolMay(chat, 'work'); send(res, 200, { text: await ticketDrafts.tool(hub.chatOf(chat.tid), String(b.tool), args(b)) }); });
   }
 
   if (apps) { // the Apps screen
@@ -583,7 +609,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     post('/api/pipelines/start', 'work', async ({ res, me, input }) => { const at = String((await input()).project || ''); myWork(await me(), at, true, 'project'); send(res, 200, { run: pipelines.startByHand(at) }); });
     const runOf = async (me, id, write) => { const mine = await me(), at = pipelines.projectOf(id); myWork(mine, at, write, 'run'); return { mine, at }; };
     get('/api/pipelines/:id', 'see', async ({ res, url, me, params }) => { await runOf(me, params.id); send(res, 200, await pipelines.detail(params.id, { step: url.searchParams.get('step') || '', ok: url.searchParams.has('ok') })); });
-    post('/api/pipelines/:id/ok', 'deploy', async ({ res, me, input, params }) => { const { mine, at } = await runOf(me, params.id); mayRun(mine, at); send(res, 200, { run: await pipelines.ok(params.id, await input()) }); });
+    post('/api/pipelines/:id/ok', 'deploy', async ({ res, me, input, params }) => { const { mine, at } = await runOf(me, params.id); mayRun(mine, at); send(res, 200, { run: await pipelines.ok(params.id, await input(), mine.user) }); });
     post('/api/pipelines/:id/stop', 'work', async ({ res, me, params }) => { await runOf(me, params.id, true); send(res, 200, { run: await pipelines.stop(params.id) }); });
     post('/api/pipelines/:id/again', 'work', async ({ res, me, params }) => { await runOf(me, params.id, true); send(res, 200, { run: pipelines.again(params.id) }); });
   }
@@ -694,7 +720,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     // a stream does not outlive its sign-in: closed at once when that is ended here, and otherwise within a ping
     const ping = () => res.write(': ping\n\n');
     const timer = !who && setInterval(ping, streamCheck);
-    const release = who ? live.hold(who, () => res.end(), ping, id) : () => clearInterval(timer);
+    // shortcut: asked again for every open stream every few seconds; answer once per person and tick if many are open
+    const still = async () => may(await roleOf(who), 'see') && (await access(who)).seeChat(id);
+    const release = who ? live.hold(who, () => res.end(), { ping, chat: id, still }) : () => clearInterval(timer);
     res.on('close', () => { release(); stop(); });
   });
   chatRoute('GET', 'last', 'see', async (id, { res }) => send(res, 200, { text: await hub.last(id) }));
@@ -720,8 +748,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const url = new URL(req.url, 'http://agents'), given = digest(req.headers.authorization || '');
     let params;
     const found = routes.find((r) => (r.method === req.method || r.method === '*') && (params = r.match.exec(url.pathname)));
-    // the OpenCode plugin's key opens the tool routes and nothing else
-    if (!crypto.timingSafeEqual(given, expected) && !(found?.permission === 'tool' && crypto.timingSafeEqual(given, tools))) throw fail(401, 'Wrong key.');
+    // a tool route takes only a running chat's own key, and that key opens nothing else. Not Homebot's: Caddy adds
+    // that one for any signed-in browser.
+    const chat = found?.permission === 'tool' ? hub.keyed(String(req.headers.authorization || '').replace(/^Bearer /, '')) : null;
+    if (found?.permission === 'tool' ? !chat : !crypto.timingSafeEqual(given, expected)) throw fail(401, 'Wrong key.');
     params = Object.fromEntries(Object.entries((found && params.groups) || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
     if (found?.permission === 'public') return found.handler({ req, res, url, params });
     // the key says it came by way of Caddy; this says who sent it. Agents' tools come with the key alone.
@@ -734,7 +764,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const me = () => (asked ||= access(who));
     // the body; asking for Auto mode in it takes that permission too
     const input = async () => { const b = await body(req); if (b?.mode === 'auto') await need('auto'); return b; };
-    await found.handler({ req, res, url, params, who, me, need, input });
+    await found.handler({ req, res, url, params, who, me, need, input, chat });
   }
 
   const server = http.createServer((req, res) => route(req, res).catch((e) => {
@@ -742,7 +772,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (res.headersSent) return res.end();
     send(res, e.status || 500, { error: e.status ? e.message : `Something went wrong: ${e.message}`, permission: e.permission });
   }));
-  const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected) });
+  const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), allowed: async (who) => may(await roleOf(who), 'terminal') });
   Object.assign(server, { routes, register: on });
   server.on('upgrade', (req, socket, head) => terminal(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
   return server;
@@ -793,12 +823,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // taken out of the environment, which every agent, terminal and command started from here inherits
   const { AGENTS_KEY } = process.env;
   delete process.env.AGENTS_KEY;
-  const bridge = fake ? null : mcpBridge(`http://127.0.0.1:${port}`, AGENTS_KEY || '');
+  const bridge = fake ? null : mcpBridge(`http://127.0.0.1:${port}`);
   const state = path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'));
   // where a module of the board keeps its state: the tables once there are accounts, else its file
   const held = (name) => ({ file: path.join(state, name), initial: kept.board[name], keep: kept.tables?.keeper(name) });
   // nothing is downloaded or started until it is asked for
-  const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url, key: AGENTS_KEY || '' }) });
+  const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url }) });
   const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
@@ -832,7 +862,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
   const gate = createGate({ box: doors, key: AGENTS_KEY, auth, may: owners?.mayOpen });
   createServer({ hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
-  const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
+  const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, legacy: () => apps.ids().some(apps.isOld), apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close();
     // what was last said is written before the service goes, if the database still answers
     Promise.race([kept.tables?.saved(), new Promise((ok) => setTimeout(ok, 5000))]).finally(() => process.exit(0)); });

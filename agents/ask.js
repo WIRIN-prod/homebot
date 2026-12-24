@@ -16,7 +16,8 @@ export const runKey = (key, task, run) => crypto.createHmac('sha256', key).updat
 // where the programs in the Docker network reach this endpoint; empty when it is not set up
 export const askUrl = () => (process.env.ASK_BIND && process.env.ASK_KEY ? `http://${process.env.ASK_BIND}:${Number(process.env.ASK_PORT) || 7692}` : '');
 // run(prompt, model, system): the answer (helpers.js)
-export function createAskServer({ key, run, tasks = null, pipelines = null, apps = null }) {
+// `legacy`: whether an app from before apps had keys of their own is still there to use the shared one
+export function createAskServer({ key, run, tasks = null, pipelines = null, apps = null, legacy = () => true }) {
   if (!key || key.length < 16) throw new Error('ASK_KEY must be at least 16 characters.');
   const reply = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   return http.createServer((req, res) => {
@@ -28,7 +29,7 @@ export function createAskServer({ key, run, tasks = null, pipelines = null, apps
     if (req.method !== 'POST' || (req.url !== '/ask' && !task && !own)) return reply(res, 404, { error: 'Not found.' });
     const given = String(req.headers.authorization || ''), opens = (k) => same(given, `Bearer ${k}`);
     // a task call says in its body which run it is for, so its key is checked once that is read
-    if (!task && !opens(own ? notifyKey(key, own) : key)) return reply(res, 401, { error: 'Wrong key.' });
+    if (!task && !(own ? opens(notifyKey(key, own)) : legacy() && opens(key))) return reply(res, 401, { error: 'Wrong key.' });
     let raw = '';
     req.setEncoding('utf8'); // a character can arrive in two pieces
     req.on('data', (c) => { raw += c; if (raw.length > 400_000) req.destroy(); });
@@ -67,11 +68,11 @@ export function createAskServer({ key, run, tasks = null, pipelines = null, apps
 }
 
 // listens when ASK_BIND (the gateway address) and ASK_KEY are set; keeps trying while that address does not exist yet
-export function listenAsk({ bind = process.env.ASK_BIND, key = process.env.ASK_KEY, port = Number(process.env.ASK_PORT) || 7692, log = console.log, run, tasks = null, pipelines = null, apps = null } = {}) {
+export function listenAsk({ bind = process.env.ASK_BIND, key = process.env.ASK_KEY, port = Number(process.env.ASK_PORT) || 7692, log = console.log, run, tasks = null, pipelines = null, apps = null, legacy } = {}) {
   if (!bind || !key) return () => {};
   let stopped = false, server, timer;
   const start = () => {
-    server = createAskServer({ key, run, tasks, pipelines, apps });
+    server = createAskServer({ key, run, tasks, pipelines, apps, legacy });
     server.once('error', (e) => { log(`ask endpoint on ${bind}:${port}: ${e.code || e.message}; trying again in 30 s`); if (!stopped) timer = setTimeout(start, 30_000); });
     server.listen(port, bind, () => log(`ask endpoint on ${bind}:${port}`));
   };

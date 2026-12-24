@@ -12,7 +12,7 @@ import { createHub } from '../hub.js';
 import { opencodeProvider } from '../opencode.js';
 import { createOpencode } from '../opencode-server.js';
 import { createServer } from '../server.js';
-import { writeBridge } from '../homebot-tools.js';
+import { mcpBridge, writeBridge } from '../homebot-tools.js';
 import { createHelpers } from '../helpers.js';
 
 const KEY = 'service-key-SECRET-0123456789';
@@ -65,12 +65,12 @@ test('with the real OpenCode: Homebot’s tools reach the right chat, and each c
   const asked = []; // the board's tools: which chat each call came from
   const tasks = { tool: async (chat, name) => { asked.push([chat.key, name]); return `tickets for ${chat.key}`; }, owns: () => false };
   let hub;
-  const proxy = { terminal: (...a) => hub.terminal(...a), ui: (...a) => hub.ui(...a), chatOf: (x) => hub.chatOf(x), appTool: (...a) => hub.appTool(...a) };
+  const proxy = { keyed: (k) => hub.keyed(k), terminal: (...a) => hub.terminal(...a), ui: (...a) => hub.ui(...a), chatOf: (x) => hub.chatOf(x), appTool: (...a) => hub.appTool(...a) };
   const service = createServer({ hub: proxy, workspace: {}, tasks, drafts: { tool: async () => 'the workflow' }, key: KEY, poll: 500 });
   await new Promise((r) => service.listen(0, '127.0.0.1', r));
-  keyFile = writeBridge(path.join(home, '.config/homebot/opencode-bridge'), { url: `http://127.0.0.1:${service.address().port}`, key: KEY });
+  keyFile = writeBridge(path.join(home, '.config/homebot/opencode-bridge'), { url: `http://127.0.0.1:${service.address().port}` });
   const oc = createOpencode({ home, dir: path.resolve(process.env.OPENCODE_DIR), env: { PATH: process.env.PATH, HOME: home, AGENTS_KEY: KEY }, bridge: keyFile });
-  hub = createHub({ opencode: opencodeProvider(oc, { settle: 3000 }) }, { uploads: path.join(home, 'uploads'), cacheMs: 0 });
+  hub = createHub({ opencode: opencodeProvider(oc, { settle: 3000 }) }, { uploads: path.join(home, 'uploads'), cacheMs: 0, bridge: mcpBridge('http://unused') });
   t.after(async () => {
     hub.close(); await oc.close(); api.close(); service.closeAllConnections(); service.close();
     try { execFileSync('tmux', ['kill-server'], { stdio: 'ignore' }); } catch {}
@@ -132,7 +132,8 @@ test('with the real OpenCode: Homebot’s tools reach the right chat, and each c
   await hub.send(one, 'printenv', 'auto');
   const env = tool(await turn(one)).output;
   assert.match(env, /OPENCODE_CONFIG_CONTENT/);
-  assert.ok(!env.includes(KEY) && !env.includes(JSON.parse(fs.readFileSync(keyFile, 'utf8')).key), 'no key in the environment');
+  const chats = path.join(path.dirname(keyFile), 'chats'), keys = fs.readdirSync(chats).map((f) => fs.readFileSync(path.join(chats, f), 'utf8'));
+  assert.ok(keys.length && !env.includes(KEY) && !keys.some((k) => env.includes(k)), 'no key in the environment');
   for (const mode of ['ask', 'auto']) {
     await hub.send(one, 'readkey', mode);
     view = await turn(one);

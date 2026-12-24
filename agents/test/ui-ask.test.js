@@ -81,6 +81,8 @@ test('fake: "ask all" shows a choice, a confirm and a form at once and ends its 
   assert.equal(snap.state, 'idle');
 });
 
+const keyed = (given) => (given === KEY ? { tid: 'hb-test', key: 'claude:c' } : null); // one running chat, whose key this is
+
 // the tool server against a service that answers "still waiting" every 50 ms
 async function mcp(t, base) {
   const child = spawn(process.execPath, [fileURLToPath(new URL('../terminal-mcp.js', import.meta.url))], { env: { ...process.env, HOMEBOT_AGENTS: base, HOMEBOT_KEY: KEY, HOMEBOT_TERM: 'hb-test' }, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -94,7 +96,7 @@ async function mcp(t, base) {
 test('long-poll: a call answered after 200 ms returns the answer, not "waiting", and starts once', async (t) => {
   const started = [];
   const later = (text) => new Promise((r) => setTimeout(() => r(text), 200));
-  const hub = { terminal: (term, op, o) => { started.push(o.command); return later('ok\n[exit 0]'); } };
+  const hub = { keyed, terminal: (term, op, o) => { started.push(o.command); return later('ok\n[exit 0]'); } };
   const s = await serve(t, hub, { poll: 50 });
   const call = await mcp(t, s.base);
   const run = await call('terminal_run', { command: 'echo hi', ask: true });
@@ -104,7 +106,7 @@ test('long-poll: a call answered after 200 ms returns the answer, not "waiting",
 });
 
 test('long-poll: an unknown wait (the service restarted) is an error, not a hang', async (t) => {
-  const s = await serve(t, { terminal: () => new Promise(() => {}) }, { poll: 50 });
+  const s = await serve(t, { keyed, terminal: () => new Promise(() => {}) }, { poll: 50 });
   const r = await s.call('/api/terminal/run', { term: 'hb-test', askId: 'w999' });
   assert.equal(r.status, 404);
   assert.match(r.body.error, /no longer waiting/);

@@ -1,10 +1,10 @@
 // Homebot's own tools inside OpenCode. opencode-server.js loads this into the server; `options.file` says where the service is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { callTool, toolsFor } from '../homebot-tools.js';
+import { callTool, keyFile, toolsFor } from '../homebot-tools.js';
 
 // OpenCode's read rules do not reach its search: what they keep back is taken out of what a search found
-const KEPT_BACK = /(^|\/)\.env(\.(?!example(\/|$))[^/]*)?(\/|$)|opencode-bridge\/tools\.json(\/|$)/;
+const KEPT_BACK = /(^|\/)\.env(\.(?!example(\/|$))[^/]*)?(\/|$)|opencode-bridge\//;
 export function withoutSecrets(event) {
   const found = event.result?.output;
   if (event.tool !== 'grep' || !Array.isArray(found)) return;
@@ -34,8 +34,9 @@ export default {
           name, description, input: inputSchema,
           options: { namespace: 'homebot', codemode: false },
           async execute(args, context) {
-            const to = { ...JSON.parse(fs.readFileSync(ctx.options.file, 'utf8')), signal: context.signal };
-            return { content: await callTool(to, await main(context.sessionID), name, args) };
+            const chat = await main(context.sessionID);
+            const to = { ...JSON.parse(fs.readFileSync(ctx.options.file, 'utf8')), key: fs.readFileSync(keyFile(ctx.options.file, chat), 'utf8'), signal: context.signal };
+            return { content: await callTool(to, chat, name, args) };
           },
         });
       }

@@ -68,6 +68,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     return { ...(by ? { by } : {}), ...(p?.team ? { team: p.team } : {}) };
   });
 
+  let permit = null; // guard
   const get = (id) => { const s = state.sessions.find((x) => x.id === id); if (!s) throw fail(404, 'That session is closed.'); return s; };
   const projectId = (id) => { if (id && !state.projects.some((p) => p.id === id)) throw fail(400, 'No such project.'); return id || ''; };
   const holding = (cwd) => state.projects.filter((p) => p.cwd && (cwd === p.cwd || cwd.startsWith(`${p.cwd.replace(/\/$/, '')}/`))).sort((a, b) => b.cwd.length - a.cwd.length)[0]?.id || '';
@@ -149,6 +150,11 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       const until = forced ? 0 : await fullUntil(s.provider);
       if (!state.sessions.includes(s)) return;
       if (until) return schedule(s, until + 60_000);
+      try { await permit?.(s); } catch (e) {
+        if (e.status !== 403) throw e;
+        hub.note(s.chat, e.message);
+        return save();
+      }
       s.tries = (s.tries || 0) + 1;
       save();
       await hub.send(s.chat, CONTINUE, s.mode);
@@ -163,6 +169,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   async function runSchedule(sc) {
     running.add(sc.id);
     try {
+      await permit?.(sc); // before anything is opened for it
       let s = sc.chat && state.sessions.find((x) => x.chat === sc.chat);
       if (sc.chat) s ||= await api.reopen(sc.chat);
       else s = api.createSession({ provider: sc.provider, cwd: sc.cwd, project: sc.project, mode: sc.mode, name: sc.text, by: sc.by });
@@ -190,6 +197,11 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
 
   const api = {
     tick,
+    // with accounts: fn({ by, project, mode }) throws when that person may not have an agent work there
+    guard(fn) {
+      permit = fn;
+      hub.before?.(async (chat) => { const s = api.sessionOf(chat); if (s) await fn(s); });
+    },
     personKey,
     setFirst: (user) => { first = user || ''; },
     boardOf: (id) => { const p = projectOf(id); return p?.team || personKey(p?.by); },
@@ -322,6 +334,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     },
     async send(id, { text, mode, files = [], steer = false, decline = false, answers }) {
       const s = get(id);
+      // whoever the chat is, as they stand now: a step, a schedule or an answer starts nothing they may not
+      if (permit) await permit({ by: s.by, project: s.project, mode: mode || s.mode });
       if (!isFolder(s.cwd)) throw fail(409, `The folder this chat worked in is gone (${s.cwd}), so it can be read but not continued. A sub-ticket’s folder goes once its work is on the ticket’s branch.`);
       if (busy.has(id)) throw fail(409, 'It is still starting.');
       if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); if (s.chat) hub.setMode?.(s.chat, mode); }

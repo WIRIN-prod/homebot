@@ -8,7 +8,7 @@ import { createHub } from '../hub.js';
 import { createWorkspace } from '../workspace.js';
 import { claudeProvider } from '../claude.js';
 import { codexProvider } from '../codex.js';
-import { callTool, mcpBridge, toolKey } from '../homebot-tools.js';
+import { callTool, mcpBridge } from '../homebot-tools.js';
 import { NEEDS_YOU } from '../terminal.js';
 
 const wait = (ms = 50) => new Promise((r) => setTimeout(r, ms));
@@ -105,11 +105,18 @@ test('a tool’s arguments cannot say which chat is calling', async (t) => {
   assert.deepEqual(bodies, [{ term: 'mine', command: 'ls', ask: true }, { term: 'mine' }]);
 });
 
-test('an agent’s tool server gets the key that only opens the tool routes', () => {
-  const b = mcpBridge('http://127.0.0.1:1', 'the-service-key-0123456789');
-  assert.equal(b.key, toolKey('the-service-key-0123456789'));
-  assert.equal(b.url, 'http://127.0.0.1:1');
-  assert.match(b.script, /terminal-mcp\.js$/);
+test('each chat’s tool server gets that chat’s own key, which goes when the chat does', async (t) => {
+  const agent = stub();
+  const { hub } = setup(t, { claude: agent }, { bridge: mcpBridge('http://127.0.0.1:1') });
+  const { chat, tid } = await open(hub, 'ask');
+  const { terminal } = agent.opened[0];
+  assert.equal(terminal.key, hub.toolKey(chat));
+  assert.equal(terminal.term, tid);
+  assert.match(terminal.script, /terminal-mcp\.js$/);
+  assert.equal(hub.keyed(terminal.key).key, chat);
+  for (const wrong of ['', undefined, `${terminal.key}x`]) assert.equal(hub.keyed(wrong), undefined);
+  hub.release(chat);
+  assert.equal(hub.keyed(terminal.key), undefined);
 });
 
 test('a tapped answer that starts like a command reaches the agent as words', async (t) => {
@@ -247,4 +254,24 @@ test('a tighter mode sent with a message reaches the reply under way', async (t)
   await ws.send(s.id, { text: 'hi' });
   await ws.send(s.id, { text: 'careful now', mode: 'read' });
   assert.equal(agent.stops.length, 1);
+});
+
+test('a queued message is not sent once its person may no longer start it', async (t) => {
+  const agent = stub();
+  const { hub, ws } = setup(t, { codex: agent });
+  let may = true;
+  ws.guard(async () => { if (!may) throw Object.assign(new Error('Whoever this is for may no longer start this.'), { status: 403 }); });
+  const s = ws.createSession({ provider: 'codex', cwd: os.tmpdir(), mode: 'ask' });
+  const { chat } = await ws.send(s.id, { text: 'one' });
+  const turnEnds = async () => { agent.opened[0].emit({ type: 'state', state: 'idle' }); await wait(); };
+  assert.equal((await ws.send(s.id, { text: 'two' })).queued, true);
+  await turnEnds();
+  assert.deepEqual(agent.sent.map((m) => m.text), ['one', 'two']);
+  assert.equal((await ws.send(s.id, { text: 'three' })).queued, true);
+  may = false;
+  await turnEnds();
+  assert.deepEqual(agent.sent.map((m) => m.text), ['one', 'two']);
+  const said = await snapshot(hub, chat);
+  assert.deepEqual(said.queue, []);
+  assert.ok(said.items.some((i) => /may no longer start/.test(i.text || '')), 'the chat says why');
 });

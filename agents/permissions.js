@@ -29,7 +29,7 @@ const TABLE = {
   server:             [1, 0, 0, 0], // Prefect's screens and the apps still on it
 };
 export const PERMISSIONS = Object.keys(TABLE);
-// routes that are no person's: they check for themselves (public), or take an agent's tool call (#113)
+// routes that are no person's: they check for themselves (public), or take an agent's tool call, believed by the chat's own key
 export const OPEN = ['public', 'tool'];
 
 export const may = (role, permission) => !!TABLE[permission]?.[ROLES.indexOf(role)];

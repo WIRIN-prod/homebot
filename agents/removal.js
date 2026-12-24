@@ -2,16 +2,17 @@
 // (workspaces, secrets), so that one call ends all of it.
 
 // The connections held open for someone: chat streams and terminals. Each is closed at once when it is cut, and
-// otherwise within a check of its session ending some other way (expiry, a password reset, the server command).
-export function createLive(auth, every = 25_000) {
+// otherwise within a check of its session or its right ending some other way (expiry, a password reset, the server command).
+export function createLive(auth, every = 5000) {
   const open = new Set();
   return {
-    // `end` closes the connection; returns what to call when it has closed
-    hold(who, end, ping, chat) {
+    // `end` closes the connection; `still` says whether they may still have it; returns what to call when it has closed
+    hold(who, end, { ping, chat, still = () => true } = {}) {
       const it = { user: who.user, session: who.id, end, chat };
       open.add(it);
       const timer = setInterval(async () => {
-        if (!await auth.alive(it.session).catch(() => false)) return end();
+        const may = async () => await auth.alive(it.session) && still();
+        if (!await may().catch(() => false)) return end(); // what cannot be checked is closed
         ping?.();
       }, every);
       return () => { clearInterval(timer); open.delete(it); };

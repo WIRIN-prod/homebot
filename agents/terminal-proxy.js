@@ -3,7 +3,7 @@
 import net from 'node:net';
 import { sameOrigin } from '../lib/guard.js';
 
-export function terminalProxy({ at, auth, live, trusted }) {
+export function terminalProxy({ at, auth, live, trusted, allowed }) {
   const [host, port] = [at.slice(0, at.lastIndexOf(':')), Number(at.slice(at.lastIndexOf(':') + 1))];
   const refuse = (socket, status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 
@@ -13,12 +13,13 @@ export function terminalProxy({ at, auth, live, trusted }) {
     if (url.pathname !== '/terminal/ws' || !auth) return refuse(socket, '404 Not Found');
     if (!trusted(req.headers['x-homebot-key'])) return refuse(socket, '401 Unauthorized');
     if (!sameOrigin(req.headers.origin, req.headers['x-forwarded-host'] ?? req.headers.host)) return refuse(socket, '403 Forbidden');
-    let who;
-    try { who = await auth.who(req.headers); } catch { return refuse(socket, '503 Service Unavailable'); }
+    let who, may;
+    try { who = await auth.who(req.headers); may = who && await allowed(who); } catch { return refuse(socket, '503 Service Unavailable'); }
     if (!who) return refuse(socket, '401 Unauthorized');
+    if (!may) return refuse(socket, '403 Forbidden');
     const upstream = net.connect(port, host);
     const end = () => { socket.destroy(); upstream.destroy(); };
-    const release = live.hold(who, end);
+    const release = live.hold(who, end, { still: () => allowed(who) });
     socket.on('close', () => { release(); upstream.destroy(); });
     upstream.on('close', () => socket.destroy());
     upstream.on('error', (e) => { console.error(`terminal server: ${e.message}`); refuse(socket, '502 Bad Gateway'); });

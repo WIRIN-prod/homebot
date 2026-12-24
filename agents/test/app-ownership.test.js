@@ -19,7 +19,7 @@ async function world(t) {
   const agent = async (p, on, at) => {
     const made = await s.chat(p, on, at, `apps of ${p.email}`);
     await s.status(p, `/api/sessions/${made.sid}`, { mode: 'auto' });
-    const tool = async (name, args) => (await s.json(p, '/api/apps/tool', { term: s.hub.terminalId(made.id), tool: name, args })).text;
+    const tool = async (name, args) => (await s.tool(made.id, '/api/apps/tool', { tool: name, args })).body.text;
     return tool;
   };
   const make = async (tool, id) => {

@@ -80,3 +80,12 @@ test('the task flow’s key opens the task routes only', async (t) => {
   for (const path of ['/task/order', '/task/start', '/task/status']) assert.equal(await post(path), 200, path);
   for (const path of ['/ask', '/ask/todo', '/notify/todo', '/record/todo']) assert.equal(await post(path), 401, path);
 });
+
+test('the shared key asks a model only while an app from before keys of their own is there', async (t) => {
+  let old = true;
+  const port = await up(t, { legacy: () => old });
+  const ask = () => fetch(`http://127.0.0.1:${port}/ask`, { method: 'POST', headers: { authorization: `Bearer ${'k'.repeat(20)}` }, body: JSON.stringify({ prompt: 'hi' }) }).then((r) => r.status);
+  assert.equal(await ask(), 200);
+  old = false;
+  assert.equal(await ask(), 401);
+});

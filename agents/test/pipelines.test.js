@@ -54,6 +54,26 @@ async function walk(p, id) {
 }
 const check = async (p, i = 0) => { const r = await state(p, 'checking', i); await walk(p, r.id); return r.id; };
 
+test('a deploy starts, and goes on, only while whoever gave the OK may still approve it', async () => {
+  const w = world();
+  let may = false;
+  const asked = [];
+  w.p.guard(async (user, project) => { asked.push([user, project]); return may; });
+  w.p.merged(info());
+  const id = await check(w.p);
+  await state(w.p, 'waiting');
+  await assert.rejects(w.p.ok(id, {}, 'u1'), (e) => e.status === 409 && /may no longer approve/.test(e.message));
+  assert.equal(runOf(w.p).state, 'waiting');
+  may = true;
+  await w.p.ok(id, {}, 'u1');
+  may = false; // lost between the OK and the step
+  await walk(w.p, id);
+  assert.equal(runOf(w.p).state, 'failed');
+  assert.equal(w.shipped(), 0);
+  assert.equal(runOf(w.p).okBy, undefined, 'who it was is not for the page');
+  assert.deepEqual(asked[0], ['u1', 'p']);
+});
+
 test('steps are checked like workflows are, checks first', () => {
   assert.deepEqual(checkSteps([STEPS[1], STEPS[0]]).map((s) => s.id), ['test', 'ship']);
   assert.throws(() => checkSteps([{ ...STEPS[0], id: '../x' }]));

@@ -106,6 +106,11 @@ export async function setup(t, { board = false, apps: withApps = false, server: 
   const ask = (p, route, body) => fetch(base + route, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${KEY}`, ...own, cookie: p.cookie }, body: body && JSON.stringify(body) });
   const json = async (p, route, body) => (await ask(p, route, body)).json();
   const status = async (p, route, body) => { const r = await ask(p, route, body); await r.body?.cancel(); return r.status; };
+  // an agent's tool call: that chat's own key, and no person's cookie
+  const tool = async (chatId, route, body, key = hub.toolKey(chatId)) => {
+    const r = await fetch(base + route, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json() };
+  };
   // a chat in a project, with a reply in the copy that search reads
   const chat = async (p, project, cwd, text) => {
     const made = await json(p, '/api/sessions', { provider: 'claude', cwd, project });
@@ -114,7 +119,7 @@ export async function setup(t, { board = false, apps: withApps = false, server: 
     await store.save(sent.chat, { provider: 'claude', cwd, title: text, created: Date.now() }, 'v1', [{ id: 'u', kind: 'user', text }]);
     return { sid: made.session.id, id: sent.chat };
   };
-  return { ...people, ...kept, ...platform, server, teams, uploads, base, dbUrl: at, tables, runs, red, blue, people, db, sql, ask, json, status, chat, folder, dir, workspace, notices, store, hub };
+  return { ...people, ...kept, ...platform, server, teams, uploads, base, dbUrl: at, tables, runs, red, blue, people, db, sql, ask, json, status, chat, tool, folder, dir, workspace, notices, store, hub };
 }
 
 export const project = (id, cwd, team) => ({ id, label: id, cwd, ...(team === undefined ? {} : { team }) });
