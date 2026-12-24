@@ -1,8 +1,7 @@
 // The three agents inside workspaces (HOMEBOT_WORKSPACES=on): the same providers as on this server, with their
 // processes started through the workspace's runner and what they read from files read there.
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { OpenCode } from '@opencode/client';
 import { createAccounts, createBack, KEY_NAMES, UPSTREAM } from './agent-accounts.js';
 import { fail } from './check.js';
@@ -15,9 +14,6 @@ const HOME = '/home/homebot', CODE = '/opt/homebot/agents';
 const AGENTS = ['claude', 'codex', 'opencode'];
 const SIGN_IN = { claude: { in: ['auth', 'login', '--claudeai'], out: ['auth', 'logout'] }, codex: { in: ['login', '--device-auth'], out: ['logout'] } };
 const BEFORE = 'This chat is from before workspaces: it can be read, not continued.';
-const TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
-// a picture goes inside the message: the workspace has no file of this server's to open
-const dataUrl = (file) => `data:${TYPES[path.extname(file).toLowerCase()]};base64,${fs.readFileSync(file).toString('base64')}`;
 // only what is about Claude: nothing else of this service's environment reaches a workspace
 const claudeOnly = (env) => Object.fromEntries(Object.entries(env || {}).filter(([k, v]) => v !== undefined && /^(ANTHROPIC|CLAUDE|DISABLE|MCP|MAX|API)_/.test(k)));
 const plain = (text) => text.replace(/\x1b\][^\x07]*\x07|\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '');
@@ -60,6 +56,15 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
       options: { env, settingsDelivery: 'initialize', pathToClaudeCodeExecutable: '/usr/local/bin/claude', spawnClaudeCodeProcess: (o) => pipe.spawn({ cmd: 'claude', args: o.args, cwd: o.cwd, env: claudeOnly(o.env) }) },
       tools: (terminal, kind) => ({ type: 'stdio', command: 'node', args: [`${CODE}/terminal-mcp.js`], env: terminalEnv({ ...terminal, url: pipe.url, kind }) }),
       denies: (command) => deps.denied(found.denies, command), mcp: () => found.mcp, memory: found.memory, commands: () => found.commands,
+      // a picture attached to a message, read from the workspace's own files
+      async picture(file) {
+        const found = await space.library({ kind: 'asset', path: path.posix.relative(HOME, file) });
+        if (!found.body) return null;
+        const parts = [];
+        let size = 0;
+        for await (const part of found.body) { if ((size += part.length) > 5_000_000) return null; parts.push(part); if (size >= found.size) break; }
+        return Buffer.concat(parts).toString('base64');
+      },
       done: () => pipe.close(),
     };
   }
@@ -85,7 +90,6 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
       return child;
     });
     server.sandbox = sandbox;
-    server.image = (file) => ({ type: 'image', url: dataUrl(file) });
     server.tools = async (terminal) => {
       await server.start();
       return { command: 'node', args: [`${CODE}/terminal-mcp.js`], env: terminalEnv({ ...terminal, url: pipe.url }), default_tools_approval_mode: 'approve', tool_timeout_sec: 86400 };
@@ -149,7 +153,7 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
       },
       writeKey: (session, key) => space.openCodeKey(session, key),
       removeKey: (session) => { space.openCodeKey(session, null).catch(() => {}); },
-      image: dataUrl,
+      image: (file) => pathToFileURL(file).href,
     };
     return { oc, provider: opencodeProvider(oc), close() { abort.abort(); pipe?.close(); }, note: '' };
   }

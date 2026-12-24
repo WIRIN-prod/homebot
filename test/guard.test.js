@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readCapped, sameOrigin, terminalAccess } from '../lib/guard.js';
-import { sandboxHeaders } from '../lib/files.js';
+import { sandboxHeaders } from '../agents/library.js';
 
 const ok = { signedIn: true, uri: '/api/sessions', method: 'GET', origin: null, host: 'homebot.local:18443' };
 const status = (over) => terminalAccess({ ...ok, ...over }).status;

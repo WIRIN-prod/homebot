@@ -14,7 +14,7 @@
 	}
 	# the services behind these add their own key, so not even a page visit gets there from another address
 	@away {
-		path /agents/* /tmux/* /prefect/*
+		path /agents/* /tmux/* /prefect/* /api/files /api/raw /api/asset /api/page /api/read /api/search
 		header Sec-Fetch-Site same-site
 		header Sec-Fetch-Site cross-site
 	}
@@ -119,6 +119,16 @@
 					header_up -Upgrade
 				}
 				reverse_proxy {$PREFECT_UPSTREAM:127.0.0.1:4200}
+			}
+		}
+
+		# the file library: the agent service reads it, on this server or in the asker's workspace
+		@library path /api/files /api/raw /api/asset /api/page /api/read /api/search
+		handle @library {
+			route {
+				request_header Authorization "Bearer {$AGENTS_KEY}"
+				uri replace /api/ /library/ 1
+				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
 			}
 		}
 

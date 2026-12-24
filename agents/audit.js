@@ -44,6 +44,7 @@ export const ROUTES = {
   'GET /api/chats': NOT, 'GET /api/chats/search': NOT, 'GET /api/chats/:id/events': NOT, 'GET /api/chats/:id/last': NOT, 'GET /api/chats/:id/older': NOT, 'GET /api/chats/:id/inside': NOT,
   'POST /api/chats/:id/stop': NOT, 'POST /api/chats/:id/unqueue': NOT, 'POST /api/chats/:id/restart': NOT, 'POST /api/chats/:id/control': NOT, 'POST /api/chats/:id/answer': 'approval.answer',
   'GET /api/build': NOT, 'GET /api/workspace': NOT, 'GET /api/notices': NOT, 'POST /api/uploads': NOT, 'GET /api/catalog': NOT, 'GET /api/usage': NOT, 'GET /api/usage/history': NOT,
+  'GET /library/files': NOT, 'GET /library/read': NOT, 'GET /library/raw': NOT, 'GET /library/asset': NOT, 'GET /library/page': NOT, 'GET /library/search': NOT,
   'GET /api/files': NOT, 'GET /api/changes': NOT, 'GET /api/git': NOT, 'GET /api/memory': NOT, 'POST /api/memory': 'memory.change',
   'GET /api/diff': NOT, 'GET /api/git/pr': NOT, 'GET /api/git/prs': NOT, 'GET /api/git/pr/detail': NOT, 'POST /api/git/message': NOT,
   'POST /api/git/commit': 'git.commit', 'POST /api/git/pr/create': 'git.pr', 'POST /api/git/pr/merge': 'merge', 'POST /api/git/switch': 'git.switch', 'POST /api/git/push': 'git.push', 'POST /api/git/pull': 'git.pull',

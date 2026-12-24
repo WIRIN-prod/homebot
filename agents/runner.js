@@ -12,8 +12,9 @@ import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { latestBuild } from './build.js';
 import { fail, isFolder } from './check.js';
-import { changes, findFiles } from './folder.js';
+import { changes, findFiles, saveUpload } from './folder.js';
 import * as git from './git.js';
+import { library } from './library.js';
 import * as terminal from './terminal.js';
 
 const SOCKET = '/tmp/homebot-runner.sock', KEY = '/tmp/homebot-runner.key';
@@ -21,6 +22,7 @@ const SOCKET = '/tmp/homebot-runner.sock', KEY = '/tmp/homebot-runner.key';
 export const ENV = ['GH_TOKEN', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
 
 export const prove = (key, ...parts) => crypto.createHmac('sha256', key).update(parts.join(':')).digest('hex');
+export const UPLOADS = 'homebot-uploads', UPLOAD_LIMIT = 20_000_000; // under home
 export const BRIDGE = '.homebot/opencode/tools.json'; // where OpenCode's plugin reads how to reach Homebot, under home
 export const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 export const within = (p, dir) => p === dir || p.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
@@ -305,6 +307,29 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
           up.on('error', () => socket.destroy()).on('close', () => socket.end());
           socket.on('close', () => up.destroy()).pipe(up).pipe(socket);
         }, refuse);
+        // the answer first; its bytes once the service says it is ready for them
+        if (m.op === 'library') return void library(root, m.args?.[0] || {}).then(({ body, ...found }) => {
+          open = { close() {}, take(next) {
+            if (!next.go) return;
+            stop();
+            if (!body || Buffer.isBuffer(body)) return socket.end(body);
+            fs.createReadStream(body.file, { start: body.start, end: body.end }).on('error', () => socket.destroy()).pipe(socket);
+          } };
+          send({ result: found });
+        }, refuse);
+        if (m.op === 'upload') {
+          const [name, size] = m.args || [];
+          if (!Number.isInteger(size) || size < 0 || size > UPLOAD_LIMIT) return refuse(fail(413, 'Files can be up to 20 MB.'));
+          const parts = [];
+          let got = 0;
+          const save = () => {
+            try { send({ result: saveUpload(path.join(root, UPLOADS), String(name), Buffer.concat(parts).subarray(0, size)) }); socket.end(); } catch (e) { refuse(e); }
+          };
+          stop();
+          // one byte more than the file: so there is always something to wait for, and the answer cannot outrun the service
+          socket.on('data', (data) => { parts.push(data); if ((got += data.length) === size + 1) save(); else if (got > size + 1) socket.destroy(); });
+          return void send({ result: null });
+        }
         call(m, (text) => send({ out: text }), () => socket.destroyed)
           .then((result) => { send({ result: result ?? null }); socket.end(); }, refuse);
       } else if (open) open.take(m);

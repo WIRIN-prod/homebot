@@ -556,7 +556,8 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
 
       // pictures the model in use can look at; every file's path is in the text too
       async function pictures(files) {
-        const images = imageFiles(files).filter((f) => fs.existsSync(f));
+        // `oc.image`: the files are where OpenCode runs, not here to be looked for
+        const images = imageFiles(files).filter((f) => oc.image || fs.existsSync(f));
         if (!images.length) return [];
         const { model } = await c.session.get({ sessionID });
         const ref = model || (await c.model.default({ location })).data;

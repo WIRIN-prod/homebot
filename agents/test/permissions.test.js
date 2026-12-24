@@ -178,7 +178,7 @@ test('every route of the reader has a permission, and every role gets what the t
   } });
   const api = new URL('../../app/api/', import.meta.url);
   const files = fs.readdirSync(api, { recursive: true }).filter((f) => /route\.[jt]sx?$/.test(f));
-  assert.ok(files.length >= 8);
+  assert.ok(files.length >= 2);
   process.env.AUTH_SECRET = 'i'.repeat(32);
   t.after(() => delete process.env.AUTH_SECRET);
   for (const file of files) {

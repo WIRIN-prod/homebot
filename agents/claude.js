@@ -361,7 +361,7 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
       const q = query({ prompt: input(), options: { ...base(cwd, at), ...own, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
         ...(terminal ? { mcpServers: { ...own.mcpServers, homebot: at.tools(terminal, kind) }, allowedTools: [...(own.allowedTools || []), ...allowed(['terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES])] } : {}),
         permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
-        extraArgs: { 'thinking-display': 'summarized' }, ...(uploads && !machine ? { additionalDirectories: [uploads] } : {}), ...(kind === 'workflow' ? WORKFLOW_CHAT : kind === 'ticket' ? TICKET_CHAT : {}) } });
+        extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}), ...(kind === 'workflow' ? WORKFLOW_CHAT : kind === 'ticket' ? TICKET_CHAT : {}) } });
       const read = claudeReader(emit);
       // was this turn refused because the plan's limit is used up?
       let refused = null, limited = false;
@@ -388,15 +388,21 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
           if (!closed) emit({ type: 'closed' });
         } catch (e) { if (!closed) emit({ type: 'closed', error: e.message }); }
       })();
+      let after = Promise.resolve(); // messages with pictures still being read go out in the order they were sent
       return {
         denies: at.denies,
         send(text, files) {
           const uuid = crypto.randomUUID();
-          const images = imageFiles(files).map((f) => ({ type: 'image', source: { type: 'base64', media_type: IMAGES[path.extname(f).toLowerCase()], data: fs.readFileSync(f).toString('base64') } }));
+          const image = (f, data) => ({ type: 'image', source: { type: 'base64', media_type: IMAGES[path.extname(f).toLowerCase()], data } });
           emit({ type: 'item', item: { id: `u:${uuid}:0`, kind: 'user', text } }); // the SDK does not echo it; same id as in history
           emit({ type: 'state', state: 'working' });
-          queue.push({ type: 'user', uuid, message: { role: 'user', content: images.length ? [{ type: 'text', text }, ...images] : text }, parent_tool_use_id: null, session_id: id || '' });
-          wake?.();
+          const push = (images) => {
+            queue.push({ type: 'user', uuid, message: { role: 'user', content: images.length ? [{ type: 'text', text }, ...images] : text }, parent_tool_use_id: null, session_id: id || '' });
+            wake?.();
+          };
+          // in a workspace the pictures are there, and reading them takes a moment
+          if (!at.picture) push(imageFiles(files).map((f) => image(f, fs.readFileSync(f).toString('base64'))));
+          else after = after.then(() => Promise.all(imageFiles(files).map((f) => at.picture(f).then((d) => d && image(f, d), () => null)))).then((found) => push(found.filter(Boolean)));
         },
         async control(action, args) {
           if (action === 'context') {

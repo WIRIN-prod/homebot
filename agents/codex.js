@@ -185,7 +185,7 @@ export function codexProvider(server = rpc()) {
           const failed = (e) => { emit({ type: 'item', item: { id: `n:${Date.now()}`, kind: 'note', text: e.message } }); emit({ type: 'state', state: 'idle' }); };
           if (text.trim() === '/compact') return void compact().then(() => emit({ type: 'state', state: 'idle' }), failed);
           server.call('turn/start', { threadId, summary: 'auto', ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-            input: [{ type: 'text', text, text_elements: [] }, ...imageFiles(files).map((p) => (server.image ? server.image(p) : { type: 'localImage', path: p }))] }).catch(failed);
+            input: [{ type: 'text', text, text_elements: [] }, ...imageFiles(files).map((p) => ({ type: 'localImage', path: p }))] }).catch(failed);
         },
         async control(action) {
           if (action === 'context') {

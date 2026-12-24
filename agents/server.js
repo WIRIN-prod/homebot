@@ -27,6 +27,8 @@ import { createSecrets, keyFile } from './secrets.js';
 import { readHistory } from './history-worker.js';
 import { CHAT, CHAT_RE, denied, fail, isFolder, MODES } from './check.js';
 import { saveUpload, uploaded } from './folder.js';
+import { library as browse, LIBRARY, reply as libraryReply } from './library.js';
+import { UPLOADS as UPLOAD_DIR } from './runner.js';
 import { readMemory, writeMemory } from './memory.js';
 import { createPlaces, envOf, host } from './places.js';
 import { createAccounts, createSpaceAgents } from './space-agents.js';
@@ -88,6 +90,7 @@ function setting(name, env = process.env, file = new URL('../.env', import.meta.
 }
 export const libraryRoot = (env, file) => setting('DOCS_DIR', env, file) || '/home/w1';
 const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
+export const SPACE_HOME = '/home/homebot', SPACE_UPLOADS = `${SPACE_HOME}/${UPLOAD_DIR}`;
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
@@ -548,9 +551,40 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const agents = [...board, ...workspace.view().sessions.filter((s) => mine.seeChat(s.chat, s))].map((x) => ({ key: x.id, state: x.state === 'needs' ? 'blocked' : x.state }));
     send(res, 200, forApp({ after: after === null ? null : Number(after), off: (url.searchParams.get('off') || '').split(',') }, notices.list().filter(mine.seeNotice), agents));
   });
-  post('/api/uploads', 'chat', async ({ req, res, url, who }) => {
-    const data = await bytes(req);
-    const file = saveUpload(uploads, url.searchParams.get('name') || 'file', data);
+  // The workspace a request names: `space` is a team project's id, or nothing for your own. null: this server's files.
+  const spaceNamed = async (who, mine, id, write = false) => {
+    if (!spaces.isolated) { if (id) throw fail(404, 'No such workspace.'); return null; }
+    if (!id) return spaces.of(who);
+    const p = workspace.view().projects.find((x) => x.id === id && x.team && mine.useProject(x));
+    if (!p) throw fail(404, 'No such workspace.');
+    if (write && !mine.leads(p.team)) throw fail(403, 'Only a team administrator can change a team project’s workspace.');
+    return spaces.of(who, { project: p.id, team: p.team });
+  };
+  // the file library: this server's own, or the workspace's home
+  for (const kind of LIBRARY) get(`/library/${kind}`, 'files', async ({ req, res, url, me, who }) => {
+    // only inside Homebot's own frame: as a page of its own it could leave for another address
+    if (kind === 'page' && req.headers['sec-fetch-dest'] === 'document') { res.writeHead(403); return res.end('Open this page inside Homebot.'); }
+    const q = url.searchParams, space = await spaceNamed(who, await me(), q.get('space') || '');
+    const ask = { kind, path: q.get('path') || '', hidden: q.get('hidden') || '', q: (q.get('q') || '').slice(0, 200), ...(req.headers.range ? { range: String(req.headers.range).slice(0, 100) } : {}) };
+    libraryReply(res, { kind, download: q.get('download') ?? undefined, online: q.get('online') }, space ? await space.library(ask) : await browse(library, ask));
+  });
+  // an upload goes where the chat it is for runs: a team project's board chat has the project's workspace
+  const uploadPlace = async (who, mine, id) => {
+    const s = id && workspace.view().sessions.find((x) => x.id === id);
+    if (!s) return spaces.of(who);
+    if (!mine.writeChat(s.chat, s)) throw fail(404, 'That session is closed.');
+    const team = boardOnly(s) && projectTeam(s.project);
+    return spaces.of(who, team ? { project: s.project, team } : null);
+  };
+  // what a message attaches must sit in the upload folder; in a workspace only the runner could look, so the name is held to it
+  const attached = (files = []) => {
+    if (!spaces.isolated) return uploaded(uploads, files);
+    if (!Array.isArray(files) || files.length > 20 || !files.every((f) => typeof f === 'string' && path.posix.normalize(f) === f && path.posix.dirname(f) === SPACE_UPLOADS)) throw fail(400, 'Attach the file again.');
+    return files;
+  };
+  post('/api/uploads', 'chat', async ({ req, res, url, who, me }) => {
+    const data = await bytes(req), name = url.searchParams.get('name') || 'file';
+    const file = spaces.isolated ? await (await uploadPlace(who, await me(), url.searchParams.get('session') || '')).upload(name, data) : saveUpload(uploads, name, data);
     if (who) await appOwners?.addUpload(who, file);
     send(res, 200, { path: file, size: data.length });
   });
@@ -805,7 +839,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (c.who) workspace.own(id, c.who.user);
     send(c.res, 200, await handle(id, b, mine, c.who));
   });
-  session('send', async (id, b, mine, who) => workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: await mayAttach(uploaded(uploads, b.files), mine, who), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
+  session('send', async (id, b, mine, who) => workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: await mayAttach(attached(b.files), mine, who), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
   session('resume', async (id, b) => { if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.'); await workspace.resume(id, b.action); return {}; });
   session('fork', async (id, b, mine, who) => ({ session: await workspace.fork(id, { before: b.before && String(b.before), side: !!b.side, by: who?.user }) }));
   session('close', (id) => { workspace.closeSession(id); return {}; });
@@ -956,8 +990,7 @@ async function stored(db, url, file) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const fake = process.env.AGENTS_FAKE === '1';
-  const uploads = process.env.AGENTS_UPLOADS || UPLOADS;
-  const { DATABASE_URL } = process.env;
+    const { DATABASE_URL } = process.env;
   delete process.env.DATABASE_URL; // it names the database's owner: no agent, terminal or command inherits it
   const db = createDb(DATABASE_URL);
   // the reader's two, also from .env; kept out of the environment, which agents and terminals inherit
@@ -995,6 +1028,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url }) });
   // agents run in workspaces once they are on; until then on this server
   const spaced = !fake && DATABASE_URL && process.env.HOMEBOT_WORKSPACES === 'on' ? createSpaceAgents() : null;
+  const uploads = spaced ? SPACE_UPLOADS : process.env.AGENTS_UPLOADS || UPLOADS;
   const hub = createHub(spaced ? spaced.providers : fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();

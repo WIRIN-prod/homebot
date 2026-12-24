@@ -1,19 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blockedPath, skipInSearch } from '../lib/whole-disk.js';
+import { blockedPath, skipInSearch } from '../agents/library.js';
 import { agentsOf, newProject, projectFor, relOf } from '../lib/chat.js';
 
 test('with the whole server mounted, kernel and device folders are never served', () => {
-  for (const p of ['proc', 'proc/1/environ', 'sys/kernel', 'dev/sda']) assert.equal(blockedPath('/', p), true, p);
-  for (const p of ['', 'home/w1', 'procurement', 'home/proc']) assert.equal(blockedPath('/', p), false, p);
-  assert.equal(blockedPath('/home/w1', 'dev/app.js'), false); // an ordinary folder called dev
+  for (const p of ['proc', 'proc/1/environ', 'sys/kernel', 'dev/sda']) assert.equal(blockedPath(true, p), true, p);
+  for (const p of ['', 'home/w1', 'procurement', 'home/proc']) assert.equal(blockedPath(true, p), false, p);
+  assert.equal(blockedPath(false, 'dev/app.js'), false); // an ordinary folder called dev
 });
 
 test('searching the whole server skips the system folders at the top', () => {
-  assert.equal(skipInSearch('/', '', 'usr'), true);
-  assert.equal(skipInSearch('/', '', 'home'), false);
-  assert.equal(skipInSearch('/', 'home/w1', 'lib'), false);
-  assert.equal(skipInSearch('/home/w1', '', 'usr'), false);
+  assert.equal(skipInSearch(true, '', 'usr'), true);
+  assert.equal(skipInSearch(true, '', 'home'), false);
+  assert.equal(skipInSearch(true, 'home/w1', 'lib'), false);
+  assert.equal(skipInSearch(false, '', 'usr'), false);
 });
 
 test('a folder as the library sees it', () => {

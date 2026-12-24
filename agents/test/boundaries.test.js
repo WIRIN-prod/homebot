@@ -34,6 +34,8 @@ const OWN = [
   // your own project list, upload, and the drafts beside a form
   'POST /api/projects', 'POST /api/uploads', 'GET /api/ticket-draft', 'POST /api/ticket-draft', 'GET /api/workflows/options', 'GET /api/workflows/:id/draft', 'POST /api/workflows/:id/draft', 'POST /api/workflows/:id/chat',
   // the server's own, the same whoever asks in the first organisation; a second one is refused them (below)
+  // (with workspaces on, each reads their own: workspace-routes.test.js)
+  'GET /library/files', 'GET /library/read', 'GET /library/raw', 'GET /library/asset', 'GET /library/page', 'GET /library/search',
   'GET /api/opencode/status', 'GET /api/usage', 'GET /api/usage/history', 'GET /api/opencode/providers', 'GET /api/opencode/providers/known', 'GET /api/opencode/providers/uses',
   ...['opencode', 'mcp', 'opencode/settings', 'opencode/loaded', 'skills', 'plugins', 'plugins/search'].map((n) => `GET /api/config/${n}`),
   'POST /api/config/opencode/check', 'POST /api/config/reload', 'POST /api/opencode/install', 'POST /api/opencode/restart',

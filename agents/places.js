@@ -10,7 +10,7 @@ import { changes, findFiles } from './folder.js';
 import * as git from './git.js';
 import { managerAttach, managerClient } from './manager-client.js';
 import { openPipe } from './pipe.js';
-import { messages, prove, same, terminalKey, within } from './runner.js';
+import { messages, prove, same, terminalKey, UPLOADS, within } from './runner.js';
 import { run, screen, shell } from './terminal.js';
 
 export const host = { ...git, changes, findFiles, latestBuild, run, screen, shell };
@@ -55,13 +55,18 @@ function answers(root) {
     signedIn: z.object({ claude: z.boolean(), codex: z.boolean() }),
     openCodeGuard: str(4096),
     openCodeTrust: nothing, openCodeKey: nothing,
+    // what a workspace says about its files: the headers are made from it here, so it is held to this
+    library: z.object({ status: z.union([z.literal([200, 206, 400, 403, 404, 413, 415, 416, 500])]), error: str(500).optional(), data: z.record(z.string(), z.unknown()).optional(),
+      ext: str(1000).optional(), name: str(1000).optional(), size: int.nonnegative().optional(), start: int.nonnegative().optional(), end: int.optional() }),
+    upload: inRoot.refine((p) => path.dirname(p) === path.join(root, UPLOADS)),
+    terminals: z.null(), receive: z.null(),
   };
 }
 
 // these may be asked again when the connection is lost; a change may not, since it might have happened
 const READS = ['repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'screen', 'claudeHistory', 'claudeSetup', 'signedIn', 'openCodeGuard'];
 // a long chat is bigger than anything else a workspace answers with
-const BIG = { claudeHistory: { line: 64_000_000, total: 64_000_000 } };
+const BIG = { claudeHistory: { line: 64_000_000, total: 64_000_000 }, library: { line: 32_000_000, total: 32_000_000 } };
 // these reach GitHub or make commits, so they get the owner's token and name
 const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell'];
 
@@ -71,7 +76,7 @@ const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest'
 export function remote({ connect, peek = connect, key, root, env = async () => ({}), pause = 500 }) {
   const schema = answers(root);
 
-  // one request on one connection. `raw`: a good answer hands the connection over instead of ending it
+  // one request on one connection. `raw`: a good answer hands the connection over instead of ending it, with the answer
   async function once(op, args, extra, out, ms, { dial = connect, raw = false } = {}) {
     const socket = await dial();
     const take = out?.();
@@ -98,9 +103,9 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
           return void send({ op, args, env: extra });
         }
         if (typeof m.out === 'string') return take?.(m.out);
-        if (raw && m.result === null) { clearTimeout(timer); stop(); return resolve(socket); }
-        const read = schema[op].safeParse(m.result);
-        if (read.success) end(resolve, read.data);
+        const read = schema[raw && op === 'upload' ? 'receive' : op].safeParse(m.result);
+        if (read.success && raw) { clearTimeout(timer); stop(); resolve({ socket, result: read.data }); }
+        else if (read.success) end(resolve, read.data);
         else end(reject, fail(502, 'The workspace sent an answer that cannot be right.'));
       });
     });
@@ -117,7 +122,7 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
     }
   }
 
-  const space = Object.fromEntries(Object.keys(schema).map((op) => [op, (...args) => call(op, args)]));
+  const space = Object.fromEntries(Object.keys(schema).filter((op) => !['library', 'upload', 'receive', 'terminals'].includes(op)).map((op) => [op, (...args) => call(op, args)]));
   // asked again under the same job, the runner goes on telling about the command it already started, from the start
   space.shell = (command, cwd, ms = 60_000, onOutput) => {
     let told = 0;
@@ -128,7 +133,30 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
     return call('shell', [{ job: crypto.randomBytes(16).toString('hex'), command, cwd, ms }], { out, ms: ms + 30_000, until: Date.now() + ms + 30_000 });
   };
   // a connection to the terminal server in the workspace; without `wake`, one that is asleep refuses with 409
-  space.terminals = ({ wake = true } = {}) => once('terminals', [], undefined, undefined, 60_000, { dial: wake ? connect : peek, raw: true });
+  space.terminals = async ({ wake = true } = {}) => (await once('terminals', [], undefined, undefined, 60_000, { dial: wake ? connect : peek, raw: true })).socket;
+  // the files under the workspace's home, as library.js answers for this server's; a body is streamed
+  space.library = async (ask) => {
+    const { socket, result } = await once('library', [ask], undefined, undefined, 60_000, { raw: true });
+    if (result.status !== 200 && result.status !== 206) { socket.destroy(); return result; }
+    if (result.data) { socket.destroy(); return result; }
+    socket.write('{"go":true}\n');
+    return { ...result, body: socket };
+  };
+  space.upload = async (name, data) => {
+    const { socket } = await once('upload', [name, data.length], undefined, undefined, 120_000, { raw: true });
+    return new Promise((resolve, reject) => {
+      socket.on('close', () => reject(fail(502, 'The file did not reach the workspace.')));
+      socket.setTimeout(120_000, () => socket.destroy());
+      messages(socket, {}, (m) => {
+        const read = schema.upload.safeParse(m.result);
+        if (read.success) resolve(read.data);
+        else reject(fail(502, typeof m.error === 'string' ? m.error.slice(0, 500) : 'The workspace sent an answer that cannot be right.'));
+        socket.destroy();
+      });
+      socket.write(data);
+      socket.write('\n');
+    });
+  };
   space.terminalKey = terminalKey(key);
   space.suggestMessage = (cwd, ask) => git.suggestMessage(cwd, ask, space);
   // an agent's process there, with `back` answering what it asks (pipe.js)
