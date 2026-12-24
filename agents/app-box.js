@@ -7,10 +7,11 @@ import { BlockList, isIPv4 } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRuns, hider, unfit } from './app-runs.js';
+import { createRuns, unfit } from './app-runs.js';
 import { appNotifier, hourly, CALL_MAX, HOOK_RE, ID_RE, SECRET_RE, UI_NAME } from './apps.js';
 import { askUrl, notifyKey } from './ask.js';
 import { fail } from './check.js';
+import { hider } from './hide.js';
 import { trashIn } from './safe-fs.js';
 
 const PORT = 8000; // inside the container; each app has an address of its own, so nothing is published on the host

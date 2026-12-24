@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fail } from './check.js';
+import { hider } from './hide.js';
 
 export const KEPT = 50, KEPT_ALL = 300; // per trigger (kind and name), and per app
 export const SILENT = 90_000; // a run that is going reports every 20 s; silent this long, it was cut off
@@ -12,13 +13,6 @@ const RUN = /^[A-Za-z0-9-]{1,64}$/, TRIGGERS = ['page', 'schedule', 'webhook', '
 
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 7)}… (cut)` : s);
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-// secrets first, then the cut, so no half of one is left; also as they look inside JSON and in an address
-export function hider(secrets) {
-  const forms = [...new Set(secrets.filter((v) => typeof v === 'string' && v.length >= 4)
-    .flatMap((v) => [v, JSON.stringify(v).slice(1, -1), encodeURIComponent(v.toWellFormed())]))].sort((a, b) => b.length - a.length);
-  return (s) => forms.reduce((t, v) => t.replaceAll(v, '•••'), s);
-}
 
 function clean(report, secrets, now) {
   const hide = hider(secrets);

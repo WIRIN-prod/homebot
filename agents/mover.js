@@ -118,6 +118,7 @@ export async function moveBack(db, dir, files = FILES) {
   for (const file of files) {
     const at = path.join(dir, file.name);
     await db.as(who, async (c) => {
+      await c.query("select set_config('homebot.moving', 'on', true)"); // nothing is removed: what hangs on a record stays
       if (!(await c.query('delete from moved_files where name = $1', [file.name])).rowCount) return;
       const tables = {};
       for (const table of file.tables ?? Object.keys(file.rows(JSON.parse(fs.readFileSync(at, 'utf8'))))) tables[table] = (await c.query(`select * from ${column(table)}`)).rows;

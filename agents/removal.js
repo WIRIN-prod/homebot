@@ -34,10 +34,11 @@ export async function stopPerson(user, { live, workspace, tasks, apps, owners },
 export const owned = (user, { workspace, tasks, owners }) => workspace.owned(user) + (tasks?.owned(user) || 0) + (owners?.count(user) || 0);
 
 // hands what a removed person owned to someone else, or with no `to` deletes it
-export async function handOver(user, to, { workspace, tasks, apps, owners }) {
+export async function handOver(user, to, { workspace, tasks, apps, owners, secrets }) {
   tasks?.handOver(user, to);
   workspace.handOver(user, to);
-  if (to) return owners?.handOver(user, to);
+  if (to) return owners?.handOver(user, to); // their own secrets are not handed on
+  await secrets?.forget(user);
   // deleted: their own apps (into the apps' trash folder), not a team's, nor one Prefect still runs
   for (const id of owners?.privateOf(user) || []) {
     if (apps.isOld(id)) continue;

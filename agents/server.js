@@ -22,6 +22,8 @@ import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { createStore } from './store.js';
 import { createDb } from './db.js';
+import { hide, hideKnown } from './hide.js';
+import { createSecrets, keyFile } from './secrets.js';
 import { readHistory } from './history-worker.js';
 import { CHAT, CHAT_RE, fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
@@ -90,7 +92,7 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681',library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const live = createLive(auth, streamCheck);
@@ -99,11 +101,13 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const projectTeam = (id) => id && workspace.view().projects.find((p) => p.id === id)?.team;
   // with accounts, the database says who may see what: without it nothing owned is served
   const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
+  const secrets = auth && db ? createSecrets({ db, access, record, file: keyFile, env: masterKey }) : null;
   const providers = opencode &&createProviders({ oc: opencode, config: opencodeConfig, tasks });
   // asked at every request, so a changed role counts from the next one
   const roleOf = (who) => { if (!db) throw fail(503, 'What you may do cannot be checked without the database.'); return roleFor(db, who); };
   const refused = (permission) => Object.assign(fail(403, reason(permission)), { permission });
-  const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
+  // what goes to an agent never carries a value from the secret store
+  const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data, res.toAgent ? (k, v) => (typeof v === 'string' ? hideKnown(v) : v) : undefined)); };
 
   // a tool call that waits for the person answers "still waiting" after `poll`, and the tool server asks again with the same askId,
   // so no fetch or MCP client in between ever sees a request with no answer for minutes
@@ -330,7 +334,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // what a role change stops or lets go on again, as removing does
   async function setRole(who, id, role) {
     const was = await auth.setRole(who, id, role);
-    const parts = { live, workspace, tasks, apps, owners: appOwners };
+    const parts = { live, workspace, tasks, apps, owners: appOwners, secrets };
     await appOwners?.adopt();
     if (role === 'viewer') await stopPerson(id, parts, 'Its owner may now only look.');
     else { live.cut((it) => it.user === id); if (was === 'viewer') workspace.resumeFor?.(id); }
@@ -376,6 +380,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     get('/auth', 'public', ({ req, res, url }) => whoIs(req, res, url.searchParams.has('pages'), url.searchParams.has('prefect'), url.searchParams.has('terminal')));
     get('/api/auth/state', 'public', ({ req, res }) => signIn(req, res, 'state'));
     for (const action of ['login', 'setup', 'logout', 'invitation', 'join', 'forgot', 'reset', 'two-step', 'two-step/start', 'two-step/confirm']) post(`/api/auth/${action}`, 'public', ({ req, res }) => signIn(req, res, action));
+
+    get('/api/secrets', 'secrets', async ({ res, who }) => send(res, 200, { secrets: await secrets.list(who) }));
+    post('/api/secrets', 'secrets', async ({ res, who, input }) => { await secrets.set(who, await input()); send(res, 200, {}); });
+    post('/api/secrets/remove', 'secrets', async ({ res, who, input }) => { await secrets.remove(who, await input()); send(res, 200, {}); });
 
     get('/api/account', 'account', ({ req, res, who }) => account(req, res, '', who));
     for (const action of ['name', 'password', 'sessions/end', 'sessions/end-others']) post(`/api/account/${action}`, 'account', ({ req, res, who }) => account(req, res, action, who));
@@ -799,6 +807,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     // that one for any signed-in browser.
     const chat = found?.permission === 'tool' ? hub.keyed(String(req.headers.authorization || '').replace(/^Bearer /, '')) : null;
     if (found?.permission === 'tool' ? !chat : !crypto.timingSafeEqual(given, expected)) throw fail(401, 'Wrong key.');
+    res.toAgent = !!chat;
     params = Object.fromEntries(Object.entries((found && params.groups) || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
     if (found?.permission === 'public') {
       try { return await found.handler({ req, res, url, params }); } catch (e) {
@@ -843,12 +852,12 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   }
 
   const server = http.createServer((req, res) => route(req, res).catch((e) => {
-    if (!e.status) console.error(e);
+    if (!e.status) console.error(hide(e.stack || e));
     if (res.headersSent) return res.end();
-    send(res, e.status || 500, { error: e.status ? e.message : `Something went wrong: ${e.message}`, permission: e.permission });
+    send(res, e.status || 500, { error: hide(e.status ? e.message : `Something went wrong: ${e.message}`), permission: e.permission });
   }));
   const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), record, allowed: async (who) => may(await roleOf(who), 'terminal') });
-  Object.assign(server, { routes, register: on });
+  Object.assign(server, { routes, register: on, secrets });
   server.on('upgrade', (req, socket, head) => terminal(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
   return server;
 }
@@ -880,6 +889,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!identityKey) throw new Error('AUTH_SECRET is required: the one in .env');
   const mail = createMail({ url: setting('SMTP_URL'), from: setting('SMTP_FROM') });
   delete process.env.SMTP_URL; // it carries the mail account's password
+  const masterKey = process.env.HOMEBOT_MASTER_KEY || '', masterKeyFile = keyFile();
+  delete process.env.HOMEBOT_MASTER_KEY;
   const auth = createAuth(db, { passphrase, mail, site: siteAddress(setting('HOMEBOT_URL') || setting('HOMEBOT_SITES')) });
   const stateFile = process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json');
   const kept = await stored(db, DATABASE_URL, stateFile);
@@ -941,7 +952,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
   const gate = createGate({ box: doors, key: AGENTS_KEY, auth, may: owners?.mayOpen });
-  createServer({ hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const server = createServer({ keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
+  if (DATABASE_URL) server.secrets.check().then((wrong) => wrong && console.error(`secrets: ${wrong}`)).catch((e) => console.error(`secrets: ${e.message}`));
+  server.listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, legacy: () => apps.ids().some(apps.isOld), apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close();
     // what was last said is written before the service goes, if the database still answers

@@ -92,7 +92,7 @@ export async function setup(t, { board = false, apps: withApps = false, server: 
       ticketDrafts: createTicketDrafts({ workspace, hub, tasks, helpers, ...await file('ticket-drafts.json') }),
       pipelines: createPipelines({ projects: () => workspace.view().projects, apps, notices, homebot: 'http://gw', key: 'k'.repeat(20), ...await file('pipelines.json') }) };
   }
-  const server = createServer({ hub, workspace, notices, key: KEY, auth, db, teams, identityKey: 'i'.repeat(32), library: folder('library'), uploads, ...kept,
+  const server = createServer({ keyFile: path.join(dir, 'master.key'), hub, workspace, notices, key: KEY, auth, db, teams, identityKey: 'i'.repeat(32), library: folder('library'), uploads, ...kept,
     ...(platform.apps ? { apps: platform.apps, gate: platform.gate, appOwners: platform.owners } : {}), ...more });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(async () => { server.closeAllConnections(); server.close(); hub.close(); await workspace.saved(); await db.close(); await drop(); });

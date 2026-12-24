@@ -63,6 +63,7 @@ export const ROUTES = {
   'POST /api/apps/:id/start': NOT, 'POST /api/apps/:id/back': 'app.back', 'POST /api/apps/:id/awake': 'app.awake', 'POST /api/apps/:id/anyone': 'app.access.anyone',
   'POST /api/apps/:id/devices': 'app.access.devices', 'POST /api/apps/:id/claude': 'app.access.claude', 'POST /api/apps/:id/share': 'app.access.share', 'POST /api/apps/:id/delete': 'app.delete',
 
+  'GET /api/secrets': NOT, 'POST /api/secrets': 'secret.set', 'POST /api/secrets/remove': 'secret.remove',
   'GET /api/pipelines': NOT, 'POST /api/pipelines': 'pipeline.edit', 'POST /api/pipelines/start': 'pipeline.start', 'GET /api/pipelines/:id': NOT,
   'POST /api/pipelines/:id/ok': 'deploy.ok', 'POST /api/pipelines/:id/stop': NOT, 'POST /api/pipelines/:id/again': 'pipeline.start',
   'GET /api/tasks': NOT, 'GET /api/tasks/:id': NOT, 'POST /api/tasks': NOT, 'POST /api/tasks/workflows': NOT, 'POST /api/tasks/board': NOT,
@@ -74,7 +75,7 @@ export const ROUTES = {
 
 // what a request was about, from the fields that name things. Anything that may carry a secret or a message
 // (value, password, code, key, token, command, text) is not one of them.
-const NAMES = ['id', 'person', 'team', 'role', 'to', 'data', 'project', 'name', 'app', 'tool', 'agent', 'scope', 'cwd', 'chat', 'sid', 'pr', 'branch', 'action', 'step', 'run', 'decision', 'on', 'archived', 'shared', 'email'];
+const NAMES = ['id', 'person', 'team', 'role', 'to', 'data', 'project', 'name', 'kind', 'owner', 'app', 'tool', 'agent', 'scope', 'cwd', 'chat', 'sid', 'pr', 'branch', 'action', 'step', 'run', 'decision', 'on', 'archived', 'shared', 'email'];
 export function targetOf(...found) {
   const all = Object.assign({}, ...found);
   return NAMES.filter((n) => ['string', 'number', 'boolean'].includes(typeof all[n]) && all[n] !== '').map((n) => `${n}=${String(all[n]).slice(0, 120)}`).join(' ');

@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SECRETS, OWN_ENV, isEnv } from './branch-check.js';
+import { OWN_ENV, isEnv } from './branch-check.js';
+import { hidePatterns } from './hide.js';
 
 const SELF = fileURLToPath(import.meta.url);
 const RUN_MS = 30 * 60_000;
@@ -147,7 +148,6 @@ function logFile(file) {
 
 // one of the command's two outputs, cleaned line by line: nothing is written before its line is whole
 function cleaner(values, add) {
-  const patterns = SECRETS.filter(([what]) => what !== 'a private key').map(([, re]) => new RegExp(re.source, 'g'));
   let pending = '', skipping = false, inKey = 0;
   const outsideKeys = (line) => { // a private key is hidden whole; null: nothing of this line is left
     if (inKey) {
@@ -166,8 +166,7 @@ function cleaner(values, add) {
     let text = outsideKeys(line);
     if (text === null) return;
     for (const value of values) text = text.replaceAll(value, HIDDEN);
-    for (const re of patterns) text = text.replace(re, HIDDEN);
-    add(text);
+    add(hidePatterns(text, HIDDEN));
   };
   return {
     data(chunk) {

@@ -102,7 +102,7 @@ the person). What is inside a project takes the project's team.
 | `pipelines`, `pipeline_runs` | steps and run records (logs stay as files in the workspace) | project's owner |
 | `apps` | id (unique in the install), owner, shared with the organisation or not; code, data and address stay in the folders | person or team |
 | `uploads`, `notices`, `settings` | each uploaded file's owner, notices, the service's stored settings | as named |
-| `secrets`, `data_keys` | encrypted values | person, team or organisation |
+| `secrets` | encrypted values, each with its own wrapped data key | person, team, project, app or organisation |
 | `workspaces` | container, state, limits, runner key | person or team project |
 | `audit` | who did what | organisation |
 | `usage`, `prices`, `budgets` | tokens and cost, price list, limits | organisation, with team, person, project |
@@ -274,12 +274,16 @@ work and about 14 MB a workspace.
 
 ## Secrets
 
-- AES-256-GCM (`node:crypto`). Each organisation has a data key, stored wrapped by the master key. Organisation, owner,
-  name and record id are bound in as authenticated data, so a row copied elsewhere does not open.
-- Master key: 32 random bytes in `~/.config/homebot/master.key`, mode 600, made at upgrade, never in the database, in a
-  database backup or in a workspace. The owner keeps a copy elsewhere; without it the secrets are gone.
-- Rotation: a new master key re-wraps the data keys; a new data key re-encrypts that organisation's rows; both are one
-  command and audited. A replaced secret is a new value, the old one deleted.
+- AES-256-GCM (`node:crypto`). Each secret has its own data key, stored beside it wrapped by the master key.
+  Organisation, owner kind, owner, name and row id are bound into both as authenticated data, so a row copied elsewhere
+  does not open.
+- Master key: 32 random bytes, in base64, in `master.key` beside the service's other state (mode 600), made when the
+  first secret is saved; or `HOMEBOT_MASTER_KEY`, or a file named by `HOMEBOT_MASTER_KEY_FILE`. Never in the database,
+  in a database backup or in a workspace. The owner keeps a copy elsewhere; without it the secrets are gone.
+- Rotation: `agents/rotate-key.js` puts a new key in front of the old one in the file (the running service reads it at
+  each use), gives every row a new data key under it, then drops the old one, keeping a `.old` copy for older backups.
+  It can be run again after stopping halfway, and is audited. It needs the key in a file. A replaced secret is a new
+  value, the old one gone.
 - Values are write-only in the UI: set, replaced or removed, never shown. Log and trace output passes through the
   existing `hider`.
 - **Shared model keys** (team or organisation) never enter a workspace. The agent gets a base URL on the runner; the
@@ -518,3 +522,10 @@ What this note settles beyond the ticket titles, so no part is left between two 
   (#116, #124: call `record` where one is handed out), exports (#128, #134), the screen, export and retention setting,
   and administrators reading unshared chats (#128; `access.byRank` already records any reading by rank alone). The
   reader changes nothing, so it records nothing.
+- #116: `agents/secrets.js`, `agents/hide.js`, `agents/rotate-key.js` and migration 013. `createSecrets().read(who,
+  secret, { actor })` is the one way to a value: it checks, records `secret.use`, then hands it out. A person's secrets
+  are only theirs, also to an administrator; a team's are set by its administrators and used by its members; a
+  project's and an app's follow who may run or change it, and are deleted with it (keep that in mind when #124 moves
+  app secrets in, as a removed app goes to a trash folder). `/api/secrets` sets, lists and removes; screens come with
+  #124, as does a read for the server itself, with nobody signed in (mail). `hide()` cleans errors, the service's error
+  log, notices and pipeline output; agents' tool answers lose only values read from the store.
