@@ -1,7 +1,8 @@
 // The live chats. Providers own the history; this only holds what is running or waiting for you.
 import crypto from 'node:crypto';
 import { fail } from './check.js';
-import * as realTerminal from './terminal.js';
+import { NEEDS_YOU } from './terminal.js';
+import { host } from './places.js';
 import { ASKED, check, imagePaths } from './ui-tools.js';
 
 const PAGE = 100; // messages and steps sent to a screen at a time
@@ -48,7 +49,7 @@ const flat = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[
 export const plain = (text) => flat(text.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/^\s*#+\s+(.*?)[\s:.]*$/gm, '$1:').replace(/^\s*(?:[-*+]|\d{1,3}[.)])\s+/gm, ''))
   || flat(text.replace(/```\w*/g, ' ')); // a reply that is only code shows the code
 
-export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = realTerminal, bridge = null, notify = null, apps = null } = {}) {
+export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = host, bridge = null, notify = null, apps = null } = {}) {
   let forChat = null; // guardApps
   let gate = null; // before
   const lists = new Map();
@@ -490,20 +491,20 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     },
     // the agent's two terminal tools: `read` the screen, or `run` a command once the person has agreed where that is needed
     terminalId: (key) => live.get(key)?.tid,
-    async terminal(from, op, { command = '', ask: confirm = false } = {}) {
+    async terminal(from, op, { command = '', ask: confirm = false, at = terminal } = {}) { // `at`: the chat's workspace
       const chat = chatBy(from);
       if (!chat) throw fail(404, 'That chat is not running.');
       const { tid } = chat;
-      if (op === 'read') return terminal.screen(tid).catch(() => 'The terminal has not been used yet.');
+      if (op === 'read') return at.screen(tid).catch(() => 'The terminal has not been used yet.');
       if (!command.trim() || command.length > 4000) throw fail(400, 'Give a command.');
       if (HIDDEN.test(command)) return 'Not allowed: the command holds control characters (only new lines may be used).';
       if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
       if (chat.session?.denies?.(command)) return 'Not allowed: this step or your OpenCode settings deny this command.';
-      if (chat.mode !== 'auto' || confirm || terminal.NEEDS_YOU.test(command)) {
-        const reply = await raise(chat, { kind: 'permission', title: 'Run in the terminal?', detail: command, ...(confirm || terminal.NEEDS_YOU.test(command) ? { stay: true } : {}) });
+      if (chat.mode !== 'auto' || confirm || NEEDS_YOU.test(command)) {
+        const reply = await raise(chat, { kind: 'permission', title: 'Run in the terminal?', detail: command, ...(confirm || NEEDS_YOU.test(command) ? { stay: true } : {}) });
         if (reply.decision === 'deny') return reply.message || 'The user said no.';
       }
-      const r = await terminal.run(tid, chat.cwd, command);
+      const r = await at.run(tid, chat.cwd, command);
       if (r.status === 'waiting') note(chat, `Waiting for you in the terminal “${tid}”: type the password there.`);
       if (r.status === 'done') return `${r.screen}\n[exit ${r.exit}]`;
       if (r.status === 'waiting') return `${r.screen}\n[Waiting for the user to type a secret in the terminal “${tid}”. Tell them, then call terminal_read once they have.]`;

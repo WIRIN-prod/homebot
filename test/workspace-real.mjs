@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { managerClient } from '../agents/manager-client.js';
+import { managerAttach, managerClient } from '../agents/manager-client.js';
+import { createPlaces } from '../agents/places.js';
 import { createManager, listen } from '../agents/workspace-manager.js';
 import { createWorkspaces } from '../agents/workspaces.js';
 
@@ -130,6 +131,23 @@ print(n)'`);
   await again.sweep(); // it only knows what Docker knows
   assert.deepEqual((await again.call('status')).map((w) => [w.id, w.state]).sort(), [['ana', 'asleep'], ['bo', 'running']], 'bo has a server running');
   console.log('sleep, wake, restart of the manager: OK');
+
+  // the runner, as the agent service reaches it: its own workspace, made when first asked for
+  const places = createPlaces({ isolated: true, secret: 'stage', manager: ask, attach: managerAttach(socket),
+    envFor: async () => ({ GH_TOKEN: null, GIT_AUTHOR_NAME: 'Cleo', GIT_AUTHOR_EMAIL: 'cleo@example.test', GIT_COMMITTER_NAME: 'Cleo', GIT_COMMITTER_EMAIL: 'cleo@example.test' }) });
+  const cleo = places.of({ org: 'o', user: 'cleo' }), at = '/home/homebot';
+  assert.deepEqual(await cleo.shell('git init -q -b main p && echo hi > p/a.txt && id -u', at), { output: '1000', exit: 0, timedOut: false });
+  assert.deepEqual((await cleo.findFiles(`${at}/p`, 'a.')), ['a.txt']);
+  await cleo.commitAll(`${at}/p`, 'First');
+  assert.deepEqual((await cleo.repo(`${at}/p`)).commits.map((c) => [c.subject, c.author]), [['First', 'Cleo']]);
+  assert.equal((await cleo.run('hb-t', at, 'echo in-the-terminal')).status, 'done');
+  await assert.rejects(cleo.shell('pwd', '/etc'), { status: 404 });
+  const running = cleo.shell('echo one; sleep 3; echo two', at, 30_000);
+  await new Promise((ok) => setTimeout(ok, 1500));
+  inside(cleo.id, 'pkill -f "^node /opt/homebot"; true');
+  assert.deepEqual(await running, { output: 'one\ntwo', exit: 0, timedOut: false }, 'the runner started again; the command went on');
+  await ask('workspace.remove', { id: cleo.id, data: true });
+  console.log('runner: OK');
 
   await ask('workspace.remove', { id: 'ana' });
   assert.equal(await ask('workspace.status', { id: 'ana' }), null, 'gone, though its volume is still there');

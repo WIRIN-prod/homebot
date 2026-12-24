@@ -554,3 +554,17 @@ What this note settles beyond the ticket titles, so no part is left between two 
   cannot reach a runner over TCP: connect through the manager (`docker exec`'s stdin and stdout) or open the runner's
   source port in the fence. Still to come: the runner and tmuxlab in the image (#118, #120), the limit on
   workspaces awake at once (#131), per-organisation defaults and the screens for limits and lists (#136).
+- #118: `agents/runner.js` (in the image; the workspace's process, on a Unix socket in its `/tmp`) and `agents/places.js`
+  (the service's side, and whose workspace a request is for). The service connects through the manager, which runs
+  `docker exec`; nothing uses TCP, and a workspace never dials out to Homebot. Each side proves it holds the
+  workspace's key (HMAC of `AUTH_SECRET` and the workspace id), which the manager writes on the exec's stdin. One
+  connection for each request, so a sleeping workspace is not held awake. `!` commands are jobs on the home volume:
+  a lost connection or a runner that starts again picks them up; no other change is ever asked twice. Every answer is
+  checked for size, type and path (`places.js`), and a merge a workspace reports moves only tickets its person could.
+  Workspaces are `u-…` (a person) and `p-…` (a team project: what its board made apart from the project's folder;
+  commands of one's own there need the team's administrator). GitHub: that owner's `gh` sign-in in the workspace, or
+  the secret `GH_TOKEN`. **Off unless `HOMEBOT_WORKSPACES=on`**: until agents, terminals and files have moved (#119 to
+  #122), everything runs in the host workspace, the same functions called in the service. A test lists every module of
+  the service that still runs a program or git, with the ticket that moves it. Still to come: tickets' worktrees and
+  joins, pipelines and branch checks (#122); downloading a build from a workspace (#121); the host workspace kept for
+  its owner alone (#123).

@@ -154,6 +154,11 @@ export function createSecrets({ db, access, record = async () => {}, env = '', f
       const { rowCount } = await db.as(who, (c) => c.query(`delete from secrets where ${AT}`, at(who, s)));
       if (!rowCount) throw fail(404, 'No such secret.');
     },
+    // whether there is one they may use, without using it
+    async has(who, body) {
+      const s = which(who, body);
+      return allowed(await access(who), who, s, false) && !!(await db.as(who, (c) => c.query(`select 1 from secrets where ${AT}`, at(who, s)))).rows.length;
+    },
     // The one way to a value: for work done for `who`, who must be allowed to use it. Each try is in the audit log,
     // and a value that cannot be recorded is not handed out.
     async read(who, body, { actor = 'person' } = {}) {

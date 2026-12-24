@@ -424,7 +424,9 @@ An Android app that opens your Homebot and your apps, with notifications, share-
 
 ## Workspaces
 
-A workspace is a container where one person's (or one team project's) commands run, with files, limits and network rules of its own. The manager and the image are in place; agents and terminals move into them in the next releases, and until then nothing needs setting up.
+A workspace is a container where one person's (or one team project's) commands run, with files, limits and network rules of its own. The manager, the image and the runner inside it are in place; agents, terminals and files move into them in the next releases. Until then everything runs on the server as before and nothing needs setting up. (`HOMEBOT_WORKSPACES=on` sends `!` commands, git and builds to workspaces already; it is for testing, since agents would still work on the server's files.)
+
+- **GitHub in a workspace:** its owner's own: `gh auth login` there, or a secret called `GH_TOKEN` (a person's; for a team project's board, the project's, else the team's). The server's own `gh` sign-in is never used.
 
 - **Runtime:** workspaces run under [gVisor](https://gvisor.dev/docs/user_guide/install/). Install `runsc`, add it to Docker (`sudo runsc install`), then reload Docker, not restart it (`sudo systemctl reload docker`). Without it the manager starts none. `HOMEBOT_WORKSPACE_RUNTIME=runc` in `agents.env` allows a plain hardened container instead, which shares the server's kernel; Codex's own sandbox does not work there.
 - **Disk:** 10 GB each. On XFS with project quotas the limit is hard. Elsewhere (ext4 too) it is measured every 5 minutes, and a workspace over it gets no new work.

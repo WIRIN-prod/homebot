@@ -11,8 +11,26 @@ import { createWorkspaces } from './workspaces.js';
 
 const BODY = 100_000;
 
+// a connection to a workspace's runner: the one request that is a stream
+async function attach(workspaces, req, socket, head) {
+  socket.on('error', () => {});
+  try {
+    const child = await workspaces.attach(req.headers['x-homebot-workspace'], req.headers['x-homebot-key']);
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: homebot-runner\r\n\r\n');
+    child.stdin.on('error', () => {});
+    if (head.length) child.stdin.write(head);
+    socket.pipe(child.stdin);
+    child.stdout.pipe(socket);
+    child.on('error', () => socket.destroy()).on('close', () => socket.end());
+    socket.on('close', () => child.kill());
+  } catch (e) {
+    if (!e.status) console.error('workspace manager:', e);
+    socket.end(`HTTP/1.1 ${e.status || 500} Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  }
+}
+
 export function createManager({ apps = appOps(), workspaces = createWorkspaces() } = {}) {
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     const reply = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     try {
       if (req.method !== 'POST' || req.url !== '/') return reply(404, { error: 'Not found.' });
@@ -31,6 +49,7 @@ export function createManager({ apps = appOps(), workspaces = createWorkspaces()
       reply(e.status || 500, { error: e.status ? e.message : 'The workspace manager failed; see its log.' });
     }
   });
+  return server.on('upgrade', (req, socket, head) => attach(workspaces, req, socket, head));
 }
 
 // listens with the socket closed to everyone else from the moment it exists; one that nothing answers on is replaced

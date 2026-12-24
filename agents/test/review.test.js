@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { addWorktree, commitAll, diffOf, suggestMessage } from '../git.js';
+import { addWorktree, commitAll, diffOf, suggestMessage } from './via.js';
 import { notify } from '../notify.js';
 import { usageHistory } from '../usage-history.js';
 import { createHub } from '../hub.js';

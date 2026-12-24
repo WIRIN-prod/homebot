@@ -19,3 +19,12 @@ export const managerClient = (socketPath = managerSocket()) => (op, params = {})
   }).on('error', (e) => gone(e.code || e.message));
   req.end(JSON.stringify({ ...params, op }));
 });
+
+// a stream to the runner in a workspace: the manager runs `docker exec` and hands on its stdin and stdout
+export const managerAttach = (socketPath = managerSocket()) => (id, key) => new Promise((resolve, reject) => {
+  const req = http.request({ socketPath, agent: false, headers: { connection: 'Upgrade', upgrade: 'homebot-runner', 'x-homebot-workspace': id, 'x-homebot-key': key } });
+  req.on('upgrade', (res, socket, head) => { if (head.length) socket.unshift(head); resolve(socket); })
+    .on('response', (res) => { res.resume(); reject(fail(res.statusCode, 'The workspace could not be reached.')); })
+    .on('error', (e) => reject(fail(503, `The workspace manager does not answer, so nothing that needs Docker can run. (${e.code || e.message})`)));
+  req.end();
+});

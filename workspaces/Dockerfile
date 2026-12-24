@@ -24,6 +24,11 @@ RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE"
   && npm cache clean --force
 
 COPY --from=apps fence.sh /opt/homebot/fence.sh
+# the runner (agents/runner.js) and what it runs
+COPY --from=agents runner.js git.js folder.js build.js terminal.js check.js /opt/homebot/agents/
+COPY --from=tmuxlab git-safe.js /opt/homebot/tmuxlab/lib/
+RUN echo '{"type":"module"}' > /opt/homebot/package.json \
+  && git config --system credential.https://github.com.helper '!gh auth git-credential'
 
 RUN userdel --remove node && useradd --uid 1000 --user-group --create-home --shell /bin/bash homebot
 ENV HOME=/home/homebot LANG=C.UTF-8 DISABLE_AUTOUPDATER=1 NPM_CONFIG_PREFIX=/home/homebot/.local \
@@ -31,4 +36,4 @@ ENV HOME=/home/homebot LANG=C.UTF-8 DISABLE_AUTOUPDATER=1 NPM_CONFIG_PREFIX=/hom
 WORKDIR /home/homebot
 # Starts as root: the fence sets the network rules and drops to the workspace's user for good.
 ENTRYPOINT ["/bin/sh", "/opt/homebot/fence.sh"]
-CMD ["sleep", "infinity"]
+CMD ["sh", "-c", "while :; do node /opt/homebot/agents/runner.js serve; sleep 1; done"]

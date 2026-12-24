@@ -1,0 +1,168 @@
+// The runner: the only Homebot code in a workspace. It runs commands and git and reads files there, for the agent
+// service, which connects through `docker exec` (`runner.js bridge`). Each side proves it holds this workspace's key.
+// `runner.js serve` is the workspace's long-running process; a command it started goes on without it.
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
+import { pathToFileURL } from 'node:url';
+import { latestBuild } from './build.js';
+import { fail, isFolder } from './check.js';
+import { changes, findFiles } from './folder.js';
+import * as git from './git.js';
+import * as terminal from './terminal.js';
+
+const SOCKET = '/tmp/homebot-runner.sock', KEY = '/tmp/homebot-runner.key';
+// what the service may put in the environment of what runs here
+export const ENV = ['GH_TOKEN', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
+
+export const prove = (key, ...parts) => crypto.createHmac('sha256', key).update(parts.join(':')).digest('hex');
+export const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+export const within = (p, dir) => p === dir || p.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
+
+// one JSON message a line; a line or a connection that grows past its limit ends the connection
+export function messages(socket, { line = 8_000_000, total = 16_000_000 } = {}, take) {
+  let held = [], size = 0, all = 0;
+  const bad = () => socket.destroy(fail(502, 'The workspace sent more than it may, or something unreadable.'));
+  socket.setEncoding('utf8').on('data', (part) => {
+    if ((all += part.length) > total) return bad();
+    const [first, ...rest] = part.split('\n');
+    held.push(first);
+    size += first.length;
+    for (const next of rest) {
+      let message;
+      try { message = JSON.parse(held.join('')); } catch { return bad(); }
+      if (!message || typeof message !== 'object') return bad();
+      held = [next];
+      size = next.length;
+      take(message);
+    }
+    if (size > line) bad();
+  });
+}
+
+// ---- `!` commands: a job of files, so neither a lost connection nor a runner that starts again loses it ----
+
+// $1 the command, $2 the job's folder; only the first 100,000 bytes are kept, and the command is never held up
+const PIPE = 'bash -lc "$1" 2>&1 </dev/null | { head -c 100000 >"$2/out"; cat >/dev/null; }; echo ${PIPESTATUS[0]} >"$2/exit"';
+// $3 its seconds, $4 the pipe above, in a process group of its own, so that its time ending ends everything it started
+const JOB = `set -m
+bash -c "$4" job "$1" "$2" & p=$!
+( sleep "$3"; kill -KILL -- -$p ) & w=$!
+wait $p; s=$?
+kill -KILL -- -$w
+[ -s "$2/exit" ] || echo $s >"$2/exit"`;
+const read = (file) => { try { return fs.readFileSync(file); } catch { return Buffer.alloc(0); } };
+
+async function shell(jobs, { job, command, cwd, ms }, out, gone) {
+  if (!/^[0-9a-f]{32}$/.test(job)) throw fail(400, 'Bad request.');
+  fs.mkdirSync(jobs, { recursive: true, mode: 0o700 });
+  for (const old of fs.readdirSync(jobs)) {
+    try { if (old !== job && Date.now() - fs.statSync(path.join(jobs, old)).mtimeMs > 3_600_000) fs.rmSync(path.join(jobs, old), { recursive: true, force: true }); } catch {}
+  }
+  const dir = path.join(jobs, job);
+  let made = false;
+  try { fs.mkdirSync(dir); made = true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  if (made) {
+    spawn('bash', ['-c', JOB, 'job', command, dir, String(ms / 1000), PIPE], { cwd, detached: true, stdio: 'ignore' })
+      .on('error', (e) => fs.writeFileSync(path.join(dir, 'exit'), `1\n${e.message}`)).unref();
+  }
+  const began = fs.statSync(dir).birthtimeMs || Date.now();
+  const text = new StringDecoder();
+  let sent = 0;
+  for (;;) {
+    const code = read(path.join(dir, 'exit')).toString(); // before the output, so none of it is missed
+    const output = read(path.join(dir, 'out'));
+    if (output.length > sent) { out(text.write(output.subarray(sent))); sent = output.length; }
+    // no exit long after its time: the whole workspace was stopped under it
+    const lost = !code.trim() && Date.now() > began + ms + 5000;
+    if (code.trim() || lost) {
+      const timedOut = lost || (parseInt(code, 10) === 137 && fs.statSync(path.join(dir, 'exit')).mtimeMs - began >= ms - 20);
+      return { output: output.toString().slice(0, 20_000).trimEnd(), exit: timedOut ? null : parseInt(code, 10), timedOut };
+    }
+    if (gone()) return null;
+    await new Promise((ok) => setTimeout(ok, 50));
+  }
+}
+
+// ---- what can be asked. `cwd` is which argument names a folder ----
+
+const OPS = {
+  ...Object.fromEntries(['repo', 'diffOf', 'commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullBranch',
+    'openPulls', 'pullRequest', 'pushBranch', 'switchBranch', 'addWorktree'].map((name) => [name, { fn: git[name], cwd: 0 }])),
+  changes: { fn: changes, cwd: 0 },
+  findFiles: { fn: findFiles, cwd: 0 },
+  latestBuild: { fn: latestBuild, cwd: 0 },
+  run: { fn: terminal.run, cwd: 1 },
+  screen: { fn: terminal.screen },
+};
+
+export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.join(root, '.homebot', 'jobs') } = {}) {
+  // a folder of this workspace, by where it really is: a link out of it does not count
+  const inside = (cwd) => {
+    if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.');
+    if (!within(fs.realpathSync(cwd), fs.realpathSync(root))) throw fail(404, 'That folder is outside the workspace.');
+    return cwd;
+  };
+
+  async function call({ op, args, env }, out, gone) {
+    if (!Array.isArray(args)) throw fail(400, 'Bad request.');
+    for (const name of ENV) {
+      if (env?.[name]) process.env[name] = String(env[name]);
+      else if (env && name in env) delete process.env[name];
+    }
+    const given = args.map((a) => (a === null ? undefined : a));
+    if (op === 'shell') return shell(jobs, { ...given[0], cwd: inside(given[0]?.cwd) }, out, gone);
+    if (!Object.hasOwn(OPS, op)) throw fail(400, 'Not something a workspace does.');
+    const { fn, cwd } = OPS[op];
+    if (cwd !== undefined) inside(given[cwd]);
+    const result = await fn(...given);
+    // a build may be named by a path or a link that leads out
+    if (op === 'latestBuild' && result && !within(fs.realpathSync(result.file), fs.realpathSync(root))) return null;
+    return result;
+  }
+
+  return net.createServer((socket) => {
+    const send = (message) => { if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`); };
+    const refuse = (e) => { send({ error: e.message, status: e.status }); socket.end(); };
+    const nonce = crypto.randomBytes(16).toString('hex');
+    let step = 0;
+    socket.on('error', () => {});
+    messages(socket, { line: 1_000_000, total: 1_100_000 }, (m) => {
+      if (step === 0) {
+        let key = '';
+        try { key = fs.readFileSync(keyFile, 'utf8').trim(); } catch {}
+        if (!key || !same(m.proof, prove(key, 'service', nonce, m.nonce))) return refuse(fail(403, 'That is not this workspace’s key.'));
+        step = 1;
+        send({ proof: prove(key, 'runner', m.nonce, nonce) });
+      } else if (step === 1) {
+        step = 2;
+        call(m, (text) => send({ out: text }), () => socket.destroyed)
+          .then((result) => { send({ result: result ?? null }); socket.end(); }, refuse);
+      }
+    });
+    send({ nonce });
+  });
+}
+
+function serve() {
+  fs.rmSync(SOCKET, { force: true });
+  process.umask(0o077);
+  createRunner().listen(SOCKET);
+}
+
+// stdin and stdout to the runner, which may still be starting
+function bridge(tries = 100) {
+  const socket = net.connect(SOCKET);
+  const retry = () => (tries ? setTimeout(bridge, 100, tries - 1) : process.exit(1));
+  socket.once('error', retry).once('connect', () => {
+    socket.off('error', retry).on('error', () => process.exit(1)).on('close', () => process.exit(0));
+    process.stdin.pipe(socket);
+    socket.pipe(process.stdout);
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) ({ serve, bridge })[process.argv[2]]?.();

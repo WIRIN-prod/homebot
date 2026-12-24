@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { changes } from '../folder.js';
-import { addWorktree, closeWorktree, diffOf, githubRepo, joinWorktree, mergePullRequest, openPulls, prDetail, pullBranch, pullRequest, pushBranch, repo, switchBranch } from '../git.js';
+import { changes } from './via.js';
+import { addWorktree, closeWorktree, diffOf, githubRepo, joinWorktree, mergePullRequest, openPulls, prDetail, pullBranch, pullRequest, pushBranch, repo, switchBranch } from './via.js';
 
 function made() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-'));

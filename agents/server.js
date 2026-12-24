@@ -26,10 +26,9 @@ import { hide, hideKnown } from './hide.js';
 import { createSecrets, keyFile } from './secrets.js';
 import { readHistory } from './history-worker.js';
 import { CHAT, CHAT_RE, fail, isFolder, MODES } from './check.js';
-import { changes, findFiles, saveUpload, uploaded } from './folder.js';
+import { saveUpload, uploaded } from './folder.js';
 import { readMemory, writeMemory } from './memory.js';
-import { latestBuild } from './build.js';
-import { shell } from './terminal.js';
+import { createPlaces, envOf, host } from './places.js';
 import { createApps, HOOK_BODY } from './apps.js';
 import { createAppApi } from './app-api.js';
 import { listenAsk } from './ask.js';
@@ -58,7 +57,6 @@ import { COOKIE_NAME, IDENTITY_HEADER, signIdentity } from '../lib/auth.js';
 import { sameOrigin, terminalAccess } from '../lib/guard.js';
 import { forApp } from '../lib/notify.js';
 import { usageHistory } from './usage-history.js';
-import { addWorktree, commitAll, createPullRequest, diffOf, mergePullRequest, prDetail, pullBranch, openPulls, pullRequest, pushBranch, repo, suggestMessage, switchBranch } from './git.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
@@ -92,7 +90,7 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const live = createLive(auth, streamCheck);
@@ -102,6 +100,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // with accounts, the database says who may see what: without it nothing owned is served
   const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
   const secrets = auth && db ? createSecrets({ db, access, record, file: keyFile, env: masterKey }) : null;
+  // where commands, files and git are: this server (the host workspace) until HOMEBOT_WORKSPACES=on
+  // shortcut: an environment switch for everyone, not for use before agents and files move too; #123 keeps the host for its owner
+  const spaces = given || createPlaces({ isolated: !!auth && process.env.HOMEBOT_WORKSPACES === 'on', secret: identityKey, envFor: envOf({ secrets, db }) });
   const providers = opencode &&createProviders({ oc: opencode, config: opencodeConfig, tasks });
   // asked at every request, so a changed role counts from the next one
   const roleOf = (who) => { if (!db) throw fail(503, 'What you may do cannot be checked without the database.'); return roleFor(db, who); };
@@ -142,12 +143,25 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       ...(tasks?.view?.().tasks || []).filter((t) => (write ? me.useWork : me.seeWork)(t.project))].filter((x) => x.cwd);
   };
   const known = (cwd, me, write) => {
-    if (!apart(cwd)) return false;
+    if (!spaces.isolated && !apart(cwd)) return false;
     const at = real(cwd);
     return at === real(library) || places(me, write).some((x) => within(at, real(x.cwd)));
   };
-  const there = (cwd) => { if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
+  // a folder in a workspace is the runner's to look for
+  const there = (cwd) => { if (spaces.isolated ? typeof cwd !== 'string' || !path.isAbsolute(cwd) : !isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
   const folder = (cwd, me, write) => { if (!known(there(cwd), me, write)) throw fail(404, 'No project or chat uses that folder.'); return cwd; };
+  // Whose workspace a folder is in comes from whose chat or project it is, never from the request: a team project's
+  // board and pipelines have the project's own, everything else is the person's.
+  const placeFor = (who, me, cwd) => {
+    if (!spaces.isolated) return host;
+    const w = workspace.view(), at = path.resolve(cwd), holds = (x) => !!x.cwd && within(at, path.resolve(x.cwd));
+    // a project's own folder is each person's copy; only what the board made apart from it is the project's
+    const shared = new Set(w.projects.map((p) => p.cwd && path.resolve(p.cwd)));
+    const own = w.sessions.some((s) => !boardOnly(s) && me.mine(s) && holds(s));
+    const work = !own && [...w.sessions.filter(boardOnly), ...(tasks?.view?.().tasks || [])].find((x) => me.seeWork(x.project) && holds(x) && !shared.has(path.resolve(x.cwd)));
+    const team = work && projectTeam(work.project);
+    return spaces.of(who, team ? { project: work.project, team } : null);
+  };
   const ownFolder = (cwd) => { if (typeof cwd === 'string' && cwd && !apart(cwd)) throw fail(400, 'That folder belongs to an app.'); };
 
   // the folders you work in, for what is set up per project
@@ -496,9 +510,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     for (const c of chats) await seen(mine, who, c.id, req); // a result shows the chat's words
     send(res, 200, { chats });
   });
-  get('/api/build', 'see', async ({ res, url, me }) => {
+  get('/api/build', 'see', async ({ res, url, me, who }) => {
     const mine = await me(), p = workspace.view().projects.find((x) => x.id === url.searchParams.get('project') && mine.seeProject(x));
-    send(res, 200, { build: p?.cwd ? latestBuild(p.cwd, p.build) : null });
+    send(res, 200, { build: p?.cwd && p.build ? await placeFor(who, mine, p.cwd).latestBuild(p.cwd, p.build) : null });
   });
   get('/api/workspace', 'see', async ({ res, me }) => { // the chats of a ticket's run come apart from yours
     const mine = await me(), w = workspace.view();
@@ -526,11 +540,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     send(res, 200, { windows: await hub.usage(url.searchParams.get('provider')) });
   });
   get('/api/usage/history', 'cost.all', async ({ res, url }) => send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode)));
-  get('/api/files', 'files', async ({ res, url, me }) => send(res, 200, { files: await findFiles(await inFolder(url, me), (url.searchParams.get('q') || '').slice(0, 200)) }));
-  get('/api/changes', 'files', async ({ res, url, me }) => send(res, 200, await changes(await inFolder(url, me))));
-  get('/api/git', 'files', async ({ res, url, me }) => { // asked for whatever folder is on screen: one that is not yours simply shows no git
-    const cwd = there(url.searchParams.get('cwd'));
-    send(res, 200, known(cwd, await me()) ? await repo(cwd) : { repo: false });
+  // the folder a request names, and the workspace it is in
+  const spot = async ({ url, me, who }) => { const cwd = await inFolder(url, me); return [placeFor(who, await me(), cwd), cwd]; };
+  const spotFor = async ({ me, who }, cwd, write) => { const mine = await me(); return [placeFor(who, mine, folder(cwd, mine, write)), cwd]; };
+  get('/api/files', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, { files: await ws.findFiles(cwd, (c.url.searchParams.get('q') || '').slice(0, 200)) }); });
+  get('/api/changes', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, await ws.changes(cwd)); });
+  get('/api/git', 'files', async ({ res, url, me, who }) => { // asked for whatever folder is on screen: one that is not yours simply shows no git
+    const cwd = there(url.searchParams.get('cwd')), mine = await me();
+    send(res, 200, known(cwd, mine) ? await placeFor(who, mine, cwd).repo(cwd) : { repo: false });
   });
   get('/api/memory', 'tools', async ({ res, url, me }) => { // read-only, and only for folders you work in
     const cwd = path.resolve(url.searchParams.get('cwd') || '/');
@@ -545,47 +562,61 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     send(res, 200, await readMemory(home, cwd));
   });
 
-  get('/api/diff', 'files', async ({ res, url, me }) => send(res, 200, await diffOf(await inFolder(url, me), url.searchParams.get('source') || 'uncommitted', url.searchParams.get('sha') || '')));
-  get('/api/git/pr', 'files', async ({ res, url, me }) => send(res, 200, { pr: await pullRequest(await inFolder(url, me)) }));
-  get('/api/git/prs', 'files', async ({ res, url, me }) => send(res, 200, { pulls: await openPulls(await inFolder(url, me)) }));
-  get('/api/git/pr/detail', 'files', async ({ res, url, me }) => {
-    const cwd = await inFolder(url, me);
-    const found = await prDetail(cwd, url.searchParams.get('pr') || '');
+  get('/api/diff', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, await ws.diffOf(cwd, c.url.searchParams.get('source') || 'uncommitted', c.url.searchParams.get('sha') || '')); });
+  get('/api/git/pr', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, { pr: await ws.pullRequest(cwd) }); });
+  get('/api/git/prs', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, { pulls: await ws.openPulls(cwd) }); });
+  get('/api/git/pr/detail', 'files', async (c) => {
+    const [ws, cwd] = await spot(c);
+    const found = await ws.prDetail(cwd, c.url.searchParams.get('pr') || '');
     // a ticket's pull request into main: merging it starts its project's pipeline
     const project = tasks?.projectOfPr(found.url), starts = project && pipelines?.startsOn(project);
-    send(res, 200, { ...found, pipeline: starts && (await repo(cwd)).main === found.base ? starts : '' });
+    send(c.res, 200, { ...found, pipeline: starts && (await ws.repo(cwd)).main === found.base ? starts : '' });
   });
-  post('/api/git/message', 'chat', async ({ res, input, me }) => send(res, 200, { message: await suggestMessage(folder((await input()).cwd, await me()), helpers.ask) }));
-  post('/api/git/commit', 'chat', async ({ res, input, me }) => { const b = await input(); await commitAll(folder(b.cwd, await me(), true), b.message, String(b.state || '')); send(res, 200, await repo(b.cwd)); });
-  post('/api/git/pr/create', 'chat', async ({ res, input, me }) => { const b = await input(); send(res, 200, { url: await createPullRequest(folder(b.cwd, await me(), true), String(b.branch || '')) }); });
-  post('/api/git/pr/merge', 'deploy', async ({ res, input, me }) => { // on GitHub only: this folder's branch stays as it is
-    const b = await input();
-    const done = await mergePullRequest(folder(b.cwd, await me(), true), { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || ''), base: String(b.base || '') });
-    tasks?.merged(done.url, done.base);
-    send(res, 200, done);
+  post('/api/git/message', 'chat', async (c) => { const [ws, cwd] = await spotFor(c, (await c.input()).cwd); send(c.res, 200, { message: await ws.suggestMessage(cwd, helpers.ask) }); });
+  post('/api/git/commit', 'chat', async (c) => { const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true); await ws.commitAll(cwd, b.message, String(b.state || '')); send(c.res, 200, await ws.repo(cwd)); });
+  post('/api/git/pr/create', 'chat', async (c) => { const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true); send(c.res, 200, { url: await ws.createPullRequest(cwd, String(b.branch || '')) }); });
+  post('/api/git/pr/merge', 'deploy', async (c) => { // on GitHub only: this folder's branch stays as it is
+    const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true);
+    const done = await ws.mergePullRequest(cwd, { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || ''), base: String(b.base || '') });
+    // a workspace's word moves only tickets its person could move
+    if (ws === host || (await c.me()).useWork(tasks?.projectOfPr(done.url))) tasks?.merged(done.url, done.base);
+    send(c.res, 200, done);
   });
-  for (const action of ['switch', 'push', 'pull']) post(`/api/git/${action}`, 'chat', async ({ res, input, me }) => {
-    const b = await input();
-    const found = await repo(folder(b.cwd, await me(), true));
-    const inside = (cwd) => cwd === found.root || cwd?.startsWith(`${found.root}/`);
+  for (const action of ['switch', 'push', 'pull']) post(`/api/git/${action}`, 'chat', async (c) => {
+    const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true);
+    const found = await ws.repo(cwd);
+    const inside = (dir) => dir === found.root || dir?.startsWith(`${found.root}/`);
     // an agent in the middle of editing must not have the files changed under it (a push changes nothing, so it may go)
     if (action !== 'push' && found.repo && workspace.view().sessions.some((s) => (s.state === 'working' || s.state === 'needs') && inside(s.cwd))) throw fail(409, `A chat is working in this folder. ${action === 'switch' ? 'Switch' : 'Pull'} when it has finished.`);
-    if (action === 'switch') await switchBranch(b.cwd, String(b.branch || ''));
-    else if (action === 'push') await pushBranch(b.cwd, String(b.branch || ''));
-    else await pullBranch(b.cwd);
-    send(res, 200, await repo(b.cwd));
+    if (action === 'switch') await ws.switchBranch(cwd, String(b.branch || ''));
+    else if (action === 'push') await ws.pushBranch(cwd, String(b.branch || ''));
+    else await ws.pullBranch(cwd);
+    send(c.res, 200, await ws.repo(cwd));
   });
-  post('/api/shell', 'terminal', async ({ res, input, me }) => { // `!command` in a chat box
-    const b = await input();
+  post('/api/shell', 'terminal', async (c) => { // `!command` in a chat box
+    const b = await c.input();
     if (typeof b.command !== 'string' || !b.command.trim() || b.command.length > 4000) throw fail(400, 'Write a command after the !.');
-    send(res, 200, await shell(b.command, folder(b.cwd, await me(), true)));
+    const [ws, cwd] = await spotFor(c, b.cwd, true);
+    // its secrets are that project's, so a command of your own there is for who leads the team
+    if (ws.team && !(await c.me()).leads(ws.team.team)) throw fail(403, 'Commands in a team project’s workspace are for its team administrators.');
+    send(c.res, 200, await ws.shell(b.command, cwd));
   });
+
+  // the workspace of the chat an agent's tool call is from
+  const placeOfChat = async (chat) => {
+    if (!spaces.isolated) return undefined;
+    const s = workspace.sessionOf(chat.key), { by } = workspace.chatOwner(chat.key);
+    const org = by && (await db.query('select homebot_org_of($1) as id', [by]))[0]?.id;
+    const team = s && boardOnly(s) && projectTeam(s.project);
+    return spaces.of({ org, user: by }, team ? { project: s.project, team } : null);
+  };
 
   // the agents' own tools. `chat` is the one whose key came with the call: an id in the body is not believed.
   for (const what of ['run', 'read']) post(`/api/terminal/${what}`, 'tool', async ({ res, input, chat }) => { // the terminal tools
     const b = await input();
     await toolMay(chat, 'terminal');
-    await longPoll(res, b.askId, chat.tid, () => hub.terminal(chat.tid, what, { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }));
+    const at = await placeOfChat(chat);
+    await longPoll(res, b.askId, chat.tid, () => hub.terminal(chat.tid, what, { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true, at }));
   });
   post('/api/ui/:name', 'tool', async ({ req, res, params, chat }) => { // the UI tools
     if (!/^\w{1,40}$/.test(params.name)) throw fail(404, 'Not found.');
@@ -729,7 +760,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const mine = await me();
     if (!b.chat) { ownFolder(b.cwd); useProject(mine, b.project); }
     else myChat(mine, b.chat, true);
-    if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd, mine, true), String(b.worktreeName || '')) }; // its own branch and folder
+    if (!b.chat && b.worktree === true) b = { ...b, cwd: await placeFor(who, mine, folder(b.cwd, mine, true)).addWorktree(b.cwd, String(b.worktreeName || '')) }; // its own branch and folder
     const made = b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null, by: who?.user });
     if (who) workspace.own(made.id, who.user);
     send(res, 200, { session: made });
@@ -943,7 +974,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const pipelines = createPipelines({ projects: () => workspace.view().projects, busy: working, apps: apps.old, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), ...held('pipelines.json') });
   setInterval(() => pipelines.sweep(), 60_000).unref();
   setInterval(() => pipelines.quiet().catch((e) => console.error(e.message)), 5000).unref();
-  const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree, pullRequest, merged: pipelines.merged, checkBranch, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), ...held('tasks.json'), reach: DATABASE_URL ? mayWork(db, workspace) : null });
+  const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree: host.addWorktree, pullRequest: host.pullRequest, merged: pipelines.merged, checkBranch, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), ...held('tasks.json'), reach: DATABASE_URL ? mayWork(db, workspace) : null });
   setInterval(() => tasks.sweep(), 60_000).unref(); // each ticket's pull request is asked about every few minutes at most
   // stand-ins have Claude, whatever this machine has
   const helpers = fake ? undefined : createHelpers({ opencode });

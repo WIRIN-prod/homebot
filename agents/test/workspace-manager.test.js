@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createAppBox } from '../app-box.js';
 import { appOps } from '../app-ops.js';
-import { managerClient } from '../manager-client.js';
+import { managerAttach, managerClient } from '../manager-client.js';
 import { VERSION as OPENCODE } from '../opencode-server.js';
 import { createManager, listen } from '../workspace-manager.js';
 import { createWorkspaces } from '../workspaces.js';
@@ -14,7 +15,7 @@ const interfaces = () => ({ lo: [{ family: 'IPv4', address: '127.0.0.1', cidr: '
 
 // a stand-in docker that keeps containers, networks and volumes
 function fakeDocker() {
-  const d = { containers: new Map(), networks: new Set(), volumes: new Map(), ran: [], quota: false, runtimes: 'runc runsc', processes: 'tini\nsleep\n', kb: 1000, fenceFails: false, addresses: interfaces };
+  const d = { containers: new Map(), networks: new Set(), volumes: new Map(), ran: [], quota: false, runtimes: 'runc runsc', processes: 'tini\nsh\nnode\n', kb: 1000, fenceFails: false, addresses: interfaces };
   const ok = (out = '') => ({ code: 0, out }), no = (out) => ({ code: 1, out });
   d.exec = async (cmd, args) => {
     assert.equal(cmd, 'docker');
@@ -105,12 +106,12 @@ test('sleeps when unused and nothing runs; wakes on use; a restarted manager cou
   const { docker, clock, call, workspaces, stateDir } = setup();
   await call('make', { id: 'ana' });
   await call('start', { id: 'ana' });
-  docker.processes = 'tini\nsleep\nnode\n';
+  docker.processes = 'tini\nsh\nnode\nnode\n';
   clock.at += 31 * 60_000;
   await workspaces.sweep();
   assert.equal(docker.containers.get('t-ana').running, true, 'something runs in it');
   assert.equal((await call('sleep', { id: 'ana' })).slept, false);
-  docker.processes = 'tini\nsleep\n';
+  docker.processes = 'tini\nsh\nnode\n';
   const restarted = createWorkspaces({ exec: docker.exec, stateDir, prefix: 't', dns: ['192.168.1.1'], interfaces, now: () => clock.at });
   await restarted.sweep();
   assert.equal(docker.containers.get('t-ana').running, true, 'the half hour counts from the restart');
@@ -199,6 +200,28 @@ test('over the socket: its own user only, the same answers, the same refusals', 
   await box.test({ id: 'todo', files: { 'main.py': 'x = 1\n' } }).catch(() => {});
   assert.ok(docker.ran.some((a) => a[0] === 'build'), 'the app image is built by the manager');
   await assert.rejects(managerClient(path.join(stateDir, 'none'))('workspace.status'), (e) => e.status === 503 && /homebot-workspaces/.test(e.message));
+});
+
+test('a runner is reached through the manager: docker exec as the workspace’s user, the key on stdin only', async (t) => {
+  const ran = [];
+  const { docker, workspaces, stateDir } = setup({ spawn: (cmd, args, options) => { ran.push(args); return spawn('cat', [], options); } });
+  const socket = path.join(stateDir, 'a.sock'), key = 'a'.repeat(64);
+  const server = createManager({ apps: null, workspaces });
+  await listen(server, socket);
+  t.after(() => server.close());
+  await workspaces.call('make', { id: 'ana' });
+  const attach = managerAttach(socket);
+  await assert.rejects(attach('ana', key), { status: 409 }, 'asleep');
+  await workspaces.call('start', { id: 'ana' });
+  await assert.rejects(attach('ana', 'x; rm -rf /'.padEnd(64, ' ')), { status: 400 });
+  await assert.rejects(attach('../ana', key), { status: 400 });
+  const stream = await attach('ana', key);
+  let got = '';
+  await new Promise((ok) => { stream.setEncoding('utf8').on('data', (d) => { if ((got += d).endsWith('hello\n')) ok(); }); stream.write('hello\n'); });
+  assert.equal(got, `${key}\nhello\n`);
+  stream.destroy();
+  assert.deepEqual(ran[0].slice(0, 5), ['exec', '-i', '--user', '1000:1000', 't-ana']);
+  assert.doesNotMatch(JSON.stringify([ran, docker.ran]), new RegExp(key));
 });
 
 test('the workspace image carries the versions Homebot pins', () => {

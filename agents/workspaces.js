@@ -1,6 +1,7 @@
 // Workspaces: for each, a container, a network and a home volume, held to limits and fenced off from Homebot, the
 // host, the home network and each other. Docker is the only record of them, so they outlive a restart of Homebot.
 // Design: docs/superpowers/specs/2026-12-23-enterprise-design.md ("A workspace")
+import { spawn as start } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -16,7 +17,10 @@ const DEFAULTS = { cpus: 2, memoryMb: 4096, processes: 512, diskGb: 10 };
 const BOUNDS = { cpus: [0.25, 64], memoryMb: [64, 262_144], processes: [16, 16_384], diskGb: [0.001, 2000] };
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,49}$/;
 const IDLE = 30 * 60_000, MEASURE = 5 * 60_000, ONLY = 100;
-const IDLING = 2; // the processes of a workspace with nothing running: tini and the sleep it waits on
+const IDLING = 3; // the processes of a workspace with nothing running: tini, the shell that keeps the runner up, and the runner
+const SERVE = 'while :; do node /opt/homebot/agents/runner.js serve; sleep 1; done';
+// the key arrives on the first line of stdin, so it is in no command line, image or `docker inspect`
+const BRIDGE = 'read -r key && (umask 077; printf %s "$key" > /tmp/homebot-runner.key) && exec node /opt/homebot/agents/runner.js bridge';
 // what runs inside, to count them without starting another
 const COUNT = 'for p in /proc/[0-9]*; do [ "${p#/proc/}" = $$ ] || { read -r name < "$p/comm" && echo "$name"; } 2>/dev/null; done';
 const clip = (s) => (s.length > 2000 ? `… (cut)\n${s.slice(-2000)}` : s);
@@ -40,7 +44,7 @@ export function createWorkspaces({
   runtime = process.env.HOMEBOT_WORKSPACE_RUNTIME || 'runsc',
   dns = process.env.HOMEBOT_WORKSPACE_DNS?.split(/[\s,]+/).filter(Boolean) || null,
   stateDir = path.join(os.homedir(), '.config', 'homebot'),
-  interfaces = os.networkInterfaces, exec = run, idle = IDLE, now = Date.now, wait = 30_000, poll = 250,
+  interfaces = os.networkInterfaces, exec = run, spawn = start, idle = IDLE, now = Date.now, wait = 30_000, poll = 250,
 } = {}) {
   const docker = (args, timeout = 60_000) => exec('docker', args, { timeout });
   async function must(args, what, timeout) {
@@ -75,7 +79,8 @@ export function createWorkspaces({
     if (!out.trim().split(/\s+/).includes(runtime)) throw fail(503, `Docker has no runtime called ${runtime}, so no workspace is started. Install gVisor (runsc) as the guide says; HOMEBOT_WORKSPACE_RUNTIME=runc allows the weaker hardened container.`);
   }).catch((e) => { checked = undefined; throw e; }));
   const folder = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
-  const build = () => (built ??= must(['build', '-q', '-t', image, '--build-context', `apps=${folder('apps-runtime')}`, folder('workspaces')], 'Building the workspace image failed', 1_800_000)
+  const contexts = [['apps', 'apps-runtime'], ['agents', 'agents'], ['tmuxlab', 'tmuxlab/lib']].flatMap(([as, at]) => ['--build-context', `${as}=${folder(at)}`]);
+  const build = () => (built ??= must(['build', '-q', '-t', image, ...contexts, folder('workspaces')], 'Building the workspace image failed', 1_800_000)
     .catch((e) => { built = undefined; throw e; }));
 
   // the container as it should be now; its hash says whether the one that is there still is
@@ -128,7 +133,7 @@ export function createWorkspaces({
     await ensureNetwork(docker, name, net, label);
     await volume(id, ask.limits.diskGb);
     await must(['create', '--name', name, '--hostname', 'workspace', '--label', label, '--label', `homebot.workspace-id=${id}`,
-      '--label', `homebot.spec=${want.spec}`, '--label', `homebot.asked=${JSON.stringify(ask)}`, ...want.args, image, 'sleep', 'infinity'], 'Making the workspace failed', 600_000); // a slow disk takes minutes over a new image
+      '--label', `homebot.spec=${want.spec}`, '--label', `homebot.asked=${JSON.stringify(ask)}`, ...want.args, image, 'sh', '-c', SERVE], 'Making the workspace failed', 600_000); // a slow disk takes minutes over a new image
   }
 
   // starts a container and waits until its fence is up (PID 1 has become tini), so nothing runs inside before that
@@ -254,6 +259,17 @@ export function createWorkspaces({
     }
   }
 
+  // the runner of a running workspace, as a child process whose stdin and stdout are the connection
+  async function attach(id, key) {
+    if (!/^[0-9a-f]{64}$/.test(key || '')) throw fail(400, 'Not a request the manager takes: the key.');
+    if (!(await there(id))?.running) throw fail(409, `The workspace ${id} is not running.`);
+    used.set(id, now());
+    const child = spawn('docker', ['exec', '-i', '--user', `${UID}:${UID}`, nameOf(id), 'sh', '-c', BRIDGE], { stdio: ['pipe', 'pipe', 'ignore'] });
+    child.stdin.on('error', () => {});
+    child.stdin.write(`${key}\n`);
+    return child;
+  }
+
   async function call(op, params = {}) {
     if (!Object.hasOwn(ops, op)) throw fail(400, 'Not a request the manager takes: the operation.');
     const [takes, fn] = ops[op];
@@ -262,5 +278,5 @@ export function createWorkspaces({
     return fn(params);
   }
 
-  return { call, sweep };
+  return { call, attach, sweep };
 }
