@@ -217,10 +217,10 @@ const idOf = (kind, ...parts) => `${kind}-${crypto.createHash('sha256').update(p
 
 // `isolated`: off, everything is in the host workspace. `secret`: what each workspace's key is made from
 export function createPlaces({ isolated = false, secret = '', envFor = async () => ({}), manager = managerClient(), attach = managerAttach(), root = '/home/homebot' } = {}) {
-  async function connect(id) {
+  async function connect(id, group) {
     try { await manager('workspace.start', { id }); } catch (e) {
       if (e.status !== 404) throw e;
-      await manager('workspace.make', { id });
+      await manager('workspace.make', { id, ...(group ? { group } : {}) });
       await manager('workspace.start', { id });
     }
     return attach(id, runnerKey(secret, id));
@@ -244,7 +244,7 @@ export function createPlaces({ isolated = false, secret = '', envFor = async () 
           const was = (await manager('workspace.status', { id }))?.state;
           try { return await work(); } finally { if (was === 'asleep') await manager('workspace.sleep', { id }).catch(() => {}); }
         },
-        ...remote({ connect: () => connect(id), peek: () => attach(id, runnerKey(secret, id)), key: runnerKey(secret, id), root, env: () => envFor(who, team) }),
+        ...remote({ connect: () => connect(id, team?.team), peek: () => attach(id, runnerKey(secret, id)), key: runnerKey(secret, id), root, env: () => envFor(who, team) }),
       };
     },
   };

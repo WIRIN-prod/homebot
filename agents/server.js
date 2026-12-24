@@ -23,6 +23,7 @@ import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { createStore } from './store.js';
 import { createDb } from './db.js';
+import { costOf, createQueue, createRate } from './queue.js';
 import { hide, hideKnown } from './hide.js';
 import { createSecrets, keyFile } from './secrets.js';
 import { createAppSecrets } from './app-secrets.js';
@@ -105,7 +106,7 @@ export const SPACE_HOME = '/home/homebot', SPACE_UPLOADS = `${SPACE_HOME}/${UPLO
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, spaced = null, monitor = null, webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, spaced = null, monitor = null, queue = createQueue(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const live = createLive(auth, streamCheck);
@@ -238,6 +239,18 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     workspace.budget?.((schedule) => budgets.check(schedule));
   }
 
+  // what cannot all run at once waits in one queue (queue.js)
+  workspace.queueWith?.(queue);
+  tasks?.queueWith?.(queue);
+  pipelines?.queueWith?.(queue);
+  queue.count(() => (hub.providers || []).flatMap((p) => hub.replying?.(p) || []).filter((c) => hub.state(c.key).state === 'working').map((c) => {
+    const s = workspace.sessionOf(c.key);
+    return { id: s ? `chat:${s.id}` : c.key, kind: 'agents', person: s?.by || workspace.chatOwner(c.key).by || workspace.firstUser(), team: projectTeam(s?.project) || '' };
+  }));
+  queue.count(() => pipelines?.running?.() || []);
+  hub.onEnd?.(() => setImmediate(queue.pump));
+  const rate = createRate();
+
   // an agent's tool does what the chat's person may do, and no more
   const toolMay = async (chat, permission) => {
     if (!auth) return;
@@ -336,7 +349,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (!me.user) return s;
     const project = workspace.view().projects.find((p) => p.id === s.project);
     const write = me.writeChat(s.chat, s);
-    return { ...s, ...(write ? {} : { readOnly: true, ask: undefined, resume: undefined }), ...(s.team ? { shared: true } : {}), ...(write && me.mine(s) && project?.team && !boardOnly(s) ? { canShare: true } : {}) };
+    return { ...s, ...(write ? {} : { readOnly: true, ask: undefined, resume: undefined, waiting: undefined }), ...(s.team ? { shared: true } : {}), ...(write && me.mine(s) && project?.team && !boardOnly(s) ? { canShare: true } : {}) };
   };
   const chatsFor = (me, chats) => chats.filter((c) => !onBoard(c.id) && me.seeChat(c.id)).map((c) => (me.writeChat(c.id) ? c : { ...c, readOnly: true }));
 
@@ -413,14 +426,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // what a role change stops or lets go on again, as removing does
   async function setRole(who, id, role) {
     const was = await auth.setRole(who, id, role);
-    const parts = { live, workspace, tasks, apps, signin: spaced?.signin, stop: (user) => spaces.stop?.({ org: who.org, user }), owners: appOwners, secrets };
+    const parts = { live, workspace, tasks, pipelines, queue, apps, signin: spaced?.signin, stop: (user) => spaces.stop?.({ org: who.org, user }), owners: appOwners, secrets };
     await appOwners?.adopt();
     if (role === 'viewer') await stopPerson(id, parts, 'Its owner may now only look.');
     else { live.cut((it) => it.user === id); if (was === 'viewer') workspace.resumeFor?.(id); }
   }
 
   async function person(req, res, action, who) {
-    const b = await body(req), id = String(b.id), parts = { live, workspace, tasks, apps, signin: spaced?.signin, stop: (user) => spaces.stop?.({ org: who.org, user }), owners: appOwners };
+    const b = await body(req), id = String(b.id), parts = { live, workspace, tasks, pipelines, queue, apps, signin: spaced?.signin, stop: (user) => spaces.stop?.({ org: who.org, user }), owners: appOwners };
     await appOwners?.adopt();
     if (action === 'restore') { await auth.restore(who, id); workspace.resumeFor?.(id); return send(res, 200, {}); }
     const data = action === 'suspend' ? 'keep' : b.data;
@@ -978,6 +991,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     send(c.res, 200, await handle(id, b, mine, c.who));
   });
   session('send', async (id, b, mine, who) => workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: await mayAttach(attached(b.files), mine, who), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
+  session('unwait', async (id) => { workspace.cancelWaiting(id); return {}; });
   session('resume', async (id, b) => { if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.'); await workspace.resume(id, b.action); return {}; });
   session('fork', async (id, b, mine, who) => ({ session: await workspace.fork(id, { before: b.before && String(b.before), side: !!b.side, by: who?.user }) }));
   session('close', (id) => { workspace.closeSession(id); return {}; });
@@ -1078,6 +1092,11 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     let action = found.audit;
     try {
       if (!['account', 'tool'].includes(found.permission)) await need(found.permission);
+      const costly = who && costOf(found.path, url), wait = costly && rate(who.user, costly);
+      if (wait) {
+        res.setHeader('retry-after', wait);
+        throw fail(429, `Too many ${costly === 'files' ? 'file' : costly.replace(/s$/, '')} requests at once. Try again in ${wait} seconds.`);
+      }
       const me = () => (asked ||= access(who));
       // the body; asking for Auto mode in it takes that permission too
       const input = async () => {
@@ -1181,11 +1200,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // an app is on the platform, or an old one until ticket 15 has moved it over. The stage sets HOMEBOT_WEBAPPS, so it never reads the live apps.
   let appSecrets = null; // set once there is a database; told of every secrets file an app's box writes
   const changed = (id) => appSecrets?.persist(id);
-  const real = createAppBox({ notices, changed });
+  const queue = createQueue(); // one for the whole service (queue.js)
+  let owners = null;
+  // a build waits its turn as its app's owner's, or its team's
+  const slot = (id) => { const of = owners?.of(id); return queue.slot({ id: `build:${id}:${crypto.randomUUID()}`, kind: 'builds', person: of?.user || kept.first || '', team: of?.team || '', first: true }); };
+  const real = createAppBox({ notices, changed, slot });
   const apps = fake ? fakeApps({ demo: true, notices, changed }) : createAppApi({ box: real, old: createApps({ notices }) });
   // whose each app and upload is: in the database, so there is nobody to keep them from without one
   // (the stage's gate test makes real containers beside the stand-ins: they need an owner too)
-  const owners = DATABASE_URL ? createAppOwners(db, fake ? () => [...apps.ids(), ...real.list().map((m) => m.id)] : apps.ids) : null;
+  owners = DATABASE_URL ? createAppOwners(db, fake ? () => [...apps.ids(), ...real.list().map((m) => m.id)] : apps.ids) : null;
   await owners?.adopt();
   // taken out of the environment, which every agent, terminal and command started from here inherits
   const { AGENTS_KEY } = process.env;
@@ -1282,7 +1305,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       gauge('homebot_workspace_disk_bytes', {}, used.diskBytes);
     },
   });
-  const server = createServer({ monitor, spaced, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
+  const server = createServer({ queue, monitor, spaced, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
   // the days before turns were counted, once
   if (!fake) server.spend?.bringIn(() => usageHistory(3650, os.homedir(), opencode));
   if (DATABASE_URL && server.secrets) {

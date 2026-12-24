@@ -78,7 +78,7 @@ export const ROUTES = {
   'POST /api/tasks/:id/edit': NOT, 'POST /api/tasks/:id/move': NOT, 'POST /api/tasks/:id/approve': 'step.approve', 'POST /api/tasks/:id/answer': NOT,
   'POST /api/tasks/:id/continue': NOT, 'POST /api/tasks/:id/stop': NOT, 'POST /api/tasks/:id/remove': NOT,
   'POST /api/schedules': NOT, 'POST /api/projects': NOT, 'POST /api/sessions': NOT, 'POST /api/sessions/:sid': NOT,
-  'POST /api/sessions/:sid/send': NOT, 'POST /api/sessions/:sid/resume': NOT, 'POST /api/sessions/:sid/fork': NOT, 'POST /api/sessions/:sid/close': NOT,
+  'POST /api/sessions/:sid/send': NOT, 'POST /api/sessions/:sid/resume': NOT, 'POST /api/sessions/:sid/unwait': NOT, 'POST /api/sessions/:sid/fork': NOT, 'POST /api/sessions/:sid/close': NOT,
 };
 
 // what a request was about, from the fields that name things. Anything that may carry a secret or a message

@@ -75,6 +75,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
 
   let permit = null; // guard
   let afford = null; // budget
+  let line = null; // queue
   const get = (id) => { const s = state.sessions.find((x) => x.id === id); if (!s) throw fail(404, 'That session is closed.'); return s; };
   const projectId = (id) => { if (id && !state.projects.some((p) => p.id === id)) throw fail(400, 'No such project.'); return id || ''; };
   const holding = (cwd) => state.projects.filter((p) => p.cwd && (cwd === p.cwd || cwd.startsWith(`${p.cwd.replace(/\/$/, '')}/`))).sort((a, b) => b.cwd.length - a.cwd.length)[0]?.id || '';
@@ -153,10 +154,13 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   async function carryOn(s, forced) {
     delete s.resume;
     busy.add(s.id);
+    let release;
     try {
       const until = forced ? 0 : await fullUntil(s.provider, s.by || first);
       if (!state.sessions.includes(s)) return;
       if (until) return schedule(s, until + 60_000);
+      release = line ? line.claim({ ...jobOf(s), first: false, start: () => carryOn(s, false) }) : () => {};
+      if (!release) { s.resume = { at: now() + 30_000 }; return save(); } // waits in line, and survives a restart
       try { await permit?.(s); } catch (e) {
         if (e.status !== 403) throw e;
         hub.note(s.chat, e.message);
@@ -169,7 +173,27 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (e.budget) { hub.note(s.chat, e.message); s.tries--; s.resume = { at: now() + 3_600_000 }; return save(); }
       console.error(e);
       schedule(s, backoff(s.tries || 0));
-    } finally { busy.delete(s.id); }
+    } finally { busy.delete(s.id); release?.(); }
+  }
+  // ---- waiting for a free agent (queue.js). The message is kept with its chat until it is its turn ----
+  const HELD = 3_600_000;
+  const jobOf = (s) => ({ id: `chat:${s.id}`, kind: 'agents', person: s.by || first, team: projectOf(s.project)?.team || '', first: !s.waiting?.background, since: s.waiting?.since, start: () => deliver(s) });
+  async function deliver(s) {
+    const w = s.waiting;
+    if (!w || !state.sessions.includes(s) || busy.has(s.id)) return;
+    const release = line.claim(jobOf(s));
+    if (!release) return;
+    delete s.waiting;
+    save();
+    try {
+      await api.saved(); // written first: a restart must not send it a second time
+      await api.send(s.id, { text: w.text, files: w.files, answers: w.answers, decline: w.decline, admitted: true });
+    } catch (e) {
+      // kept, and tried again in an hour where a budget was the reason; else only you can send or drop it
+      s.waiting = { ...w, error: e.message, at: e.budget ? now() + HELD : null };
+      save();
+      if (s.chat) hub.note(s.chat, e.message);
+    } finally { release(); }
   }
   // ---- messages set for later ----
   const DAY = 86_400_000, HOUR = 3_600_000;
@@ -184,7 +208,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       else s = api.createSession({ provider: sc.provider, cwd: sc.cwd, project: sc.project, mode: sc.mode, name: sc.text, by: sc.by });
       if (sc.by) api.own(s.id, sc.by);
       if (['working', 'needs'].includes(hub.state(s.chat).state)) { sc.at = now() + 600_000; save(); return; } // it is in the middle of something
-      await api.send(s.id, { text: sc.text });
+      await api.send(s.id, { text: sc.text, background: true });
       sc.last = now(); sc.tries = 0; delete sc.error;
       if (sc.repeat === 'daily') sc.at += DAY * Math.ceil((now() - sc.at + 1) / DAY); // the next one, not every day that was missed
       else state.schedules = state.schedules.filter((x) => x !== sc);
@@ -196,6 +220,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   }
   const tick = () => Promise.all([
     ...state.sessions.filter((s) => s.resume && s.resume.at <= now() && !busy.has(s.id)).map((s) => carryOn(s, false)),
+    ...state.sessions.filter((s) => line && s.waiting && !line.has(`chat:${s.id}`) && (!s.waiting.error || (s.waiting.at && s.waiting.at <= now()))).map(deliver),
     ...state.schedules.filter((sc) => sc.at <= now() && !sc.failed && !running.has(sc.id)).map(runSchedule),
     ...Object.keys(state.limits || {}).filter((p) => state.limits[p].at <= now() && !checking.has(p)).map(checkReset),
   ]);
@@ -207,6 +232,13 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
 
   const api = {
     tick,
+    queueWith(queue) { line = queue; },
+    cancelWaiting(id) {
+      const s = get(id);
+      line?.cancel(`chat:${s.id}`);
+      delete s.waiting;
+      save();
+    },
     // fn(schedule) throws where a budget has no room, before anything is opened for it
     budget(fn) { afford = fn; },
     // with accounts: fn({ by, project, mode }) throws when that person may not have an agent work there
@@ -267,6 +299,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       for (const sc of state.schedules) if (sc.by === user && !sc.failed) Object.assign(sc, { failed: true, off: true, error: why });
       for (const s of state.sessions.filter((x) => x.by === user)) {
         delete s.resume;
+        delete s.waiting;
         if (busy.has(s.id)) api.closeSession(s.id); // still starting: closing is what stops it from arriving
         else if (s.chat && (['working', 'needs'].includes(hub.state(s.chat).state) || hub.background?.(s.chat))) hub.release(s.chat); // the agent's process ends
       }
@@ -294,7 +327,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       state.schedules = state.schedules.filter((x) => x.id !== id); save();
     },
     view() {
-      return { schedules: state.schedules, projects: state.projects, sessions: state.sessions.map((s) => ({ ...s, ...(busy.has(s.id) ? { state: 'working', line: '' } : hub.state(s.chat)), ...(s.resume ? { line: 'Waiting for the usage limit to reset' } : {}) })) };
+      const queued = (s) => { const why = s.waiting.error || line?.say(`chat:${s.id}`) || 'Waiting to start.'; return { line: why, waiting: { text: s.waiting.text, why, stuck: !!s.waiting.error } }; };
+      return { schedules: state.schedules, projects: state.projects, sessions: state.sessions.map((s) => ({ ...s, ...(busy.has(s.id) ? { state: 'working', line: '' } : hub.state(s.chat)), ...(s.resume ? { line: line?.say(`chat:${s.id}`) || 'Waiting for the usage limit to reset' } : {}), ...(s.waiting ? queued(s) : {}) })) };
     },
     saveProjects(list) {
       if (!Array.isArray(list) || list.length > 200 || !list.every(wellFormed)) throw fail(400, 'Give each project a name of up to 40 characters, and a web address for its app.');
@@ -345,7 +379,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (mode !== undefined && s.chat) hub.setMode?.(s.chat, mode);
       return s;
     },
-    async send(id, { text, mode, files = [], steer = false, decline = false, answers }) {
+    async send(id, { text, mode, files = [], steer = false, decline = false, answers, background = false, admitted = false }) {
       const s = get(id);
       // whoever the chat is, as they stand now: a step, a schedule or an answer starts nothing they may not
       if (permit) await permit({ by: s.by, project: s.project, mode: mode || s.mode });
@@ -354,6 +388,25 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); if (s.chat) hub.setMode?.(s.chat, mode); }
       // writing yourself takes over from the wait
       if (s.resume) { delete s.resume; s.tries = 0; save(); }
+      // A new turn waits its turn (queue.js). What goes into a running one does not, nor the board's chats: a step is
+      // let in by tasks.js before its chat starts.
+      let release = null;
+      const running = s.chat && ['working', 'needs'].includes(hub.state(s.chat).state);
+      if (line && !admitted && !running && !(s.ticket || s.workflow || s.newTicket)) {
+        const before = s.waiting; // what already waits goes with it, first
+        if (before) { text = `${before.text}\n\n${text}`; files = [...before.files, ...files]; answers ||= before.answers; }
+        const wait = { text, files, answers, decline, since: before?.since ?? now(), ...(background && (!before || before.background) ? { background: true } : {}) };
+        s.waiting = wait;
+        release = line.claim(jobOf(s));
+        if (release) delete s.waiting;
+        else {
+          try { await afford?.(s); } catch (e) { api.cancelWaiting(id); if (before) s.waiting = before; throw e; }
+          save();
+          return { chat: s.chat, queued: true, waiting: true };
+        }
+        if (before) save();
+      }
+      try {
       let full = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
       // a message sent by an act element says which one, last, so the chat shows it answered also after a reload (read back by lib/chat.js splitAnswer)
       // a tapped answer is words, never a command: the agent wrote its label
@@ -372,6 +425,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
         save();
         return { chat, queued: false };
       } finally { busy.delete(id); }
+      } finally { release?.(); }
     },
     // a copy of the conversation up to `before` (all of it without), as a new session; the original is untouched
     async fork(id, { before, side, by }) {
@@ -384,6 +438,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     },
     closeSession(id) {
       const gone = [get(id), ...state.sessions.filter((x) => x.side === id)];
+      for (const s of gone) line?.cancel(`chat:${s.id}`);
       state.sessions = state.sessions.filter((x) => !gone.includes(x));
       save();
       for (const s of gone) if (s.chat) hub.release(s.chat);

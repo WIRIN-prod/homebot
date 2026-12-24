@@ -311,7 +311,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     const sent = await act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}), ...(answers ? { answers } : {}) });
     if (!sent) { setSending(''); return false; }
     setStarted(sent.chat);
-    if (view) setSending(''); // already listening: the message arrives as an event
+    if (view || sent.waiting) setSending(''); // already listening: the message arrives as an event. Waiting: it shows below
     refresh();
     return true;
   }
@@ -453,6 +453,10 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     </div>
     <div className="mx-auto flex w-full max-w-[792px] shrink-0 flex-col gap-2 p-3 pt-0">
       {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => answerAsk(ask, reply)}/>)}
+      {session?.waiting && <Alert className="chat-waiting flex flex-wrap items-center gap-2" role="status">
+        <AlertDescription className="min-w-48 flex-1">{session.waiting.why}<span className="block truncate text-muted-foreground">{session.waiting.text}</span></AlertDescription>
+        <Button size="sm" variant="outline" className="max-md:h-11" onClick={async () => { if (await act(`sessions/${session.id}/unwait`, {})) refresh(); }}>Cancel</Button>
+      </Alert>}
       {session?.resume && <Alert className="chat-resume flex flex-wrap items-center gap-2">
         <AlertDescription className="min-w-48 flex-1">Usage limit reached. This chat continues by itself in {resetsIn(session.resume.at, Date.now())}, at {new Date(session.resume.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.</AlertDescription>
         <div className="flex gap-2">

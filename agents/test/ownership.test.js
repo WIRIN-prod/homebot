@@ -36,7 +36,7 @@ test('a private project, chat and schedule are there for their person only', { s
   const reads = [`/api/chats/${mine.id}/events`, `/api/chats/${mine.id}/older`, `/api/chats/${mine.id}/inside`, `/api/chats/${mine.id}/last`,
     `/api/files?cwd=${encodeURIComponent(cwd)}`, `/api/changes?cwd=${encodeURIComponent(cwd)}`, `/api/memory?cwd=${encodeURIComponent(cwd)}`, `/api/diff?cwd=${encodeURIComponent(cwd)}`, `/api/catalog?provider=claude&cwd=${encodeURIComponent(cwd)}`];
   const writes = [
-    ...['send', 'resume', 'fork', 'close'].map((a) => [`/api/sessions/${mine.sid}/${a}`, { text: 'hi', action: 'now' }]),
+    ...['send', 'resume', 'unwait', 'fork', 'close'].map((a) => [`/api/sessions/${mine.sid}/${a}`, { text: 'hi', action: 'now' }]),
     [`/api/sessions/${mine.sid}`, { name: 'taken' }], [`/api/sessions/${mine.sid}`, { shared: true }],
     ['/api/sessions', { chat: mine.id }], ['/api/sessions', { provider: 'claude', cwd, project: 'mine' }],
     ...['stop', 'answer', 'unqueue', 'restart', 'control'].map((a) => [`/api/chats/${mine.id}/${a}`, { decision: 'allow', askId: 'x', action: 'compact' }]),

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHub } from '../hub.js';
 import { createWorkspace } from '../workspace.js';
 import { fakeProvider } from '../fake.js';
+import { createQueue } from '../queue.js';
 import { createTasks, checkWorkflow, checkBoard, order, DEFAULT, BOARD, NO_WORKFLOW } from '../tasks.js';
 import { createAskServer, runKey } from '../ask.js';
 import { createNotices } from '../notices.js';
@@ -629,4 +630,29 @@ test('a removed person’s runs stop, and their tickets are handed over or delet
   assert.deepEqual([tasks.owned('sam'), tasks.owned('kim')], [0, 2]);
   tasks.handOver('kim', '');
   assert.deepEqual(tasks.view().tasks, []);
+});
+
+test('a step waits in the one queue for a free agent, says where it is in line, and Stop takes it out', async (t) => {
+  const { tasks, hub } = setup(t);
+  const queue = createQueue({ limits: { agents: { server: 1, team: 1, person: 1 } }, every: 0 });
+  tasks.queueWith(queue);
+  const held = queue.claim({ id: 'someone', kind: 'agents', person: 'x', team: '' });
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning');
+  const got = await tasks.start(s.id, 'plan');
+  assert.equal(got.state, 'waiting');
+  assert.match(got.line, /number 1 in line: the server is at its limit of 1 agents/);
+  assert.match(card(tasks, s.id).line, /in line/);
+  held();
+  await until(() => card(tasks, s.id).steps.plan.state === 'running');
+  assert.equal(queue.size(), 0);
+
+  const other = await story(tasks);
+  const again = queue.claim({ id: 'someone', kind: 'agents', person: '', team: '' }); // the stand-in chat is not counted here
+  await tasks.move(other.id, 'planning');
+  await tasks.start(other.id, 'plan');
+  assert.equal(queue.size(), 1);
+  tasks.stop(other.id);
+  assert.equal(queue.size(), 0);
+  again();
 });

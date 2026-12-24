@@ -585,7 +585,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // one line on where it stands, for its card
   function lineOf(t) {
     if (!t.steps) return '';
-    const st = stateOf(t), [id, s] = Object.entries(t.steps).find(([, x]) => asksYou(x) || x.state === 'failed') || Object.entries(t.steps).find(([, x]) => x.state === 'running' || x.state === 'asking') || Object.entries(t.steps).find(([, x]) => x.fix) || [];
+    const st = stateOf(t), [id, s] = Object.entries(t.steps).find(([, x]) => asksYou(x) || x.state === 'failed') || Object.entries(t.steps).find(([, x]) => x.state === 'running' || x.state === 'asking') || Object.entries(t.steps).find(([, x]) => x.fix) || Object.entries(t.steps).find(([, x]) => x.line?.startsWith('Waiting, number')) || [];
     if (st === 'stopped') return t.error || t.why || 'Stopped';
     if (st === 'done') return t.merged ? 'Merged' : t.pr ? 'Pull request ready' : '';
     if (t.workflow.nodes.some((n) => underCheck(t, n.id))) return 'Homebot is checking the branch';
@@ -599,6 +599,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const asks = here.filter((x) => x.state === 'needs').length, works = here.length - asks;
       return `${lost}${name}: ${[works && `${works} working`, asks && `${asks} ${asks === 1 ? 'needs' : 'need'} you`].filter(Boolean).join(', ')}`;
     }
+    if (s.state === 'waiting' && s.line?.startsWith('Waiting, number')) return `${name}: ${s.line}`;
     const r = records(s).find(waitsOnYou) || records(s).find((x) => x.state === 'asking');
     if (r) return r.state !== 'asking' ? `${name} asks for permission` : name;
     const at = `round ${roundsNow(s)} of ${MAX_ROUNDS}`, checker = nodeOf(t, id).name;
@@ -611,6 +612,19 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const busy = (of, columnId) => onBoard(scopeOf(of)).reduce((n, t) => n + Object.entries(t.steps || {}).reduce((m, [id, s]) => m + (!columnId || actor(t, id)?.column === columnId ? records(s).filter((r) => r.state === 'running').length : 0), 0), 0);
   const full = (t, columnId) => { const c = column(t, columnId); return !!c?.wip && busy(t, columnId) >= c.wip; };
   const noRoom = (t, columnId) => full(t, columnId) || busy(t) >= here(t).board.sessions;
+  // A step starts when the one queue (queue.js) lets it: the board's own limits are part of what it asks for.
+  let line = null;
+  const jobId = (t, id) => `step:${t.id}:${id}`;
+  const teamOf = (project) => workspace.view().projects.find((p) => p.id === project)?.team || '';
+  function admit(t, id) {
+    const s = t.steps[id], fits = () => !t.stopped && t.steps[id] === s && ['waiting', 'running'].includes(s.state) && !noRoom(t, actor(t, id).column);
+    if (!line) return fits() ? () => {} : null;
+    const release = line.claim({ id: jobId(t, id), kind: 'agents', person: t.startedBy || workspace.firstUser?.() || '', team: teamOf(t.project), since: s.queued, fits, start: () => api.status(t.id, id) });
+    if (release) delete s.queued;
+    else s.queued ||= now();
+    return release;
+  }
+  const inLine = (t, id) => (line && !noRoom(t, actor(t, id).column) ? line.say(jobId(t, id)) : ''); // the board's own limits have their own words
 
   function prompt(t, id, sub, own) {
     const wf = t.workflow, s = t.steps[id], node = actor(t, id), earlier = before(wf, node.id), round = s.rounds?.at(-1);
@@ -837,9 +851,13 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     for (const r of s.open) if (r.state === 'joining') join(t, id, r); // a restart came between the report and the join
     const live = () => !t.stopped && t.steps[id] === s && ['waiting', 'running'].includes(s.state);
     const next = () => ready(t, s).filter((k) => !s.lost.includes(k.id) && !s.open.some((r) => r.sub === k.id));
-    while (live() && next().length && s.built + s.open.length < MAX_INSIDE && !noRoom(t, actor(t, id).column)) if (await openOne(t, id, next()[0]) === false) break;
+    while (live() && next().length && s.built + s.open.length < MAX_INSIDE) {
+      const release = admit(t, id);
+      if (!release) break;
+      try { if (await openOne(t, id, next()[0]) === false) break; } finally { release(); }
+    }
     if (!live() || s.open.length) return;
-    if (next().length && s.built < MAX_INSIDE) { Object.assign(s, { state: 'waiting', line: '' }); return save(); } // no room yet
+    if (next().length && s.built < MAX_INSIDE) { Object.assign(s, { state: 'waiting', line: inLine(t, id) }); return save(); } // no room yet
     const held = coming(t, s);
     if (held) { Object.assign(s, { state: 'waiting', line: held }); return save(); }
     const left = todo(t).length;
@@ -885,6 +903,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
 
   const api = {
     runIn(fn) { placeFor = fn; }, // with workspaces: fn(project, user) is the workspace a ticket of that project works in
+    queueWith(queue) { line = queue; },
     // every board in use, by scope; `board` and `workflows` are the owner's (the server shows each person their own)
     view() {
       const scopes = new Set(['', ...workspace.view().projects.map((p) => workspace.boardOf(p.id))]);
@@ -1036,12 +1055,17 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const early = t.workflow.edges.some((e) => e.to === stepId && t.steps[e.from].state !== 'done');
       if (s.asked && !t.stopped && !early) {
         if (together(t, stepId)) { if (['waiting', 'running'].includes(s.state)) await fill(t, stepId); }
-        else if (s.state === 'waiting' && !noRoom(t, actor(t, stepId).column)) {
-          if (!checkBranch || cleared || !publishes(t, stepId)) await begin(t, stepId);
-          else verify(t, stepId, async (r) => { // the last look before anything is pushed
-            if (!r.ok) { Object.assign(s, { state: 'failed', ended: now(), notes: r.text, line: 'Homebot’s check of the branch says why.' }); ended(t); return save(); }
-            await api.status(t.id, stepId, true); // one that has to wait for room is checked again
-          });
+        else if (s.state === 'waiting') {
+          const release = admit(t, stepId), said = release ? '' : inLine(t, stepId);
+          if (!release) { if (said !== (s.line || '') && (said || s.line?.startsWith('Waiting, number'))) { s.line = said; save(); } }
+          else try {
+            if (s.line?.startsWith('Waiting, number')) s.line = '';
+            if (!checkBranch || cleared || !publishes(t, stepId)) await begin(t, stepId);
+            else verify(t, stepId, async (r) => { // the last look before anything is pushed
+              if (!r.ok) { Object.assign(s, { state: 'failed', ended: now(), notes: r.text, line: 'Homebot’s check of the branch says why.' }); ended(t); return save(); }
+              await api.status(t.id, stepId, true); // one that has to wait for room is checked again
+            });
+          } finally { release(); }
         }
       }
       const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : records(s).some((r) => r.state === 'asking') ? 'Waiting for your answers.' : underCheck(t, stepId) ? 'Homebot is checking the branch.' : s.state === 'waiting' && s.asked && early ? 'Waiting for the steps before it.' : s.state === 'waiting' && s.asked ? s.line || (full(t, actor(t, stepId).column) ? 'Waiting for room in its column.' : 'Waiting for a free session.') : s.line || '';
@@ -1071,6 +1095,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       if (stateOf(t) !== 'running') throw fail(409, 'This ticket is not running.');
       if (why) { t.error = why; tell('needs', t, why); notices?.add({ kind: 'blocked', title: `Stopped: #${t.n} ${t.title}`, text: why, url: `/?s=${t.id}`, project: t.project }); }
       t.stopped = true; t.finished = now(); stopChecks(t);
+      line?.drop((j) => j.id.startsWith(`step:${t.id}:`));
       for (const s of Object.values(t.steps)) if (['running', 'asking', 'gated'].includes(s.state)) {
         for (const r of records(s)) {
           if (r.chat) { try { hub.stop(r.chat); } catch {} letGo(r.chat); } // stop throws when it is not running any more

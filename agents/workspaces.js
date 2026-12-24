@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureNetwork, homeAllowed, hostAddresses, leftOpen, run } from './app-ops.js';
 import { fail } from './check.js';
+import { createQueue } from './queue.js';
 
 const UID = 1000; // the user the image makes: never root, and nobody of the host's
 const HOME = '/home/homebot';
@@ -17,6 +18,7 @@ const DEFAULTS = { cpus: 2, memoryMb: 4096, processes: 512, diskGb: 10 };
 const BOUNDS = { cpus: [0.25, 64], memoryMb: [64, 262_144], processes: [16, 16_384], diskGb: [0.001, 2000] };
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,49}$/;
 const IDLE = 30 * 60_000, MEASURE = 5 * 60_000, ONLY = 100;
+const RECENT = 60_000; // one used this lately is not put to sleep to make room: its caller may be about to run something
 const SERVE = 'while :; do node /opt/homebot/agents/runner.js serve; sleep 1; done';
 // the key arrives on the first line of stdin, so it is in no command line, image or `docker inspect`
 const BRIDGE = 'read -r key && (umask 077; printf %s "$key" > /tmp/homebot-runner.key) && exec node /opt/homebot/agents/runner.js bridge';
@@ -67,6 +69,10 @@ export function createWorkspaces({
   dns = process.env.HOMEBOT_WORKSPACE_DNS?.split(/[\s,]+/).filter(Boolean) || null,
   stateDir = path.join(os.homedir(), '.config', 'homebot'),
   interfaces = os.networkInterfaces, exec = run, spawn = start, idle = IDLE, now = Date.now, wait = 30_000, poll = 250,
+  // how many may be awake at once, for the server and for one team's projects, and the memory one needs to be woken
+  awakeMost = Number(process.env.HOMEBOT_WORKSPACES_AWAKE) || Math.max(4, Math.floor(os.totalmem() / (1.5 * 2 ** 30))),
+  awakeTeam = Number(process.env.HOMEBOT_WORKSPACES_AWAKE_TEAM) || Math.max(1, Math.ceil(awakeMost / 2)),
+  roomMb = Number(process.env.HOMEBOT_WORKSPACE_ROOM_MB) || 1536, available = () => os.freemem(), roomWait = 120_000, retry = 2000,
 } = {}) {
   const docker = (args, timeout = 60_000) => exec('docker', args, { timeout });
   async function must(args, what, timeout) {
@@ -138,7 +144,7 @@ export function createWorkspaces({
     }
     const [running, labels, env] = r.out.trim().split('\t');
     const l = JSON.parse(labels), shut = JSON.parse(env).find((e) => e.startsWith('HOMEBOT_SHUT='))?.slice(13).split(' ') || [];
-    return { running: running === 'true', spec: l['homebot.spec'], asked: JSON.parse(l['homebot.asked']), shut };
+    return { running: running === 'true', spec: l['homebot.spec'], group: l['homebot.group'] || '', asked: JSON.parse(l['homebot.asked']), shut };
   }
 
   // the home volume, made once. A hard quota where Docker's disk can hold one (XFS with project quotas), else a soft one
@@ -150,11 +156,11 @@ export function createWorkspaces({
     await must(create(['--label', 'homebot.disk=soft']), 'Making the workspace’s volume failed');
   }
 
-  async function create(id, ask, want) {
+  async function create(id, ask, want, group = '') {
     const name = nameOf(id);
     await ensureNetwork(docker, name, net, label);
     await volume(id, ask.limits.diskGb);
-    await must(['create', '--name', name, '--hostname', 'workspace', '--label', label, '--label', `homebot.workspace-id=${id}`,
+    await must(['create', '--name', name, '--hostname', 'workspace', '--label', label, '--label', `homebot.workspace-id=${id}`, ...(group ? ['--label', `homebot.group=${group}`] : []),
       '--label', `homebot.spec=${want.spec}`, '--label', `homebot.asked=${JSON.stringify(ask)}`, ...want.args, image, 'sh', '-c', SERVE], 'Making the workspace failed', 600_000); // a slow disk takes minutes over a new image
   }
 
@@ -206,23 +212,71 @@ export function createWorkspaces({
   const ids = async () => (await must(['ps', '-a', '--filter', `label=${label}`, '--filter', 'label=homebot.workspace-id', '--format', '{{.Label "homebot.workspace-id"}}'], 'Listing the workspaces failed'))
     .split('\n').filter((id) => ID_RE.test(id));
 
+  // ---- room to wake one: within the limits and with memory for it, after idle ones are put to sleep ----
+  let awake = [], starting = 0;
+  const line = createQueue({ limits: { workspaces: { server: awakeMost, team: awakeTeam, person: Infinity } }, now, every: 0 });
+  line.count(() => awake);
+  const jobOf = (id, group) => ({ id, kind: 'workspaces', person: id, team: group, fits: () => available() >= roomMb * 2 ** 20 * (starting + 1) });
+  async function look() {
+    const running = await must(['ps', '--filter', `label=${label}`, '--filter', 'label=homebot.workspace-id', '--filter', 'status=running', '--format', '{{.Label "homebot.workspace-id"}}\t{{.Label "homebot.group"}}'], 'Listing the workspaces failed');
+    awake = running.split('\n').map((l) => l.split('\t')).filter(([id]) => ID_RE.test(id)).map(([id, group = '']) => jobOf(id, group.trim()));
+  }
+  // the longest unused one with nothing running is put to sleep; says whether one was
+  async function makeRoom(wanted) {
+    for (const { id } of awake.filter((w) => w.id !== wanted && now() - (used.get(w.id) || 0) >= RECENT).sort((a, b) => (used.get(a.id) || 0) - (used.get(b.id) || 0))) {
+      const slept = await locked(id, async () => {
+        if (!(await there(id))?.running || await busy(id)) return false;
+        await halt(id);
+        return true;
+      });
+      if (slept) return true;
+    }
+    return false;
+  }
+  const asking = new Map(); // id: its wait, which everyone who asks to wake it meanwhile shares
+  function room(id, group) {
+    if (!asking.has(id)) asking.set(id, waitForRoom(id, group).finally(() => asking.delete(id)));
+    return asking.get(id);
+  }
+  async function waitForRoom(id, group) {
+    let timer, over = false;
+    const tidy = async () => {
+      await look();
+      const job = jobOf(id, group);
+      if (awake.length >= awakeMost || !job.fits() || (group && awake.filter((w) => w.team === group).length >= awakeTeam)) await makeRoom(id);
+      await look();
+    };
+    await tidy();
+    const got = line.slot(jobOf(id, group), roomWait).finally(() => { over = true; clearTimeout(timer); });
+    const again = () => { timer = setTimeout(() => tidy().catch((e) => console.error(`workspaces: ${e.message}`)).then(() => { if (!over) { line.pump(); again(); } }), retry); };
+    if (line.has(id)) again(); // asked again while it waits, until there is room or it is given up
+    return got;
+  }
+
   const ops = {
     // makes it, or brings it to what is asked for now; a change replaces the container and keeps the files
-    make: [['id', 'limits', 'only', 'allow'], ({ id, ...choice }) => locked(nameOf(id) && id, async () => {
+    make: [['id', 'limits', 'only', 'allow', 'group'], ({ id, group = '', ...choice }) => locked(nameOf(id) && id, async () => {
       const ask = asked(choice);
+      if (group !== '' && !/^[\w-]{1,64}$/.test(group)) throw fail(400, 'Not a request the manager takes: the group.');
       await runtimeThere();
       await build();
       const old = await there(id), want = await wanted(id, ask);
       if (old?.spec !== want.spec || JSON.stringify(old.asked) !== JSON.stringify(ask)) {
         if (old) await must(['rm', '-f', nameOf(id)], 'Removing the old container failed');
-        await create(id, ask, want);
+        await create(id, ask, want, group || old?.group);
         if (old?.running) await launch(id);
       }
       return status(id);
     })],
     // wakes it, and counts as use: whoever has something running in it calls this now and then. With `work`, a
     // workspace over its disk limit is refused
-    start: [['id', 'work'], ({ id, work }) => locked(nameOf(id) && id, async () => {
+    start: [['id', 'work'], async ({ id, work }) => {
+      nameOf(id);
+      const found = await there(id);
+      // waited for outside the lock, so it can still be stopped or removed meanwhile
+      const release = found && !found.running ? await room(id, found.group) : null;
+      if (release) starting++;
+      return locked(id, async () => {
       let c = await there(id);
       if (!c) throw fail(404, `There is no workspace ${id}.`);
       if (work) {
@@ -233,14 +287,16 @@ export function createWorkspaces({
         await runtimeThere();
         await build();
         const want = await wanted(id, c.asked); // a new image, or new addresses of this machine
-        if (c.spec !== want.spec) { await must(['rm', '-f', nameOf(id)], 'Removing the old container failed'); await create(id, c.asked, want); }
+        if (c.spec !== want.spec) { await must(['rm', '-f', nameOf(id)], 'Removing the old container failed'); await create(id, c.asked, want, c.group); }
         await launch(id);
       }
       used.set(id, now());
       return status(id);
-    })],
+      }).finally(() => { if (release) { starting--; release(); } });
+    }],
     // ends whatever runs in it, at once
     stop: [['id'], ({ id }) => locked(nameOf(id) && id, async () => {
+      line.cancel(id); // one still waiting to be woken is not
       if ((await there(id))?.running) await halt(id);
       return status(id);
     })],

@@ -471,6 +471,10 @@ The browser itself sends no spans. A runner and an app cannot reach the collecto
 
 An Android app that opens your Homebot and your apps, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See [`android/README.md`](../android/README.md).
 
+## Waiting in line
+
+Only so many agents, check runs and app builds run at once, for the server, each team and each person. What does not fit waits: a chat or ticket shows its place and why, a waiting message can be cancelled, and teams take turns. To change a limit, set `server,team,person` in `agents.env`, for example `HOMEBOT_LIMIT_AGENTS=20,12,6` (also `HOMEBOT_LIMIT_PIPELINES`, `HOMEBOT_LIMIT_BUILDS`). Agents default to one for each 1.5 GB of memory. For workspaces, `HOMEBOT_WORKSPACES_AWAKE`, `HOMEBOT_WORKSPACES_AWAKE_TEAM` and `HOMEBOT_WORKSPACE_ROOM_MB` go in the workspace manager's environment.
+
 ## Workspaces
 
 A workspace is a container where one person's (or one team project's) commands run, with files, limits and network rules of its own. They are still being built: until then everything runs on the server as before and nothing needs setting up. (`HOMEBOT_WORKSPACES=on` sends agents, `!` commands, git, builds, terminals, files and settings to workspaces; it is for testing.)

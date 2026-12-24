@@ -56,7 +56,10 @@ function fakeDocker() {
     if (verb === 'exec' && args.includes('/proc/1/comm')) return d.containers.get(args.at(-3)).running ? ok('tini\n') : no('not running');
     if (verb === 'exec') return ok(d.processes);
     if (verb === 'run') return ok(`${d.kb}\t/home/homebot\n`);
-    if (verb === 'ps') return ok([...d.containers.values()].map((c) => c.labels['homebot.workspace-id']).join('\n'));
+    if (verb === 'ps') {
+      const awake = args.includes('status=running');
+      return ok([...d.containers.values()].filter((c) => !awake || c.running).map((c) => (awake ? `${c.labels['homebot.workspace-id']}\t${c.labels['homebot.group'] || ''}` : c.labels['homebot.workspace-id'])).join('\n'));
+    }
     if (verb === 'logs') return ok('fence: no rules');
     return ok();
   };
@@ -277,4 +280,36 @@ test('usage adds every workspace up, and says nothing about whose', async () => 
   const exec = docker.exec;
   const stats = createWorkspaces({ prefix: 't', interfaces, exec: async (cmd, args) => (args[0] === 'stats' ? { code: 0, out: 't-a\t1.5MiB / 4GiB\nsomething-else\t9GiB / 16GiB\n' } : exec(cmd, args)) });
   assert.deepEqual(await stats.call('usage'), { running: 1, asleep: 1, memoryBytes: 1.5 * 1024 ** 2, diskBytes: 0 });
+});
+
+test('waking one over the limit puts an idle one to sleep first, else it waits in line and says so', async () => {
+  const { docker, clock, call } = setup({ awakeMost: 2, awakeTeam: 1, available: () => 2 ** 33, roomWait: 30, retry: 5 });
+  for (const [id, group] of [['red1', 'red'], ['red2', 'red'], ['ana', ''], ['bob', '']]) await call('make', { id, ...(group ? { group } : {}) });
+  const up = (id) => docker.containers.get(`t-${id}`).running;
+  await call('start', { id: 'red1' });
+  await call('start', { id: 'ana' });
+  docker.processes = `${IDLE_PS}     99     1 S  sleep 600\n`; // busy: nothing is put to sleep
+  await assert.rejects(call('start', { id: 'bob' }), (e) => e.status === 429 && /limit of 2 awake workspaces/.test(e.message));
+  docker.processes = IDLE_PS;
+  clock.at += 120_000;
+  await call('start', { id: 'bob' }); // the longest unused goes
+  assert.deepEqual([up('red1'), up('ana'), up('bob')], [false, true, true]);
+  clock.at += 120_000;
+  await call('start', { id: 'red1' });
+  clock.at += 120_000;
+  await call('start', { id: 'red2' }); // a team has one: its own idle one makes way
+  assert.deepEqual([up('red1'), up('red2')], [false, true]);
+});
+
+test('without memory for it, a workspace is not woken', async () => {
+  const { call } = setup({ available: () => 0, roomWait: 20, retry: 5 });
+  await call('make', { id: 'ana' });
+  await assert.rejects(call('start', { id: 'ana' }), (e) => e.status === 429);
+});
+
+test('two who wake the same workspace at once both get it', async () => {
+  const { docker, call } = setup({ available: () => 2 ** 33 });
+  await call('make', { id: 'ana' });
+  await Promise.all([call('start', { id: 'ana' }), call('start', { id: 'ana' })]);
+  assert.equal(docker.containers.get('t-ana').running, true);
 });

@@ -648,3 +648,14 @@ What this note settles beyond the ticket titles, so no part is left between two 
   now also names each budget and lists what the person may set one for. A member gets their team projects' rows from
   `homebot_team_usage()` (migration 018), without who made them and without the chat unless it is a ticket's; a viewer
   sees their own only. The old Token history stays for the server's administrators, as it also counts terminals.
+- #131: `agents/queue.js`, one queue for agents, check runs, app builds and, in the manager, awake workspaces. A chat
+  goes before background work, then teams take turns (the one running least, then served longest ago; private work
+  counts as its person's). Limits are `server,team,person` in `HOMEBOT_LIMIT_AGENTS`, `_PIPELINES` and `_BUILDS`
+  (agents: server is memory ÷ 1.5 GB, at least 4; team ¾ and person ½ of it). The queue is in memory; what waits is kept
+  by its chat (`waiting`), ticket step or pipeline run, which asks again under the same id after a restart. A waiting
+  message is removed from its chat before it is sent, so a crash then loses it rather than sends it twice. Not gated:
+  messages into a running turn, chats in a ticket or draft (a step is let in as it starts), deploys and terminals. A
+  build waits inside its request, at most 5 minutes, so a restart ends it. Workspaces: at most
+  `HOMEBOT_WORKSPACES_AWAKE` (and `_AWAKE_TEAM` of one team's projects), and `HOMEBOT_WORKSPACE_ROOM_MB` of free memory
+  to wake one; idle ones are put to sleep first, and a wait is given up after 2 minutes. Requests a minute per person:
+  search 30, history 120, files 600, CSV exports 10, then 429 with `Retry-After`.

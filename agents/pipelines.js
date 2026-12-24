@@ -74,6 +74,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   const NOT_APPROVER = 'Whoever gave the OK may no longer approve a deploy of this project.';
   const refused = async (run) => !!(approves && run.okBy) && !await approves(run.okBy, run.project);
   function end(run, how, line = '') {
+    queue?.cancel(`pipe:${run.id}`);
     Object.assign(run, { state: how, line, finished: now() });
     for (const s of run.steps) if (s.state === 'running') Object.assign(s, { state: 'failed', ended: now() });
     save();
@@ -130,14 +131,23 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     }
   }
 
+  let queue = null; // queue.js
+  const teamOf = (id) => projects().find((p) => p.id === id)?.team || '';
+  const jobOf = (run) => ({ id: `pipe:${run.id}`, kind: 'pipelines', person: run.user || '', team: teamOf(run.project), first: run.by === 'you', since: run.created });
   // one check run at a time for each project
   function advance(projectId) {
     if (busy.has(projectId) || of(projectId).some((r) => ['preparing', 'checking'].includes(r.state))) return;
     const next = of(projectId).findLast((r) => r.state === 'queued');
     if (!next) return;
-    next.state = 'preparing';
+    const release = queue ? queue.claim({ ...jobOf(next), start: () => advance(projectId) }) : () => {};
+    if (!release) {
+      const said = queue.say(`pipe:${next.id}`);
+      if (next.line !== said) { next.line = said; save(); }
+      return;
+    }
+    Object.assign(next, { state: 'preparing', line: '' });
     save();
-    prepare(next);
+    prepare(next).finally(release);
   }
 
   function create(projectId, more) {
@@ -338,7 +348,16 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       return slim(run);
     },
     // every few seconds: start what was waiting for quiet
+    queueWith(q) { queue = q; },
+    // the check runs under way, which count against the limits
+    running: () => state.runs.filter((r) => ['preparing', 'checking'].includes(r.state)).map(jobOf),
+    // a removed or suspended person's runs that wait for their turn
+    stopFor(user) {
+      for (const r of state.runs.filter((x) => x.user === user && x.state === 'queued')) end(r, 'stopped', 'Whoever started it was removed or suspended.');
+      save();
+    },
     async quiet() {
+      for (const id of new Set(state.runs.filter((r) => r.state === 'queued').map((r) => r.project))) advance(id); // also after a restart
       for (const run of state.runs.filter((r) => r.state === 'quiet')) {
         if (holding.has(run.id) || run.state !== 'quiet') continue;
         const names = working();

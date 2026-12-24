@@ -114,6 +114,7 @@ export function createAppBox({
   memory = '512m', flowMemory = '1g', cpus = '1', pids = 256, dataLimit = 1e9, wait = 40_000, poll = 500,
   askKey = process.env.ASK_KEY || '', notices = null, now = Date.now, idle = IDLE,
   ask = askUrl(), interfaces = os.networkInterfaces, ports = appPorts(),
+  slot = async () => () => {}, // a place among the builds running at once (queue.js)
   // tests give a stand-in docker; the service asks the workspace manager, which alone has the real one
   exec = null, engine = exec ? appOps({ exec, dir, prefix, net, image, memory, flowMemory, cpus, pids, ask, interfaces }) : managedApps(),
   fetcher = globalThis.fetch,
@@ -259,6 +260,7 @@ export function createAppBox({
     checkSettings(settings);
     const backend = check({ files, calls, schedules, webhook });
     const flows = hasFlows(files);
+    const release = await slot(id); // only so many builds at once: the rest wait in line
     return locked(id, async () => {
       await ready();
       const hash = hashOf(id, files), tests = path.join(dir, '.tests'), box = path.join(tests, hash);
@@ -299,7 +301,7 @@ export function createAppBox({
         if (passed) for (const rest of ['data', 'app.json', 'secrets.json', 'control.json']) fs.rmSync(path.join(box, rest), { recursive: true, force: true });
         else fs.rmSync(box, { recursive: true, force: true });
       }
-    });
+    }).finally(release);
   }
 
   // starts the app's current version beside the one that runs, and takes its place only once it is healthy

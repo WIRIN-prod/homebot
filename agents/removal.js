@@ -22,10 +22,12 @@ export function createLive(auth, every = 5000) {
 }
 
 // Stops everything a person has running or waiting to run. What they made stays with the organisation.
-export async function stopPerson(user, { live, workspace, tasks, apps, owners, signin, stop }, why) {
+export async function stopPerson(user, { live, workspace, tasks, pipelines, queue, apps, owners, signin, stop }, why) {
   live.cut((it) => it.user === user);
   tasks?.stopFor(user, why); // before the chats, so a ticket does not take a stopped chat for a failure
   workspace.stopFor(user, why);
+  pipelines?.stopFor(user);
+  queue?.drop((j) => j.person === user);
   signin?.forget(user);
   await stop?.(user); // their workspace, with their terminals and what runs in it
   // their own apps' schedules and webhooks; a team's are the team's
