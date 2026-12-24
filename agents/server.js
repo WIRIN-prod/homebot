@@ -971,7 +971,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     }
     // the key says it came by way of Caddy; this says who sent it. Agents' tools come with the key alone.
     let who = null;
-    if (auth && found?.permission !== 'tool' && !(who = await auth.who(req.headers))) throw fail(403, 'Sign in again.');
+    // the file library answers a signed-out browser as the reader did
+    if (auth && found?.permission !== 'tool' && !(who = await auth.who(req.headers))) throw fail(found?.path.startsWith('/library/') ? 401 : 403, 'Sign in again.');
     if (!found) throw fail(404, 'Not found.'); // what is not listed is refused
     let role, asked;
     const by = who ? { user: who.user, org: who.org, session: who.id } : chat ? { actor: 'agent', ref: chat.key, ...chatBy(chat.key) } : {};

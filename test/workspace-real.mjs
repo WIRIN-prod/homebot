@@ -184,6 +184,16 @@ print(n)'`);
   assert.equal((await ask('workspace.status', { id: cleo.id })).state, 'asleep', 'looking does not wake it');
   assert.ok((await through('GET', '/api/restore')).body?.sessions.some((x) => x.name === 'mine'), 'woken, it offers back what the sleep closed');
   console.log('terminals: OK');
+
+  // the file library, uploads and set-up, from the image's own copy of that code
+  const uploaded = await cleo.upload('note.txt', Buffer.from('from the chat'));
+  const got = await cleo.library({ kind: 'raw', path: uploaded.slice(at.length + 1) });
+  assert.equal(got.status, 200);
+  assert.equal(Buffer.concat(await got.body.toArray()).toString(), 'from the chat');
+  assert.deepEqual((await cleo.setup('config', 'mcpList', [])).servers, []);
+  assert.ok((await cleo.setup('memory', 'read', at)).instructions);
+  assert.ok((await cleo.setup('opencodeSettings', 'view', '', [])).file);
+  console.log('files and set-up: OK');
   await ask('workspace.remove', { id: cleo.id, data: true });
   console.log('runner: OK');
 

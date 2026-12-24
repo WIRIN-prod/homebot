@@ -141,7 +141,7 @@ workspace's home folder.
 | Old apps' runs and secrets, run keys | Prefect's own database | organisation (administrators) |
 | Master key, `agents.env`, `.env`, Android build, backups, audit reports | files | server |
 
-**Settings, memory and provider setup** are still files shared by everyone; part 6 gives each its own copy where marked.
+**Settings, memory and provider setup** are each workspace's own where workspaces are on (#121), and files shared by everyone where they are not.
 
 | Kind | Where today | Marked |
 |---|---|---|
@@ -576,7 +576,7 @@ What this note settles beyond the ticket titles, so no part is left between two 
   `OPENAI_API_KEY`, added through `/api/secrets` until #124 gives them screens. Claude and Codex are signed in under
   **Account**; OpenCode's sign-in is a terminal program, so it takes a key there. Under `runc` Codex's sandbox is off.
   A replaced shared key counts for processes started after it. Not yet: chats begun in a workspace terminal are not
-  listed (nor since #120; no ticket yet), uploads other than pictures do not reach the agent (#121), older chats are read only (#123), and
+  listed (nor since #120; no ticket yet), older chats are read only (#123), and
   project commands and settings changes are not noticed in a chat already open.
 - #120: `agents/terminal-proxy.js` is every way to a terminal: Caddy passes all of `/tmux/*` to the agent service, which
   asks who, checks `terminal`, records, refuses tmuxlab's device keys, share links and proof, and picks the server.
@@ -586,3 +586,11 @@ What this note settles beyond the ticket titles, so no part is left between two 
   nor keeps one awake; an open terminal does both. A workspace is busy when anything runs besides Homebot's own
   processes, tmux and shells at their prompt. A sleep closes idle terminals, which are then offered back. Removing a
   person stops their workspace. A typed terminal is not given stored secrets: sign in with `gh auth login` there.
+- #121: `agents/library.js` is the file library, read by the agent service (`/api/files`, `raw`, `asset`, `page`, `read`
+  and `search`, which Caddy hands to it) as the service's user, or by the runner in the workspace asked for
+  (`?space=`, a team project's for who leads the team). The reader mounts only the app download. Uploads, memory,
+  rules, skills, MCP servers, plugins and OpenCode's settings are the workspace's; OpenCode's provider test is not
+  offered there. Shared defaults (`agents/defaults.js`, migration 015) are rules and MCP servers, from the organisation
+  and teams: handed to agents in workspaces at start, not to agents typed into a terminal, and they do not cover skills
+  or plugins. Still to come: pictures a chat shows from its workspace (`show_image`), and recent files and open tabs
+  kept for each workspace (no ticket yet).

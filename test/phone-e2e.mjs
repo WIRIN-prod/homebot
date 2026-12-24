@@ -445,6 +445,10 @@ await check('every Settings row opens its screen and Back returns', async () => 
       ['OpenCode providers', 'providers', (s) => s.locator('.providers')],
       ['OpenCode settings', 'opencode', (s) => s.locator('.opencode-settings, .opencode-setup').or(s.getByRole('button', { name: 'Forms' }))],
       ['History', 'history', (s) => s.getByRole('textbox', { name: 'Find a past chat' })],
+      ['Shared with agents', 'shared', (s) => s.locator('.shared-defaults')],
+      ['People', 'people', (s) => s.getByRole('button', { name: 'Invite' })],
+      ['Teams', 'teams', (s) => s.locator('[role=tabpanel]')],
+      ['Account', 'security', (s) => s.locator('[role=tabpanel]')],
       ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
       ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],
       ['About', 'about', (s) => s.getByText('Homebot', { exact: true })]];

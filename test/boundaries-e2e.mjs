@@ -26,7 +26,8 @@ const check = async (name, fn) => { await fn(); console.log('ok -', name); };
 const stub = {};
 const { routes } = createServer({ hub: { guardApps() {} }, workspace: stub, key: 'k'.repeat(16), auth: stub, db: stub, teams: stub, apps: { old: {} }, gate: stub, tasks: stub, pipelines: stub, drafts: stub, ticketDrafts: stub, opencode: { status: () => ({}), installed: () => false }, config: stub, opencodeConfig: stub });
 const guarded = routes.filter((r) => r.permission !== 'public');
-const at = (r) => `/agents${r.path.replace(/:\w+/g, 'x')}`;
+// Caddy sends the file library's routes there from /api/
+const at = (r) => (r.path.startsWith('/library/') ? r.path.replace('/library/', '/api/') : `/agents${r.path.replace(/:\w+/g, 'x')}`);
 const method = (r) => (r.method === 'POST' ? 'POST' : 'GET');
 
 // what a client might add to pass for Homebot's own parts

@@ -262,7 +262,7 @@ export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
   const [ask, setAsk] = useState(null);
   const [open, setOpen] = useState(only.includes(tab) ? tab : only[0]);
   return <>
-    {PER_SPACE.includes(open) && <SpaceSwitch className="self-start" onChange={() => mayLeave()}/>}
+    {PER_SPACE.includes(open) && <SpaceSwitch className="mb-2 self-start" onChange={() => mayLeave()}/>}
     <Tabs value={open} onValueChange={(next) => mayLeave() && setOpen(next)} className="min-h-0 flex-1">
       {only.length > 1 && <TabsList className="max-w-full justify-start overflow-x-auto">{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
       {only.map((key) => <TabsContent key={key} value={key} className="min-h-0 overflow-auto"><Pane tab={key} onAsk={setAsk}/></TabsContent>)}

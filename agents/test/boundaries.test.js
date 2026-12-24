@@ -208,7 +208,8 @@ test('no session, another key or a tool’s key opens no route', { skip: !url },
     assert.equal(await ask({ ...HOME, authorization: 'Bearer not-the-key-at-all', cookie: s.ann.cookie }), 401, `wrong key: ${what}`);
     if (tool) assert.equal(await ask({ ...HOME, authorization: `Bearer ${KEY}`, cookie: s.ann.cookie }), 401, `Homebot’s key on a tool: ${what}`);
     else {
-      assert.equal(await ask({ ...HOME, authorization: `Bearer ${KEY}` }), 403, `signed out: ${what}`);
+      // the file library answers 401, as the reader it took over from did
+      assert.equal(await ask({ ...HOME, authorization: `Bearer ${KEY}` }), r.path.startsWith('/library/') ? 401 : 403, `signed out: ${what}`);
       assert.equal(await ask({ ...HOME, authorization: `Bearer ${toolKey}`, cookie: s.ann.cookie }), 401, `a tool’s key: ${what}`);
     }
   }
