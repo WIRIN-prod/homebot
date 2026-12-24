@@ -351,8 +351,8 @@ So:
   or secret values. `homebot_app` may only insert and read; clearing is a database function honouring the retention.
   Export as JSON lines or CSV.
 - **Cost**: a `usage` row per model turn: organisation, team, person, project, ticket, agent, model, tokens (input,
-  output, cached), cost, and `exact` (the provider said so), `estimate` (tokens × the price list) or `unknown`
-  (subscription, or no price). Budgets are per month for an organisation, team, project or person: warn at 80%, start no
+  output, cache read and write, reasoning), cost, and `exact` (the provider said so), `estimate` (tokens × the price
+  list; with a subscription, what it would have cost, told apart by the row's account) or `unknown` (no price). Budgets are per month for an organisation, team, project or person: warn at 80%, start no
   new work at 100%; a running turn finishes, but the key proxy refuses further calls above 110%.
 - **Tracing**: OpenTelemetry over OTLP, off until an endpoint is set. One trace from Caddy's request through the service
   and runner to the model proxy, database and app. No message text, secrets or file contents. Metrics for requests,
@@ -605,3 +605,10 @@ What this note settles beyond the ticket titles, so no part is left between two 
   admin can register and no allowed-address screen yet, so a deploy from a workspace reaches public addresses only;
   Homebot's own deploy needs the host workspace (the guide). Apps were already handed over as files: the app tools
   take a map of names to text, and the manager builds by app id.
+- #125: `agents/spend.js`, `agents/prices.js` (list prices read from Anthropic's and OpenAI's pages on 2026-12-24) and
+  migration 016 (`usage`, `usage_marks`, `prices` for corrections). A row is one turn and model (Claude, Codex), one
+  model step (OpenCode) or one request (a shared key: the model proxy counts, and what the agent says of that provider
+  is left out). `source` is unique, and Claude's running totals are held in `usage_marks`, so a replay, resume or fork
+  adds nothing twice; where the two cannot be told apart the turn is counted low. Nothing is `exact` yet: no provider
+  here says what it charged. `createSpend().totals()` is what budgets (#126) and screens (#127) read. Still to come:
+  removing rows after 24 months (#134), long-request prices for whole turns, and fast or regional rates.

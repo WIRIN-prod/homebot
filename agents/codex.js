@@ -4,6 +4,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import { fingerprint } from './config.js';
 import { clip, imageFiles, terminalEnv } from './claude.js';
+import { tokens } from './spend.js';
 import { appUi, UI_NAMES } from './ui-tools.js';
 
 const POLICY = { ask: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' }, edits: { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, read: { approvalPolicy: 'on-request', sandbox: 'read-only' } };
@@ -31,6 +32,7 @@ export function codexItem(i) {
 export function rpc(launch = () => spawn('codex', ['app-server'], { stdio: ['pipe', 'pipe', 'inherit'] })) {
   let child = null, ready = null, id = 0, closed = false;
   const waiting = new Map(), threads = new Map(); // threadId -> { event, request }
+  const parents = new Map(); // a subagent's thread -> the one that started it
   const write = (o) => child?.stdin.write(`${JSON.stringify(o)}\n`);
   const raw = (method, params) => new Promise((ok, no) => { waiting.set(++id, { ok, no }); write({ id, method, params }); });
   async function start() {
@@ -54,7 +56,14 @@ export function rpc(launch = () => spawn('codex', ['app-server'], { stdio: ['pip
           const result = await handler?.request(m.method, m.params);
           write(result ? { id: m.id, result } : { id: m.id, error: { code: -32601, message: 'Not supported by Homebot.' } });
         } catch (e) { write({ id: m.id, error: { code: -32000, message: e.message } }); }
-      } else if (m.method) threads.get(m.params?.threadId)?.event(m.method, m.params);
+      } else if (m.method) {
+        const t = m.params?.thread;
+        if (m.method === 'thread/started' && t?.parentThreadId) parents.set(t.id, t.parentThreadId);
+        let at = m.params?.threadId;
+        // of a subagent only what it used is taken, by the chat it works for
+        if (m.method === 'thread/tokenUsage/updated') while (!threads.has(at) && parents.has(at)) at = parents.get(at);
+        threads.get(at)?.event(m.method, m.params);
+      }
       else {
         const w = waiting.get(m.id); waiting.delete(m.id);
         if (m.error) w?.no(new Error(m.error.message)); else w?.ok(m.result);
@@ -144,16 +153,37 @@ export function codexProvider(server = rpc()) {
       const seen = new Map(), asking = new AbortController();
       let turnId = '', trouble = '', usage = null, stopping = false;
       const interrupt = () => server.call('turn/interrupt', { threadId, turnId }).catch(() => {});
+      // one row for each turn: what its requests, and its subagents', used
+      let answering = opened.model || model || '', inTurn = false, turn = null;
+      const totals = new Map(); // by thread: a total is said again, also on resume
+      const count = ({ threadId: at = threadId, tokenUsage: u }) => {
+        const all = u?.total?.totalTokens, l = u?.last;
+        if (!l || totals.get(at) === all) return;
+        totals.set(at, all);
+        if (!inTurn && at === threadId) return;
+        const cached = l.cachedInputTokens || 0, written = l.cacheWriteInputTokens || 0;
+        const add = tokens({ input: l.inputTokens - cached - written, cacheRead: cached, cacheWrite: written, output: l.outputTokens, reasoning: l.reasoningOutputTokens });
+        turn = { sum: Object.fromEntries(Object.entries(add).map(([k, v]) => [k, v + (turn?.sum[k] || 0)])), at: `${at}:${all}` };
+        if (!inTurn) flush(); // a subagent that went on after the turn
+      };
+      function flush() {
+        if (!turn) return;
+        emit({ type: 'usage', rows: [{ model: answering, ...turn.sum, source: `codex:${threadId}:${turn.at}` }] });
+        turn = null;
+      }
+      const ended = () => { inTurn = false; flush(); };
       const item = (raw) => { const it = codexItem(raw); if (it) { seen.set(it.id, it); emit({ type: 'item', item: it }); } };
       server.threads.set(threadId, {
-        closed: (why) => emit({ type: 'closed', error: why }),
+        closed: (why) => { ended(); emit({ type: 'closed', error: why }); },
         event(method, p) {
-          if (method === 'turn/started') { turnId = p.turn.id; trouble = ''; if (stopping) interrupt(); } // stopped before it had begun
+          if (method === 'turn/started') { turnId = p.turn.id; trouble = ''; inTurn = true; if (stopping) interrupt(); } // stopped before it had begun
           if (method === 'error' && !p.willRetry) trouble = p.error?.message || '';
           if (method === 'item/started' || method === 'item/completed') item(p.item);
           if (method === 'item/agentMessage/delta') emit({ type: 'delta', id: p.itemId, text: p.delta });
-          if (method === 'thread/tokenUsage/updated') usage = p.tokenUsage;
+          if (method === 'model/rerouted' && p.toModel) answering = p.toModel;
+          if (method === 'thread/tokenUsage/updated') { if (!p.threadId || p.threadId === threadId) usage = p.tokenUsage; count(p); }
           if (method === 'turn/completed') {
+            ended();
             if (p.turn.status === 'interrupted') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: 'Stopped' } });
             if (p.turn.status === 'failed' && /^(usageLimitExceeded|rateLimitExceeded)$/.test(p.turn.error?.codexErrorInfo)) emit({ type: 'limit', resets: null });
             if (p.turn.status === 'failed') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: p.turn.error?.message || trouble || 'Codex could not finish.' } });
@@ -184,6 +214,7 @@ export function codexProvider(server = rpc()) {
           emit({ type: 'state', state: 'working' });
           const failed = (e) => { emit({ type: 'item', item: { id: `n:${Date.now()}`, kind: 'note', text: e.message } }); emit({ type: 'state', state: 'idle' }); };
           if (text.trim() === '/compact') return void compact().then(() => emit({ type: 'state', state: 'idle' }), failed);
+          if (model) answering = model;
           server.call('turn/start', { threadId, summary: 'auto', ...(model ? { model } : {}), ...(effort ? { effort } : {}),
             input: [{ type: 'text', text, text_elements: [] }, ...imageFiles(files).map((p) => ({ type: 'localImage', path: p }))] }).catch(failed);
         },
@@ -200,7 +231,7 @@ export function codexProvider(server = rpc()) {
           throw Object.assign(new Error('That is not supported by Codex.'), { status: 400 });
         },
         stop: () => { stopping = true; return interrupt(); },
-        close() { asking.abort(); server.threads.delete(threadId); server.call('thread/unsubscribe', { threadId }).catch(() => {}); },
+        close() { ended(); asking.abort(); server.threads.delete(threadId); server.call('thread/unsubscribe', { threadId }).catch(() => {}); },
       };
     },
     close: () => server.close?.(),

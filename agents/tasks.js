@@ -890,6 +890,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     },
     stateOf,
     // what a chat of a ticket is called to someone about to stop it, or ''
+    ticketOf: (chat) => ticketOfChat(chat)?.id || '',
     nameOf(chat) {
       const t = ticketOfChat(chat), at = t && stepChat(t, chat), sub = at?.[1].sub && find(at[1].sub);
       return t ? `#${sub?.n || t.n} ${sub?.title || t.title}${at ? ` · ${actor(t, at[0]).name}` : ''}` : '';

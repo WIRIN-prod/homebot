@@ -60,6 +60,7 @@ import { createMail, siteAddress } from './mail.js';
 import { COOKIE_NAME, IDENTITY_HEADER, signIdentity } from '../lib/auth.js';
 import { sameOrigin, terminalAccess } from '../lib/guard.js';
 import { forApp } from '../lib/notify.js';
+import { createBilling, createSpend } from './spend.js';
 import { usageHistory } from './usage-history.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
@@ -212,6 +213,11 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     pipelines?.guard?.(async (user, project) => { const me = await acting(user); return !!me?.can('deploy') && me.runsWork(project); },
       (run) => record({ action: 'deploy', actor: 'run', user: run.okBy, ref: run.id, team: projectTeam(run.project), target: targetOf({ project: run.project }) }));
   }
+  // what each turn and question cost, by whom it was for (spend.js)
+  const spend = auth && db ? createSpend({ db }) : null;
+  const billing = spend && createBilling({ spend, hub, workspace, tasks, projectTeam });
+  if (billing) { hub.onUsage?.(billing.turn); helpers.onUsage?.(billing.question); }
+
   // an agent's tool does what the chat's person may do, and no more
   const toolMay = async (chat, permission) => {
     if (!auth) return;
@@ -238,7 +244,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // whose a chat that runs in a workspace is: kept with it, so it is known after it is closed
   const orgOf = async (user) => (await db.query('select homebot_org_of($1) as id', [user]))[0]?.id;
   if (spaced) spaced.connect({
-    spaces, orgOf, projectTeam, denied, accounts: createAccounts({ db, secrets }), defaults: createDefaults(db).of,
+    spaces, orgOf, projectTeam, denied, spent: (use, counts) => billing?.request(use, counts), question: (...a) => billing?.question(...a), accounts: createAccounts({ db, secrets }), defaults: createDefaults(db).of,
     placeOf: (key) => workspace.chatOwner(key), listed: (agent) => hub.kept(agent),
     self: () => `http://127.0.0.1:${server.address().port}`,
     // a chat's key opens the tools only from the workspace that chat is in
@@ -657,7 +663,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   });
   const inFolder = async (url, me) => folder(url.searchParams.get('cwd'), await me());
   // in a workspace, what an agent offers is what it offers there, with that person's account
-  const forMe = (who, cwd) => (spaced && who ? { by: who.user, project: cwd ? workspace.view().projects.find((p) => p.cwd && within(path.resolve(cwd), path.resolve(p.cwd)))?.id : undefined } : undefined);
+  const askedBy = (who, cwd) => (who ? { by: who.user, project: cwd ? workspace.view().projects.find((p) => p.cwd && within(path.resolve(cwd), path.resolve(p.cwd)))?.id : undefined } : undefined);
+  const forMe = (who, cwd) => (spaced ? askedBy(who, cwd) : undefined); // whose workspace to ask in
   get('/api/catalog', 'see', async ({ res, url, me, who }) => {
     const cwd = await inFolder(url, me);
     send(res, 200, await hub.catalog(url.searchParams.get('provider'), cwd, forMe(who, cwd)));
@@ -668,6 +675,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const windows = await hub.usage(url.searchParams.get('provider'), false, forMe(who)).catch((e) => { if (spaced && [403, 409].includes(e.status)) return []; throw e; });
     send(res, 200, { windows });
   });
+  // the price list turns are costed with; an administrator can correct one
+  const priced = () => { if (!spend) throw fail(503, 'Costs are counted once there are accounts and a database.'); return spend; };
+  get('/api/prices', 'cost', async ({ res, who }) => send(res, 200, { prices: await priced().prices(who) }));
+  post('/api/prices', 'prices', async (c) => { await priced().setPrice(c.who, await c.input()); send(c.res, 200, { prices: await spend.prices(c.who) }); });
   get('/api/usage/history', 'cost.all', async ({ res, url }) => send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode)));
   // the folder a request names, and the workspace it is in
   const spot = async ({ url, me, who }) => { const cwd = await inFolder(url, me); return [placeFor(who, await me(), cwd), cwd]; };
@@ -707,7 +718,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   });
   post('/api/git/message', 'chat', async (c) => {
     const [ws, cwd] = await spotFor(c, (await c.input()).cwd);
-    send(c.res, 200, { message: await ws.suggestMessage(cwd, (prompt, o) => helpers.ask(prompt, { ...o, for: forMe(c.who, cwd) })) });
+    send(c.res, 200, { message: await ws.suggestMessage(cwd, (prompt, o) => helpers.ask(prompt, { ...o, for: askedBy(c.who, cwd) })) });
   });
   post('/api/git/commit', 'chat', async (c) => { const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true); await ws.commitAll(cwd, b.message, String(b.state || '')); send(c.res, 200, await ws.repo(cwd)); });
   post('/api/git/pr/create', 'chat', async (c) => { const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true); send(c.res, 200, { url: await ws.createPullRequest(cwd, String(b.branch || '')) }); });
@@ -1041,7 +1052,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     return spaces.isolated ? spaces.of(who, project ? { project, team: projectTeam(project) } : null) : null;
   };
   const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), record, allowed: (who) => holds(who, 'terminal'), spaceFor: terminalSpace });
-  Object.assign(server, { routes, register: on, secrets });
+  Object.assign(server, { routes, register: on, secrets, spend, billing });
   server.on('upgrade', (req, socket, head) => terminal.upgrade(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
   return server;
 }
@@ -1139,6 +1150,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
   const gate = createGate({ box: doors, key: AGENTS_KEY, auth, may: owners?.mayOpen });
   const server = createServer({ spaced, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
+  // the days before turns were counted, once
+  if (!fake) server.spend?.bringIn(() => usageHistory(3650, os.homedir(), opencode));
   if (DATABASE_URL) server.secrets.check().then((wrong) => wrong && console.error(`secrets: ${wrong}`)).catch((e) => console.error(`secrets: ${e.message}`));
   server.listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   // whose account an app's question uses: its owner's, or its team's (never anyone's own); the shared key is the owner's
@@ -1146,8 +1159,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const of = app && owners?.of(app);
     return of ? { by: of.user, ...(of.team ? { team: of.team, shared: true } : {}) } : { by: kept.first };
   };
-  const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, legacy: () => apps.ids().some(apps.isOld), apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: async (prompt, model, system, app) => helpers.ask(prompt, { model, system, timeout: 240_000, for: spaced && await accountFor(app) }) });
+  const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, legacy: () => apps.ids().some(apps.isOld), apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: async (prompt, model, system, app) => helpers.ask(prompt, { model, system, timeout: 240_000, for: DATABASE_URL ? { ...await accountFor(app), app } : undefined }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); spaced?.close();
     // what was last said is written before the service goes, if the database still answers
-    Promise.race([kept.tables?.saved(), new Promise((ok) => setTimeout(ok, 5000))]).finally(() => process.exit(0)); });
+    Promise.race([Promise.all([kept.tables?.saved(), server.spend?.saved()]), new Promise((ok) => setTimeout(ok, 5000))]).finally(() => process.exit(0)); });
 }

@@ -8,6 +8,7 @@ import { fail } from './check.js';
 import { documents, loaded, named, scrubber, secrets } from './opencode.js';
 import { readyAgents } from './ready.js';
 import { SET_UP } from './setup-text.js';
+import { oneAnswer } from './spend.js';
 
 export const noModel = () => Object.assign(fail(409, `Neither Claude nor OpenCode is set up. ${SET_UP}`), { setup: true });
 const KEPT = 30_000; // how long "is Claude set up" is remembered
@@ -32,23 +33,29 @@ export function createHelpers({ opencode = null, spaced = null, env = process.en
   };
   const ready = () => (spaced ? ['claude', 'codex', 'opencode'] : [...(claudeReady() ? ['claude'] : []), ...readyAgents({ env, home, platform: 'linux', opencode }).filter((a) => a !== 'claude')]);
   const agent = () => (spaced || claudeReady() ? 'claude' : opencode?.installed() ? 'opencode' : '');
+  let spent = null; // see onUsage
 
   // Your settings files are not loaded (they can allow tools and name MCP servers), so the sign-in part of them is handed over.
-  const withClaude = (prompt, model, system, timeout) => new Promise((resolve, reject) => {
+  const withClaude = (prompt, model, system, timeout, owner) => new Promise((resolve, reject) => {
     let settings = {};
     try { settings = JSON.parse(fs.readFileSync(path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'settings.json'), 'utf8')) || {}; } catch {}
     const signIn = Object.fromEntries(SIGN_IN.filter((k) => settings[k]).map((k) => [k, settings[k]]));
     const child = execFile(env.CLAUDE_BIN || 'claude',
-      ['-p', '--model', model, '--tools', '', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands',
+      ['-p', '--output-format', 'json', '--model', model, '--tools', '', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands',
         ...(Object.keys(signIn).length ? ['--settings', JSON.stringify(signIn)] : []), ...(system ? [`--system-prompt=${system}`] : [])],
-      { timeout, maxBuffer: 4_000_000, env: { ...only(env), ...only(settings.env) } }, (e, out) => (e ? reject(e) : resolve(out.trim())));
+      { timeout, maxBuffer: 4_000_000, env: { ...only(env), ...only(settings.env) } }, (e, out) => {
+        const answer = oneAnswer(String(out || ''));
+        if (answer.rows.length) spent?.(owner, 'claude', 'server', answer.rows); // a failed question used what it used
+        if (e || answer.error) reject(answer.error ? new Error(answer.error) : e);
+        else resolve(answer.text);
+      });
     child.stdin.on('error', () => {}); // it ended before reading; the callback above says why
     child.stdin.end(prompt); // never an argument: one that starts with "-" would be read as an option
   });
 
   // OpenCode's generate.text does not know the providers in your config files, so the question goes to a session that is
   // made for it, may use nothing, and is removed again. session.generate answers without writing anything into it.
-  async function withOpencode(prompt, model, system, timeout, oc = opencode) {
+  async function withOpencode(prompt, model, system, timeout, owner, oc = opencode, kind = 'server') {
     const signal = AbortSignal.timeout(timeout), location = { directory: oc.home };
     const c = await oc.client();
     await loaded(c, location, oc.guard);
@@ -61,7 +68,14 @@ export function createHelpers({ opencode = null, spaced = null, env = process.en
     try {
       ({ id: sessionID } = await c.session.create({ location, model: { providerID: found.providerID, id: found.id }, permissions: [{ action: '*', resource: '*', effect: 'deny' }] }, { signal }));
       if (system) await c.experimental.session.instructions.entry.put({ sessionID, key: 'homebot', value: system }, { signal });
-      return (await c.session.generate({ sessionID, prompt }, { signal })).text.trim();
+      let answer;
+      try { answer = (await c.session.generate({ sessionID, prompt }, { signal })).text.trim(); }
+      finally { // generate says nothing of what it used; the session may, else the question is kept with its cost unknown
+        const t = await (async () => (await c.session.get({ sessionID })).tokens)().catch(() => null);
+        spent?.(owner, 'opencode', kind, [{ model: `${found.providerID}/${found.id}`, input: t?.input, output: (t?.output || 0) + (t?.reasoning || 0),
+          reasoning: t?.reasoning, cacheRead: t?.cache?.read, cacheWrite: t?.cache?.write }]);
+      }
+      return answer;
     } catch (e) { throw new Error(scrub(e.message)); }
     finally { if (sessionID) await c.session.remove({ sessionID }).catch(() => {}); }
   }
@@ -69,18 +83,20 @@ export function createHelpers({ opencode = null, spaced = null, env = process.en
   return {
     agent,
     ready,
+    // what a question used (spend.js): fn(owner, agent, account, rows)
+    onUsage(fn) { spent = fn; },
     // one question, one answer: no tools, no files, no session
     async ask(prompt, { model = 'sonnet', system = '', timeout, for: owner } = {}) {
       if (spaced) {
         try { return await spaced.askClaude(prompt, { model, system, timeout, owner }); }
         catch (e) {
           if (e.status !== 409 && e.status !== 403) throw e; // no Claude account: theirs for OpenCode may do
-          return spaced.withOpencode(owner, (oc) => withOpencode(prompt, model, system, timeout || 120_000, oc)).catch(() => { throw e; });
+          return spaced.withOpencode(owner, (oc, kind) => withOpencode(prompt, model, system, timeout || 120_000, owner, oc, kind)).catch(() => { throw e; });
         }
       }
       const who = agent();
       if (!who) throw noModel();
-      return (who === 'claude' ? withClaude : withOpencode)(prompt, model, system, timeout);
+      return (who === 'claude' ? withClaude : withOpencode)(prompt, model, system, timeout, owner);
     },
   };
 }

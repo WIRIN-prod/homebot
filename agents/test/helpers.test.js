@@ -68,7 +68,7 @@ for (const [name, claude, oc, agent] of CASES) {
     }
     assert.equal(res.status, 200);
     if (agent === 'claude') {
-      assert.deepEqual(JSON.parse(got.text), ['-p', '--model', 'opus', '--tools', '', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--system-prompt=be brief']);
+      assert.deepEqual(JSON.parse(got.text), ['-p', '--output-format', 'json', '--model', 'opus', '--tools', '', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--system-prompt=be brief']);
       await message;
       assert.equal(w.oc.asked.length, 0);
     } else {

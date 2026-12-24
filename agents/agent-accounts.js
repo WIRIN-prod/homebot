@@ -3,6 +3,7 @@
 // Design: docs/superpowers/specs/2026-12-23-enterprise-design.md ("Agent accounts", "Secrets")
 import { fail } from './check.js';
 import { same } from './runner.js';
+import { meter } from './spend.js';
 
 export const VENDORS = { claude: ['anthropic'], codex: ['openai'], opencode: ['anthropic', 'openai'] };
 export const KEY_NAMES = { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY' };
@@ -52,7 +53,8 @@ const json = (status, error) => ({ status, headers: { 'content-type': 'applicati
 
 // `token`: what a shared key is stood in for by, in this one process. `keys`: the shared keys, by vendor.
 // `mine(pass)`: whether that chat key is of a chat in this workspace. `self()`: where the agent service listens
-export function createBack({ token, keys = {}, mine, self, upstream = UPSTREAM }) {
+// `spent(used)`: told what each request to a model used, which is counted here where the workspace cannot change it
+export function createBack({ token, keys = {}, mine, self, upstream = UPSTREAM, spent = null }) {
   return async ({ method, url, headers, body, signal }) => {
     const bearer = String(headers.authorization || '').replace(/^Bearer /, '');
     if (method === 'POST' && TOOLS.test(url)) {
@@ -71,6 +73,13 @@ export function createBack({ token, keys = {}, mine, self, upstream = UPSTREAM }
     catch (e) { return json(502, `The model provider could not be reached: ${e.cause?.code || e.name}.`); }
     // fetch has already undone any compression
     const got = Object.fromEntries([...r.headers].filter(([k]) => !['content-encoding', 'content-length', 'transfer-encoding', 'connection', 'set-cookie'].includes(k)));
-    return { status: r.status, headers: got, body: r.body };
+    // asking which models there are, or how long a text is, costs nothing
+    if (!spent || method !== 'POST' || !r.ok || !r.body || path.endsWith('count_tokens')) return { status: r.status, headers: got, body: r.body };
+    const session = headers['x-claude-code-session-id'] || headers.session_id || headers['session-id'] || headers.conversation_id;
+    let asked = '';
+    try { asked = JSON.parse(body).model || ''; } catch {}
+    const counted = meter(vendor, r.body, (used) => spent({ ...used, model: used.model || String(asked), session }));
+    counted.cancel = () => r.body.cancel().catch(() => {});
+    return { status: r.status, headers: got, body: counted };
   };
 }

@@ -25,6 +25,7 @@ const TABLE = {
   cost:               [1, 1, 1, 1],
   'cost.all':         [1, 0, 0, 0], // figures for the whole server
   audit:              [1, 0, 0, 0], // the audit log (#114)
+  prices:             [1, 0, 0, 0], // correct what a model's tokens are priced at
   data:               [1, 0, 0, 0], // backups, export or delete a person's data
   server:             [1, 0, 0, 0], // Prefect's screens and the apps still on it
 };

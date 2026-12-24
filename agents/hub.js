@@ -73,6 +73,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const enders = []; // told how each reply ended: refused for the usage limit, failed with what error, or neither
   const tellers = []; // see onNews
   const askless = []; // see noAsks
+  let spent = null; // see onUsage
   const unattended = (chat) => askless.some((f) => f(chat.key));
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
@@ -206,6 +207,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!chat.session) await connect(chat, split(chat.key)[1]).opened;
       // the mode may have changed while the agent was starting: it must not get the message with the old one
       while (chat.session && chat.opened.set !== wanted(chat).set) { drop(chat); await connect(chat, split(chat.key)[1]).opened; }
+      spent?.(chat, { rows: [] }); // whose it is, noted while its session is surely there
       chat.session.send(text, files);
     } catch (e) { chat.working = false; throw e; }
   }
@@ -226,13 +228,15 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     const gen = chat.gen;
     return {
       emit(event) {
+        // also from a process already dropped: what it used was used
+        if (event.type === 'usage') { try { spent?.(chat, event); } catch (e) { console.error(`usage: ${e.message}`); } return; }
         if (gen !== chat.gen) return;
         if (event.type === 'id') {
           if (!chat.key) { chat.key = `${chat.provider}:${event.id}`; live.set(chat.key, chat); }
           identified?.(chat.key);
           return;
         }
-        if (event.type === 'account') chat.account = event.label; // which account pays, shown with the chat
+        if (event.type === 'account') { chat.account = event.label; chat.paid = { kind: event.kind, proxied: event.proxied || [] }; } // which account pays, shown with the chat
         if (event.type === 'limit') { chat.limit = { resets: event.resets }; return; }
         if (event.type === 'failed') { chat.failed = event.error; return; } // the turn ended in an error, said in its notes
         if (event.type === 'item') chat.items.set(event.item.id, { ...event.item });
@@ -331,6 +335,10 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     info,
     use(lookup) { known = lookup; },
     onEnd(fn) { enders.push(fn); },
+    // what a turn used (spend.js): fn(chat, event)
+    onUsage(fn) { spent = fn; },
+    // the chats of an agent that are replying now, for a request that does not say which it is from
+    replying: (provider) => [...live.values()].filter((c) => c.provider === provider && c.working && c.key),
     // a chat needs you ('blocked') or finished ('done'): fn(key, kind)
     onNews(fn) { tellers.push(fn); },
     // chats where nobody answers an act element (a Tasks step): fn(key) says so

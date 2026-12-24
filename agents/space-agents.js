@@ -8,6 +8,7 @@ import { fail } from './check.js';
 import { claudeProvider, terminalEnv } from './claude.js';
 import { codexProvider, rpc } from './codex.js';
 import { opencodeProvider } from './opencode.js';
+import { oneAnswer } from './spend.js';
 import { BRIDGE } from './runner.js';
 
 const HOME = '/home/homebot', CODE = '/opt/homebot/agents';
@@ -42,7 +43,10 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
     const given = await deps.defaults?.(at.who, at.team) || { rules: '', mcp: {} };
     return { ...at, given, account: await deps.accounts.pick({ who: at.who, team: at.team, shared: at.shared, agent, signedIn }) };
   }
-  const backFor = (space, account, token) => createBack({ token, keys: account.proxy, upstream, self: deps.self, mine: (pass) => deps.mine(pass, space.id) });
+  // `use`: whose the requests are, for what a shared key spends
+  const backFor = (space, account, token, use) => createBack({ token, keys: account.proxy, upstream, self: deps.self, mine: (pass) => deps.mine(pass, space.id),
+    spent: use && ((counts) => deps.spent?.({ ...use, kind: account.kind }, counts)) });
+  const paid = (use) => ({ kind: use.kind, proxied: Object.keys(use.proxy) });
 
   // ---- Claude: one process for each chat ----
 
@@ -50,11 +54,11 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
     const { space, account: use, given } = await account('claude', owner);
     const found = cwd === HOME ? { denies: [], mcp: {}, memory: {}, commands: [] } : await space.claudeSetup(cwd, setup);
     const token = crypto.randomBytes(24).toString('base64url');
-    const pipe = await space.pipe(backFor(space, use, token));
+    const pipe = await space.pipe(backFor(space, use, token, { agent: 'claude', owner }));
     const env = use.keys.anthropic ? { ANTHROPIC_API_KEY: use.keys.anthropic }
       : use.proxy.anthropic ? { ANTHROPIC_API_KEY: token, ANTHROPIC_BASE_URL: `${pipe.url}/model/anthropic` } : {};
     return {
-      account: use.label, given,
+      account: use.label, paid: paid(use), given,
       options: { env, settingsDelivery: 'initialize', pathToClaudeCodeExecutable: '/usr/local/bin/claude', spawnClaudeCodeProcess: (o) => pipe.spawn({ cmd: 'claude', args: o.args, cwd: o.cwd, env: claudeOnly(o.env) }) },
       tools: (terminal, kind) => ({ type: 'stdio', command: 'node', args: [`${CODE}/terminal-mcp.js`], env: terminalEnv({ ...terminal, url: pipe.url, kind }) }),
       denies: (command) => deps.denied(found.denies, command), mcp: () => found.mcp, memory: found.memory, commands: () => found.commands,
@@ -74,7 +78,7 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
 
   // ---- Codex and OpenCode: one server for each workspace and account, gone with its last chat ----
 
-  async function codexServer(space, use, shared, given) {
+  async function codexServer(space, use, shared, given, owner) {
     const token = crypto.randomBytes(24).toString('base64url');
     const sandbox = (await space.runtime()) === 'runsc';
     const key = use.keys.openai || (use.proxy.openai && token);
@@ -90,7 +94,7 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
     }
     let pipe = null;
     const server = rpc(async () => {
-      pipe = await space.pipe(backFor(space, use, token));
+      pipe = await space.pipe(backFor(space, use, token, { agent: 'codex', owner }));
       const child = pipe.spawn({ cmd: 'codex', args: ['app-server', ...own], env: key ? { HOMEBOT_MODEL_KEY: key } : {} });
       child.stderr.resume();
       await child.started;
@@ -106,12 +110,12 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
     return { provider: codexProvider(server), close, note: sandbox ? '' : ' · Codex’s own sandbox is off here; the workspace’s walls are what protect you' };
   }
 
-  function opencodeAt(space, use, shared, given = { rules: '', mcp: {} }) {
+  function opencodeAt(space, use, shared, given = { rules: '', mcp: {} }, owner = null) {
     const token = crypto.randomBytes(24).toString('base64url'), password = crypto.randomBytes(32).toString('base64url');
     const listeners = new Set(), abort = new AbortController();
     let pipe = null, starting = null;
     async function start() {
-      pipe = await space.pipe(backFor(space, use, token));
+      pipe = await space.pipe(backFor(space, use, token, owner && { agent: 'opencode', owner }));
       const providers = Object.fromEntries(Object.keys(KEY_NAMES).filter((v) => use.keys[v] || use.proxy[v])
         .map((v) => [v, { settings: use.keys[v] ? { apiKey: use.keys[v] } : { apiKey: token, baseURL: `{back}/model/${v}/v1` } }]));
       const child = pipe.spawn({
@@ -174,8 +178,9 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
     // changed defaults are a new server: the old one goes with its last chat
     const key = [agent, space.id, use.kind, team, JSON.stringify(given)].join(':');
     if (!pool.has(key)) {
-      const made = Promise.resolve(agent === 'codex' ? codexServer(space, use, shared, given) : opencodeAt(space, use, shared, given))
-        .then((server) => Object.assign(server, { users: 0, label: use.label + server.note }));
+      const of = { by: owner.by, team: team || '', ...(shared && owner.work ? { work: owner.work } : {}), ...(owner.app ? { app: owner.app } : {}) };
+      const made = Promise.resolve(agent === 'codex' ? codexServer(space, use, shared, given, of) : opencodeAt(space, use, shared, given, of))
+        .then((server) => Object.assign(server, { users: 0, label: use.label + server.note, paid: paid(use) }));
       pool.set(key, made);
       made.catch(() => pool.delete(key));
     }
@@ -226,7 +231,7 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
     async open(args) {
       const { server, done } = await served(name, args.owner || await placeOf(name, args.id));
       try {
-        args.emit({ type: 'account', label: server.label });
+        args.emit({ type: 'account', label: server.label, ...server.paid });
         const session = await server.provider.open(args);
         let open = true;
         return { ...session, close() { if (!open) return; open = false; session.close(); done(); } };
@@ -251,11 +256,11 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
   async function askClaude(prompt, { model, system, timeout, owner }) {
     const { space, account: use } = await account('claude', owner);
     const token = crypto.randomBytes(24).toString('base64url');
-    const pipe = await space.pipe(backFor(space, use, token));
+    const pipe = await space.pipe(backFor(space, use, token, { agent: 'claude', owner }));
     try {
       const env = use.keys.anthropic ? { ANTHROPIC_API_KEY: use.keys.anthropic }
         : use.proxy.anthropic ? { ANTHROPIC_API_KEY: token, ANTHROPIC_BASE_URL: `${pipe.url}/model/anthropic` } : {};
-      const child = pipe.spawn({ cmd: 'claude', env, args: ['-p', '--model', model, '--tools', '', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands',
+      const child = pipe.spawn({ cmd: 'claude', env, args: ['-p', '--output-format', 'json', '--model', model, '--tools', '', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands',
         ...(system ? [`--system-prompt=${system}`] : [])] });
       let out = '', err = '';
       child.stdout.setEncoding('utf8').on('data', (d) => { if (out.length < 4_000_000) out += d; });
@@ -265,8 +270,10 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
       const timer = setTimeout(() => pipe.close(), timeout || 120_000);
       const [code] = await new Promise((ok) => child.once('exit', (...a) => ok(a)));
       clearTimeout(timer);
-      if (code !== 0) throw fail(502, plain(err || out).slice(0, 300) || 'Claude did not answer.');
-      return out.trim();
+      const answer = oneAnswer(out);
+      if (!use.proxy.anthropic) deps.question?.(owner, 'claude', use.kind, answer.rows);
+      if (code !== 0 || answer.error) throw fail(502, plain(err || answer.error || out).slice(0, 300) || 'Claude did not answer.');
+      return answer.text;
     } finally { pipe.close(); }
   }
 
@@ -321,7 +328,7 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
     manage, unmanage,
     askClaude,
     // OpenCode for one question, for when there is no Claude account
-    withOpencode: async (owner, fn) => using('opencode', owner, (p, server) => fn(server.oc)),
+    withOpencode: async (owner, fn) => using('opencode', owner, (p, server) => fn(server.oc, server.paid.proxied.length ? 'proxied' : server.paid.kind)),
     // `spaces`: places.js; `accounts`: createAccounts; `placeOf(key)`: { by, work }; `listed(agent)`: the chats kept;
     // `mine(pass, id)`: whether that chat key is a chat of that workspace; `self()`: this service's address
     connect(given) { deps = given; },

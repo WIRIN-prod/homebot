@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { denied, KEEPS } from './check.js';
 import { claudeMcp, createConfig, fingerprint } from './config.js';
+import { claudeCounts, claudeUsage, modelName } from './spend.js';
 import { appUi, UI_NAMES } from './ui-tools.js';
 
 export const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}\n… (cut)` : s);
@@ -338,7 +339,7 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
     async open({ id, cwd, mode, model, effort, kind, setup, uploads, terminal, owner, emit, ask }) {
       const { query } = await load();
       const at = await on(cwd, setup, owner);
-      if (at.account) emit({ type: 'account', label: at.account });
+      if (at.account) emit({ type: 'account', label: at.account, ...at.paid });
       const queue = []; let wake = null, closed = false;
       async function* input() {
         for (;;) {
@@ -370,6 +371,18 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
         permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
         extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}), ...(kind === 'workflow' ? WORKFLOW_CHAT : kind === 'ticket' ? TICKET_CHAT : {}) } });
       const read = claudeReader(emit);
+      // what each turn used, for spend.js: the SDK's totals at its result, and what the replies said in case none comes
+      let session = id || '', first = true;
+      const seen = new Map(); // by reply id: a reply is told more than once
+      function used(result, uuid = [...seen.keys()].pop()) {
+        const by = {};
+        for (const { model, counts } of seen.values()) by[model] = by[model] ? Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, v + by[model][k]])) : counts;
+        const cumulative = claudeCounts(result?.modelUsage), main = [...seen.values()].findLast((x) => x.main)?.model;
+        seen.clear();
+        if (!Object.keys(cumulative).length && !Object.keys(by).length) return;
+        emit({ type: 'usage', session, claude: { id: uuid, cumulative, turn: main ? { [main]: claudeUsage(result?.usage) } : by, seen: by, first, resumed: !!id } });
+        if (Object.values(cumulative).some((c) => Object.values(c).some(Boolean))) first = false;
+      }
       // was this turn refused because the plan's limit is used up?
       let refused = null, limited = false;
       (async () => {
@@ -377,8 +390,10 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
           for await (const m of q) {
             if (m.type === 'rate_limit_event') { refused = m.rate_limit_info.status === 'rejected' ? m.rate_limit_info : null; continue; }
             if (m.type === 'assistant' && m.error === 'rate_limit' && !m.parent_tool_use_id) limited = true;
-            if (m.type === 'system' && m.subtype === 'init') emit({ type: 'id', id: m.session_id });
+            if (m.type === 'assistant' && m.message?.usage) seen.set(m.message.id, { model: modelName(m.message.model), counts: claudeUsage(m.message.usage), main: !m.parent_tool_use_id });
+            if (m.type === 'system' && m.subtype === 'init') { session = m.session_id; emit({ type: 'id', id: m.session_id }); }
             else if (m.type === 'result') {
+              used(m, m.uuid); // before `idle`: the turn's row is written as it ends
               if (m.is_error && m.subtype !== 'error_during_execution') emit({ type: 'item', item: { id: `r:${m.uuid}`, kind: 'note', text: clip(m.result || m.subtype, 500) } });
               if (m.is_error && (refused || limited || /hit your .{0,30}limit|usage limit reached/i.test(m.result || ''))) {
                 const at = refused?.resetsAt;
@@ -392,8 +407,9 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
               read(m);
             }
           }
+          used();
           if (!closed) emit({ type: 'closed' });
-        } catch (e) { if (!closed) emit({ type: 'closed', error: e.message }); }
+        } catch (e) { used(); if (!closed) emit({ type: 'closed', error: e.message }); }
       })();
       let after = Promise.resolve(); // messages with pictures still being read go out in the order they were sent
       return {
@@ -427,7 +443,7 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
         },
         setMode: (mode) => (kind === 'ticket' ? Promise.resolve() : q.setPermissionMode(PERMISSION[mode])), // the running turn follows it too; the ticket chat stays read-only
         stop: () => q.interrupt().catch(() => {}),
-        close() { closed = true; wake?.(); q.close?.(); at.done(); },
+        close() { used(); closed = true; wake?.(); q.close?.(); at.done(); },
       };
     },
   };

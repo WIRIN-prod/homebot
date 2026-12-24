@@ -124,3 +124,17 @@ test('which account a chat uses: nobody’s own for a team or for another', asyn
   held.clear();
   await assert.rejects(claude({ signedIn: true }), /switched off/);
 });
+
+test('a request to a model through a shared key is counted here, with the chat it says it is from', async (t) => {
+  const provider = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: 'm1', model: 'claude-sonnet-5-6', usage: { input_tokens: 4, output_tokens: 2 } })); }).listen(0, '127.0.0.1');
+  await new Promise((ok) => provider.once('listening', ok));
+  t.after(() => provider.close());
+  const at = `http://127.0.0.1:${provider.address().port}`, used = [];
+  const back = createBack({ token: 'tok', keys: { anthropic: 'real-key' }, mine: async () => true, self: () => at, upstream: { anthropic: at }, spent: (u) => used.push(u) });
+  for (const url of ['/model/anthropic/v1/messages', '/model/anthropic/v1/messages/count_tokens']) {
+    const r = await back({ method: 'POST', url, headers: { 'x-api-key': 'tok', 'x-claude-code-session-id': 's1' }, body: Buffer.from('{"model":"asked"}'), signal: new AbortController().signal });
+    for await (const part of r.body) assert.ok(part.length);
+  }
+  assert.equal(used.length, 1);
+  assert.deepEqual([used[0].model, used[0].input, used[0].output, used[0].session], ['claude-sonnet-5-6', 4, 2, 's1']);
+});

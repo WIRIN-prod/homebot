@@ -1,4 +1,5 @@
 // OpenCode chats, through the server that opencode-server.js runs.
+import { tokens } from './spend.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -358,6 +359,18 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
       const msgs = new Map(), asks = new Map();
       const cards = new Map(), over = new Map(), said = new Map(); // by child session: its card, how it ended, its last words
       let busy = false, stopping = false, closed = false, failure = '', timer = null;
+      // what each model step used, sent as the reply ends. By message: the same step may be heard of twice
+      const spent = new Map(), models = new Map(), opened = Date.now();
+      function count(messageID, t, cost, model = models.get(messageID) || msgs.get(messageID)?.model) {
+        if (!t) return;
+        spent.set(messageID, { model: model ? `${model.providerID}/${model.id}` : '', source: `opencode:${messageID}`, cost: cost || 0,
+          ...tokens({ input: t.input, output: t.output + t.reasoning, reasoning: t.reasoning, cacheRead: t.cache?.read, cacheWrite: t.cache?.write }) });
+      }
+      function flush() {
+        if (!spent.size) return;
+        emit({ type: 'usage', rows: [...spent.values()] });
+        spent.clear();
+      }
       let scrub = scrubber(await secrets(c, location));
       const how = () => ({ cwd: location.directory, scrub });
       const mine = (sid) => sid === sessionID || children.has(sid);
@@ -436,6 +449,8 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         const start = data.findIndex((m, i) => i > 0 && m.type === 'idle');
         const turn = data.slice(0, start < 0 ? data.length : start).reverse();
         for (const m of turn) if (m.type === 'assistant') msgs.set(m.id, structuredClone(m));
+        // for what the events lost; a message from before this process, or copied by a fork, is not this turn's
+        for (const m of turn) if (m.type === 'assistant' && m.time?.created >= opened) count(m.id, m.tokens, m.cost, m.model);
         for (const it of await expand(c, turn.flatMap((m) => messageItems(m, how())), how())) item(it);
         return turn.at(-1)?.type;
       }
@@ -448,6 +463,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         let last;
         try { last = await reconcile(); } catch (e) { console.error(`OpenCode messages: ${e.message}`); }
         if (running.size || closed) return;
+        flush();
         if (failed && last !== 'idle') say(failed);
         else if (lost && last !== 'idle') say('OpenCode stopped before the reply finished.');
         if (failed) emit({ type: 'failed', error: failed });
@@ -503,6 +519,8 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         // an MCP server's question names no session: it goes to a chat working in that folder
         if (type === 'form.created' && sid === 'global') return void (busy && at?.directory === location.directory && raise(question, data.form));
         if (!mine(sid)) return;
+        if (type === 'session.step.started') models.set(data.assistantMessageID, data.model);
+        if (type === 'session.step.ended' || type === 'session.step.failed') count(data.assistantMessageID, data.tokens, data.cost);
         if (type === 'permission.asked') return raise(permission, data);
         if (type === 'form.created') return raise(question, data.form);
         const parent = sid === sessionID ? '' : cards.get(sid)?.id;
@@ -643,6 +661,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         },
         close() {
           closed = true;
+          flush();
           if (terminal && oc.bridge) { if (oc.removeKey) oc.removeKey(sessionID); else fs.rmSync(keyFile(oc.bridge, sessionID), { force: true }); }
           clearTimeout(timer);
           unsubscribe();
