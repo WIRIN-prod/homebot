@@ -17,7 +17,7 @@ const figures = (rows) => rows.reduce((a, r) => {
 export const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`;
 
 export function createUsageReport({ db, spend, workspace, tasks = null, now = Date.now }) {
-  const projectName = (id) => workspace.view().projects.find((p) => p.id === id)?.label || id;
+  const projectName = (id) => workspace.projects().find((p) => p.id === id)?.label || id;
 
   // read as the person asking, so the database says whose names they may have
   const named = async (who, table, sql, ids) => new Map(ids.some(Boolean)

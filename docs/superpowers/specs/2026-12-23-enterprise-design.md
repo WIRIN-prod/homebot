@@ -405,7 +405,7 @@ messages, for 30 minutes:
 | Workspace wake / first creation, p95 | ≤ 5 s / 20 s |
 | Agent service / Postgres memory | ≤ 1 GB each |
 
-These are targets, not yet measured.
+Measured with stand-in agents in [benchmark results](../../benchmark.md): read and write times are not yet met.
 
 ## Retention defaults
 

@@ -60,7 +60,7 @@ export function createTicketDrafts({ workspace, hub, tasks, helpers = { agent: (
       if (open && d.project === project && !again) return open;
       const provider = helpers.agent();
       if (!provider) throw fail(400, `Talking a ticket through needs Claude or OpenCode. ${SET_UP}`);
-      const p = workspace.view().projects.find((x) => x.id === project && x.cwd);
+      const p = workspace.projects().find((x) => x.id === project && x.cwd);
       if (!p) throw fail(400, 'Choose a project that has a folder.');
       const chats = past(d);
       close(d);
@@ -70,7 +70,7 @@ export function createTicketDrafts({ workspace, hub, tasks, helpers = { agent: (
       save();
       return session;
     },
-    owns: (chat) => everyone().some((d) => d.chats?.includes(chat)) || workspace.view().sessions.some((s) => s.newTicket && s.chat === chat),
+    owns: (chat) => everyone().some((d) => d.chats?.includes(chat)) || !!workspace.sessionOf(chat)?.newTicket,
     async tool(chat, name, a = {}) {
       const d = everyone().find((x) => sessionOf(x)?.chat === chat.key);
       if (!d) throw fail(400, 'This works only in the chat beside the New ticket form on the board.');

@@ -9,25 +9,31 @@ const yes = () => true;
 // no accounts (stand-ins and tests): there is nobody to keep anything from
 export const EVERYTHING = { user: undefined, can: yes, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, byRank: () => false, readsOthers: () => false, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes, seeApp: yes, useApp: yes, leadsApp: yes, runsServer: true, home: true };
 
+// every select here is under row-level security: what is listed is what is theirs
+const EVERYTHING_OF = `select (select role from memberships where user_id = $1) as org,
+  (select row_to_json(f) from homebot_first_owner() f) as first,
+  (select json_agg(t) from homebot_teams() t) as teams,
+  (select json_agg(id) from projects) as projects, (select json_agg(id) from open_chats) as sessions,
+  (select json_agg(id) from schedules) as schedules, (select json_agg(id) from notices) as notices,
+  (select json_agg(key) from chats) as chats,
+  -- those in a project of a team this person leads, whoever's they are
+  (select json_agg(c.key) from chats c join projects p on p.org_id = c.org_id and p.id = c.project and p.team_id = c.project_team
+    join homebot_teams() h on h.team_id = p.team_id and h.role = 'admin') as led,
+  (select json_agg(a) from (select id, team_id, user_id from apps) a) as apps`;
+
 export function createAccess({ db, workspace, stored = () => false, saved = async () => {}, appOwners = null }) {
   return async (who) => {
     if (!who) return EVERYTHING;
     await saved(); // so the database holds what memory holds
     await appOwners?.adopt();
-    const found = await db.as(who, async (c) => {
-      const ids = async (sql) => new Set((await c.query(sql)).rows.map((r) => r.id));
-      return {
-        org: (await c.query('select role from memberships where user_id = $1', [who.user])).rows[0]?.role,
-        first: (await c.query('select org_id, user_id from homebot_first_owner()')).rows[0],
-        teams: new Map((await c.query('select team_id, role from homebot_teams()')).rows.map((r) => [r.team_id, r.role])),
-        projects: await ids('select id from projects'), sessions: await ids('select id from open_chats'),
-        schedules: await ids('select id from schedules'), notices: await ids('select id from notices'), chats: await ids('select key as id from chats'),
-        // those in a project of a team this person leads, whoever's they are
-        led: await ids(`select c.key as id from chats c join projects p on p.org_id = c.org_id and p.id = c.project and p.team_id = c.project_team
-          join homebot_teams() h on h.team_id = p.team_id and h.role = 'admin'`),
-        apps: new Map((await c.query('select id, team_id, user_id from apps')).rows.map((r) => [r.id, r])),
-      };
-    });
+    // one statement, so one round trip: this is asked for every request and every open stream
+    const row = await db.as(who, async (c) => (await c.query(EVERYTHING_OF, [who.user])).rows[0]);
+    const found = {
+      org: row.org, first: row.first,
+      teams: new Map((row.teams || []).map((r) => [r.team_id, r.role])),
+      ...Object.fromEntries(['projects', 'sessions', 'schedules', 'notices', 'chats', 'led'].map((k) => [k, new Set(row[k] || [])])),
+      apps: new Map((row.apps || []).map((r) => [r.id, r])),
+    };
     workspace.setFirst?.(found.first?.user_id); // a stand-in has no board
     return person(who.user, { ...found, owner: found.first?.user_id === who.user, home: found.first?.org_id === who.org }, workspace, stored);
   };
@@ -84,16 +90,16 @@ function person(user, { org, owner, home, teams, projects, sessions, schedules, 
     seeNotice: (n) => notices.has(String(n.id)) && ofProject(n),
     // a ticket or a run, by its project; without one it is the owner's
     seeWork(id) {
-      const p = workspace.view().projects.find((x) => x.id === id);
+      const p = workspace.projects().find((x) => x.id === id);
       return p ? me.seeProject(p) : owner;
     },
     useWork(id) {
-      const p = workspace.view().projects.find((x) => x.id === id);
+      const p = workspace.projects().find((x) => x.id === id);
       return p ? me.useProject(p) : writes && owner;
     },
     // what a merge and a deploy are set to do: for whose project it is, or who leads its team
     runsWork(id) {
-      const p = workspace.view().projects.find((x) => x.id === id);
+      const p = workspace.projects().find((x) => x.id === id);
       return p ? writes && me.seeProject(p) && (p.team ? me.leads(p.team) : admin || mine(p)) : writes && owner;
     },
     // a board, by its scope (workspace.boardOf). The boards are the first organisation's, but for your own.
@@ -121,7 +127,7 @@ export const mayWork = (db, workspace) => async (user, project) => {
 // ntfy is one topic, the owner's: what is another person's is not sent there (their page and Android notices reach them)
 export function ownersOnly(send, { workspace, owner, appOwner = () => undefined }) {
   return async (n) => {
-    const by = n.app ? appOwner(n.app)?.user : n.chat ? workspace.chatOwner(n.chat).by : workspace.view().projects.find((p) => p.id === n.project)?.by;
+    const by = n.app ? appOwner(n.app)?.user : n.chat ? workspace.chatOwner(n.chat).by : workspace.projects().find((p) => p.id === n.project)?.by;
     return (!by || by === await owner()) && send(n);
   };
 }

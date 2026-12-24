@@ -8,6 +8,7 @@
 #   | costs: node test/costs-e2e.mjs (the cost screens with known figures; needs `up` first)
 #   | workspaces (real workspace containers: the image, the fence, the limits, sleep and wake)
 #   | agents-real (Claude, Codex and OpenCode in real workspaces, asked by a stand-in model)
+# The benchmark is its own script, with its own names: test/bench.sh
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"

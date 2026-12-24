@@ -1,0 +1,111 @@
+# A second, complete Homebot for test/bench.sh: its own containers, volumes and network namespace, no port on this
+# machine and no way out of it, stand-in agents (no model, no cost), and hard limits that leave the live one room.
+x-env: &env
+  AGENTS_KEY: bench-agents-key-0123
+  TMUXLAB_KEY: bench-token-0123456789
+x-code: &code
+  image: homebot-bench-deps
+  network_mode: service:net # everything talks over 127.0.0.1, as on a real server
+  cpu_shares: 256 # the live Homebot goes first
+  oom_score_adj: 500
+  volumes:
+    - ../../agents:/src/agents:ro
+    - ../../lib:/src/lib:ro
+    - ../../tmuxlab:/src/tmuxlab:ro
+    - ../../apps-runtime:/src/apps-runtime:ro
+    - ../../workspaces:/src/workspaces:ro
+    - .:/src/test/bench:ro
+    - data:/data
+
+services:
+  net:
+    build: { context: ../.., dockerfile: test/bench/Dockerfile }
+    image: homebot-bench-deps
+    command: [sleep, infinity]
+    mem_limit: 32m
+    networks: [shut]
+
+  db:
+    image: postgres:17-alpine
+    network_mode: service:net
+    environment: { POSTGRES_USER: homebot, POSTGRES_PASSWORD: bench-db-password, POSTGRES_DB: homebot }
+    cpus: 4
+    mem_limit: 2g
+    memswap_limit: 2g
+    shm_size: 256m
+    cpu_shares: 256
+    oom_score_adj: 500
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck: { test: [CMD, pg_isready, -h, 127.0.0.1, -U, homebot], interval: 2s, retries: 30 }
+
+  app: # the agent service; seeds the made-up data first
+    <<: *code
+    command: [sh, -c, "node /src/test/bench/seed.mjs && exec node /src/agents/server.js"]
+    cpus: 4
+    mem_limit: 2g
+    memswap_limit: 2g
+    environment:
+      <<: *env
+      AGENTS_FAKE: "1"
+      AGENTS_FAKE_KEPT: "1"
+      AGENTS_STATE: /data/state/workspace.json
+      AGENTS_SEED: /nonexistent
+      AGENTS_UPLOADS: /data/uploads
+      HOME: /data/home
+      DOCS_DIR: /data/docs
+      DATABASE_URL: postgres://homebot:bench-db-password@127.0.0.1:5432/homebot
+      AUTH_SECRET: bench-secret-0123456789
+      DOCS_PASSWORD: bench-passphrase-0123
+      HOMEBOT_SITES: https://localhost:8443
+      TMUXLAB_UPSTREAM: 127.0.0.1:7681
+      # 50 at once for the server and for one team, 25 for one person (the design size)
+      HOMEBOT_LIMIT_AGENTS: "50,50,25"
+      SCALE_USERS: ${SCALE_USERS:-200}
+      SCALE_CHATS: ${SCALE_CHATS:-50}
+      SCALE_ITEMS: ${SCALE_ITEMS:-100}
+      SCALE_TICKETS: ${SCALE_TICKETS:-1800}
+    depends_on: { db: { condition: service_healthy } }
+
+  terminals:
+    <<: *code
+    command: [node, /src/tmuxlab/server.js]
+    cpus: 2
+    mem_limit: 1g
+    environment: { TMUXLAB_TOKEN: bench-token-0123456789, TMUXLAB_SOCKET: bench, TMUXLAB_HOME: /data/tmuxlab, HOST: 127.0.0.1, PORT: 7681, HOME: /data/home, SHELL: /bin/bash, LANG: C.UTF-8 }
+
+  reader:
+    build: ../..
+    image: homebot-bench-reader
+    network_mode: service:net
+    environment: { PORT: 13000, HOSTNAME: 127.0.0.1, DOCS_PASSWORD: bench-passphrase-0123, AUTH_SECRET: bench-secret-0123456789, HOST_DOCS_ROOT: /data/docs }
+    cpus: 1
+    mem_limit: 512m
+    cpu_shares: 256
+    oom_score_adj: 500
+
+  caddy:
+    image: caddy:2
+    network_mode: service:net
+    environment: { <<: *env, HOMEBOT_SITES: "https://localhost:8443", HOMEBOT_APP_SITES: "https://*.localhost:8444", READER_PORT: 13000, AGENTS_PORT: 7690 }
+    volumes: ["../../Caddyfile:/etc/caddy/Caddyfile:ro"]
+    cpus: 2
+    mem_limit: 512m
+    cpu_shares: 256
+    oom_score_adj: 500
+
+  load:
+    <<: *code
+    profiles: [load]
+    command: [node, /src/test/bench/load.mjs]
+    cpus: 2
+    mem_limit: 1g
+    environment:
+      SCALE_USERS: ${SCALE_USERS:-200}
+      DURATION: ${DURATION:-1800}
+      TURN: ${TURN:-30}
+
+networks:
+  shut: { internal: true }
+volumes:
+  data:
+  db:

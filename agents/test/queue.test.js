@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createPipelines } from '../pipelines.js';
 import { costOf, createQueue, createRate, limitsFrom } from '../queue.js';
 import { stopPerson } from '../removal.js';
+import { createServer } from '../server.js';
 import { createWorkspace } from '../workspace.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'queue-'));
@@ -100,6 +101,18 @@ test('a waiting message shows its place, survives a restart and goes exactly onc
   await settle();
   assert.deepEqual(after.sent, ['second\n\nand more']);
   assert.equal(b.shown(two).waiting, undefined);
+});
+
+test('looking at a waiting chat while another in a project runs does not call itself for ever', async (t) => {
+  const dir = tmp(), queue = queueOf(1), hub = fakeHub();
+  const workspace = createWorkspace({ hub, file: path.join(dir, 'workspace.json'), every: 0 });
+  Object.assign(hub, { providers: ['claude'], state: () => ({ state: 'working' }), replying: ((all) => (p) => (p ? all() : []))(hub.replying), guardApps() {}, active: () => [] });
+  workspace.saveProjects([{ id: 'app', label: 'App', cwd: dir }]);
+  createServer({ hub, workspace, queue, key: 'k'.repeat(16) });
+  const [one, two] = ['ann', 'bob'].map((by) => workspace.createSession({ provider: 'claude', cwd: dir, project: 'app', by }));
+  await workspace.send(one.id, { text: 'first' });
+  await workspace.send(two.id, { text: 'second' });
+  assert.match(workspace.view().sessions.find((s) => s.id === two.id).waiting.why, /in line/);
 });
 
 test('a waiting message can be cancelled, and goes with a removed person', async () => {

@@ -61,7 +61,9 @@ export function createDb(url) {
     const own = new URL(url);
     own.username = APP;
     own.password = appPassword(decodeURIComponent(own.password));
-    pool = new pg.Pool({ connectionString: own.href, max: 4, connectionTimeoutMillis: 2000, query_timeout: 30_000 });
+    // every request asks who is asking: 4 connections held 200 people up (test/bench.sh). The wait is also for a free one
+    // jit off: compiling a short query took longer than running it (half a second a search)
+    pool = new pg.Pool({ connectionString: own.href, max: 16, connectionTimeoutMillis: 10_000, query_timeout: 30_000, options: '-c jit=off' });
     pool.on('error', (e) => console.error(`database: ${e.message}`)); // an idle connection that drops is not fatal
   })().catch((e) => { made = null; throw e; });
   const connect = async () => { await ready(); return pool.connect(); };

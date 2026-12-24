@@ -10,12 +10,14 @@ export function createLive(auth, every = 5000) {
     hold(who, end, { ping, chat, still = () => true } = {}) {
       const it = { user: who.user, session: who.id, end, chat };
       open.add(it);
-      const timer = setInterval(async () => {
+      const check = async () => {
         const may = async () => await auth.alive(it.session) && still();
         if (!await may().catch(() => false)) return end(); // what cannot be checked is closed
         ping?.();
-      }, every);
-      return () => { clearInterval(timer); open.delete(it); };
+      };
+      // the first check comes at a random time: streams opened together (a restart) would else all ask at once for ever
+      let timer = setTimeout(() => { check(); timer = setInterval(check, every); }, Math.random() * every);
+      return () => { clearTimeout(timer); open.delete(it); }; // clears either kind
     },
     cut(test) { for (const it of [...open]) if (test(it)) it.end(); },
   };

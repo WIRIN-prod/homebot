@@ -294,7 +294,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     sessionOf: (chat) => (chat ? state.sessions.find((s) => s.chat === chat) : undefined),
     chatOwner: (chat) => api.sessionOf(chat) || chats.get(chat) || {},
     stored: (chat) => recorded.has(chat),
-    saved: async () => { if (tables) save(); await recording; await tables?.saved(); }, // only what changed is written
+    saved: async () => { if (tables && !tables.holds?.('workspace.json')) save(); await recording; await tables?.saved(); }, // only what changed is written
     ownSchedule(id, by) { const sc = state.schedules.find((x) => x.id === id); if (sc) { sc.by = by; save(); } },
     // a removed or suspended person: their replies and waits end, and their scheduled messages stay but do not run
     stopFor(user, why = 'Its owner was removed or suspended.') {
@@ -331,6 +331,9 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (!state.schedules.some((x) => x.id === id)) throw fail(404, 'That is not scheduled any more.');
       state.schedules = state.schedules.filter((x) => x.id !== id); save();
     },
+    // the list alone: what the queue's counters read. view() asks the queue for its lines, so they must not build it
+    projects: () => state.projects,
+    sessions: () => state.sessions, // as they are kept: view() adds what each is doing now
     view() {
       const queued = (s) => { const why = s.waiting.error || line?.say(`chat:${s.id}`) || 'Waiting to start.'; return { line: why, waiting: { text: s.waiting.text, why, stuck: !!s.waiting.error } }; };
       return { schedules: state.schedules, projects: state.projects, sessions: state.sessions.map((s) => ({ ...s, ...(busy.has(s.id) ? { state: 'working', line: '' } : hub.state(s.chat)), ...(s.resume ? { line: line?.say(`chat:${s.id}`) || 'Waiting for the usage limit to reset' } : {}), ...(s.waiting ? queued(s) : {}) })) };

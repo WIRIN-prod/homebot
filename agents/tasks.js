@@ -255,7 +255,14 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const nodeOf = (t, id) => t.workflow.nodes.find((n) => n.id === id);
   // who does the work of a step now: the builder, while it fixes what the step found. All of it runs on the step's own record (fix: true).
   const actor = (t, id) => nodeOf(t, t.steps[id]?.fix ? nodeOf(t, id).back : id);
-  const children = (t) => state.tasks.filter((x) => x.parent === t.id);
+  // while a whole board is being told, who is inside whom is looked up once, not by reading every ticket for each one
+  let inside = null;
+  const children = (t) => (inside ? [...(inside.get(t.id) || [])] : state.tasks.filter((x) => x.parent === t.id));
+  const indexed = (work) => {
+    inside = new Map();
+    for (const x of state.tasks) { if (!inside.has(x.parent)) inside.set(x.parent, []); inside.get(x.parent).push(x); }
+    try { return work(); } finally { inside = null; }
+  };
   const notesFile = (t, id) => path.join(t.cwd, NOTES, `${id}.md`);
   // the sessions of a step: one for each sub-ticket being built at once, else the step's own record
   const records = (s) => s.open || [s];
@@ -264,7 +271,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     for (const [id, s] of Object.entries(t.steps || {})) for (const r of records(s)) if (r.chat && r.chat === chat) return [id, r, s];
     return undefined;
   };
-  const ticketOfChat = (chat) => state.tasks.find((t) => t.chats?.includes(chat) || stepChat(t, chat));
+  const ticketOfChat = (chat) => state.tasks.find((t) => t.chats?.includes(chat) || (t.steps && stepChat(t, chat)));
   for (const t of state.tasks) {
     for (const step of Object.values(t.steps || {})) {
       if (step.open) step.open = step.open.filter((r) => r.chat || r.state !== 'running'); // one that never got its chat is started again
@@ -348,7 +355,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const at = `${t.id}/${id}`, stop = new AbortController();
     if (checking.has(at)) return;
     checking.set(at, stop);
-    const command = workspace.view().projects.find((p) => p.id === t.project)?.test || '';
+    const command = workspace.projects().find((p) => p.id === t.project)?.test || '';
     workAt(t).then((w) => w.checkBranch(t.cwd, command, { signal: stop.signal, tested: t.tested || '' }))
       .catch((e) => ({ ok: false, broken: true, text: `Homebot could not check the branch: ${e.message}` })) // not checked is not passed
       .then((r) => {
@@ -615,7 +622,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // A step starts when the one queue (queue.js) lets it: the board's own limits are part of what it asks for.
   let line = null;
   const jobId = (t, id) => `step:${t.id}:${id}`;
-  const teamOf = (project) => workspace.view().projects.find((p) => p.id === project)?.team || '';
+  const teamOf = (project) => workspace.projects().find((p) => p.id === project)?.team || '';
   function admit(t, id) {
     const s = t.steps[id], fits = () => !t.stopped && t.steps[id] === s && ['waiting', 'running'].includes(s.state) && !noRoom(t, actor(t, id).column);
     if (!line) return fits() ? () => {} : null;
@@ -671,7 +678,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     }
     if ('project' in f) {
       if (t?.steps && f.project !== t.project) throw fail(409, 'This ticket has run; it stays on its project.');
-      if (!workspace.view().projects.some((p) => p.id === f.project && p.cwd)) throw fail(400, 'Choose a project that has a folder.');
+      if (!workspace.projects().some((p) => p.id === f.project && p.cwd)) throw fail(400, 'Choose a project that has a folder.');
       if (t && scope !== scopeOf(t)) throw fail(409, 'A ticket stays on its board. Add it again in that project.');
       out.project = f.project;
     }
@@ -723,7 +730,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (!wf) throw fail(400, `A ${typeOf(t).name} has no workflow of its own: it is worked inside its parent. Give it a workflow to run it alone.`);
     for (let up = t.parent && find(t.parent); up; up = up.parent && find(up.parent)) if (stateOf(up) === 'running') throw fail(409, `#${up.n} is running and works through this ticket itself.`);
     if (onBoard(scopeOf(t)).filter((x) => stateOf(x) === 'running').length >= 10) throw fail(409, 'Ten tickets are already running. Wait for one to finish.');
-    const p = workspace.view().projects.find((x) => x.id === t.project && x.cwd);
+    const p = workspace.projects().find((x) => x.id === t.project && x.cwd);
     if (!p) throw fail(400, 'The ticket’s project has no folder.');
     starting.add(t.id);
     try {
@@ -889,7 +896,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const own = ticketOfChat(chat.key), by = own ? own.startedBy : workspace.sessionOf(chat.key)?.by;
     const may = async (project) => !reach || !by || reach(by, project);
     const cwd = path.resolve(chat.cwd || '/');
-    const found = own ? [{ id: own.project }] : workspace.view().projects.filter((x) => x.cwd && (cwd === path.resolve(x.cwd) || cwd.startsWith(`${path.resolve(x.cwd)}/`))).sort((a, b) => b.cwd.length - a.cwd.length);
+    const found = own ? [{ id: own.project }] : workspace.projects().filter((x) => x.cwd && (cwd === path.resolve(x.cwd) || cwd.startsWith(`${path.resolve(x.cwd)}/`))).sort((a, b) => b.cwd.length - a.cwd.length);
     let p;
     for (const x of found) if (await may(x.id)) { p = x; break; }
     if (!p) throw fail(400, 'This chat is not in a project, so it has no board. Open the chat in a project folder.');
@@ -899,19 +906,21 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const NO_REACH = 'Whoever started it can no longer work in this project.';
   const standing = () => state.tasks.filter((t) => t.steps).map((t) => ({ told: !t.stopped && toldAlready(t), id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' }));
   const needy = (list) => new Set(list.filter((x) => x.state === 'needs').map((x) => x.id));
-  let needing = needy(standing()); // what already waited when the service started is not news
+  let needing = needy(indexed(standing)); // what already waited when the service started is not news
 
   const api = {
     runIn(fn) { placeFor = fn; }, // with workspaces: fn(project, user) is the workspace a ticket of that project works in
     queueWith(queue) { line = queue; },
     // every board in use, by scope; `board` and `workflows` are the owner's (the server shows each person their own)
     view() {
-      const scopes = new Set(['', ...workspace.view().projects.map((p) => workspace.boardOf(p.id))]);
+      const scopes = new Set(['', ...workspace.projects().map((p) => workspace.boardOf(p.id))]);
       return { board: state.board, workflows: state.workflows, boards: Object.fromEntries([...scopes].map((s) => [s, api.boardView(s)])),
-        tasks: state.tasks.map(brief), ready: !!(homebot && key) };
+        tasks: indexed(() => state.tasks.map(brief)), ready: !!(homebot && key) };
     },
     boardView: (scope = '') => { const { board, workflows } = boardAt(scope); return { board, workflows }; },
     projectOf: (id) => get(id).project,
+    // the tickets as they are kept, for who only needs their project or folder: view() works out every card
+    all: () => state.tasks,
     runId: (id) => get(id).runId,
     // one ticket with its steps' reports and the tickets inside it
     detail(id) {
@@ -943,7 +952,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     owns: (chat) => !!ticketOfChat(chat),
     // tickets as the page wants them. One that started needing you since the last call gets its notice here: pages and apps call this every few seconds.
     news() {
-      const list = standing();
+      const list = indexed(standing);
       for (const x of list) if (x.state === 'needs' && !x.told && !needing.has(x.id)) notices?.add({ kind: 'blocked', title: `Needs you: ${x.name}`, text: x.line, url: `/?s=${x.id}`, session: x.id, project: find(x.id)?.project });
       needing = needy(list);
       return list.map(({ told, ...x }) => x);

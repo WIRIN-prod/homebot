@@ -96,13 +96,14 @@ async function parallelPart(text, cwd, use) {
 }
 
 // A stand-in provider for tests and the test copy: no model, no cost. The words in a message pick what it does.
-export function fakeProvider(name) {
+// `kept`: the chats the database has a copy of, listed too (the benchmark copy, as workspaces list theirs)
+export function fakeProvider(name, kept = null) {
   const chats = new Map();
   let n = 0;
   const off = new Set(); // MCP servers switched off
   const blank = (chatId, cwd) => ({ id: chatId, title: '', cwd, created: Date.now(), updated: Date.now(), items: new Map() });
   return {
-    async list() { return [...chats.values()].map(({ items, ...c }) => c); },
+    async list() { return [...chats.values()].map(({ items, ...c }) => c).concat((await kept?.() || []).filter((c) => !chats.has(c.id))); },
     async usage() {
       if (name === 'opencode') return []; // no subscription, no limit
       if (name === 'codex') throw new Error('Sign in to Codex again: codex login --device-auth');
@@ -122,7 +123,8 @@ export function fakeProvider(name) {
       chats.set(copy.id, copy);
       return copy.id;
     },
-    async version(id) { const c = chats.get(id); return c ? `${c.updated}:${JSON.stringify([...c.items.values()]).length}` : ''; },
+    // undefined: not one of these, so the database's copy is what there is
+    async version(id) { const c = chats.get(id); return c ? `${c.updated}:${JSON.stringify([...c.items.values()]).length}` : undefined; },
     async history(id) { return [...(chats.get(id)?.items.values() || [])]; },
     async open({ id, cwd, kind, mode, uploads, emit, ask }) {
       const chatId = id || `${name}-${Date.now().toString(36)}-${++n}`;
@@ -183,6 +185,15 @@ export function fakeProvider(name) {
           if (stopped) return;
           say(made.startsWith('{') ? 'It is ready: the card above has what is left.' : 'Okay, I did not create it.');
           emit({ type: 'state', state: 'idle' }); return;
+        }
+        const long = /^stream (\d+)$/.exec(text); // the benchmark's reply: half a minute of words, each saying when it left
+        if (long) {
+          for (let k = 0; k < long[1] * 2 && !stopped; k++) {
+            item({ id: `a${++n}`, kind: 'assistant', text: `tick ${Date.now()}` });
+            await new Promise((r) => setTimeout(r, 500));
+          }
+          if (!stopped) emit({ type: 'state', state: 'idle' });
+          return;
         }
         if (/wait/.test(text) && !step(text)) return; // a step's prompt says "waits for"
         if (board.tool && (step(text) || /^My answers:/.test(text))) { // on the staging stack it plays its part of a ticket

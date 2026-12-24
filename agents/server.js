@@ -119,7 +119,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const live = createLive(auth, streamCheck);
   const record = createAudit(auth && db?.query ? db : null);
   const addressOf = (req) => String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim();
-  const projectTeam = (id) => id && workspace.view().projects.find((p) => p.id === id)?.team;
+  const projectTeam = (id) => id && workspace.projects().find((p) => p.id === id)?.team;
   // with accounts, the database says who may see what: without it nothing owned is served
   const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
   const secrets = auth && db ? createSecrets({ db, access, record, file: keyFile, env: masterKey }) : null;
@@ -150,7 +150,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const roleOf = (who) => { if (!db) throw fail(503, 'What you may do cannot be checked without the database.'); return roleFor(db, who); };
   const refused = (permission, why = reason(permission)) => Object.assign(fail(403, why), { permission });
   // the role says what kind of thing; what is the server's own is also only the first organisation's
-  const holds = async (who, permission, role) => may(role || await roleOf(who), permission) && (!SERVER_WIDE.includes(permission) || (await access(who)).home);
+  const holds = async (who, permission, role) => may(role || await roleOf(who), permission) && (!SERVER_WIDE.includes(permission) || await inHome(who));
+  // the organisation this server belongs to. Asked for on its own: all that someone may see is far more to read
+  const inHome = async (who) => (!auth ? true : db ? (await db.query('select org_id from homebot_first_owner()'))[0]?.org_id === who.org : (await access(who)).home);
   // what goes to an agent never carries a value from the secret store
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data, res.toAgent ? (k, v) => (typeof v === 'string' ? hideKnown(v) : v) : undefined)); };
 
@@ -180,9 +182,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // a request may name only the folder of a project, chat or ticket (or one inside it), or the library's top folder itself
   // the projects, open chats and tickets this person sees; write: only those they may also change things in
   const places = (me, write = false) => {
-    const w = workspace.view();
+    const w = { projects: workspace.projects(), sessions: workspace.sessions() };
     return [...w.projects.filter(write ? me.useProject : me.seeProject), ...w.sessions.filter((s) => (write ? me.writeChat : me.seeChat)(s.chat, s)),
-      ...(tasks?.view?.().tasks || []).filter((t) => (write ? me.useWork : me.seeWork)(t.project))].filter((x) => x.cwd);
+      ...(tasks?.all() || []).filter((t) => (write ? me.useWork : me.seeWork)(t.project))].filter((x) => x.cwd);
   };
   const known = (cwd, me, write) => {
     if (!spaces.isolated && !apart(cwd)) return false;
@@ -196,24 +198,24 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // board and pipelines have the project's own, everything else is the person's.
   const placeFor = (who, me, cwd) => {
     if (!spaces.isolated) return host;
-    const w = workspace.view(), at = path.resolve(cwd), holds = (x) => !!x.cwd && within(at, path.resolve(x.cwd));
+    const w = { projects: workspace.projects(), sessions: workspace.sessions() }, at = path.resolve(cwd), holds = (x) => !!x.cwd && within(at, path.resolve(x.cwd));
     // a project's own folder is each person's copy; only what the board made apart from it is the project's
     const shared = new Set(w.projects.map((p) => p.cwd && path.resolve(p.cwd)));
     const own = w.sessions.some((s) => !boardOnly(s) && me.mine(s) && holds(s));
-    const work = !own && [...w.sessions.filter(boardOnly), ...(tasks?.view?.().tasks || [])].find((x) => me.seeWork(x.project) && holds(x) && !shared.has(path.resolve(x.cwd)));
+    const work = !own && [...w.sessions.filter(boardOnly), ...(tasks?.all() || [])].find((x) => me.seeWork(x.project) && holds(x) && !shared.has(path.resolve(x.cwd)));
     const team = work && projectTeam(work.project);
     return spaces.of(who, team ? { project: work.project, team } : null);
   };
   const ownFolder = (cwd) => { if (typeof cwd === 'string' && cwd && !apart(cwd)) throw fail(400, 'That folder belongs to an app.'); };
 
   // the folders you work in, for what is set up per project
-  const folders = (me) => { const w = workspace.view(); return [...new Set([...w.projects.filter(me.useProject), ...w.sessions.filter((s) => me.writeChat(s.chat, s))].map((x) => x.cwd).filter((c) => c && (spaces.isolated || (isFolder(c) && apart(c)))))]; };
+  const folders = (me) => { const w = { projects: workspace.projects(), sessions: workspace.sessions() }; return [...new Set([...w.projects.filter(me.useProject), ...w.sessions.filter((s) => me.writeChat(s.chat, s))].map((x) => x.cwd).filter((c) => c && (spaces.isolated || (isFolder(c) && apart(c)))))]; };
   const acting = db && actingAs(db, access);
   // Auto mode and the project are checked where work starts, whatever started it: a message, a schedule, a board step
   const permit = async ({ by, project, mode }) => {
     if (!acting) throw fail(503, 'Who may do this cannot be checked without the database.');
     const me = await acting(by);
-    const p = project && workspace.view().projects.find((x) => x.id === project);
+    const p = project && workspace.projects().find((x) => x.id === project);
     if (!me?.can('chat') || (mode === 'auto' && !me.can('auto')) || (p && !me.useProject(p))) throw fail(403, 'Whoever this is for may no longer start this.');
     return me;
   };
@@ -236,7 +238,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   if (billing) { hub.onUsage?.(billing.turn); helpers.onUsage?.(billing.question); }
   const usageReport = spend && createUsageReport({ db, spend, workspace, tasks });
   // how much may be used (budgets.js): asked before every turn and question
-  const budgets = spend && createBudgets({ db, spend, notices, projects: () => workspace.view().projects, halt: (key, why) => hub.halt(key, why),
+  const budgets = spend && createBudgets({ db, spend, notices, projects: () => workspace.projects(), halt: (key, why) => hub.halt(key, why),
     running: () => (hub.providers || []).flatMap((p) => hub.replying(p)).map((c) => ({ key: c.key, who: billing.billOf(c) })) });
   if (budgets) {
     spend.onRecorded(budgets.recorded);
@@ -274,7 +276,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const org = (await db.query('select homebot_org_of($1) as id', [user]))[0].id;
     if (!org) throw fail(403, 'Whoever this chat is may no longer use Homebot.');
     const who = { org, user };
-    return appsFor(apps, await access(who), appOwners, { who, team: workspace.view().projects.find((p) => p.id === workspace.sessionOf(key)?.project)?.team });
+    return appsFor(apps, await access(who), appOwners, { who, team: workspace.projects().find((p) => p.id === workspace.sessionOf(key)?.project)?.team });
   });
 
   // whose an agent's tool call is, for the audit log
@@ -297,13 +299,13 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   });
 
   // a project the person may not start a chat or a ticket in is, to them, not there
-  const useProject = (mine, id) => { if (id && workspace.view().projects.some((p) => p.id === id && !mine.useProject(p))) throw fail(400, 'No such project.'); };
+  const useProject = (mine, id) => { if (id && workspace.projects().some((p) => p.id === id && !mine.useProject(p))) throw fail(400, 'No such project.'); };
   const onBoard = (chat) => !!(tasks?.owns(chat) || drafts?.owns(chat) || ticketDrafts?.owns(chat));
   const boardOnly = (s) => !!(s.ticket || s.workflow || s.newTicket);
   // the board's tickets, and what waits for your OK to deploy: its ticket needs you, or the run itself when it was started by hand
   const boardNews = () => {
     const list = tasks?.news() || [];
-    const projects = new Map((tasks?.view?.().tasks || []).map((t) => [t.id, t.project]));
+    const projects = new Map((tasks?.all() || []).map((t) => [t.id, t.project]));
     for (const { project, ...w } of pipelines?.waiting() || []) {
       projects.set(w.id, projects.get(w.id) ?? project);
       const t = list.find((x) => x.id === w.id);
@@ -320,7 +322,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   };
   // a board's workflows, columns and types
   const myBoard = (me, scope, write) => {
-    const listed = scope === '' || scope === me.user || workspace.view().projects.some((p) => workspace.boardOf(p.id) === scope);
+    const listed = scope === '' || scope === me.user || workspace.projects().some((p) => workspace.boardOf(p.id) === scope);
     if (!listed || !me.seeBoard(scope)) throw fail(404, 'No such board.');
     if (write && !me.useBoard(scope)) throw fail(403, 'You may see this board, not change it.');
     return scope;
@@ -331,7 +333,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const names = new Map(who && teams ? (await teams.list(who)).teams.map((t) => [t.id, t.name]) : []);
     const all = Object.fromEntries([...new Set([own, ...Object.keys(view.boards)])].filter(me.seeBoard)
       .map((scope) => [scope, { ...tasks.boardView(scope), name: names.get(scope) || (scope === own ? 'My board' : scope === '' ? 'The owner’s board' : 'Another person’s board') }]));
-    const scopes = Object.fromEntries(workspace.view().projects.filter(me.seeProject).map((p) => [p.id, workspace.boardOf(p.id)]));
+    const scopes = Object.fromEntries(workspace.projects().filter(me.seeProject).map((p) => [p.id, workspace.boardOf(p.id)]));
     return { ...view, ...tasks.boardView(own), own, boards: all, scopes, tasks: view.tasks.filter((t) => me.seeWork(t.project)) };
   }
 
@@ -348,7 +350,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (write && !me.writeChat(id)) throw fail(403, 'This is someone else’s chat: you can read it, not write in it.');
   };
   const mySession = (me, id) => {
-    const s = workspace.view().sessions.find((x) => x.id === id);
+    const s = workspace.sessions().find((x) => x.id === id);
     if (!s || !me.seeChat(s.chat, s)) throw fail(404, 'That session is closed.');
     if (!me.writeChat(s.chat, s)) throw fail(403, 'This is someone else’s chat: you can read it, not write in it.');
     return s;
@@ -356,7 +358,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // what a page is told of an open chat: whether they may write in it, and whether they may share it
   const shown = (me, s) => {
     if (!me.user) return s;
-    const project = workspace.view().projects.find((p) => p.id === s.project);
+    const project = workspace.projects().find((p) => p.id === s.project);
     const write = me.writeChat(s.chat, s);
     const unnamed = !write && !!s.chat && me.byRank(s.chat, s);
     return { ...s, ...(unnamed ? { name: OTHERS_CHAT, line: undefined, byRank: true } : {}), ...(write ? {} : { readOnly: true, ask: undefined, resume: undefined, waiting: undefined }), ...(s.team ? { shared: true } : {}), ...(write && me.mine(s) && project?.team && !boardOnly(s) ? { canShare: true } : {}) };
@@ -408,7 +410,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     try {
       who = await auth.who(req.headers);
       if (who) can = allowed(await roleOf(who));
-      if (who && !(await access(who)).home) can = can.filter((p) => !SERVER_WIDE.includes(p));
+      if (who && !await inHome(who)) can = can.filter((p) => !SERVER_WIDE.includes(p));
     } catch (e) { if (!pages) throw e; who = null; }
     if (!pages) {
       const h = (name) => req.headers[name];
@@ -519,7 +521,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     get('/api/secrets', 'secrets', async ({ res, who, me }) => {
       const mine = await me(), rows = await secrets.list(who);
       const places = secretPlaces(mine, who, {
-        teams: teams ? (await teams.list(who)).teams : [], projects: workspace.view().projects,
+        teams: teams ? (await teams.list(who)).teams : [], projects: workspace.projects(),
         apps: apps ? (await apps.list()).filter((a) => !a.notMoved) : [],
       });
       send(res, 200, secretsView(rows, places));
@@ -761,7 +763,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     send(res, 200, { chats });
   });
   get('/api/build', 'see', async ({ res, url, me, who }) => {
-    const mine = await me(), p = workspace.view().projects.find((x) => x.id === url.searchParams.get('project') && mine.seeProject(x));
+    const mine = await me(), p = workspace.projects().find((x) => x.id === url.searchParams.get('project') && mine.seeProject(x));
     send(res, 200, { build: p?.cwd && p.build ? await placeFor(who, mine, p.cwd).latestBuild(p.cwd, p.build) : null });
   });
   get('/api/workspace', 'see', async ({ res, me }) => { // the chats of a ticket's run come apart from yours
@@ -783,7 +785,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const spaceNamed = async (who, mine, id, write = false) => {
     if (!spaces.isolated) { if (id) throw fail(404, 'No such workspace.'); return null; }
     if (!id) return spaces.of(who);
-    const p = workspace.view().projects.find((x) => x.id === id && x.team && mine.useProject(x));
+    const p = workspace.projects().find((x) => x.id === id && x.team && mine.useProject(x));
     if (!p) throw fail(404, 'No such workspace.');
     if (write && !mine.leads(p.team)) throw fail(403, 'Only a team administrator can change a team project’s workspace.');
     return spaces.of(who, { project: p.id, team: p.team });
@@ -798,7 +800,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   });
   // an upload goes where the chat it is for runs: a team project's board chat has the project's workspace
   const uploadPlace = async (who, mine, id) => {
-    const s = id && workspace.view().sessions.find((x) => x.id === id);
+    const s = id && workspace.sessions().find((x) => x.id === id);
     if (!s) return spaces.of(who);
     if (!mine.writeChat(s.chat, s)) throw fail(404, 'That session is closed.');
     const team = boardOnly(s) && projectTeam(s.project);
@@ -818,7 +820,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   });
   const inFolder = async (url, me) => folder(url.searchParams.get('cwd'), await me());
   // in a workspace, what an agent offers is what it offers there, with that person's account
-  const askedBy = (who, cwd) => (who ? { by: who.user, project: cwd ? workspace.view().projects.find((p) => p.cwd && within(path.resolve(cwd), path.resolve(p.cwd)))?.id : undefined } : undefined);
+  const askedBy = (who, cwd) => (who ? { by: who.user, project: cwd ? workspace.projects().find((p) => p.cwd && within(path.resolve(cwd), path.resolve(p.cwd)))?.id : undefined } : undefined);
   const forMe = (who, cwd) => (spaced ? askedBy(who, cwd) : undefined); // whose workspace to ask in
   get('/api/catalog', 'see', async ({ res, url, me, who }) => {
     const cwd = await inFolder(url, me);
@@ -1064,7 +1066,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   post('/api/projects', 'chat', async ({ res, me, input }) => {
     const { projects } = await input();
     if (Array.isArray(projects)) for (const p of projects) ownFolder(p?.cwd);
-    workspace.saveProjects(mergeProjects(await me(), workspace.view().projects, projects));
+    workspace.saveProjects(mergeProjects(await me(), workspace.projects(), projects));
     send(res, 200, {});
   });
   post('/api/sessions', 'chat', async ({ res, me, who, input }) => {
@@ -1094,7 +1096,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   session('close', (id) => { workspace.closeSession(id); return {}; });
   session('', (id, b, mine, who) => {
     if (b.shared !== undefined) {
-      const s = workspace.view().sessions.find((x) => x.id === id);
+      const s = workspace.sessions().find((x) => x.id === id);
       if (typeof b.shared !== 'boolean' || boardOnly(s)) throw fail(400, 'Bad request.');
       if (!mine.mine(s)) throw fail(403, 'Only whoever started a chat can share it.');
     }
@@ -1322,7 +1324,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const isolated = !fake && !!DATABASE_URL && !hostKept;
   const spaced = isolated ? createSpaceAgents() : null;
   const uploads = spaced ? SPACE_UPLOADS : process.env.AGENTS_UPLOADS || UPLOADS;
-  const hub = createHub(spaced ? spaced.providers : fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone });
+  const hub = createHub(spaced ? spaced.providers : fake ? Object.fromEntries(['claude', 'codex', 'opencode'].map((a) => [a, fakeProvider(a, process.env.AGENTS_FAKE_KEPT && (() => hub.kept(a)))])) : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
@@ -1338,7 +1340,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
   const working = () => hub.active().map(({ chat, title }) => tasks.nameOf(chat) || workspace.view().sessions.find((s) => s.chat === chat)?.name || title);
-  const pipelines = createPipelines({ projects: () => workspace.view().projects, busy: working, apps: apps.old, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), ...held('pipelines.json') });
+  const pipelines = createPipelines({ projects: () => workspace.projects(), busy: working, apps: apps.old, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), ...held('pipelines.json') });
   setInterval(() => pipelines.sweep(), 60_000).unref();
   setInterval(() => pipelines.quiet().catch((e) => console.error(e.message)), 5000).unref();
   const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree: host.addWorktree, pullRequest: host.pullRequest, merged: pipelines.merged, checkBranch, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), ...held('tasks.json'), reach: DATABASE_URL ? mayWork(db, workspace) : null });

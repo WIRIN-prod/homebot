@@ -45,9 +45,8 @@ export const roleOf = ({ org, teams }) => (org === 'admin' || org === 'viewer' ?
 
 // asked at every request, so a changed role counts from the next one
 export const roleFor = (db, who) => db.as(who, async (c) => {
-  const { rows: [mine] } = await c.query('select role from memberships where user_id = $1', [who.user]);
-  const teams = (await c.query('select role from homebot_teams()')).rows.map((r) => r.role);
-  return roleOf({ org: mine?.role, teams });
+  const { rows: [mine] } = await c.query('select (select role from memberships where user_id = $1) as org, (select json_agg(role) from homebot_teams()) as teams', [who.user]);
+  return roleOf({ org: mine?.org, teams: mine?.teams || [] });
 });
 
 export const reason = (permission) => (may('viewer', permission) || may('member', permission) ? 'Your role may look, not change this. Ask an administrator.'

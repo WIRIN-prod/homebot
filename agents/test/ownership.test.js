@@ -202,3 +202,14 @@ test('today’s workspace.json and chats move over with nothing lost, and back',
   // and over once more, from the file as it now is
   assert.deepEqual(await createTables(db, dir).load('workspace.json'), changed);
 });
+
+test('many changes at once are written together, and the last one is what is kept', { skip: !url }, async (t) => {
+  const s = await setup(t);
+  const state = { projects: [], sessions: [], schedules: [] };
+  const keep = s.tables.keeper('workspace.json'), save = () => keep(state, () => {});
+  await s.tables.load('workspace.json');
+  for (let n = 0; n < 50; n++) { state.projects = [{ id: 'many', label: `name ${n}`, cwd: s.dir }]; save(); }
+  await s.tables.saved();
+  assert.equal(s.tables.holds('workspace.json'), true);
+  assert.deepEqual(await s.sql("select body->>'label' as label from projects where id = 'many'"), [{ label: 'name 49' }]);
+});

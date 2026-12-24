@@ -102,7 +102,7 @@ test('a project folder need only exist in the workspace for a chat to open there
 test('a team project’s run works in the project’s workspace with that project’s secrets, a private one in its owner’s', { skip: !url }, async (t) => {
   const made = [], fns = {};
   const spaces = { isolated: true, of: (who, team = null) => { const s = { id: team ? `p:${team.project}` : `u:${who.user}`, team }; made.push(s); return s; }, stop: async () => {} };
-  const stub = (name) => ({ guard() {}, runIn: (fn) => { fns[name] = fn; }, view: () => ({ tasks: [], pipelines: {}, runs: [] }), waiting: () => [], byTicket: () => ({}), tool: async () => '', boardView: () => ({}), projectOfPr: () => '' });
+  const stub = (name) => ({ guard() {}, runIn: (fn) => { fns[name] = fn; }, view: () => ({ tasks: [], pipelines: {}, runs: [] }), all: () => [], waiting: () => [], byTicket: () => ({}), tool: async () => '', boardView: () => ({}), projectOfPr: () => '' });
   const s = await setup(t, { server: { masterKey: Buffer.alloc(32, 7).toString('base64'), spaces, tasks: stub('tasks'), pipelines: stub('pipelines') } });
   await s.json(s.admin, '/api/projects', { projects: [project('red-app', s.folder('red'), s.red), project('mine', s.folder('mine'))] });
   for (const [kind, owner, name, value] of [['project', 'red-app', 'DEPLOY_TOKEN', 'red-token-1234'], ['project', 'red-app', 'ANTHROPIC_API_KEY', 'sk-model-key'], ['project', 'red-app', 'dotted.name', 'x1234567'], ['team', s.red, 'TEAM_ONLY', 'team-value-1234']]) {

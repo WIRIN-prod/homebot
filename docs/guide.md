@@ -558,6 +558,10 @@ systemctl --user start homebot-agents
 
 **Back:** stop the agent service, run `agents/upgrade.js back` the same way, and start it. It only works while you are the only person. What you did in the workspace meanwhile stays in the workspace. Running `run` again copies the server's files over once more; project folders the workspace already had are set aside under `before-upgrade-…` there, and the whole workspace is in the backup.
 
+## Benchmark
+
+Run `test/bench.sh quick` before each release. It starts a second Homebot in Docker with made-up data (200 people) and stand-in agents, loads it for two minutes and removes it; no model is asked, and the live Homebot is not touched. It prints each target from the design note, met or not, and fails if one is missed. It needs about 10 GB of free memory and stops by itself if free memory falls under 3 GB. `test/bench.sh` alone is the full 30-minute run, and `node test/bench/memory.mjs` measures what a workspace and an idle agent take. The last results are in [benchmark.md](benchmark.md).
+
 ## Requirements
 
 - Docker Engine and Docker Compose v2

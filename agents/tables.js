@@ -53,8 +53,14 @@ export function createTables(db, dir) {
     const rows = Object.fromEntries(Object.entries(tables).map(([table, bodies]) => [table, bodies.map((body, pos) => ({ pos, body }))]));
     return file.json(rows);
   }
-  // a copy as it is now: what is in memory goes on changing while this waits its turn
-  const rewrite = (name) => { const copy = structuredClone(latest.get(name)); then(() => writeAll(name, copy)); };
+  // One write waits for each file at most, and takes its copy when its turn comes, so it holds every change made
+  // meanwhile. One write for each change fell behind, and every permission check waits for what is still to be written.
+  const due = new Set();
+  const rewrite = (name) => {
+    if (due.has(name)) return;
+    due.add(name);
+    then(() => { due.delete(name); return writeAll(name, structuredClone(latest.get(name))); });
+  };
 
   function save(name, state, writeFile) {
     latest.set(name, state);
@@ -75,6 +81,7 @@ export function createTables(db, dir) {
   return {
     owner,
     load,
+    holds: (name) => moved.has(name),
     // how one module of the service keeps its state
     keeper: (name) => (state, writeFile) => save(name, state, writeFile),
     notices: async () => read('notices'),

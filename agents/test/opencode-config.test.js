@@ -137,7 +137,7 @@ test('the routes: no secret in any answer, and only your own projects', async (t
   const { home, config, now } = setup();
   const project = path.join(home, 'project');
   fs.mkdirSync(project);
-  const workspace = { view: () => ({ projects: [{ cwd: project }], sessions: [] }) };
+  const workspace = { projects: () => [{ cwd: project }], sessions: () => [] };
   const server = createServer({ hub: {}, workspace, key: 'test-key-0123456789', opencodeConfig: config });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());

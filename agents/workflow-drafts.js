@@ -129,7 +129,7 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
       save();
       return session;
     },
-    owns: (chat) => Object.values(state.drafts).some((d) => d.chats?.includes(chat)) || workspace.view().sessions.some((s) => s.workflow && s.chat === chat),
+    owns: (chat) => Object.values(state.drafts).some((d) => d.chats?.includes(chat)) || !!workspace.sessionOf(chat)?.workflow,
     // what a step can be set to here, for the pickers and for the chat
     async options(scope = '') {
       const ready = helpers.ready();
