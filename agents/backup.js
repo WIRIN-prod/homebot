@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { checkAudit } from './audit-check.js';
 import { createAudit } from './audit.js';
+import { readLedger } from './data-delete.js';
 import { createDb, migrate } from './db.js';
 import { keyFile, keyId, keyRing } from './secrets.js';
 
@@ -221,7 +222,7 @@ async function writeSet(o, dir, key) {
 
   const inside = (file) => { const rel = path.relative(o.state, path.resolve(file)); return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null; };
   if (path.resolve(o.target) === path.resolve(o.state) || (inside(o.target) && inside(o.target) !== 'backups')) throw new Error(`Keep backups outside ${o.state}, or in its "backups" folder.`);
-  const exclude = ['backups', 'master.key', 'master.key.*', 'agents.env', 'manager.sock', 'pipeline-checkouts', ...(inside(o.keyFile) ? [inside(o.keyFile), `${inside(o.keyFile)}.*`] : [])];
+  const exclude = ['backups', 'exports', 'master.key', 'master.key.*', 'agents.env', 'manager.sock', 'pipeline-checkouts', ...(inside(o.keyFile) ? [inside(o.keyFile), `${inside(o.keyFile)}.*`] : [])];
   await part('state', tarOf(o.state, fs.readdirSync(o.state).filter((n) => !exclude.includes(n) && !n.startsWith('master.key')), exclude));
   for (const [name, file] of [['agents-env', path.join(o.state, 'agents.env')], ['dot-env', path.join(o.repo, '.env')]]) {
     if (fs.existsSync(file)) await part(name, { stream: [Buffer.from(withoutKey(fs.readFileSync(file, 'utf8')))] });
@@ -339,6 +340,20 @@ export async function restoreFiles(dir, key, name, into, keep = false) {
   await Promise.all([unseal(key, name, path.join(dir, `${name}.enc`), child.stdin), ended(child, `unpacking ${name}`)]);
 }
 
+export const replayDeletions = (url, entries) => connected(url, async (query) => {
+  let n = 0;
+  for (const e of entries) {
+    const found = e.kind === 'person'
+      ? await query("update users set removed = coalesce(removed, now()), suspended = false where org_id = $1 and id = $2 and email <> '' returning id", [e.org, e.target])
+      : await query('update teams set archived = coalesce(archived, now()) where org_id = $1 and id = $2 returning id', [e.org, e.target]);
+    if (!found.length) continue;
+    if (e.kind === 'person') for (const table of ['auth_sessions', 'resets', 'identities']) await query(`delete from ${table} where user_id = $1`, [e.target]);
+    await query('insert into deletions (org_id, kind, target, due) values ($1, $2, $3, now()) on conflict (org_id, kind, target) where done is null do update set due = now()', [e.org, e.kind, e.target]);
+    n += 1;
+  }
+  return n;
+});
+
 export async function restore(o, dir) {
   const started = Date.now();
   const { manifest, key } = await verify(o, dir);
@@ -354,6 +369,11 @@ export async function restore(o, dir) {
   if (differs.length) throw new Error(`The database did not come back as it was (${differs.join(', ')}).`);
   if ((await checkAudit(o.url)).length) o.log('Warning: the audit log does not add up; run agents/audit-check.js.');
   await migrate(o.url);
+
+  // the ledger of deletions is beside the sets and in Homebot's folder: whatever was deleted since this set is deleted
+  // again, by the service before it serves anyone. Until then the person cannot sign in.
+  const again = await replayDeletions(o.url, readLedger([...new Set([path.dirname(dir), o.target, o.state])], keyRing({ env: o.master, file: o.keyFile })));
+  if (again) o.log(`${again} deletion${again > 1 ? 's' : ''} made after this set will be applied again when the service starts.`);
 
   o.log('Restoring files …');
   if (has('state')) await restoreFiles(dir, key, 'state', o.state, true);

@@ -30,6 +30,8 @@ const OWN = [
   'GET /api/workspace', 'GET /api/chats', 'GET /api/chats/search', 'GET /api/notices', 'GET /api/tasks', 'GET /api/apps', 'GET /api/apps/overview',
   'GET /api/chats/others', 'GET /api/audit', 'GET /api/audit/export', 'GET /api/teams', 'GET /api/defaults', 'GET /api/pipelines', 'GET /api/build', 'GET /api/git', 'GET /api/secrets', 'GET /api/budgets',
   // your own account, and your own organisation's people and teams
+  // exports are each person's own; deletions and retention are of your own organisation
+  'GET /api/exports', 'GET /api/deletions', 'GET /api/retention', 'POST /api/retention',
   'GET /api/account', 'GET /api/two-step', 'GET /api/account/agents', 'POST /api/account/name', 'POST /api/account/sessions/end-others', 'POST /api/account/notice', 'GET /api/people', 'POST /api/two-step/require', 'POST /api/teams', 'POST /api/invitations',
   // your own project list, upload, and the drafts beside a form
   'POST /api/projects', 'POST /api/uploads', 'GET /api/ticket-draft', 'POST /api/ticket-draft', 'GET /api/workflows/options', 'GET /api/workflows/:id/draft', 'POST /api/workflows/:id/draft', 'POST /api/workflows/:id/chat',
@@ -48,6 +50,7 @@ const tickets = { id: (v) => v.ticket };
 const runs = { id: (v) => v.run };
 const apps = { id: (v) => v.app, run: () => 'x' };
 const EXAMPLES = [
+  [/^\/api\/exports\/:id\//, { id: (v) => v.export }],
   [/^\/api\/chats\/:id\//, chats()], [/^\/api\/sessions\/:sid/, sessions], [/^\/api\/tasks\/:id/, tickets], [/^\/api\/pipelines\/:id/, runs], [/^\/api\/apps\/(runs\/:run|:id)/, apps],
   [/^\/api\/workflows\/:id\//, { id: () => 'software-factory' }], [/^\/api\/ui\/:name$/, { name: () => 'show_card' }],
   [/^\/hook\/:app\/:token$/, { app: (v) => v.app, token: () => 'x'.repeat(43) }],
@@ -137,6 +140,11 @@ async function belongings(s) {
   const ann = { ...await make(s.ann, 'annp', undefined, 'ann'), signIn, invitation, secret: { kind: 'person', owner: s.ann.id, name: 'zqannsecret' } };
   const red = { ...await make(s.admin, 'redp', s.red, 'red'), signIn, invitation, secret: { kind: 'team', owner: s.red, name: 'zqredsecret' } };
   for (const [by, { secret }] of [[s.ann, ann], [s.admin, red]]) assert.equal(await s.status(by, '/api/secrets', { ...secret, value: 'kept' }), 200);
+  for (const [by, v, body] of [[s.ann, ann, {}], [s.admin, red, { kind: 'team', id: s.red }]]) {
+    assert.equal(await s.status(by, '/api/exports', body), 200);
+    await s.server.data.exports.idle();
+    v.export = (await s.json(by, '/api/exports')).exports[0].id;
+  }
   await s.workspace.saved();
   return { ann, red };
 }

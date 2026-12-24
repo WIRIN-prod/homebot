@@ -476,6 +476,15 @@ node --env-file="$HOME/.config/homebot/agents.env" agents/update.js back       #
 
 It checks that Homebot is healthy, waits for working chats as a deploy does (`--now` does not), stops the services, backs up, updates, migrates, starts and checks again. If any step after the backup fails it goes back to the old version and data by itself. `back` loses what was done since. A version that cannot be reached in one step says which to install first. Restarting Prefect after a change to its compose file is still yours to do.
 
+## Export, deletion and retention
+
+Under **Customize → Data** (Settings → Data on a phone).
+
+- **Export.** Everyone can export their own data; an organisation admin also a person's, a team's or the whole organisation's. It is made in the background as a `.tar.gz` whose `README.md` describes the files: one JSON line per record, uploads, apps and workspaces. Secrets are named, not included; `.env` files, dot files at the top of a workspace and `node_modules` are left out. Only who asked can download it, for 7 days (1 to 30). Reading someone else's chats this way is recorded like opening them.
+- **Delete for good.** Only for a removed person or an archived team. It happens after 7 days and can be undone until then. The screen lists what stays. The account of a deleted person stays as an empty row (no name, no address), because the audit log, cost totals and team records point at it.
+- **After a restore.** Each finished deletion is also written to `deletions.jsonl` (ids only, signed with the master key) in the service's state folder and the backup folder. Restoring an older backup reads it and deletes the same data again. Keep that file with your backups.
+- **How long things are kept.** Chats, pipeline runs, step logs and uploads are kept until deleted; usage 24 months, ended sessions and used invitations 30 days, exports 7 days. Nothing is cleared by age until an admin turns on **Clear old data every day**; the screen first shows what that would remove. The audit log and backups have their own settings.
+
 ## Tracing
 
 Off until an address to send traces to is set, and then one request can be followed from the agent service through the workspace manager, the runner, the agent's turn and tools, the database and an app. Traces hold ids, routes and timings: never message text, prompts, tool input or output, folders, email addresses, query strings or secrets. A trace id a browser sends is ignored.

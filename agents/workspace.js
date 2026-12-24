@@ -313,15 +313,18 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     },
     owned: (user) => [...state.sessions, ...state.schedules, ...state.projects.filter((p) => !p.team)].filter((x) => x.by === user).length,
     handOver(user, to) {
-      if (to) {
-        for (const x of [...state.sessions, ...state.schedules, ...state.projects]) if (x.by === user) x.by = to;
-        for (const [chat, owner] of chats) if (owner.by === user) keepOwner({ ...owner, by: to, chat, provider: chat.split(':')[0], cwd: '', name: '' });
-        api.resumeFor(to);
-        return;
-      }
-      state.projects = state.projects.filter((p) => p.team || p.by !== user);
-      state.schedules = state.schedules.filter((x) => x.by !== user);
-      for (const id of state.sessions.filter((x) => x.by === user).map((x) => x.id)) if (state.sessions.some((x) => x.id === id)) api.closeSession(id);
+      for (const x of [...state.sessions, ...state.schedules, ...state.projects]) if (x.by === user) x.by = to;
+      for (const [chat, owner] of chats) if (owner.by === user) keepOwner({ ...owner, by: to, chat, provider: chat.split(':')[0], cwd: '', name: '' });
+      api.resumeFor(to);
+    },
+    // deleted for good (data-delete.js): what was one person's alone, or one team's, and the chats named
+    purge({ user, team, projects, gone = [] }) {
+      const theirs = (x) => (team ? x.team === team : x.by === user && !x.team);
+      for (const id of state.sessions.filter((x) => theirs(x) || gone.includes(x.chat)).map((x) => x.id)) if (state.sessions.some((x) => x.id === id)) api.closeSession(id);
+      state.schedules = state.schedules.filter((x) => !(projects.has(x.project) || (user && x.by === user) || gone.includes(x.chat)));
+      state.projects = state.projects.filter((p) => !projects.has(p.id));
+      for (const s of state.sessions) if (projects.has(s.project)) s.project = '';
+      for (const [chat, owner] of chats) if (theirs(owner) || gone.includes(chat)) { chats.delete(chat); recorded.delete(chat); }
       save();
     },
     removeSchedule(id) {

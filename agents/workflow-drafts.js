@@ -102,6 +102,11 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
     },
     // back to what is saved, or just saved
     drop(id, whose) { const key = keyOf(id, whose); if (at(key).workflow) put(key, { workflow: null }); return api.view(id, whose); },
+    // every draft of a deleted person or team
+    purge(id) {
+      for (const [key, d] of Object.entries(state.drafts)) if (partsOf(key).slice(0, 2).includes(id)) { close(d); delete state.drafts[key]; }
+      save();
+    },
     // the workflow was removed, for everybody's draft of it; which chats were about it is kept, so they stay out of the chat history
     forget(id, scope = '') {
       for (const [key, d] of Object.entries(state.drafts)) {

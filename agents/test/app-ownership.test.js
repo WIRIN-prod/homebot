@@ -140,7 +140,7 @@ test('an app’s notices follow its owner, and existing apps move over as they a
   assert.deepEqual(s.apps.box.find({ id: 'olden' }), before);
 });
 
-test('removing a person stops their apps and hands them on or deletes them; the team’s stay', { skip: !url }, async (t) => {
+test('removing a person stops their apps and hands them on; the team’s stay', { skip: !url }, async (t) => {
   const s = await world(t);
   const parts = { live: { cut: () => {} }, workspace: s.workspace, apps: s.apps, owners: s.owners };
   assert.equal(owned(s.ann.id, parts) >= 1, true);
@@ -149,8 +149,6 @@ test('removing a person stops their apps and hands them on or deletes them; the 
   assert.notEqual(s.apps.box.find({ id: 'redapp' }).paused, true);
   await handOver(s.ann.id, s.bob.id, parts);
   assert.deepEqual(await s.ids(s.bob), ['annapp']);
-  await handOver(s.bob.id, '', parts);
-  assert.equal(s.apps.box.find({ id: 'annapp' }), null);
   assert.ok(s.apps.box.find({ id: 'redapp' }));
 });
 

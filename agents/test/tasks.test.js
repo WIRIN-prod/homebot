@@ -628,7 +628,7 @@ test('a removed person’s runs stop, and their tickets are handed over or delet
   assert.equal(tasks.owned('sam'), 1);
   tasks.handOver('sam', 'kim');
   assert.deepEqual([tasks.owned('sam'), tasks.owned('kim')], [0, 2]);
-  tasks.handOver('kim', '');
+  tasks.purge({ projects: new Set(['p']), scope: 'kim' });
   assert.deepEqual(tasks.view().tasks, []);
 });
 

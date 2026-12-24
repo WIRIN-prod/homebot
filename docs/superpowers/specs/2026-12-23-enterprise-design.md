@@ -683,3 +683,8 @@ What this note settles beyond the ticket titles, so no part is left between two 
   no second key to keep. The database dump and its row counts come from one exported snapshot; files are copied after it,
   and copied again if an app in the dump has gone. A volume's containers are paused while it is copied. Project folders
   in the host workspace are not in a set.
+- #134: `agents/data-export.js`, `agents/data-delete.js`, `archive.js`, `forget.js`, migration 021. A deletion waits 7
+  days; "delete" when removing a person now schedules one instead of deleting at once. A deleted person's account row
+  stays, empty. Finished deletions are kept in a signed ledger outside the database, which a restore replays. Retention
+  by age is off until an admin turns it on; "logs" are pipeline step logs. Not reached: the host workspace's files,
+  OpenCode's own transcript database, apps still on Prefect.

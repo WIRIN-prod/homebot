@@ -121,10 +121,11 @@ test('the git, folder, build, terminal, board and pipeline tests pass against th
 // (places.js). What is left is named here, with the ticket that moves it.
 test('nothing else in the agent service runs a user’s command or git', () => {
   const dir = new URL('..', import.meta.url);
-  const INSIDE = ['runner.js', 'places.js', 'git.js', 'folder.js', 'build.js', 'terminal.js', 'branch-check.js', 'pipeline-run.js', 'pipeline-git.js'];
+  const INSIDE = ['runner.js', 'places.js', 'git.js', 'folder.js', 'build.js', 'terminal.js', 'branch-check.js', 'pipeline-run.js', 'pipeline-git.js', 'archive.js'];
   const LEFT = {
     'codex.js': '#119', 'opencode-server.js': '#119', 'helpers.js': '#119', 'config.js': '#121',
     'app-ops.js': 'the manager’s own', 'workspaces.js': 'the manager’s own', 'fake.js': 'stand-ins', 'fake-apps.js': 'stand-ins', 'upgrade.js': 'the server owner’s own command, never for a request',
+    'data-export.js': 'only tar, over an export the service has just written itself',
     'backup.js': 'the server owner’s own command, never for a request', 'update.js': 'the server owner’s own command, never for a request',
   };
   // what may still be imported: none of these runs anything

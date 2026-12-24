@@ -58,6 +58,7 @@ function answers(root) {
     checkBranch: z.object({ ok: z.boolean(), broken: z.boolean().optional(), text: str(200_000), tested: str(2000) }),
     pipeHead: str(100), pipeBring: str(2000), pipeUnsaved: z.array(str(5000)).max(500),
     pipeCheckout: z.object({ sha: str(100).regex(/^[0-9a-f]+$/), dir: inRoot }).nullable(),
+    forget: nothing, archive: z.object({ bytes: int.nonnegative() }),
     pipeStart: nothing, pipeStop: nothing, pipeForget: nothing, pipeTail: str(300_000),
     pipeStatus: z.object({ running: z.boolean(), passed: z.boolean().optional(), code: int.nullish(), timedOut: z.boolean().optional(), stopped: z.boolean().optional(),
       lost: z.boolean().optional(), startedAt: z.number().optional(), endedAt: z.number().optional() }).nullable(),
@@ -84,7 +85,7 @@ function answers(root) {
 // these may be asked again when the connection is lost; a change may not, since it might have happened
 const READS = ['repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'screen', 'claudeHistory', 'claudeSetup', 'signedIn', 'openCodeGuard', 'pipeHead', 'pipeUnsaved', 'pipeStatus', 'pipeTail'];
 // a long chat is bigger than anything else a workspace answers with
-const BIG = { claudeHistory: { line: 64_000_000, total: 64_000_000 }, library: { line: 32_000_000, total: 32_000_000 }, setup: { line: 32_000_000, total: 32_000_000 } };
+const BIG = { archive: { line: 1_000_000, total: Infinity }, claudeHistory: { line: 64_000_000, total: 64_000_000 }, library: { line: 32_000_000, total: 32_000_000 }, setup: { line: 32_000_000, total: 32_000_000 } };
 // these reach GitHub or make commits, so they get the owner's token and name
 const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell', 'joinWorktree', 'checkBranch', 'pipeCheckout', 'pipeBring', 'pipeStart'];
 
@@ -151,7 +152,7 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
     }
   }
 
-  const space = Object.fromEntries(Object.keys(schema).filter((op) => !['library', 'upload', 'receive', 'terminals'].includes(op)).map((op) => [op, (...args) => call(op, args)]));
+  const space = Object.fromEntries(Object.keys(schema).filter((op) => !['library', 'upload', 'receive', 'terminals', 'archive'].includes(op)).map((op) => [op, (...args) => call(op, args)]));
   // a project's tests can take a quarter of an hour
   space.checkBranch = (cwd, command = '', { signal, tested = '', ms } = {}) => call('checkBranch', [cwd, command, tested, ms], { ms: (ms || 900_000) + 300_000, signal });
   // asked again under the same job, the runner goes on telling about the command it already started, from the start
@@ -188,6 +189,8 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
       socket.write('\n');
     });
   };
+  // the home folder's files (archive.js), each piece handed to `write` as it comes
+  space.archive = (write) => call('archive', [], { out: () => (text) => write(Buffer.from(text, 'base64')), ms: 3_600_000 });
   space.terminalKey = terminalKey(key);
   space.suggestMessage = (cwd, ask) => git.suggestMessage(cwd, ask, space);
   // an agent's process there, with `back` answering what it asks (pipe.js)
@@ -229,6 +232,9 @@ export function createPlaces({ isolated = false, secret = '', envFor = async () 
     isolated,
     // ends whatever runs in a person's own workspace, at once
     stop: (who) => (isolated ? manager('workspace.stop', { id: idOf('u', who.org, who.user) }).catch((e) => { if (e.status !== 404) console.error(`workspaces: ${e.message}`); }) : undefined),
+    // whether there is one, and removing it with its files, for good
+    exists: async (who, team = null) => isolated && !!await manager('workspace.status', { id: team ? idOf('p', who.org, team.project) : idOf('u', who.org, who.user) }),
+    drop: (who, team = null) => (isolated ? manager('workspace.remove', { id: team ? idOf('p', who.org, team.project) : idOf('u', who.org, who.user), data: true }) : undefined),
     // a person's own workspace, or a team project's (`team`: { project, team }); `who`: { org, user } it is for
     of(who, team = null) {
       if (!isolated) return host;

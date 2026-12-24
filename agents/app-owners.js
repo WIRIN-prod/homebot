@@ -51,6 +51,7 @@ export function createAppOwners(db, ids) { // ids: the apps there are on disk
       return (await db.query('select homebot_may_open($1, $2) as ok', [session, id]))[0].ok;
     },
     // removing a person: what was theirs alone, how much there is, and whose it becomes
+    ofTeam: (team) => [...known || []].filter(([, a]) => a.team === team).map(([id]) => id),
     privateOf: (user) => mine(user).filter(([, a]) => !a.team).map(([id]) => id),
     count: (user) => mine(user).filter(([, a]) => !a.team).length,
     async handOver(user, to) {

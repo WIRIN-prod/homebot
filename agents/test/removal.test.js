@@ -45,7 +45,7 @@ function standInHub() {
   const running = new Set(), released = [];
   return {
     running, released, providers: ['claude'],
-    use() {}, onNews() {}, onEnd() {}, setMode() {}, note() {},
+    use() {}, onNews() {}, onEnd() {}, setMode() {}, note() {}, forget() {},
     create: async () => { const key = `claude:${++n}`; running.add(key); return key; },
     send: async (key) => { running.add(key); return { queued: false }; },
     state: (key) => ({ state: running.has(key) ? 'working' : 'idle', line: '' }),
@@ -68,7 +68,7 @@ async function setup(t, more = {}) {
   const hub = standInHub();
   const workspace = createWorkspace({ hub, file: path.join(dir, 'workspace.json'), every: 0, tables: createTables(db, dir), record: createStore(db).own });
   const terminals = await terminalServer(t);
-  const server = createServer({ hub, workspace, key: KEY, auth, db, teams: createTeams(db), identityKey: IDENTITY, terminals: terminals.at, ...more });
+  const server = createServer({ hub, workspace, key: KEY, auth, db, teams: createTeams(db), identityKey: IDENTITY, terminals: terminals.at, dataDir: dir, ...more });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(async () => { server.closeAllConnections(); server.close(); await db.close(); await run(url, `drop database ${name} with (force)`); });
   const port = server.address().port;
@@ -109,7 +109,7 @@ async function setup(t, more = {}) {
     const { session } = await json('/api/sessions', { cookie, body: { provider: 'claude', cwd: dir } });
     return (await json(`/api/sessions/${session.id}/send`, { cookie, body: { text: 'go' } })).chat;
   };
-  return { ask, json, status, owner, join, invite, signIn, terminal, stream, chat, hub, workspace, terminals, dir, sql: (text, values) => run(at.href, text, values) };
+  return { server, ask, json, status, owner, join, invite, signIn, terminal, stream, chat, hub, workspace, terminals, dir, sql: (text, values) => run(at.href, text, values) };
 }
 
 const sam = 'sam@example.test';
@@ -212,6 +212,9 @@ test('what a removed person owned stays until it is handed over or deleted', { s
   const kim = await s.join('kim@example.test');
   const gone = await s.chat(kim.cookie);
   await s.status('/api/people/remove', { cookie: s.owner, body: { id: kim.id, data: 'delete' } });
+  assert.ok(s.workspace.view().sessions.some((x) => x.chat === gone), 'not before the wait is over');
+  await s.sql('update deletions set due = now()');
+  await s.server.data.deletions.run();
   assert.ok(!s.workspace.view().sessions.some((x) => x.chat === gone));
 });
 

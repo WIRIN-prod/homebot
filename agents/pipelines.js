@@ -350,6 +350,22 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     // every few seconds: start what was waiting for quiet
     queueWith(q) { queue = q; },
     // the check runs under way, which count against the limits
+    // deleted for good (data-delete.js). A workspace's logs go with its volume
+    purge({ projects }) {
+      for (const run of state.runs.filter((r) => projects.has(r.project))) { if (ACTIVE.includes(run.state)) end(run, 'stopped', 'Deleted.'); if (!placeFor) local.pipeForget(run.id); }
+      state.runs = state.runs.filter((r) => !projects.has(r.project));
+      for (const id of projects) delete state.pipelines[id];
+      save();
+    },
+    // finished runs older than `before` in these projects (data-delete.js); `logs`: only their step logs. `dry`: how many
+    clear({ projects, before, logs = false, dry = false }) {
+      const old = state.runs.filter((r) => projects.has(r.project) && r.created < before && !ACTIVE.includes(r.state) && !(logs && r.cleared));
+      if (dry) return old.length;
+      for (const run of old) { forget(run); run.cleared = true; }
+      if (!logs) state.runs = state.runs.filter((r) => !old.includes(r));
+      if (old.length) save();
+      return old.length;
+    },
     running: () => state.runs.filter((r) => ['preparing', 'checking'].includes(r.state)).map(jobOf),
     // a removed or suspended person's runs that wait for their turn
     stopFor(user) {

@@ -450,6 +450,11 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (found === null) throw fail(503, 'Searching conversations needs the chat database, which is not answering.');
       return found.map(({ key, ...rest }) => ({ id: key, ...rest }));
     },
+    // deleted chats: stopped, and out of the lists at once
+    forget(keys) {
+      for (const key of keys) { this.release(key); ended.delete(key); }
+      lists.clear();
+    },
     release(key) {
       const chat = live.get(key);
       if (!chat) return;

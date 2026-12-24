@@ -74,6 +74,9 @@ import { createBilling, createSpend } from './spend.js';
 import { createBudgets } from './budgets.js';
 import { usageHistory } from './usage-history.js';
 import { createUsageReport } from './usage-report.js';
+import { checkDays, createDeletions, RETENTION } from './data-delete.js';
+import { createExports } from './data-export.js';
+import { keyRing } from './secrets.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
@@ -110,7 +113,7 @@ const mode = (value) => { if (value !== undefined && !MODES.includes(value)) thr
 
 const OTHERS_CHAT = 'Another person’s chat';
 
-export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, spaced = null, isolated = process.env.HOMEBOT_WORKSPACES === 'on', hostKept = false, monitor = null, queue = createQueue(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, spaced = null, isolated = process.env.HOMEBOT_WORKSPACES === 'on', hostKept = false, monitor = null, queue = createQueue(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps'), dataDir = keyFile ? path.dirname(keyFile) : '', backupDir = '' }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const live = createLive(auth, streamCheck);
@@ -441,22 +444,32 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     else { live.cut((it) => it.user === id); if (was === 'viewer') workspace.resumeFor?.(id); }
   }
 
-  async function person(req, res, action, who) {
+  async function person(req, res, action, who, deletions) {
     const b = await body(req), id = String(b.id), parts = { live, workspace, tasks, pipelines, queue, apps, signin: spaced?.signin, stop: (user) => spaces.stop?.({ org: who.org, user }), owners: appOwners };
     await appOwners?.adopt();
     if (action === 'restore') { if (hostKept) throw fail(409, HOST_KEPT); await auth.restore(who, id); workspace.resumeFor?.(id); return send(res, 200, {}); }
     const data = action === 'suspend' ? 'keep' : b.data;
     if (!['keep', 'hand', 'delete'].includes(data) || (action === 'data' && data === 'keep')) throw fail(400, 'Say what happens to what they owned.');
+    if (data === 'delete' && !deletions) throw fail(503, 'Deleting data needs the database.');
     // everything is checked before anything is done
     const to = data === 'hand' ? String(b.to) : '';
     if (to) await auth.person(who, to === id ? '' : to);
     if (action === 'data') await auth.person(who, id, { removed: true });
     else { await auth.remove(who, id, { suspend: action === 'suspend' }); await stopPerson(id, parts); }
-    if (data !== 'keep') await handOver(id, to, parts);
+    if (data === 'hand') await handOver(id, to, parts);
+    if (data === 'delete') await deletions.request(who, { kind: 'person', id }); // after a wait in which it can be cancelled
     send(res, 200, {});
   }
 
   const mayAttach = async (files, mine, who) => (who && appOwners ? appOwners.ownUploads(who, files, mine.owner) : files);
+
+  // export and deletion of data, and clearing what is older than is kept
+  const appsDir = apps?.box?.dir || webapps;
+  const data = auth && db && dataDir ? {
+    exports: createExports({ db, dir: path.join(dataDir, 'exports'), spaces, uploads, webapps: appsDir, record }),
+    deletions: createDeletions({ db, workspace, hub, tasks, pipelines, drafts, ticketDrafts, notices, apps, owners: appOwners, spaces, record, uploads, webapps: appsDir, home,
+      ledger: [dataDir, backupDir || path.join(dataDir, 'backups')], keys: keyRing({ env: masterKey, file: keyFile }) }),
+  } : null;
 
   const load = () => ({ ...hub.load(), connections: db?.stats?.()?.total ?? 0 });
 
@@ -534,9 +547,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     get('/api/people', 'people', async ({ res, who }) => {
       const { removed, ...found } = await auth.people(who);
       await appOwners?.adopt();
-      send(res, 200, { ...found, ...(hostKept ? { hostWorkspace: HOST_KEPT } : {}), left: removed.map((p) => ({ ...p, owns: owned(p.id, { workspace, tasks, owners: appOwners }) })).filter((p) => p.owns) });
+      send(res, 200, { ...found, ...(hostKept ? { hostWorkspace: HOST_KEPT } : {}), left: removed.filter((p) => p.email).map((p) => ({ ...p, owns: owned(p.id, { workspace, tasks, owners: appOwners }) })).filter((p) => p.owns) });
     });
-    for (const action of ['remove', 'suspend', 'restore', 'data']) post(`/api/people/${action}`, 'people', ({ req, res, who }) => person(req, res, action, who));
+    for (const action of ['remove', 'suspend', 'restore', 'data']) post(`/api/people/${action}`, 'people', ({ req, res, who }) => person(req, res, action, who, data?.deletions));
     post('/api/people/role', 'people', async ({ req, res, who }) => { const b = await body(req); await setRole(who, String(b.id), b.role); send(res, 200, {}); });
     post('/api/people/reset-link', 'people', async ({ req, res, who }) => send(res, 200, await auth.resetLink(who, String((await body(req)).id))));
     post('/api/people/reset-two-step', 'people', async ({ req, res, who }) => { const id = String((await body(req)).id); await auth.resetTwoStep(who, id); live.cut((it) => it.user === id); send(res, 200, {}); });
@@ -562,6 +575,36 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       } catch (e) { console.error(`audit export: ${e.message}`); res.destroy(); } // cut off, so it cannot pass for the whole log
     });
     post('/api/audit/retention', 'audit', async ({ res, who, input }) => { await auth.setAuditDays(who, (await input()).days); send(res, 200, {}); });
+  }
+  if (data) {
+    const { exports, deletions } = data;
+    // your own data is yours to take; anyone else's, a team's and the organisation's take the administrator's permission
+    get('/api/exports', 'account', async ({ res, who }) => send(res, 200, { exports: await exports.list(who) }));
+    post('/api/exports', 'account', async ({ res, who, input, need }) => {
+      const b = await input(), kind = String(b.kind || 'person'), id = String(b.id || '');
+      if (kind !== 'person' || (id && id !== who.user)) await need('data');
+      await exports.request(who, { kind, id });
+      send(res, 200, { exports: await exports.list(who) });
+    });
+    get('/api/exports/:id/file', 'account', async ({ res, who, params }) => {
+      const found = await exports.file(who, params.id);
+      res.writeHead(200, { 'content-type': 'application/gzip', 'content-length': found.size, 'cache-control': 'no-store', 'content-disposition': `attachment; filename="${found.name}"` });
+      fs.createReadStream(found.file).on('error', () => res.destroy()).pipe(res);
+    });
+    get('/api/deletions', 'data', async ({ res, who }) => send(res, 200, await deletions.list(who)));
+    post('/api/deletions', 'data', async ({ res, who, input }) => { const b = await input(); await deletions.request(who, { kind: String(b.kind), id: String(b.id) }); send(res, 200, await deletions.list(who)); });
+    post('/api/deletions/cancel', 'data', async ({ res, who, input }) => { await deletions.cancel(who, String((await input()).id)); send(res, 200, await deletions.list(who)); });
+    // `?preview={"chats":90}`: what clearing with those days would remove now
+    get('/api/retention', 'data', async ({ res, url, who }) => {
+      let asked = {};
+      try { asked = JSON.parse(url.searchParams.get('preview') || '{}'); } catch { throw fail(400, 'Bad request.'); }
+      send(res, 200, { ...await deletions.settings(who.org), kinds: RETENTION, preview: await deletions.preview(who.org, asked) });
+    });
+    post('/api/retention', 'data', async ({ res, who, input }) => {
+      const b = await input();
+      await auth.setRetention(who, { on: b.on === true, days: checkDays(b.days) });
+      send(res, 200, await deletions.settings(who.org));
+    });
   }
   if (teams) {
     get('/api/teams', 'see', async ({ res, who }) => send(res, 200, await teams.list(who)));
@@ -1195,7 +1238,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     return spaces.isolated ? spaces.of(who, project ? { project, team: projectTeam(project) } : null) : null;
   };
   const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), record, allowed: (who) => holds(who, 'terminal'), spaceFor: terminalSpace });
-  Object.assign(server, { routes, register: on, secrets, spend, billing, budgets });
+  Object.assign(server, { routes, register: on, secrets, spend, billing, budgets, data });
   server.on('upgrade', (req, socket, head) => terminal.upgrade(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
   return server;
 }
@@ -1355,7 +1398,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       gauge('homebot_workspace_disk_bytes', {}, used.diskBytes);
     },
   });
-  const server = createServer({ queue, monitor, spaced, isolated, hostKept, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
+  const server = createServer({ dataDir: DATABASE_URL ? state : '', backupDir: process.env.HOMEBOT_BACKUP_DIR || '', queue, monitor, spaced, isolated, hostKept, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
   // the days before turns were counted, once
   if (!fake) server.spend?.bringIn(() => usageHistory(3650, os.homedir(), opencode));
   if (DATABASE_URL && server.secrets) {
@@ -1368,6 +1411,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       catch (e) { console.error(`secrets: ${id}: ${e.message}`); }
     }
     appSecrets = keeping;
+  }
+  if (server.data) {
+    const { exports, deletions } = server.data;
+    // before anyone is served: a restored backup may bring back what has since been deleted
+    await exports.restarted().catch((e) => console.error(`exports: ${e.message}`));
+    await deletions.run().catch((e) => console.error(`deletion: ${e.message}`));
+    setInterval(() => { exports.sweep().catch((e) => console.error(`exports: ${e.message}`)); deletions.run().catch((e) => console.error(`deletion: ${e.message}`)); }, 3_600_000).unref();
+    setInterval(() => deletions.apply().catch((e) => console.error(`retention: ${e.message}`)), 86_400_000).unref();
+    setTimeout(() => deletions.apply().catch((e) => console.error(`retention: ${e.message}`)), 300_000).unref();
   }
   watch(); // only now: a container made again mounts the file where the store put it
   const metricsPort = Number(process.env.HOMEBOT_METRICS_PORT ?? 9464); // 0: off

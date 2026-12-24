@@ -72,7 +72,7 @@ export default function People({ onAsk }) {
       <FieldGroup className="gap-3">
         {pick('Their chats, schedules and tickets', 'data', choices)}
         {leaving.data === 'hand' && pick('To', 'to', others)}
-        <Muted>{leaving.what === 'remove' && 'They are signed out, and what they have running stops. '}{leaving.data === 'delete' && 'Their open chats are closed, and their scheduled messages and tickets deleted. This cannot be undone.'}</Muted>
+        <Muted>{leaving.what === 'remove' && 'They are signed out, and what they have running stops. '}{leaving.data === 'delete' && 'All their data is deleted for good after 7 days. Until then it can be undone under Data.'}</Muted>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => setLeaving(null)}>Cancel</Button>
           <Button type="submit" variant={leaving.what === 'remove' || leaving.data === 'delete' ? 'destructive' : 'default'} disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}{leaving.what === 'remove' ? 'Remove' : 'Do it'}</Button>

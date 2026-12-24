@@ -10,10 +10,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { archive } from './archive.js';
 import { checkBranch } from './branch-check.js';
 import { latestBuild } from './build.js';
 import { fail, isFolder } from './check.js';
 import { changes, findFiles, saveUpload } from './folder.js';
+import { forgetFiles } from './forget.js';
 import * as git from './git.js';
 import { library } from './library.js';
 import * as pipelines from './pipeline-git.js';
@@ -305,7 +307,7 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
     return MISSING;
   }
 
-  async function call({ op, args, env }, out, gone) {
+  async function call({ op, args, env }, out, gone, drain) {
     if (!Array.isArray(args)) throw fail(400, 'Bad request.');
     for (const name of ENV) {
       if (env?.[name]) process.env[name] = String(env[name]);
@@ -314,6 +316,8 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
     const given = args.map((a) => (a === null ? undefined : a));
     if (op === 'shell') return shell(jobs, { ...given[0], cwd: inside(given[0]?.cwd) }, out, gone);
     if (op === 'setup') return setup(root, ...given);
+    if (op === 'forget') { forgetFiles(root, path.join(root, UPLOADS), given[0]); return null; }
+    if (op === 'archive') return archive(root, (part) => { out(part.toString('base64')); return drain(); }, gone);
     if (op === 'checkBranch') {
       const [cwd, command, tested, ms] = given, stop = new AbortController();
       const watch = setInterval(() => { if (gone()) stop.abort(); }, 200);
@@ -385,7 +389,9 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
           return void send({ result: null });
         }
         const began = Date.now(); // for the service's trace (places.js)
-        call(m, (text) => send({ out: text }), () => socket.destroyed)
+        // for a large answer: waits while the service is behind
+        const drain = () => (socket.writableNeedDrain && !socket.destroyed ? new Promise((ok) => { const done = () => { socket.off('drain', done).off('close', done); ok(); }; socket.on('drain', done).on('close', done); }) : null);
+        call(m, (text) => send({ out: text }), () => socket.destroyed, drain)
           .then((result) => { send({ result: result ?? null, took: [began, Date.now()] }); socket.end(); }, refuse);
       } else if (open) open.take(m);
       else early.push(m);

@@ -74,6 +74,8 @@ export const ROUTES = {
   // the export records itself (server.js), with what was asked for
   'GET /api/audit': NOT, 'GET /api/audit/export': NOT, 'POST /api/audit/retention': 'audit.retention',
   'POST /api/account/notice': NOT,
+  'GET /api/exports': NOT, 'POST /api/exports': 'data.export', 'GET /api/exports/:id/file': 'data.export.download',
+  'GET /api/deletions': NOT, 'POST /api/deletions': 'data.delete', 'POST /api/deletions/cancel': 'data.delete.cancel', 'GET /api/retention': NOT, 'POST /api/retention': 'data.retention',
   'GET /api/secrets': NOT, 'POST /api/secrets': 'secret.set', 'POST /api/secrets/remove': 'secret.remove',
   'GET /api/pipelines': NOT, 'POST /api/pipelines': 'pipeline.edit', 'POST /api/pipelines/start': 'pipeline.start', 'GET /api/pipelines/:id': NOT,
   'POST /api/pipelines/:id/ok': 'deploy.ok', 'POST /api/pipelines/:id/stop': NOT, 'POST /api/pipelines/:id/again': 'pipeline.start',

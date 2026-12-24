@@ -21,6 +21,7 @@ import People from './people';
 import Teams from './teams';
 import Secrets from './secrets';
 import Account from './account';
+import Data from './data';
 import { Audit, MemberChats } from './audit';
 import Status from './status';
 import SharedDefaults from './shared-defaults';
@@ -247,7 +248,7 @@ function Plugins({ onAsk }) {
 }
 
 // each tab's name, screen, and the permission it takes to show it
-const PANES = { mcp: ['MCP servers', Servers, 'tools'], skills: ['Skills', Skills, 'tools'], plugins: ['Plugins', Plugins, 'tools'], providers: ['Providers', Providers, 'providers'], opencode: ['OpenCode', OpencodeSettings, 'tools'], people: ['People', People, 'people'], teams: ['Teams', Teams, 'see'], shared: ['Shared', SharedDefaults, 'tools'], secrets: ['Secrets', Secrets, 'secrets'], status: ['Status', Status, 'server'], members: ['Members’ chats', MemberChats, 'chats.others'], audit: ['Audit log', Audit, 'audit'], security: ['Account', Account, 'account'] };
+const PANES = { mcp: ['MCP servers', Servers, 'tools'], skills: ['Skills', Skills, 'tools'], plugins: ['Plugins', Plugins, 'tools'], providers: ['Providers', Providers, 'providers'], opencode: ['OpenCode', OpencodeSettings, 'tools'], people: ['People', People, 'people'], teams: ['Teams', Teams, 'see'], shared: ['Shared', SharedDefaults, 'tools'], secrets: ['Secrets', Secrets, 'secrets'], status: ['Status', Status, 'server'], members: ['Members’ chats', MemberChats, 'chats.others'], audit: ['Audit log', Audit, 'audit'], data: ['Data', Data, 'account'], security: ['Account', Account, 'account'] };
 // the tabs that show one workspace's own set-up
 const PER_SPACE = ['mcp', 'skills', 'plugins', 'providers', 'opencode'];
 

@@ -16,5 +16,6 @@ export function createNotices({ limit = 500, now = Date.now, initial = [], keep 
     },
     whose(fn) { whose = fn; },
     list: () => list,
+    remove(test) { list = list.filter((n) => !test(n)); keep?.(list); },
   };
 }

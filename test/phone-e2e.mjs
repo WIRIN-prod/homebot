@@ -449,6 +449,7 @@ await check('every Settings row opens its screen and Back returns', async () => 
       ['People', 'people', (s) => s.getByRole('button', { name: 'Invite' })],
       ['Teams', 'teams', (s) => s.locator('[role=tabpanel]')],
       ['Secrets', 'secrets', (s) => s.getByRole('button', { name: 'Save secret' })],
+      ['Data', 'data', (s) => s.getByRole('button', { name: /Export/ })],
       ['Account', 'security', (s) => s.locator('[role=tabpanel]')],
       ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
       ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],

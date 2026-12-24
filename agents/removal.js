@@ -37,16 +37,9 @@ export async function stopPerson(user, { live, workspace, tasks, pipelines, queu
 // what a removed person still owns
 export const owned = (user, { workspace, tasks, owners }) => workspace.owned(user) + (tasks?.owned(user) || 0) + (owners?.count(user) || 0);
 
-// hands what a removed person owned to someone else, or with no `to` deletes it
-export async function handOver(user, to, { workspace, tasks, apps, owners, secrets }) {
+// hands what a removed person owned to someone else. Deleting it instead waits its time first (data-delete.js).
+export async function handOver(user, to, { workspace, tasks, owners }) {
   tasks?.handOver(user, to);
   workspace.handOver(user, to);
-  if (to) return owners?.handOver(user, to); // their own secrets are not handed on
-  await secrets?.forget(user);
-  // deleted: their own apps (into the apps' trash folder), not a team's, nor one Prefect still runs
-  for (const id of owners?.privateOf(user) || []) {
-    if (apps.isOld(id)) continue;
-    await apps.remove(id);
-    await owners.release(id);
-  }
+  await owners?.handOver(user, to); // their own secrets are not handed on
 }

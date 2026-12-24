@@ -60,7 +60,7 @@ test('a route cannot be registered without a permission', (t) => {
   assert.throws(() => on('GET', '/api/loose', 'made.up', () => {}), /no permission/);
 });
 
-const ADMIN_ONLY = ['providers', 'people', 'cost.all', 'server', 'prices', 'audit'];
+const ADMIN_ONLY = ['providers', 'people', 'cost.all', 'server', 'prices', 'audit', 'data'];
 
 test('every route against every role, as the table says', { skip: !url }, async (t) => {
   t.mock.method(console, 'error', () => {}); // stand-ins fail behind a permission: only the refusals matter here

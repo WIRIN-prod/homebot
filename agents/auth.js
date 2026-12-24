@@ -352,6 +352,11 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       await asAdmin(session, (c) => c.query('update orgs set audit_days = $2 where id = $1', [session.org, days]), true);
     },
 
+    // how long each kind of data is kept, and whether anything is cleared by age at all
+    async setRetention(session, { on, days }) {
+      await asAdmin(session, (c) => c.query('update orgs set retention = retention || $2::jsonb, retention_on = $3 where id = $1', [session.org, JSON.stringify(days), on]), true);
+    },
+
     async toldReads(session) {
       await db.as(session, (c) => c.query('update users set told_reads = coalesce(told_reads, now()) where id = $1', [session.user]));
     },

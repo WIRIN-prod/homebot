@@ -1080,14 +1080,17 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     stopFor(user, why = 'Whoever started it was removed or suspended.') { for (const t of state.tasks) if (t.startedBy === user && stateOf(t) === 'running') api.stop(t.id, why); },
     owned: (user) => state.tasks.filter((t) => t.by === user).length,
     handOver(user, to) {
-      if (to) { for (const t of state.tasks) for (const key of ['by', 'startedBy']) if (t[key] === user) t[key] = to; return save(); }
-      // only what holds nothing of anybody else's: the rest stays with the organisation
-      const theirs = (t) => t.by === user && children(t).every(theirs);
-      for (const id of state.tasks.filter(theirs).map((t) => t.id)) if (find(id)) {
-        if (stateOf(find(id)) === 'running') api.stop(id);
-        try { api.remove(id); } catch (e) { if (e.status !== 409) throw e; } // somebody else's run is working through it
+      for (const t of state.tasks) for (const key of ['by', 'startedBy']) if (t[key] === user) t[key] = to;
+      save();
+    },
+    // deleted for good (data-delete.js): the tickets of these projects, and a team's or person's board
+    purge({ projects, scope }) {
+      for (const t of state.tasks.filter((x) => projects.has(x.project))) {
+        if (stateOf(t) === 'running') api.stop(t.id);
+        for (const s of workspace.view().sessions) if (s.ticket === t.id) workspace.closeSession(s.id);
       }
-      for (const t of state.tasks) if (t.by === user) delete t.by;
+      state.tasks = state.tasks.filter((t) => !projects.has(t.project));
+      if (scope && state.boards) delete state.boards[scope];
       save();
     },
     stop(id, why = '') {

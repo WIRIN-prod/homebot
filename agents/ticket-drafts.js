@@ -48,6 +48,12 @@ export function createTicketDrafts({ workspace, hub, tasks, helpers = { agent: (
     },
     // the ticket was added, or you start over: the chat closes (and stays out of the lists) and the form is empty again
     drop(user = '') { const d = draftOf(user), chats = past(d); close(d); put(d, { ticket: null, session: '', project: '', chats }); return api.view(user); },
+    // a deleted person's draft, and any about a deleted project
+    purge({ user, projects }) {
+      if (user && state.people?.[user]) { close(state.people[user]); delete state.people[user]; }
+      for (const d of everyone()) if (projects.has(d.project)) { close(d); Object.assign(d, { ticket: null, session: '', project: '', chats: [], note: '', rev: d.rev + 1 }); }
+      save();
+    },
     // the chat beside the form, on the project's folder: the one it has, or a new one (another project gets a new one)
     chat(project, { again = false } = {}, user = '') {
       const d = draftOf(user), open = sessionOf(d);
