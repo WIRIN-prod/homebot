@@ -386,3 +386,19 @@ test('a change made after the OK stops the deploy before its first step', async 
   assert.match(runOf(w.p).line, /uncommitted/);
   assert.equal(w.shipped(), 0);
 });
+
+test('a deploy that cannot be written to the audit log does not happen', async () => {
+  const w = world();
+  let written = false;
+  w.p.guard(async () => true, async () => { if (!written) throw new Error('Not written down.'); });
+  w.p.merged(info());
+  const id = await check(w.p);
+  await state(w.p, 'waiting');
+  await assert.rejects(w.p.ok(id, {}, 'u1'), /Not written down/);
+  assert.equal(runOf(w.p).state, 'waiting');
+  assert.equal(w.shipped(), 0);
+  written = true;
+  await w.p.ok(id, {}, 'u1');
+  await walk(w.p, id);
+  assert.equal(w.shipped(), 1);
+});

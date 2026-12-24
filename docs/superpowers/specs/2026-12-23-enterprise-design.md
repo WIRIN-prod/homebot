@@ -508,3 +508,13 @@ What this note settles beyond the ticket titles, so no part is left between two 
   right still hold. The ask endpoint's shared key opens `/ask` only while an app not yet moved off Prefect exists, and
   `/task/*` only for runs started before runs had keys. Still to come: an app's own open WebSocket is not closed at
   once (Caddy ends it within an hour).
+- #114: `agents/audit.js` (the list of every agent service route and what it is recorded as; a route missing from it
+  cannot be registered), migration 012 and `agents/audit-check.js`. The row is written **before** the change, as
+  `allowed`, and a second row says `failed` or `refused` if it then was; signing in writes its row once the password,
+  code or link has proved good. Command text is not recorded, only that one was run, by whom and where. A chain of
+  hashes per organisation, so each can keep its own time (`orgs.audit_days`, 365, 90 at least; the service purges once
+  a day). The check finds changed and missing rows, not a rewrite by the database's owner. Terminal requests over HTTP
+  are recorded where Caddy asks `/auth?terminal`; typing in an open terminal is not. Still to come: **use** of secrets
+  (#116, #124: call `record` where one is handed out), exports (#128, #134), the screen, export and retention setting,
+  and administrators reading unshared chats (#128; `access.byRank` already records any reading by rank alone). The
+  reader changes nothing, so it records nothing.

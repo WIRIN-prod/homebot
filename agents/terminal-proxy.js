@@ -3,7 +3,7 @@
 import net from 'node:net';
 import { sameOrigin } from '../lib/guard.js';
 
-export function terminalProxy({ at, auth, live, trusted, allowed }) {
+export function terminalProxy({ at, auth, live, trusted, allowed, record = async () => {} }) {
   const [host, port] = [at.slice(0, at.lastIndexOf(':')), Number(at.slice(at.lastIndexOf(':') + 1))];
   const refuse = (socket, status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 
@@ -16,7 +16,9 @@ export function terminalProxy({ at, auth, live, trusted, allowed }) {
     let who, may;
     try { who = await auth.who(req.headers); may = who && await allowed(who); } catch { return refuse(socket, '503 Service Unavailable'); }
     if (!who) return refuse(socket, '401 Unauthorized');
-    if (!may) return refuse(socket, '403 Forbidden');
+    const entry = { action: 'terminal.open', user: who.user, org: who.org, session: who.id, address: String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(), target: url.searchParams.get('session') ? `session=${url.searchParams.get('session')}` : '' };
+    if (!may) { await record({ ...entry, result: 'refused' }).catch(() => {}); return refuse(socket, '403 Forbidden'); }
+    try { await record(entry); } catch { return refuse(socket, '503 Service Unavailable'); }
     const upstream = net.connect(port, host);
     const end = () => { socket.destroy(); upstream.destroy(); };
     const release = live.hold(who, end, { still: () => allowed(who) });

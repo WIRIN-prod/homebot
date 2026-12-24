@@ -455,6 +455,12 @@ Locked out? On the server, this prints a new password for an administrator and e
 node --env-file="$HOME/.config/homebot/agents.env" agents/admin-password.js you@example.com
 ```
 
+**Audit log:** sign-ins, changes to people, teams and access, commands, terminals, Auto mode, merges, deploys, secrets and provider settings are written to the database, without message text or secret values. Homebot can add and read these rows but not change them; rows older than a year are removed. To check that none was changed or removed:
+
+```sh
+node --env-file="$HOME/.config/homebot/agents.env" agents/audit-check.js
+```
+
 **Two-step sign-in:** **Customize** → **Account** (on a phone, **Settings** → **Account**), press **Set it up**, scan the QR code with an authenticator app, type the code it shows, and save the ten recovery codes. From then on signing in asks for a code after the password; each recovery code works once instead. Turning it off or making new codes takes your password and a code. An administrator can **Require it for everyone** (people without it must set it up before they can do anything else) and, under **People**, **Reset two-step** for someone who lost their phone. Setting it up, requiring it, resetting it, inviting an administrator and making a reset link need a sign-in from the last 15 minutes. If the only administrator loses both phone and codes, the server command above turns theirs off too.
 
 **Your account:** the same **Account** screen changes your name and password (which signs out your other sessions) and lists where you are signed in, with **End** for one and **End all others**.

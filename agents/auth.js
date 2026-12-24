@@ -183,17 +183,18 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       return /^[0-9a-f-]{36}$/.test(id) && (await query('select homebot_session_alive($1) as ok', [id]))[0].ok;
     },
     async setUp() { return (await query('select homebot_set_up() as ok'))[0].ok; },
-    async signIn(body, from, method = passwordMethod) {
+    async signIn(body, from, method = passwordMethod, before) {
       const subject = method.subject(body);
       const clear = await attempt([[`address:${from.address}`, LIMITS.address], [`account:${subject}`, LIMITS.account]]);
       const [found] = await query('select * from homebot_identity($1, $2)', [method.name, subject]);
       const proven = await method.verify(body, found?.secret ?? await dummy());
       if (!found || !proven) throw fail(401, 'That email and password did not match.');
       await clear();
+      await before?.({ org: found.org_id, user: found.user_id });
       return start(found, from);
     },
     // the first account: whoever knows the passphrase Homebot had before accounts makes it, once
-    async firstAdmin(body, from) {
+    async firstAdmin(body, from, before) {
       if (await this.setUp()) throw fail(409, 'Homebot already has an account. Sign in with it.');
       if (!passphrase) throw fail(403, 'Set DOCS_PASSWORD in .env, then restart the agent service.');
       const clear = await attempt([[`address:${from.address}`, LIMITS.address]]);
@@ -201,6 +202,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       await clear();
       const address = email(body.email);
       const secret = await hashPassword(newPassword(body.password), cost);
+      await before?.();
       const [made] = await query('select * from homebot_first_admin($1, $2, $3)', [address, String(body.name || '').trim().slice(0, 100), secret]);
       if (!made) throw fail(409, 'Homebot already has an account. Sign in with it.');
       return start(made, from);
@@ -209,12 +211,13 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
 
     // what a session that is not signed in all the way still has to do: 'code', 'setup' or null
     async owes(headers) { return (await state(headers))?.step ?? null; },
-    async verifyCode(body, headers, from) {
+    async verifyCode(body, headers, from, before) {
       const session = await state(headers);
       if (session?.step !== 'code') throw fail(401, 'Sign in again.');
       const clear = await codeLimit(session.user, from.address);
       await db.as(session, async (c) => {
         if (!await useCode(c, session.user, body.code)) throw wrongCode();
+        await before?.(session, c);
         await c.query('update auth_sessions set pending = false, created = now(), expires = now() + make_interval(secs => $2) where id = $1', [session.id, SESSION_SECONDS]);
       });
       await clear();
@@ -232,7 +235,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       });
     },
     // the first code proves the app has the secret; only then is two-step on
-    async confirmTwoStep(body, headers, from) {
+    async confirmTwoStep(body, headers, from, before) {
       const session = await settingUp(headers);
       const clear = await codeLimit(session.user, from.address);
       const codes = await db.as(session, async (c) => {
@@ -240,6 +243,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
         if (!mine) throw fail(409, 'Start setting it up again.');
         const step = stepOf(mine.secret, String(body.code ?? '').replace(/\s/g, ''));
         if (step === null) throw wrongCode();
+        await before?.(session, c);
         await c.query('update two_step set confirmed = now(), used_step = $2 where user_id = $1', [session.user, step]);
         await endOthers(c, session);
         return newCodes(c, session);
@@ -419,10 +423,11 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       if (!found) throw gone();
       return { email: found.email };
     },
-    async join(body, from) {
+    async join(body, from, before) {
       const hash = linked(body);
       await this.invitation(body); // before the costly hash
       const secret = await hashPassword(newPassword(body.password), cost);
+      await before?.();
       const [made] = await query('select * from homebot_join($1, $2, $3)', [hash, String(body.name || '').trim().slice(0, 100), secret]);
       if (!made) throw gone();
       return start(made, from);
@@ -441,10 +446,11 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       })().catch((e) => console.error(`password reset: ${e.message}`));
       return { mail: true };
     },
-    async reset(body) {
+    async reset(body, before) {
       const hash = linked(body);
       if (!(await query('select homebot_reset_alive($1) as ok', [hash]))[0].ok) throw gone();
       const secret = await hashPassword(newPassword(body.password), cost);
+      await before?.();
       const [{ address }] = await query('select homebot_reset($1, $2) as address', [hash, secret]);
       if (!address) throw gone();
       await query('delete from auth_attempts where key = $1', [`account:${address}`]);

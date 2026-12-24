@@ -68,7 +68,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     try { Promise.resolve(notify?.({ kind: sent, title: titled(run), text, project: run.project })).catch(() => {}); } catch {}
   };
 
-  let approves = null; // guard
+  let approves = null, records = null; // guard
   const NOT_APPROVER = 'Whoever gave the OK may no longer approve a deploy of this project.';
   const refused = async (run) => !!(approves && run.okBy) && !await approves(run.okBy, run.project);
   function end(run, how, line = '') {
@@ -250,7 +250,8 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       save();
       throw fail(409, why);
     };
-    const why = await refused(run) ? NOT_APPROVER : begun ? '' : await bring(run);
+    const unrecorded = async () => { try { await records?.(run); return ''; } catch (e) { return e.message; } };
+    const why = await refused(run) ? NOT_APPROVER : await unrecorded() || (begun ? '' : await bring(run));
     if (why) back(why);
     if (run.state !== 'deploying') return;
     const unreached = await launch(run);
@@ -317,7 +318,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
 
   const api = {
     // with accounts: fn(user, project) says whether they may still approve a deploy there
-    guard(fn) { approves = fn; },
+    guard(fn, record) { approves = fn; records = record; }, // record(run) throws when the deploy cannot be written down
     view: (projectId = '') => (projectId
       ? { steps: state.pipelines[projectId] || [], runs: of(projectId).map(slim) }
       : { pipelines: state.pipelines, runs: state.runs.map(slim) }),

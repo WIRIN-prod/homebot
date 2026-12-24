@@ -26,6 +26,7 @@ export async function newAdminPassword(url, address, cost) {
     await client.query('delete from resets where user_id = $1', [found.id]);
     for (const table of ['two_step', 'recovery_codes']) await client.query(`delete from ${table} where user_id = $1`, [found.id]); // the phone may be what is lost
     await client.query('delete from auth_attempts where key = $1 or key like $2', [`account:${subject}`, 'address:%']);
+    await client.query("insert into audit (org_id, actor, user_id, action) values ($1, 'server', $2, 'password.server-reset')", [found.org_id, found.id]);
     await client.query('commit');
     return password;
   } finally { await client.end(); }

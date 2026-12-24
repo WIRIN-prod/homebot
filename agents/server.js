@@ -48,6 +48,7 @@ import { createAuth } from './auth.js';
 import { appsFor, createAppOwners } from './app-owners.js';
 import { createTeams } from './teams.js';
 import { allowed, may, OPEN, PERMISSIONS, reason, roleFor } from './permissions.js';
+import { createAudit, ROUTES, targetOf } from './audit.js';
 import { createLive, handOver, owned, stopPerson } from './removal.js';
 import { terminalProxy } from './terminal-proxy.js';
 import { createMail, siteAddress } from './mail.js';
@@ -60,9 +61,13 @@ import { addWorktree, commitAll, createPullRequest, diffOf, mergePullRequest, pr
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
 async function body(req, limit = 1_000_000, tooLong = fail(413, 'That message is too long.')) {
-  let text = '';
-  for await (const chunk of req) { text += chunk; if (text.length > limit) throw tooLong; }
-  try { return JSON.parse(text || '{}'); } catch { throw fail(400, 'Bad request.'); }
+  if (req.text === undefined) { // kept: the audit log reads it before the handler does
+    let text = '';
+    for await (const chunk of req) { text += chunk; if (text.length > limit) throw tooLong; }
+    req.text = text;
+  }
+  if (req.text.length > limit) throw tooLong;
+  try { return JSON.parse(req.text || '{}'); } catch { throw fail(400, 'Bad request.'); }
 }
 // the act element (its tool call id) a message answers, if it came from one
 const answers = (id) => { if (id === undefined) return undefined; if (typeof id !== 'string' || !/^[\w.:-]{1,200}$/.test(id)) throw fail(400, 'Bad answer.'); return id; };
@@ -89,6 +94,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const live = createLive(auth, streamCheck);
+  const record = createAudit(auth && db?.query ? db : null);
+  const addressOf = (req) => String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim();
+  const projectTeam = (id) => id && workspace.view().projects.find((p) => p.id === id)?.team;
   // with accounts, the database says who may see what: without it nothing owned is served
   const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
   const providers = opencode &&createProviders({ oc: opencode, config: opencodeConfig, tasks });
@@ -148,8 +156,17 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     return me;
   };
   if (auth) {
-    workspace.guard?.(permit);
-    pipelines?.guard?.(async (user, project) => { const me = await acting(user); return !!me?.can('deploy') && me.runsWork(project); });
+    // work starting by itself: a refusal is recorded, and so is each start in Auto mode
+    workspace.guard?.(async (s) => {
+      const entry = { action: 'auto.run', actor: s.ticket || s.workflow ? 'run' : 'agent', user: s.by, ref: s.chat || s.ticket || s.id, team: projectTeam(s.project), target: targetOf({ project: s.project }) };
+      try { await permit(s); } catch (e) {
+        if (e.status === 403) await record({ ...entry, action: 'work.start', result: 'refused' });
+        throw e;
+      }
+      if (s.mode === 'auto') await record(entry);
+    });
+    pipelines?.guard?.(async (user, project) => { const me = await acting(user); return !!me?.can('deploy') && me.runsWork(project); },
+      (run) => record({ action: 'deploy', actor: 'run', user: run.okBy, ref: run.id, team: projectTeam(run.project), target: targetOf({ project: run.project }) }));
   }
   // an agent's tool does what the chat's person may do, and no more
   const toolMay = async (chat, permission) => {
@@ -170,6 +187,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const who = { org, user };
     return appsFor(apps, await access(who), appOwners, { who, team: workspace.view().projects.find((p) => p.id === workspace.sessionOf(key)?.project)?.team });
   });
+
+  // whose an agent's tool call is, for the audit log
+  const chatBy = (key) => { const { by, team } = workspace.chatOwner?.(key) || {}; return { user: by, team }; };
 
   // a project the person may not start a chat or a ticket in is, to them, not there
   const useProject = (mine, id) => { if (id && workspace.view().projects.some((p) => p.id === id && !mine.useProject(p))) throw fail(400, 'No such project.'); };
@@ -210,6 +230,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     return { ...view, ...tasks.boardView(own), own, boards: all, scopes, tasks: view.tasks.filter((t) => me.seeWork(t.project)) };
   }
 
+  // reading a chat that is another's by rank alone
+  const seen = async (mine, who, key, req) => {
+    if (who && mine.byRank(key)) await record({ action: 'chat.read', target: targetOf({ chat: key }), user: who.user, org: who.org, team: workspace.chatOwner(key).team, session: who.id, address: addressOf(req) });
+  };
   // an open chat or a chat by its key, as this person may act on it: not theirs to see is the same as not there
   const myChat = (me, id, write) => {
     if (!me.seeChat(id)) throw fail(404, 'No such chat.');
@@ -236,22 +260,33 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (!sameOrigin(req.headers.origin, req.headers['x-forwarded-host'] ?? req.headers.host)) throw fail(403, 'That request did not come from Homebot.');
     const cookie = (value, age) => res.setHeader('set-cookie', `${COOKIE_NAME}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`);
     if (action === 'logout') {
+      const was = await auth.who(req.headers);
+      if (was) await record({ action: 'auth.logout', user: was.user, org: was.org, session: was.id, address: addressOf(req) });
       const ended = await auth.signOut(req.headers);
       if (ended) live.cut((it) => it.session === ended.id);
       cookie('', 0); return send(res, 200, {});
     }
     // Caddy replaces any client-sent X-Forwarded-For, so the first entry is the real peer
-    const from = { address: String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim(), agent: req.headers['user-agent'] || '' };
+    const from = { address: addressOf(req), agent: req.headers['user-agent'] || '' };
     const b = await body(req, 4096, fail(413, 'That request is too large.')) || {};
     if (action === 'invitation') return send(res, 200, await auth.invitation(b));
-    if (action === 'forgot') return send(res, 200, await auth.forgot(b, from));
-    if (action === 'reset') { await auth.reset(b); return send(res, 200, {}); } // signs nobody in: the new password does
     if (action === 'two-step/start') return send(res, 200, await auth.startTwoStep(req.headers));
-    if (action === 'two-step/confirm') return send(res, 200, await auth.confirmTwoStep(b, req.headers, from));
-    const { token, maxAge, step } = await (action === 'setup' ? auth.firstAdmin(b, from) : action === 'join' ? auth.join(b, from) : action === 'two-step' ? auth.verifyCode(b, req.headers, from) : auth.signIn(b, from));
-    if (action === 'join') await auth.signOut(req.headers); // whoever else was signed in here
-    cookie(token, maxAge);
-    send(res, 200, { step: step ?? null });
+    // written once the password, code or link has proved good, and before anything is changed
+    const entry = { action: ROUTES[`POST /api/auth/${action}`], address: from.address, request: crypto.randomUUID(), target: targetOf({ email: typeof b.email === 'string' ? b.email : '' }) };
+    const before = (by, client) => record({ ...entry, user: by?.user, org: by?.org, session: by?.id }, client);
+    try {
+      if (action === 'forgot') { const done = await auth.forgot(b, from); await before(); return send(res, 200, done); }
+      if (action === 'reset') { await auth.reset(b, before); return send(res, 200, {}); } // signs nobody in: the new password does
+      if (action === 'two-step/confirm') return send(res, 200, await auth.confirmTwoStep(b, req.headers, from, before));
+      const { token, maxAge, step } = await (action === 'setup' ? auth.firstAdmin(b, from, before) : action === 'join' ? auth.join(b, from, before) : action === 'two-step' ? auth.verifyCode(b, req.headers, from, before) : auth.signIn(b, from, undefined, before));
+      if (action === 'join') await auth.signOut(req.headers); // whoever else was signed in here
+      cookie(token, maxAge);
+      send(res, 200, { step: step ?? null });
+    } catch (e) {
+      // a try that the limit turned away is not written, or anyone could fill the log
+      if (e.status !== 429) await record({ ...entry, result: 'failed' }).catch(() => {});
+      throw e;
+    }
   }
 
   // Caddy's forward_auth, for every way in but apps' own addresses (/gate). ?prefect: its screens. ?pages: the reader, which also shows the
@@ -268,7 +303,12 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       if (who && prefect && !(await access(who)).runsServer) throw fail(403, 'Only an organisation administrator can see Prefect.');
       const { status, error } = terminalAccess({ signedIn: !!who, uri: h('x-forwarded-uri') || '', method: h('x-forwarded-method') || 'GET', origin: h('origin'), host: h('x-forwarded-host') ?? h('host') });
       if (error) throw fail(status, error);
-      if (terminal && !can.includes('terminal')) throw refused('terminal');
+      if (terminal && !can.includes('terminal')) throw Object.assign(refused('terminal'), { who });
+      // everything that changes something (not scrolling, looking, or the ticket a page takes to open a terminal)
+      const method = h('x-forwarded-method') || 'GET', at = (h('x-forwarded-uri') || '').split('?')[0];
+      if (terminal && !['GET', 'HEAD', 'OPTIONS'].includes(method) && !/\/(scroll|select|unread|ws-ticket)$/.test(at)) {
+        await record({ action: 'terminal.request', target: `${method} ${at}`, user: who.user, org: who.org, session: who.id, address: addressOf(req) });
+      }
     }
     res.writeHead(200, who ? { [IDENTITY_HEADER]: signIdentity({ ...who, can }, identityKey) } : {});
     res.end();
@@ -317,7 +357,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const routes = [];
   const on = (method, at, permission, handler) => {
     if (!PERMISSIONS.includes(permission) && !OPEN.includes(permission)) throw new Error(`${method} ${at} has no permission`);
-    routes.push({ method, path: at, permission, handler, match: new RegExp(`^${at.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`) });
+    if (!Object.hasOwn(ROUTES, `${method} ${at}`)) throw new Error(`${method} ${at} does not say whether it is recorded (audit.js)`);
+    routes.push({ method, path: at, permission, audit: ROUTES[`${method} ${at}`], handler, match: new RegExp(`^${at.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`) });
   };
   const get = (at, permission, handler) => on('GET', at, permission, handler);
   const post = (at, permission, handler) => on('POST', at, permission, handler);
@@ -439,7 +480,11 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   // past conversations; a ticket's and a workflow's are on the board
   get('/api/chats', 'see', async ({ res, me }) => { const l = await hub.list(), mine = await me(); send(res, 200, { ...l, chats: chatsFor(mine, l.chats) }); });
-  get('/api/chats/search', 'see', async ({ res, url, me, who }) => { const mine = await me(), found = await hub.search(url.searchParams.get('q') || '', who); send(res, 200, { chats: chatsFor(mine, found) }); });
+  get('/api/chats/search', 'see', async ({ req, res, url, me, who }) => {
+    const mine = await me(), chats = chatsFor(mine, await hub.search(url.searchParams.get('q') || '', who));
+    for (const c of chats) await seen(mine, who, c.id, req); // a result shows the chat's words
+    send(res, 200, { chats });
+  });
   get('/api/build', 'see', async ({ res, url, me }) => {
     const mine = await me(), p = workspace.view().projects.find((x) => x.id === url.searchParams.get('project') && mine.seeProject(x));
     send(res, 200, { build: p?.cwd ? latestBuild(p.cwd, p.build) : null });
@@ -706,7 +751,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const chatRoute = (method, action, permission, handle) => on(method, `/api/chats/:id/${action}`, permission, async (c) => {
     const { id } = c.params;
     if (!new RegExp(`^${CHAT}$`).test(id)) throw fail(404, 'Not found.');
-    myChat(await c.me(), id, method === 'POST');
+    const mine = await c.me();
+    myChat(mine, id, method === 'POST');
+    if (method === 'GET') await seen(mine, c.who, id, c.req);
     await handle(id, c);
   });
   chatRoute('GET', 'events', 'see', async (id, { res, who }) => {
@@ -753,18 +800,46 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const chat = found?.permission === 'tool' ? hub.keyed(String(req.headers.authorization || '').replace(/^Bearer /, '')) : null;
     if (found?.permission === 'tool' ? !chat : !crypto.timingSafeEqual(given, expected)) throw fail(401, 'Wrong key.');
     params = Object.fromEntries(Object.entries((found && params.groups) || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
-    if (found?.permission === 'public') return found.handler({ req, res, url, params });
+    if (found?.permission === 'public') {
+      try { return await found.handler({ req, res, url, params }); } catch (e) {
+        if (e.status === 403 && e.who) await record({ action: 'refused', result: 'refused', target: `${found.method} ${found.path}`, user: e.who.user, org: e.who.org, session: e.who.id, address: addressOf(req) }).catch(() => {});
+        throw e;
+      }
+    }
     // the key says it came by way of Caddy; this says who sent it. Agents' tools come with the key alone.
     let who = null;
     if (auth && found?.permission !== 'tool' && !(who = await auth.who(req.headers))) throw fail(403, 'Sign in again.');
     if (!found) throw fail(404, 'Not found.'); // what is not listed is refused
     let role, asked;
+    const by = who ? { user: who.user, org: who.org, session: who.id } : chat ? { actor: 'agent', ref: chat.key, ...chatBy(chat.key) } : {};
+    const entry = { ...by, address: chat ? '' : addressOf(req), request: crypto.randomUUID() };
     const need = async (permission) => { if (who && !may(await (role ||= roleOf(who)), permission)) throw refused(permission); };
-    if (!['account', 'tool'].includes(found.permission)) await need(found.permission);
-    const me = () => (asked ||= access(who));
-    // the body; asking for Auto mode in it takes that permission too
-    const input = async () => { const b = await body(req); if (b?.mode === 'auto') await need('auto'); return b; };
-    await found.handler({ req, res, url, params, who, me, need, input, chat });
+    let action = found.audit;
+    try {
+      if (!['account', 'tool'].includes(found.permission)) await need(found.permission);
+      const me = () => (asked ||= access(who));
+      // the body; asking for Auto mode in it takes that permission too
+      const input = async () => {
+        const b = await body(req);
+        if (b?.mode === 'auto') { await need('auto'); await record({ ...entry, action: 'auto.set', target: targetOf(params, b) }); }
+        return b;
+      };
+      if (action) {
+        const b = await body(req) || {};
+        if (typeof action === 'function') action = action(b);
+        if (found.permission === 'tool' && b.askId) action = false; // the same question, asked again while it waits
+        if (action) {
+          const team = b.team || projectTeam(b.project) || (found.path.startsWith('/api/apps/') && appOwners?.of(params.id)?.team) || entry.team;
+          Object.assign(entry, { team, target: targetOf(b.args, b, params) });
+          await record({ ...entry, action }); // before anything is done
+        }
+      }
+      await found.handler({ req, res, url, params, who, me, need, input, chat });
+    } catch (e) {
+      const result = e.status === 403 ? 'refused' : 'failed';
+      if ((who || chat) && (action || e.status === 403)) await record({ ...entry, action: action || 'refused', target: entry.target || `${found.method} ${found.path}`, result }).catch(() => {});
+      throw e;
+    }
   }
 
   const server = http.createServer((req, res) => route(req, res).catch((e) => {
@@ -772,7 +847,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (res.headersSent) return res.end();
     send(res, e.status || 500, { error: e.status ? e.message : `Something went wrong: ${e.message}`, permission: e.permission });
   }));
-  const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), allowed: async (who) => may(await roleOf(who), 'terminal') });
+  const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected), record, allowed: async (who) => may(await roleOf(who), 'terminal') });
   Object.assign(server, { routes, register: on });
   server.on('upgrade', (req, socket, head) => terminal(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
   return server;
@@ -833,6 +908,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
+  }
+  if (DATABASE_URL) { // what is older than the organisation keeps goes once a day
+    const purge = () => db.query('select homebot_audit_purge()').catch((e) => console.error(`audit: ${e.message}`));
+    purge();
+    setInterval(purge, 86_400_000).unref();
   }
   const workspace = createWorkspace({ hub, notices, tables: kept.tables, initial: kept.initial, owners: kept.owners, record: store?.own, first: kept.first, appOwner: (id) => owners?.of(id),
     file: stateFile,
