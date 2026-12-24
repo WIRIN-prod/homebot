@@ -441,6 +441,41 @@ In [workspaces](#workspaces), the board and pipelines run in one too: a team pro
 - A workspace has no Docker, systemd or sudo and cannot reach this server. To deploy, have a step send the work to a machine that does the rest, with a deploy secret, for example over SSH to a public address or through your host's deploy command.
 - A ticket made on one side of [the move](#moving-into-a-workspace) is carried over by it; one begun in a workspace cannot be continued on the server.
 
+## Backups and updates
+
+**Back up:** `agents/backup.js` makes one dated set while Homebot runs: the database, `~/.config/homebot` (app data and settings), `.env`, uploads, the agents' own folders, every workspace's volume and Prefect's data. Each part is encrypted and has a checksum.
+
+```bash
+node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js                  # make a set
+node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js verify <set>     # check that it opens
+```
+
+- **Keep the master key apart.** The set is encrypted with a key made from `~/.config/homebot/master.key` (made by the first backup if there is none) and does not contain it. Without a copy of that key the set cannot be opened. After `rotate-key.js`, older sets need the old key: `HOMEBOT_MASTER_KEY_FILE=<the .old file>`.
+- **Where and how many:** `HOMEBOT_BACKUP_DIR` in `agents.env` names a folder you mounted (default `~/.config/homebot/backups`; a named folder that is not there is an error, not made). `HOMEBOT_BACKUP_KEEP` sets are kept (14).
+- **Daily:** copy `agents/homebot-backup.service` and `.timer` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now homebot-backup.timer`. Administrators are told when a backup fails or is more than a day old.
+- **While it runs:** each workspace is paused while its own files are copied (Prefect too), so they are as of one moment; whatever runs in it waits.
+- **Not in a set:** project folders on the server itself (the host workspace's), which are your own repositories; `node_modules`; pipeline checkouts; Caddy's certificates.
+
+**Restore** into an empty Homebot: a new install with its database running, the agent service stopped, and the master key in place. It refuses anything that has accounts, chats, apps, uploads or workspaces.
+
+```bash
+docker compose up -d db
+node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js restore <set>
+```
+
+Every part is checked before anything is written, and the database's row counts are compared afterwards. The new install's `.env` and `agents.env` stay; the backed-up ones are put beside them as `*.from-backup`. Chats and projects name folders under the old home folder, so use the same user name.
+
+**Time and size**, measured on 2026-12-24 on a 16-core server with its SSD: 1,000,000 messages in 5,000 chats (a 503 MB database) and 1 GB of files that do not compress gave a 1.03 GB set. Backup took 8 s, the check 2 s, restore 36 s. Workspaces add about their size on disk, uncompressed.
+
+**Update** (over SSH, not from a Homebot chat, as it stops the agent service):
+
+```bash
+node --env-file="$HOME/.config/homebot/agents.env" agents/update.js            # to origin/main; or name a tag
+node --env-file="$HOME/.config/homebot/agents.env" agents/update.js back       # undo the last update, data included
+```
+
+It checks that Homebot is healthy, waits for working chats as a deploy does (`--now` does not), stops the services, backs up, updates, migrates, starts and checks again. If any step after the backup fails it goes back to the old version and data by itself. `back` loses what was done since. A version that cannot be reached in one step says which to install first. Restarting Prefect after a change to its compose file is still yours to do.
+
 ## Tracing
 
 Off until an address to send traces to is set, and then one request can be followed from the agent service through the workspace manager, the runner, the agent's turn and tools, the database and an app. Traces hold ids, routes and timings: never message text, prompts, tool input or output, folders, email addresses, query strings or secrets. A trace id a browser sends is ignored.

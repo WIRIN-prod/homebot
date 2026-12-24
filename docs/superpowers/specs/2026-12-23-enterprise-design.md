@@ -678,3 +678,8 @@ What this note settles beyond the ticket titles, so no part is left between two 
   (the service's key, never by way of Caddy) says what is working. Escape tries: `test/escapes.mjs`, run by the
   `workspaces` and `agents-real` stages. Not tried: a real OpenCode or Codex chat continued after the move (their
   history is copied as it is, with the old folder names inside).
+- #132: `agents/backup.js` and `agents/update.js` (`upgrade.js` stays the workspace move), `release.json` (the oldest
+  database version a version updates from). A set is encrypted with a key derived (HKDF) from the master key, so there is
+  no second key to keep. The database dump and its row counts come from one exported snapshot; files are copied after it,
+  and copied again if an app in the dump has gone. A volume's containers are paused while it is copied. Project folders
+  in the host workspace are not in a set.
