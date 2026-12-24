@@ -688,3 +688,6 @@ What this note settles beyond the ticket titles, so no part is left between two 
   stays, empty. Finished deletions are kept in a signed ledger outside the database, which a restore replays. Retention
   by age is off until an admin turns it on; "logs" are pipeline step logs. Not reached: the host workspace's files,
   OpenCode's own transcript database, apps still on Prefect.
+- #135: `docs/soc2.md` (controls, evidence, gaps; no claim of compliance). The access list is `GET /api/people/access`
+  (CSV, permission `people`, recorded), downloaded from **People**. Migration 022 keeps `users.seen`, the last use,
+  because sessions are deleted at sign-out.

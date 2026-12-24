@@ -317,6 +317,16 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
         invitations: (await c.query('select id, email, role, expires from invitations where used is null and expires > now() order by created')).rows,
       }));
     },
+    // everyone who can sign in, or could again, for an access review
+    async accessList(session) {
+      return asAdmin(session, async (c) => (await c.query(`select u.email, u.name, m.role,
+          (select string_agg(t.name || ' (' || tm.role || ')' || case when t.archived is null then '' else ' [archived]' end, '; ' order by t.name)
+            from team_members tm join teams t on t.id = tm.team_id where tm.user_id = u.id) as teams,
+          case when u.suspended then 'suspended' else 'active' end as status,
+          case when s.user_id is null then 'off' else 'on' end as two_step, u.seen as last_use, u.created
+        from users u join memberships m on m.user_id = u.id left join two_step s on s.user_id = u.id and s.confirmed is not null
+        where u.removed is null or u.suspended order by lower(u.email)`)).rows);
+    },
     async invite(session, body) {
       const address = email(body.email);
       if (!ROLES.includes(body.role)) throw fail(400, 'Choose a role.');

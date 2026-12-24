@@ -480,6 +480,8 @@ It checks that Homebot is healthy, waits for working chats as a deploy does (`--
 
 Under **Customize → Data** (Settings → Data on a phone).
 
+For an access review, **Customize → People → Access list (CSV)** lists everyone with their role, teams, two-step sign-in and last use. What Homebot can show a SOC 2 auditor, and what it cannot, is in [SOC 2 readiness](soc2.md).
+
 - **Export.** Everyone can export their own data; an organisation admin also a person's, a team's or the whole organisation's. It is made in the background as a `.tar.gz` whose `README.md` describes the files: one JSON line per record, uploads, apps and workspaces. Secrets are named, not included; `.env` files, dot files at the top of a workspace and `node_modules` are left out. Only who asked can download it, for 7 days (1 to 30). Reading someone else's chats this way is recorded like opening them.
 - **Delete for good.** Only for a removed person or an archived team. It happens after 7 days and can be undone until then. The screen lists what stays. The account of a deleted person stays as an empty row (no name, no address), because the audit log, cost totals and team records point at it.
 - **After a restore.** Each finished deletion is also written to `deletions.jsonl` (ids only, signed with the master key) in the service's state folder and the backup folder. Restoring an older backup reads it and deletes the same data again. Keep that file with your backups.

@@ -73,7 +73,7 @@ import { forApp } from '../lib/notify.js';
 import { createBilling, createSpend } from './spend.js';
 import { createBudgets } from './budgets.js';
 import { usageHistory } from './usage-history.js';
-import { createUsageReport } from './usage-report.js';
+import { cell, createUsageReport } from './usage-report.js';
 import { checkDays, createDeletions, RETENTION } from './data-delete.js';
 import { createExports } from './data-export.js';
 import { keyRing } from './secrets.js';
@@ -548,6 +548,13 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       const { removed, ...found } = await auth.people(who);
       await appOwners?.adopt();
       send(res, 200, { ...found, ...(hostKept ? { hostWorkspace: HOST_KEPT } : {}), left: removed.filter((p) => p.email).map((p) => ({ ...p, owns: owned(p.id, { workspace, tasks, owners: appOwners }) })).filter((p) => p.owns) });
+    });
+    get('/api/people/access', 'people', async ({ res, who }) => {
+      const rows = await auth.accessList(who);
+      const columns = ['email', 'name', 'role', 'teams', 'status', 'two_step', 'last_use', 'created'];
+      const line = (cells) => `${cells.map(cell).join(',')}\r\n`;
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': 'attachment; filename="homebot-access-list.csv"' });
+      res.end(line(columns) + rows.map((r) => line(columns.map((k) => (r[k] instanceof Date ? r[k].toISOString() : r[k])))).join(''));
     });
     for (const action of ['remove', 'suspend', 'restore', 'data']) post(`/api/people/${action}`, 'people', ({ req, res, who }) => person(req, res, action, who, data?.deletions));
     post('/api/people/role', 'people', async ({ req, res, who }) => { const b = await body(req); await setRole(who, String(b.id), b.role); send(res, 200, {}); });

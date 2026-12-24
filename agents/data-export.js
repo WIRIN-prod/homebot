@@ -17,7 +17,7 @@ const SECRET = 'select kind, owner, name, created, updated, used from secrets wh
 const owned = (column) => `select * from ${column} where org_id = $1`;
 const TABLES = {
   organisation: { org: 'select id, name, created, audit_days, retention, retention_on from orgs where id = $1' },
-  users: { person: 'select id, email, name, created, removed, suspended from users where org_id = $1 and id = $2', team: 'select u.id, u.email, u.name from users u join team_members m on m.user_id = u.id where m.org_id = $1 and m.team_id = $2', org: 'select id, email, name, created, removed, suspended from users where org_id = $1' },
+  users: { person: 'select id, email, name, created, removed, suspended, seen from users where org_id = $1 and id = $2', team: 'select u.id, u.email, u.name from users u join team_members m on m.user_id = u.id where m.org_id = $1 and m.team_id = $2', org: 'select id, email, name, created, removed, suspended, seen from users where org_id = $1' },
   memberships: { person: `${owned('memberships')} and user_id = $2`, org: owned('memberships') },
   teams: { person: 'select t.* from teams t join team_members m on m.team_id = t.id where m.org_id = $1 and m.user_id = $2', team: `${owned('teams')} and id = $2`, org: owned('teams') },
   team_members: { person: `${owned('team_members')} and user_id = $2`, team: `${owned('team_members')} and team_id = $2`, org: owned('team_members') },

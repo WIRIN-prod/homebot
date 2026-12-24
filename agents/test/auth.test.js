@@ -407,6 +407,23 @@ test('turning it off and new recovery codes take the password and a code', { ski
   assert.deepEqual(await sql('select 1 from two_step union all select 1 from recovery_codes'), []);
 });
 
+test('the access list names everyone with their role, teams, two-step sign-in and last use, for administrators only', { skip: !url }, async (t) => {
+  const { ask, cookieOf, first, sql } = await setup(t);
+  const owner = await first();
+  const token = await invited(ask, owner, 'm@example.test', 'viewer');
+  const member = cookieOf(await ask('/api/auth/join', { body: { token, password: PASSWORD, name: '=HYPERLINK("x")' } }));
+  await sql("with made as (insert into teams (org_id, name) select org_id, 'Red' from users limit 1 returning id, org_id) insert into team_members (org_id, team_id, user_id, role) select made.org_id, made.id, u.id, 'member' from made, users u where u.email = 'm@example.test'");
+  assert.equal((await ask('/api/people/access', { cookie: member })).status, 403);
+  // signing out deletes the session, and the last use stays
+  await ask('/api/auth/logout', { cookie: member, body: {} });
+  const got = await ask('/api/people/access', { cookie: owner });
+  assert.match(got.headers.get('content-type'), /text\/csv/);
+  const [head, them] = (await got.text()).split('\r\n');
+  assert.equal(head, '"email","name","role","teams","status","two_step","last_use","created"');
+  assert.match(them, /^"m@example\.test","'=HYPERLINK\(""x""\)","viewer","Red \(member\)","active","off","\d{4}-\d\d-\d\dT[^"]+Z","\d{4}-/);
+  assert.deepEqual((await sql("select action, result from audit where action = 'access-list.export' order by id")).map((r) => r.result), ['refused', 'allowed']);
+});
+
 test('an organisation can require it, and an administrator can reset it, after a fresh sign-in', { skip: !url }, async (t) => {
   const { ask, cookieOf, first, sql, url: at } = await setup(t, { streamCheck: 100 });
   const owner = await first();

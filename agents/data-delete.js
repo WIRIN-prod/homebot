@@ -146,7 +146,7 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
       ['delete from invitations where org_id = $1 and (lower(email) = $2 or invited_by = $3)', org, email || '', id],
       ...['resets', 'auth_sessions', 'identities', 'two_step', 'recovery_codes', 'team_members'].map((t) => [`delete from ${t} where org_id = $1 and user_id = $2`, org, id]),
       // the row stays, empty: the audit log, cost totals and a team's records point at it
-      ["update users set email = '', name = '', told_reads = null where org_id = $1 and id = $2", org, id],
+      ["update users set email = '', name = '', told_reads = null, seen = null where org_id = $1 and id = $2", org, id],
     ]);
   }
 

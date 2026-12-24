@@ -2,7 +2,7 @@
 
 // Who has an account, and who is invited. For an organisation administrator; anyone else is told so.
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { CircleAlert, Copy, Trash2 } from 'lucide-react';
+import { CircleAlert, Copy, Download, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -84,6 +84,7 @@ export default function People({ onAsk }) {
 
   if (!data) return error ? <Problem>{error}</Problem> : <Rows/>;
   return <div className="flex flex-col gap-2">
+    <div><Button variant="outline" size="sm" nativeButton={false} render={<a href="/agents/api/people/access" download/>}><Download data-icon="inline-start"/>Access list (CSV)</Button></div>
     {data.hostWorkspace ? <Alert><CircleAlert/><AlertTitle>Invitations are off</AlertTitle><AlertDescription>{data.hostWorkspace}</AlertDescription></Alert> : <form onSubmit={invite} className="rounded-xl border bg-card p-4 shadow-xs">
       <FieldGroup className="gap-3">
         <Field><FieldLabel htmlFor="invite-email">Invite by email</FieldLabel><Input id="invite-email" type="email" autoComplete="off" required value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}/></Field>

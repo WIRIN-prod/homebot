@@ -21,7 +21,7 @@ export const ROUTES = {
   'POST /api/account/sessions/end': 'session.end', 'POST /api/account/sessions/end-others': 'session.end-others',
   'GET /api/two-step': NOT, 'POST /api/two-step/off': 'two-step.off', 'POST /api/two-step/codes': 'two-step.codes', 'POST /api/two-step/require': 'two-step.require',
 
-  'GET /api/people': NOT, 'POST /api/people/remove': 'person.remove', 'POST /api/people/suspend': 'person.suspend', 'POST /api/people/restore': 'person.restore',
+  'GET /api/people': NOT, 'GET /api/people/access': 'access-list.export', 'POST /api/people/remove': 'person.remove', 'POST /api/people/suspend': 'person.suspend', 'POST /api/people/restore': 'person.restore',
   'POST /api/people/data': 'person.data', 'POST /api/people/role': 'role.set', 'POST /api/people/reset-link': 'password.reset-link', 'POST /api/people/reset-two-step': 'two-step.reset',
   'POST /api/invitations': 'invitation.make', 'POST /api/invitations/cancel': 'invitation.cancel',
   'GET /api/teams': NOT, 'POST /api/teams': 'team.make', 'POST /api/teams/rename': 'team.rename', 'POST /api/teams/archive': 'team.archive',
