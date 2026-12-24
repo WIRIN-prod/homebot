@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { askUrl, notifyKey, taskKey } from './ask.js';
+import { askUrl, notifyKey, runKey } from './ask.js';
 import { fail } from './check.js';
 import { readOwn, trashIn, writeOwn } from './safe-fs.js';
 
@@ -245,7 +245,7 @@ export function createApps({
       return () => clearInterval(timer);
     },
     // Tasks' flow: deployed from task-flow.py when it is missing or changed, then started for one task
-    async runTask(parameters, key) {
+    async runTask(parameters, key, run) {
       const id = 'homebot-task', target = path.join(dir, id);
       const code = fs.readFileSync(new URL('./task-flow.py', import.meta.url), 'utf8');
       const find = async () => ((await pf('/deployments/filter', { deployments: { tags: { all_: [id] } }, limit: 1 })) || [])[0];
@@ -261,7 +261,8 @@ export function createApps({
         d = await find();
         if (!d) throw fail(502, 'The task flow was deployed but Prefect does not list it.');
       }
-      await api_.setSecret('homebot-task-key', taskKey(key)); // never ASK_KEY itself: apps can read this. Every time, so a changed ASK_KEY reaches the flow
+      // never ASK_KEY itself: apps can read this. shortcut: a block stays for each ticket and run; remove them when they pile up
+      await api_.setSecret(`homebot-run-${parameters.task.replace('_', '-')}`, runKey(key, parameters.task, run));
       const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message: 'Task' } });
       return { run: r.id };
     },

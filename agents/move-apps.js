@@ -12,7 +12,7 @@ import { askUrl, notifyKey } from './ask.js';
 import { readOwn, trashIn } from './safe-fs.js';
 
 const ASK_SECRET = 'homebot-ask-key'; // the master key: never copied, the app is given its own under this name
-const KEPT = 'homebot-task-key'; // the Board's: never read, copied or listed
+const KEPT = (name) => name === 'homebot-task-key' || name.startsWith('homebot-run-'); // the Board's: never read, copied or listed
 const STARTED = ['RUNNING', 'PENDING', 'CANCELLING'];
 const SOON = 60_000;
 const REMOVE = (name) => `docker exec ${process.env.PREFECT_WORKER || 'homebot-apps-worker'} prefect --no-prompt block delete secret/${name}`;
@@ -67,7 +67,8 @@ export async function moveApp(id, {
     const left = listed(folder).filter((f) => !['app.json', 'main.py', 'requirements.txt', 'prefect.yaml', 'homebot.py'].includes(f) && !f.startsWith('ui/') && !f.includes('__pycache__'));
 
     const names = [...new Set([...(m.secrets || []), ...secretsIn(code)])].filter((n) => SECRET_RE.test(n));
-    if (names.includes(KEPT)) throw new Error(`${id} reads ${KEPT}, the Board’s own key, which no app is given.`);
+    const boards = names.find(KEPT);
+    if (boards) throw new Error(`${id} reads ${boards}, the Board’s own key, which no app is given.`);
     const values = {}, missing = [];
     for (const name of names.filter((n) => n !== ASK_SECRET)) {
       let value;
@@ -194,7 +195,7 @@ export async function moveApp(id, {
     }
     fs.rmSync(stateFile);
 
-    const names = Object.keys(readJson(path.join(webapps, id, 'secrets.json')) || {}).filter((n) => n !== KEPT);
+    const names = Object.keys(readJson(path.join(webapps, id, 'secrets.json')) || {}).filter((n) => !KEPT(n));
     const shared = (name) => fs.readdirSync(apps).filter((other) => ID_RE.test(other) && (readJson(path.join(apps, other, 'app.json'))?.secrets || []).includes(name));
     say([`${id} is moved${state.active ? '' : ', and stays paused'}. Open it on the Apps screen.`,
       ...(names.length ? ['Its old secrets are still in the shared Prefect. Once you are sure you will not go back, remove them:',

@@ -11,6 +11,8 @@ const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.
 export const notifyKey = (key, app) => crypto.createHmac('sha256', key).update(`notify:${app}`).digest('hex');
 // the task flow's key: it opens only /task/*
 export const taskKey = (key) => crypto.createHmac('sha256', key).update('task-flow').digest('hex');
+// one run's key: it opens /task/* for that ticket or pipeline run, until it is started again
+export const runKey = (key, task, run) => crypto.createHmac('sha256', key).update(`run:${task}:${run}`).digest('hex');
 // where the programs in the Docker network reach this endpoint; empty when it is not set up
 export const askUrl = () => (process.env.ASK_BIND && process.env.ASK_KEY ? `http://${process.env.ASK_BIND}:${Number(process.env.ASK_PORT) || 7692}` : '');
 // run(prompt, model, system): the answer (helpers.js)
@@ -24,15 +26,22 @@ export function createAskServer({ key, run, tasks = null, pipelines = null, apps
     const report = apps?.record && req.url.startsWith('/record/') ? req.url.slice(8) : '';
     const own = app || asking || report;
     if (req.method !== 'POST' || (req.url !== '/ask' && !task && !own)) return reply(res, 404, { error: 'Not found.' });
-    // ASK_KEY still opens /task/*: a flow run that started before an upgrade holds it until it ends
     const given = String(req.headers.authorization || ''), opens = (k) => same(given, `Bearer ${k}`);
-    if (!(opens(own ? notifyKey(key, own) : key) || (task && opens(taskKey(key))))) return reply(res, 401, { error: 'Wrong key.' });
+    // a task call says in its body which run it is for, so its key is checked once that is read
+    if (!task && !opens(own ? notifyKey(key, own) : key)) return reply(res, 401, { error: 'Wrong key.' });
     let raw = '';
     req.setEncoding('utf8'); // a character can arrive in two pieces
     req.on('data', (c) => { raw += c; if (raw.length > 400_000) req.destroy(); });
     req.on('end', async () => {
       let b; try { b = JSON.parse(raw); } catch {}
       if (!b || typeof b !== 'object' || Array.isArray(b)) return reply(res, 400, { error: 'Send a JSON object.' });
+      const walked = task && (pipelines && String(b.task).startsWith('p_') ? pipelines : tasks);
+      if (task) {
+        let run;
+        try { run = walked.runId?.(String(b.task)); } catch {} // no such run: the same answer as a wrong key
+        // ASK_KEY and the flow's old shared key open only a run that started before runs had keys of their own
+        if (!(run ? opens(runKey(key, b.task, run)) : opens(key) || opens(taskKey(key)))) return reply(res, 401, { error: 'Wrong key.' });
+      }
       if (report) { // what ran in an app (app-runs.js)
         try { apps.record(report, b); return reply(res, 200, { ok: true }); }
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }
@@ -42,7 +51,6 @@ export function createAskServer({ key, run, tasks = null, pipelines = null, apps
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }
       }
       if (task) { // the task flow walking a task's steps, or a pipeline run's (its ids start with p_)
-        const walked = pipelines && String(b.task).startsWith('p_') ? pipelines : tasks;
         try { return reply(res, 200, await (task === 'order' ? walked.order(String(b.task)) : walked[task](String(b.task), String(b.step)))); }
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }
       }

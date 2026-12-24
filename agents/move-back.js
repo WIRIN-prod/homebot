@@ -1,4 +1,4 @@
-// The way back to a version without owners: writes workspace.json from the database and lets that version read the
+// The way back to a version without owners: writes workspace.json and the board's files from the database and lets that version read the
 // copied chats again. Stop the agent service first. On the server:
 //   node --env-file="$HOME/.config/homebot/agents.env" agents/move-back.js
 import os from 'node:os';

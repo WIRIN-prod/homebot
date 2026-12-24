@@ -40,17 +40,18 @@ export function checkSteps(steps) {
 
 // busy: the names of what a restart of Homebot would stop now
 export function createPipelines({ projects, apps, busy: working = () => [], notify = null, notices = null, now = Date.now, detached,
-  file = path.join(os.homedir(), '.config', 'homebot', 'pipelines.json'), homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
-  let state;
-  try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+  file = path.join(os.homedir(), '.config', 'homebot', 'pipelines.json'), initial = null, keep = null, homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
+  let state = initial; // from the tables, once they hold it (tables.js)
+  if (!state) try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
     state = { pipelines: {}, runs: [], seen: [] };
   }
-  const save = () => {
+  const writeFile = () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2), { mode: 0o600 });
     fs.renameSync(`${file}.tmp`, file);
   };
+  const save = () => (keep ? keep(state, writeFile) : writeFile());
   const find = (id) => state.runs.find((r) => r.id === id);
   const get = (id) => { const r = find(String(id)); if (!r) throw fail(404, 'No such run.'); return r; };
   const project = (id) => projects().find((p) => p.id === id && p.cwd);
@@ -92,7 +93,9 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
 
   // Prefect runs the steps of one group; the flow asks order, start and status
   async function launch(run) {
-    try { run.prefect = (await apps.runTask({ task: run.id, homebot }, key)).run; }
+    run.runId = crypto.randomBytes(8).toString('hex'); // a key of this run's own for the flow (ask.js)
+    save();
+    try { run.prefect = (await apps.runTask({ task: run.id, homebot }, key, run.runId)).run; }
     catch (e) { return `Prefect could not be reached: ${e.message}`.slice(0, 600); }
     save();
     return '';
@@ -279,7 +282,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     } catch (e) { return [`The worktrees could not be checked: ${e.message}`]; }
   }
 
-  const slim = ({ dir, ...r }) => ({ ...r, steps: r.steps.map(({ command, ...s }) => s) });
+  const slim = ({ dir, runId, ...r }) => ({ ...r, steps: r.steps.map(({ command, ...s }) => s) });
   // a replaced run is contained in the next newer one that was not itself replaced
   const nextOf = (run) => (run.state === 'replaced' ? of(run.project).slice(0, of(run.project).indexOf(run)).findLast((r) => r.state !== 'replaced') : undefined);
   // the pull requests in this run that no earlier deploy had
@@ -396,7 +399,9 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     // every minute or so: commands that ended while Prefect was not asking
     sweep: () => { for (const r of state.runs) for (const s of r.steps) settle(r, s); },
 
+    projectOf: (id) => get(id).project,
     // what Prefect calls, as for a ticket
+    runId: (id) => get(id).runId,
     order(id) {
       const run = get(id), group = run.state === 'deploying' ? 'deploy' : 'check';
       const steps = run.steps.filter((s) => s.group === group);

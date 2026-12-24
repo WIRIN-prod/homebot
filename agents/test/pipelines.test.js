@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createAskServer } from '../ask.js';
+import { createAskServer, runKey } from '../ask.js';
 import { createNotices } from '../notices.js';
 import { checkSteps, createPipelines } from '../pipelines.js';
 
@@ -209,7 +209,7 @@ test('the flow reaches a pipeline run through the ask endpoint', async (t) => {
   const server = createAskServer({ key: 'k'.repeat(20), run: async () => '', tasks: {}, pipelines: w.p });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
-  const call = async (what, body) => (await fetch(`http://127.0.0.1:${server.address().port}/task/${what}`, { method: 'POST', headers: { authorization: `Bearer ${'k'.repeat(20)}` }, body: JSON.stringify({ task: id, ...body }) })).json();
+  const call = async (what, body) => (await fetch(`http://127.0.0.1:${server.address().port}/task/${what}`, { method: 'POST', headers: { authorization: `Bearer ${runKey('k'.repeat(20), id, w.p.runId(id))}` }, body: JSON.stringify({ task: id, ...body }) })).json();
   assert.deepEqual((await call('order')).steps, [{ id: 'test', name: 'Unit tests', after: [] }]);
   assert.equal((await call('start', { step: 'test' })).state, 'running');
   await until(async () => (await call('status', { step: 'test' })).state === 'done');

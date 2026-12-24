@@ -36,7 +36,7 @@ function read(file, seed) {
 
 // tables: where it is kept once there are accounts (tables.js), and `initial` what they hold. owners: whose each chat is,
 // and record(key, owner, chat) to keep that
-export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000, tables = null, initial = null, owners = [], record = null }) {
+export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000, tables = null, initial = null, owners = [], record = null, first = '' }) {
   const state = initial || read(file, seed);
   const busy = new Set(); // sessions whose first message is on its way
   const chats = new Map(owners), recorded = new Set(chats.keys());
@@ -53,10 +53,13 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2), { mode: 0o600 });
     fs.renameSync(`${file}.tmp`, file);
   };
-  const save = () => (tables ? tables.save(state, writeFile) : writeFile());
+  const keep = tables?.keeper('workspace.json');
+  const save = () => (keep ? keep(state, writeFile) : writeFile());
   save();
   for (const s of state.sessions) keepOwner(s); // those opened before chats had a lasting owner
   const projectOf = (id) => state.projects.find((p) => p.id === id);
+  // whose a board or a draft is: a team's id, a person's, or '' for the first owner (and where there are no accounts)
+  const personKey = (user) => (user && user !== first ? user : '');
   notices?.whose(({ to, project }) => {
     const p = !to && projectOf(project);
     const by = to || p?.by;
@@ -185,6 +188,10 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
 
   const api = {
     tick,
+    personKey,
+    setFirst: (user) => { first = user || ''; },
+    boardOf: (id) => { const p = projectOf(id); return p?.team || personKey(p?.by); },
+    isTeam: (scope) => state.projects.some((p) => p.team === scope),
     async resume(id, action) {
       const s = get(id);
       if (!s.resume) throw fail(409, 'This chat is not waiting for a limit.');
@@ -276,7 +283,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (!hub.providers.includes(provider)) throw fail(400, 'Unknown agent.');
       if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.');
       checkMode(provider, mode); checkModel(model); checkEffort(effort);
-      const team = (ticket || workflow || newTicket) && projectOf(id)?.team; // the board's chats are the project's team's
+      const team = ticket && projectOf(id)?.team; // a ticket's chats are its project team's; a draft's are one person's
       return add({ ...(by ? { by } : {}), ...(team ? { team } : {}), provider, cwd, project: projectId(id), mode, model, effort, name: title(name || '') || LABELS[provider], named: !!title(name || ''), ...(ticket ? { ticket } : {}), ...(workflow ? { workflow } : {}), ...(newTicket ? { newTicket } : {}), ...(setup ? { setup } : {}) }); // ticket: a step of that ticket's run; workflow: the chat that sets one up; newTicket: the chat beside the New ticket form (its project). All are reached from the board only
     },
     claim(id, ticket) {

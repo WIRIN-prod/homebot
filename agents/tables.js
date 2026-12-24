@@ -35,25 +35,48 @@ export function createTables(db, dir) {
   // a copy as it is now: what is in memory goes on changing while this waits its turn
   const put = (table, rows) => { const copy = structuredClone(rows); return then(() => write(table, copy)); };
 
-  let moved = false;
-  async function load(file) {
-    if (!await moveIn(db, dir, FILES)) return null;
-    const [projects, sessions, schedules, settings] = [await read('projects'), await read('open_chats'), await read('schedules'), await read('settings')];
-    moved = true;
-    return { projects, sessions, schedules, ...(settings[0] ? { limits: settings[0] } : {}) };
+  // by file name: which the tables hold now, and what was last said for each
+  const moved = new Set(), latest = new Map();
+  let filed = ''; // who the projects belonged to when the rest was last filed under them
+  const fileOf = (name) => FILES.find((f) => f.name === name);
+  // who each project is filed under, as that table was last written
+  const projects = () => new Map([...written.get('projects') || []].map(([id, r]) => [id, JSON.parse(r)]));
+  const writeAll = async (name, state) => { for (const [table, rows] of Object.entries(fileOf(name).rows(state, projects()))) await write(table, rows); };
+
+  // what the file holds, from the tables; undefined while there is nobody to own it
+  async function load(name) {
+    const file = fileOf(name);
+    if (!await moveIn(db, dir, [file])) return undefined;
+    const tables = {};
+    for (const table of file.tables) tables[table] = await read(table);
+    moved.add(name);
+    const rows = Object.fromEntries(Object.entries(tables).map(([table, bodies]) => [table, bodies.map((body, pos) => ({ pos, body }))]));
+    return file.json(rows);
+  }
+  // a copy as it is now: what is in memory goes on changing while this waits its turn
+  const rewrite = (name) => { const copy = structuredClone(latest.get(name)); then(() => writeAll(name, copy)); };
+
+  function save(name, state, writeFile) {
+    latest.set(name, state);
+    if (moved.has(name)) rewrite(name);
+    else {
+      writeFile(); // the file just written is what is taken in
+      // and what changed while that was going on is written after it
+      then(async () => { if (!moved.has(name)) await load(name); if (moved.has(name)) await writeAll(name, structuredClone(state)); });
+    }
+    // what is filed under a project follows it
+    if (name !== 'workspace.json') return;
+    const owners = JSON.stringify(state.projects.map((p) => [p.id, p.by, p.team]));
+    if (owners === filed) return;
+    filed = owners;
+    for (const other of latest.keys()) if (other !== name && moved.has(other)) rewrite(other);
   }
 
   return {
     owner,
-    // the workspace's records, or null while they are still only in the file
     load,
-    save(state, writeFile) {
-      const parts = () => Object.entries(FILES.find((f) => f.name === 'workspace.json').rows(state));
-      if (moved) { for (const [table, rows] of parts()) put(table, rows); return; }
-      writeFile(); // the file just written is what is taken in
-      // and what changed while that was going on is written after it
-      then(async () => { if (!moved && !await load()) return; for (const [table, rows] of parts()) await write(table, structuredClone(rows)); });
-    },
+    // how one module of the service keeps its state
+    keeper: (name) => (state, writeFile) => save(name, state, writeFile),
     notices: async () => read('notices'),
     keepNotices: (list) => { put('notices', list.map((n) => rowOf(n, n.id))); },
     // until everything said so far is written

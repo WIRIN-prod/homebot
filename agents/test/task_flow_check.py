@@ -47,7 +47,8 @@ class Homebot(BaseHTTPRequestHandler):
 server = HTTPServer(("127.0.0.1", 0), Homebot)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{server.server_port}"
-Secret(value="k").save("homebot-task-key", overwrite=True)
+for run in ("t-1", "t-2", "p-1", "p-2", "p-3"):
+    Secret(value="k").save(f"homebot-run-{run}", overwrite=True)
 
 renamed = []
 real_rename = tf.rename

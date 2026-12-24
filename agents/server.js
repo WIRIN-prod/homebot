@@ -40,7 +40,7 @@ import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { checkBranch } from './branch-check.js';
 import { createNotices } from './notices.js';
-import { createAccess, EVERYTHING, mergeProjects, ownersOnly } from './access.js';
+import { createAccess, EVERYTHING, mayWork, mergeProjects, ownersOnly } from './access.js';
 import { createTables } from './tables.js';
 import { createAppBox } from './app-box.js';
 import { createGate } from './gate.js';
@@ -179,6 +179,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     throw fail(404, 'Not found.');
   }
 
+  // a project the person may not start a chat or a ticket in is, to them, not there
+  const useProject = (mine, id) => { if (id && workspace.view().projects.some((p) => p.id === id && !mine.useProject(p))) throw fail(400, 'No such project.'); };
   const onBoard = (chat) => !!(tasks?.owns(chat) || drafts?.owns(chat) || ticketDrafts?.owns(chat));
   const boardOnly = (s) => !!(s.ticket || s.workflow || s.newTicket);
   // the board's tickets, and what waits for your OK to deploy: its ticket needs you, or the run itself when it was started by hand
@@ -193,6 +195,28 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     return { list, projects };
   };
   const boardFor = (me) => { const { list, projects } = boardNews(); return list.filter((t) => me.seeWork(projects.get(t.id))); };
+
+  // a ticket or a run as this person may act on it: not theirs to see is the same as not there
+  const myWork = (me, project, write, what) => {
+    if (!me.seeWork(project)) throw fail(404, `No such ${what}.`);
+    if (write && !me.useWork(project)) throw fail(403, `You may see this ${what}, not change it.`);
+  };
+  // a board's workflows, columns and types
+  const myBoard = (me, scope, write) => {
+    const listed = scope === '' || scope === me.user || workspace.view().projects.some((p) => workspace.boardOf(p.id) === scope);
+    if (!listed || !me.seeBoard(scope)) throw fail(404, 'No such board.');
+    if (write && !me.useBoard(scope)) throw fail(403, 'You may see this board, not change it.');
+    return scope;
+  };
+  // every board this person may see, each with a name, and which one each project's tickets are on
+  async function boards(me, who) {
+    const view = tasks.view(), own = workspace.personKey(me.user);
+    const names = new Map(who && teams ? (await teams.list(who)).teams.map((t) => [t.id, t.name]) : []);
+    const all = Object.fromEntries([...new Set([own, ...Object.keys(view.boards)])].filter(me.seeBoard)
+      .map((scope) => [scope, { ...tasks.boardView(scope), name: names.get(scope) || (scope === own ? 'My board' : scope === '' ? 'The owner’s board' : 'Another person’s board') }]));
+    const scopes = Object.fromEntries(workspace.view().projects.filter(me.seeProject).map((p) => [p.id, workspace.boardOf(p.id)]));
+    return { ...view, ...tasks.boardView(own), own, boards: all, scopes, tasks: view.tasks.filter((t) => me.seeWork(t.project)) };
+  }
 
   // an open chat or a chat by its key, as this person may act on it: not theirs to see is the same as not there
   const myChat = (me, id, write) => {
@@ -448,17 +472,20 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     }
     if (url.pathname.startsWith('/api/workflows/') && drafts) { // workflows being changed, in the editor and the chat beside it
       const [, , , id, action] = url.pathname.split('/').map(decodeURIComponent);
-      if (get && id === 'options') return send(res, 200, await drafts.options());
+      // the person's own draft, of a workflow on the board named (their own without one)
+      const whose = async (write) => { const mine = await me(), user = workspace.personKey(mine.user); return { user, scope: myBoard(mine, url.searchParams.get('board') ?? user, write) }; };
+      if (get && id === 'options') return send(res, 200, await drafts.options((await whose()).scope));
       if (post && id === 'tool') { const b = await body(req); return send(res, 200, { text: await drafts.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) }); }
-      if (get && action === 'draft') return send(res, 200, drafts.view(id));
-      if (post && action === 'draft') { const b = await body(req); return send(res, 200, b.undo ? drafts.undo(id) : b.drop ? drafts.drop(id) : drafts.edit(id, b)); }
-      if (post && action === 'chat') { const session = drafts.chat(id, { again: (await body(req)).again === true }); if (who) workspace.own(session.id, who.user); return send(res, 200, { session }); }
+      if (get && action === 'draft') return send(res, 200, drafts.view(id, await whose()));
+      if (post && action === 'draft') { const b = await body(req), at = await whose(true); return send(res, 200, b.undo ? drafts.undo(id, at) : b.drop ? drafts.drop(id, at) : drafts.edit(id, b, at)); }
+      if (post && action === 'chat') { const b = await body(req); const session = drafts.chat(id, { again: b.again === true }, await whose(true)); if (who) workspace.own(session.id, who.user); return send(res, 200, { session }); }
     }
     if (url.pathname.startsWith('/api/ticket-draft') && ticketDrafts) { // the New ticket form's draft and the chat beside it
       const action = url.pathname.slice('/api/ticket-draft'.length);
-      if (get && !action) return send(res, 200, ticketDrafts.view());
-      if (post && !action) { const b = await body(req); return send(res, 200, b.drop ? ticketDrafts.drop() : ticketDrafts.edit(b)); }
-      if (post && action === '/chat') { const b = await body(req); const session = ticketDrafts.chat(String(b.project || ''), { again: b.again === true }); if (who) workspace.own(session.id, who.user); return send(res, 200, { session }); }
+      const user = async () => workspace.personKey((await me()).user);
+      if (get && !action) return send(res, 200, ticketDrafts.view(await user()));
+      if (post && !action) { const b = await body(req); return send(res, 200, b.drop ? ticketDrafts.drop(await user()) : ticketDrafts.edit(b, await user())); }
+      if (post && action === '/chat') { const b = await body(req); useProject(await me(), String(b.project || '')); const session = ticketDrafts.chat(String(b.project || ''), { again: b.again === true }, await user()); if (who) workspace.own(session.id, who.user); return send(res, 200, { session }); }
       if (post && action === '/tool') { const b = await body(req); return send(res, 200, { text: await ticketDrafts.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) }); }
     }
     if (url.pathname.startsWith('/api/apps') && apps) { // the Apps screen
@@ -495,11 +522,21 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     }
     if (url.pathname.startsWith('/api/pipelines') && pipelines) {
       const [id = '', action = ''] = url.pathname.split('/').slice(3).map(decodeURIComponent);
-      if (get && !id) return send(res, 200, pipelines.view(url.searchParams.get('project') || ''));
+      const mine = await me();
+      // a pipeline's steps and its deploy are for whoever runs the project; a run is its project's
+      const mayRun = (project) => { myWork(mine, project, false, 'run'); if (!mine.runsWork(project)) throw fail(403, 'Only whose project it is, or who leads its team, can do that.'); };
+      if (get && !id) {
+        const project = url.searchParams.get('project') || '';
+        if (project) { myWork(mine, project, false, 'project'); return send(res, 200, pipelines.view(project)); }
+        const v = pipelines.view();
+        return send(res, 200, { pipelines: Object.fromEntries(Object.entries(v.pipelines).filter(([p]) => mine.seeWork(p))), runs: v.runs.filter((r) => mine.seeWork(r.project)) });
+      }
+      if (post && !id) { const b = await body(req); mayRun(String(b.project || '')); return send(res, 200, { steps: pipelines.savePipeline(String(b.project || ''), b.steps) }); }
+      if (post && id === 'start' && !action) { const project = String((await body(req)).project || ''); myWork(mine, project, true, 'project'); return send(res, 200, { run: pipelines.startByHand(project) }); }
+      const project = pipelines.projectOf(id);
+      myWork(mine, project, post && action !== 'ok', 'run');
       if (get && !action) return send(res, 200, await pipelines.detail(id, { step: url.searchParams.get('step') || '', ok: url.searchParams.has('ok') }));
-      if (post && !id) { const b = await body(req); return send(res, 200, { steps: pipelines.savePipeline(String(b.project || ''), b.steps) }); }
-      if (post && id === 'start' && !action) return send(res, 200, { run: pipelines.startByHand(String((await body(req)).project || '')) });
-      if (post && action === 'ok') return send(res, 200, { run: await pipelines.ok(id, await body(req)) });
+      if (post && action === 'ok') { mayRun(project); return send(res, 200, { run: await pipelines.ok(id, await body(req)) }); }
       if (post && action === 'stop') return send(res, 200, { run: await pipelines.stop(id) });
       if (post && action === 'again') return send(res, 200, { run: pipelines.again(id) });
     }
@@ -507,16 +544,28 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | ['workflows'] | [id, 'stop'] ...
       // each ticket carries the state of its pipeline run
       const runs = pipelines?.byTicket() || {};
-      if (get && !parts.length) { const v = tasks.view(); return send(res, 200, { ...v, tasks: v.tasks.map((t) => ({ ...t, run: runs[t.id] })) }); }
-      if (get && parts.length === 1) return send(res, 200, { ...tasks.detail(parts[0]), run: runs[parts[0]] });
-      if (post && !parts.length) return send(res, 200, { task: await tasks.add(await body(req), 'you', who?.user) });
-      if (post && parts[0] === 'workflows') { const b = await body(req); if (b.remove) { tasks.removeWorkflow(String(b.remove)); drafts?.forget(String(b.remove)); } else drafts?.drop(tasks.saveWorkflow(b.workflow).id); return send(res, 200, tasks.view()); }
-      if (post && parts[0] === 'board') { tasks.saveBoard((await body(req)).board); return send(res, 200, tasks.view()); }
+      const mine = await me();
+      const listed = async () => { const v = await boards(mine, who); return { ...v, tasks: v.tasks.map((t) => ({ ...t, run: runs[t.id] })) }; };
+      if (get && !parts.length) return send(res, 200, await listed());
+      if (get && parts.length === 1) { myWork(mine, tasks.projectOf(parts[0]), false, 'ticket'); return send(res, 200, { ...tasks.detail(parts[0]), run: runs[parts[0]] }); }
+      if (post && !parts.length) { const b = await body(req); useProject(mine, b.project); return send(res, 200, { task: await tasks.add(b, 'you', who?.user) }); }
+      if (post && parts[0] === 'workflows') {
+        const b = await body(req), scope = myBoard(mine, String(b.scope ?? workspace.personKey(mine.user)), true);
+        if (b.remove) { tasks.removeWorkflow(String(b.remove), scope); drafts?.forget(String(b.remove), scope); }
+        else drafts?.drop(tasks.saveWorkflow(b.workflow, scope).id, { user: workspace.personKey(mine.user), scope });
+        return send(res, 200, await listed());
+      }
+      if (post && parts[0] === 'board') { const b = await body(req); tasks.saveBoard(b.board, myBoard(mine, String(b.scope ?? workspace.personKey(mine.user)), true)); return send(res, 200, await listed()); }
       if (post && parts.length === 2) {
         const b = await body(req);
+        myWork(mine, tasks.projectOf(parts[0]), true, 'ticket');
         // what sets a run going makes it theirs, so that removing them stops it
         if (who && ['move', 'approve', 'answer', 'continue'].includes(parts[1])) tasks.startedBy(parts[0], who.user);
-        if (parts[1] === 'edit') return send(res, 200, { task: tasks.edit(parts[0], b.fields && typeof b.fields === 'object' ? b.fields : {}) });
+        if (parts[1] === 'edit') {
+          const fields = b.fields && typeof b.fields === 'object' ? b.fields : {};
+          useProject(mine, fields.project);
+          return send(res, 200, { task: tasks.edit(parts[0], fields) });
+        }
         if (parts[1] === 'move') return send(res, 200, { task: await tasks.move(parts[0], String(b.column || '')) });
         if (parts[1] === 'approve') return send(res, 200, await tasks.approve(parts[0], String(b.step || '')));
         if (parts[1] === 'answer') return send(res, 200, { task: await tasks.answer(parts[0], String(b.step || ''), b.answers) });
@@ -544,8 +593,6 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       workspace.saveProjects(mergeProjects(await me(), workspace.view().projects, projects));
       return send(res, 200, {});
     }
-    // a project the person may not start a chat in is, to them, not there
-    const useProject = (mine, id) => { if (id && workspace.view().projects.some((p) => p.id === id && !mine.useProject(p))) throw fail(400, 'No such project.'); };
     if (url.pathname === '/api/sessions' && post) {
       let b = await body(req);
       if (b.chat && !CHAT_RE.test(b.chat)) throw fail(400, 'Bad request.');
@@ -635,14 +682,16 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
 // the workspace and notices as the tables hold them; without a database, the JSON file as before
 async function stored(db, url, file) {
-  if (!url) return { tables: null, initial: null, notices: [], owners: [] };
+  if (!url) return { tables: null, initial: null, board: {}, notices: [], owners: [] };
   // nothing may be read from the old file once the tables are in use, so wait for the database
   for (;;) {
     try { await db.ready(); break; } catch (e) { console.error(`database: ${e.message}`); await new Promise((r) => setTimeout(r, 3000)); }
   }
   const tables = createTables(db, path.dirname(file));
-  const initial = await tables.load(file);
-  return { tables, initial, notices: await tables.notices(), owners: await createStore(db).owners() };
+  const initial = await tables.load('workspace.json');
+  const board = {}; // after the workspace: what is on the board is filed as its project is
+  for (const name of ['tasks.json', 'pipelines.json', 'workflow-drafts.json', 'ticket-drafts.json']) board[name] = await tables.load(name);
+  return { tables, initial, board, first: await tables.owner(), notices: await tables.notices(), owners: await createStore(db).owners() };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -674,6 +723,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   delete process.env.AGENTS_KEY;
   const bridge = fake ? null : mcpBridge(`http://127.0.0.1:${port}`, AGENTS_KEY || '');
   const state = path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'));
+  // where a module of the board keeps its state: the tables once there are accounts, else its file
+  const held = (name) => ({ file: path.join(state, name), initial: kept.board[name], keep: kept.tables?.keeper(name) });
   // nothing is downloaded or started until it is asked for
   const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url, key: AGENTS_KEY || '' }) });
   const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone });
@@ -681,21 +732,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
   }
-  const workspace = createWorkspace({ hub, notices, tables: kept.tables, initial: kept.initial, owners: kept.owners, record: store?.own,
+  const workspace = createWorkspace({ hub, notices, tables: kept.tables, initial: kept.initial, owners: kept.owners, record: store?.own, first: kept.first,
     file: stateFile,
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
   const working = () => hub.active().map(({ chat, title }) => tasks.nameOf(chat) || workspace.view().sessions.find((s) => s.chat === chat)?.name || title);
-  const pipelines = createPipelines({ projects: () => workspace.view().projects, busy: working, apps: apps.old, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(state, 'pipelines.json') });
+  const pipelines = createPipelines({ projects: () => workspace.view().projects, busy: working, apps: apps.old, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), ...held('pipelines.json') });
   setInterval(() => pipelines.sweep(), 60_000).unref();
   setInterval(() => pipelines.quiet().catch((e) => console.error(e.message)), 5000).unref();
-  const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree, pullRequest, merged: pipelines.merged, checkBranch, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
+  const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree, pullRequest, merged: pipelines.merged, checkBranch, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), ...held('tasks.json'), reach: DATABASE_URL ? mayWork(db, workspace) : null });
   setInterval(() => tasks.sweep(), 60_000).unref(); // each ticket's pull request is asked about every few minutes at most
   // stand-ins have Claude, whatever this machine has
   const helpers = fake ? undefined : createHelpers({ opencode });
-  const drafts = createDrafts({ workspace, hub, tasks, helpers, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'workflow-drafts.json') });
-  const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, helpers, file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'ticket-drafts.json') });
+  const drafts = createDrafts({ workspace, hub, tasks, helpers, ...held('workflow-drafts.json') });
+  const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, helpers, ...held('ticket-drafts.json') });
   if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; board.apps = apps; board.appTool = (key, tool, args) => hub.appTool(hub.terminalId(key), tool, args); apps.old.runTask = async ({ task }) => { fakeFlow(task.startsWith('p_') ? pipelines : tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
   const appFailed = (app, text) => {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text, url: `/?app=${encodeURIComponent(app)}` });
@@ -710,5 +761,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const gate = createGate({ box: doors, key: AGENTS_KEY, auth });
   createServer({ hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681',opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close();
+    // what was last said is written before the service goes, if the database still answers
+    Promise.race([kept.tables?.saved(), new Promise((ok) => setTimeout(ok, 5000))]).finally(() => process.exit(0)); });
 }

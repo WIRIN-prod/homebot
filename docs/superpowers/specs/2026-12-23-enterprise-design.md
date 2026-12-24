@@ -97,7 +97,8 @@ the person). What is inside a project takes the project's team.
 | `projects` | name, folder inside a workspace, build and test commands | person or team |
 | `chats`, `items` | the existing copy, plus the owner | person; board chats: the project's team |
 | `open_chats`, `schedules` | open tabs, scheduled and resumed messages | person |
-| `tickets`, `workflows`, `drafts`, `boards` | the board | project's owner |
+| `tickets`, `workflows`, `boards` | the board, one for each team and person | project's owner |
+| `workflow_drafts`, `ticket_drafts` | drafts | person |
 | `pipelines`, `pipeline_runs` | steps and run records (logs stay as files in the workspace) | project's owner |
 | `apps` | id (unique in the install), owner, address; code and data stay in folders | person or team |
 | `uploads`, `notices`, `settings` | files' owner and path, notices, per organisation/team/person settings (ntfy topic too) | as named |
@@ -118,7 +119,7 @@ the record's owner. The few lookups that happen before anyone is known (sign-in,
 | File under `~/.config/homebot/` | Goes to |
 |---|---|
 | `workspace.json` | `projects`, `open_chats`, `schedules`, `settings` |
-| `tasks.json`, `workflow-drafts.json`, `ticket-drafts.json` | `tickets`, `workflows`, `boards`, `drafts` |
+| `tasks.json`, `workflow-drafts.json`, `ticket-drafts.json` | `tickets`, `workflows`, `boards`, `workflow_drafts`, `ticket_drafts` |
 | `pipelines.json` | `pipelines`, `pipeline_runs` |
 | `webapps/<id>/app.json` | gains a row in `apps`; the file stays, the container mounts it |
 | `webapps/<id>/secrets.json` | `secrets`; written again for the container at start |
@@ -449,3 +450,12 @@ What this note settles beyond the ticket titles, so no part is left between two 
   with its record. ntfy stays one topic, the owner's; a person's own topic comes with settings (#111). Way back:
   `agents/move-back.js`. Still to come: tickets, workflows and pipelines themselves (#110), and a project's `cwd` is not
   held to its people until workspaces (part 6).
+- #110: migration 009; `mover.js` takes the board's four files in once and writes them back, and the service keeps
+  them as the other records (`tables.keeper`). A board belongs to a team, or to a person for their own projects; the
+  first owner's is the one that was there before. A ticket is on its project's board and cannot be moved to another
+  board's project. A run acts as whoever started or last set it going: `homebot_may_work` is asked at each of the
+  flow's calls, and it stops when they may no longer work in the project. A pipeline's steps and deploy are for whose
+  project it is, or who leads its team. Each Prefect run has its own key (Secret block `homebot-run-<id>`); the old
+  shared keys open only runs started before the upgrade. **Way back** keeps every ticket, but the version before knows
+  one board: team and personal boards' columns and workflows are kept in `tasks.json` and not used by it. Still to
+  come: a project's `cwd` and the pull request checks use the server's own git and `gh` until workspaces (part 6).

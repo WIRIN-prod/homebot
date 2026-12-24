@@ -370,7 +370,7 @@ try {
     for (const name of ['homebot-stage-reader', 'homebot-stage-caddy']) look(`${name} log`, execFileSync('sh', ['-c', `docker logs ${name} 2>&1`], { maxBuffer: 1e8 }));
     const walkFiles = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)) : []);
     const files = ['.config', 'uploads', '.local/share/opencode/log', '.claude', '.codex'].flatMap((d) => walkFiles(path.join(HOME, d)));
-    assert.ok(files.some((f) => f.endsWith('tasks.json')) && files.some((f) => f.includes('opencode/log/')), 'state files and OpenCode’s log were there to search');
+    assert.ok(files.some((f) => f.includes('opencode/log/')), 'OpenCode’s log was there to search'); // the board is in the database, searched below
     for (const file of [...files, ...walkFiles(CWD)]) look(file, fs.readFileSync(file));
     const dump = execFileSync('docker', ['exec', 'homebot-stage-db', 'pg_dump', '-U', 'homebot', 'homebot'], { maxBuffer: 1e8 }).toString();
     assert.ok(dump.includes('writeit'), 'the chats were in the database');

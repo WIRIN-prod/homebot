@@ -187,10 +187,10 @@ export function checkBoard(b, workflows) {
   return { columns, types, points: [...new Set(b.points)].sort((x, y) => x - y), sessions };
 }
 
-export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, merged = null, checkBranch = null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'),
+export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = async () => null, merged = null, checkBranch = null, notify = null, notices = null, now = Date.now, file = path.join(os.homedir(), '.config', 'homebot', 'tasks.json'), initial = null, keep = null, reach = null,
   homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
-  let state;
-  try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+  let state = initial; // from the tables, once they hold it (tables.js)
+  if (!state) try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
     state = { workflows: [structuredClone(DEFAULT)], tasks: [], board: structuredClone(BOARD), v: 4 };
   }
@@ -221,23 +221,32 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   state.board.sessions ||= SESSIONS;
   state.next ||= 1;
   for (const t of [...state.tasks].reverse()) t.n ||= state.next++;
-  const save = () => {
+  const writeFile = () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2), { mode: 0o600 });
     fs.renameSync(`${file}.tmp`, file);
   };
-  const get = (id) => {
+  const save = () => (keep ? keep(state, writeFile) : writeFile());
+  // Each team and person has a board: columns, types, limits, workflows and ticket numbers. The owner's is `state` itself
+  // (scope ''); the others are in state.boards, by the team's or person's id. A ticket is on its project's board.
+  const boardAt = (scope) => (scope ? ((state.boards ||= {})[scope] ||= { board: structuredClone(BOARD), workflows: [structuredClone(DEFAULT)], next: 1, ...(workspace.isTeam(scope) ? { team: true } : {}) }) : state);
+  const scopeOf = (t) => workspace.boardOf(t.project);
+  const here = (t) => boardAt(scopeOf(t));
+  const onBoard = (scope) => state.tasks.filter((t) => scopeOf(t) === scope);
+  // `#3` means the third ticket of that board
+  const get = (id, scope = '') => {
     const s = String(id ?? '');
-    const t = TASK_RE.test(s) ? state.tasks.find((x) => x.id === s) : /^#?\d{1,6}$/.test(s) ? state.tasks.find((x) => x.n === Number(s.replace('#', ''))) : null;
+    // shortcut: a project given to a team brings its tickets' numbers along, which can repeat there; the newest is found
+    const t = TASK_RE.test(s) ? state.tasks.find((x) => x.id === s) : /^#?\d{1,6}$/.test(s) ? onBoard(scope).find((x) => x.n === Number(s.replace('#', ''))) : null;
     if (!t) throw fail(404, 'No such ticket.');
     return t;
   };
   const find = (id) => state.tasks.find((x) => x.id === id);
   const stepOf = (t, id) => { const s = t.steps?.[id]; if (!s) throw fail(404, 'No such step.'); return s; };
-  const typeOf = (t) => state.board.types.find((x) => x.id === t.type) || { id: t.type, name: t.type, color: 'gray', parents: [], workflow: '', points: false };
-  const column = (id) => state.board.columns.find((c) => c.id === id);
-  const firstOf = (role) => state.board.columns.find((c) => c.role === role);
-  const inbox = () => firstOf('backlog') || firstOf('todo');
+  const typeOf = (t) => here(t).board.types.find((x) => x.id === t.type) || { id: t.type, name: t.type, color: 'gray', parents: [], workflow: '', points: false };
+  const column = (t, id) => here(t).board.columns.find((c) => c.id === id);
+  const firstOf = (t, role) => here(t).board.columns.find((c) => c.role === role);
+  const inbox = (t) => firstOf(t, 'backlog') || firstOf(t, 'todo');
   const nodeOf = (t, id) => t.workflow.nodes.find((n) => n.id === id);
   // who does the work of a step now: the builder, while it fixes what the step found. All of it runs on the step's own record (fix: true).
   const actor = (t, id) => nodeOf(t, t.steps[id]?.fix ? nodeOf(t, id).back : id);
@@ -271,7 +280,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     return all.every((s) => s.state === 'done') ? 'done' : 'running';
   };
   const tell = (kind, t, line) => { try { Promise.resolve(notify?.({ kind, title: `#${t.n} ${t.title}`, text: line, project: t.project })).catch(() => {}); } catch {} };
-  const isDone = (t) => columnOf(t) === firstOf('done').id;
+  const isDone = (t) => columnOf(t) === firstOf(t, 'done').id;
   // the smallest tickets inside one, in the order they were made; one that ran by itself counts as one
   const leaves = (t) => children(t).flatMap((k) => (!k.steps && children(k).length ? leaves(k) : [k])).sort((a, b) => a.n - b.n);
   const under = (t, depth = 0) => children(t).sort((a, b) => a.n - b.n).flatMap((k) => [{ t: k, depth }, ...under(k, depth + 1)]);
@@ -381,7 +390,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     try { merged?.({ ticket: t.id, n: t.n, title: t.title, project: t.project, pr: t.pr, base }); } catch (e) { console.error(e); }
     const was = doneFrom(t);
     Object.assign(t, { merged: now(), updated: now() });
-    if (!isDone(t)) Object.assign(t, { column: firstOf('done').id, moved: now() });
+    if (!isDone(t)) Object.assign(t, { column: firstOf(t, 'done').id, moved: now() });
     save();
     tellDone(reached(t, was));
   }
@@ -456,7 +465,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const tooMany = `It worked through ${MAX_INSIDE} sub-tickets and there are still more. Continue takes the next ones.`;
   const built = (sub, work) => {
     sub.work = { state: 'done', session: work.session, started: sub.work?.started, ended: now(), notes: work.notes };
-    Object.assign(sub, { column: firstOf('done').id, moved: now(), updated: now() });
+    Object.assign(sub, { column: firstOf(sub, 'done').id, moved: now(), updated: now() });
   };
 
   // a session's turn is over: done, failed, on to the next sub-ticket, or (once) sent back because it never reported
@@ -557,13 +566,13 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // where the card shows: a running ticket follows its step; a finished one goes to Done, a failed one to Needs you, unless you moved it since
   function columnOf(t) {
     const st = stateOf(t);
-    const kept = column(t.column) ? t.column : inbox().id;
-    if (st === 'idle' && children(t).length) return leaves(t).every(isDone) ? firstOf('done').id : t.work ? inbox().id : kept; // built, then split further: not done yet
+    const kept = column(t, t.column) ? t.column : inbox(t).id;
+    if (st === 'idle' && children(t).length) return leaves(t).every(isDone) ? firstOf(t, 'done').id : t.work ? inbox(t).id : kept; // built, then split further: not done yet
     if (st === 'idle' || (st !== 'running' && t.moved > (t.finished || 0))) return kept;
-    if (st === 'done') return firstOf('done').id;
-    if (st !== 'running' || needsYou(t)) return firstOf('needs')?.id || kept;
+    if (st === 'done') return firstOf(t, 'done').id;
+    if (st !== 'running' || needsYou(t)) return firstOf(t, 'needs')?.id || kept;
     const on = order(t.workflow).find((o) => ['running', 'asking'].includes(t.steps[o.id]?.state) || underCheck(t, o.id)), at = on && actor(t, on.id);
-    return at && column(at.column) ? at.column : kept; // between steps, or waiting for room: where you put it
+    return at && column(t, at.column) ? at.column : kept; // between steps, or waiting for room: where you put it
   }
   // one line on where it stands, for its card
   function lineOf(t) {
@@ -590,10 +599,10 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const subs = records(s).map((x) => x.sub && find(x.sub)).filter(Boolean);
     return `${lost}${subs.length > 1 ? `${name}: ${numbers(subs.map((x) => x.id))}` : subs[0] ? `${name}: #${subs[0].n} ${subs[0].title}` : name}`;
   }
-  // the step sessions running now, in one column or on the whole board
-  const busy = (columnId) => state.tasks.reduce((n, t) => n + Object.entries(t.steps || {}).reduce((m, [id, s]) => m + (!columnId || actor(t, id)?.column === columnId ? records(s).filter((r) => r.state === 'running').length : 0), 0), 0);
-  const full = (columnId) => { const c = column(columnId); return !!c?.wip && busy(columnId) >= c.wip; };
-  const noRoom = (columnId) => full(columnId) || busy() >= state.board.sessions;
+  // the step sessions running now, in one column or on the whole of this ticket's board
+  const busy = (of, columnId) => onBoard(scopeOf(of)).reduce((n, t) => n + Object.entries(t.steps || {}).reduce((m, [id, s]) => m + (!columnId || actor(t, id)?.column === columnId ? records(s).filter((r) => r.state === 'running').length : 0), 0), 0);
+  const full = (t, columnId) => { const c = column(t, columnId); return !!c?.wip && busy(t, columnId) >= c.wip; };
+  const noRoom = (t, columnId) => full(t, columnId) || busy(t) >= here(t).board.sessions;
 
   function prompt(t, id, sub, own) {
     const wf = t.workflow, s = t.steps[id], node = actor(t, id), earlier = before(wf, node.id), round = s.rounds?.at(-1);
@@ -626,23 +635,26 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
 
   function checkFields(f, t = null) {
     const out = {};
+    const project = 'project' in f ? f.project : t?.project;
+    const scope = workspace.boardOf(project), at = boardAt(scope);
     if ('title' in f) { if (typeof f.title !== 'string' || !f.title.trim() || f.title.length > 100) throw fail(400, 'Give the ticket a title of up to 100 characters.'); out.title = f.title.trim(); }
     if ('text' in f) { if (typeof f.text !== 'string' || f.text.length > 20_000) throw fail(400, 'The description can be up to 20,000 characters.'); out.text = f.text.trim(); }
-    if ('type' in f) { if (!state.board.types.some((x) => x.id === f.type)) throw fail(400, 'No such ticket type.'); out.type = f.type; }
+    if ('type' in f) { if (!at.board.types.some((x) => x.id === f.type)) throw fail(400, 'No such ticket type.'); out.type = f.type; }
     if ('priority' in f) { if (!PRIORITIES.includes(f.priority)) throw fail(400, 'Priority is low, medium, high or urgent.'); out.priority = f.priority; }
     if ('labels' in f) { if (!Array.isArray(f.labels) || f.labels.length > 10 || !f.labels.every((l) => text(l, 30) && l.trim())) throw fail(400, 'Up to 10 labels of up to 30 characters.'); out.labels = [...new Set(f.labels.map((l) => l.trim()))]; }
     if ('points' in f) {
       const none = f.points == null || f.points === '';
-      if (!none && !state.board.points.includes(Number(f.points))) throw fail(400, `Story points are one of ${state.board.points.join(', ')}.`);
+      if (!none && !at.board.points.includes(Number(f.points))) throw fail(400, `Story points are one of ${at.board.points.join(', ')}.`);
       out.points = none ? null : Number(f.points);
     }
     if ('project' in f) {
       if (t?.steps && f.project !== t.project) throw fail(409, 'This ticket has run; it stays on its project.');
       if (!workspace.view().projects.some((p) => p.id === f.project && p.cwd)) throw fail(400, 'Choose a project that has a folder.');
+      if (t && scope !== scopeOf(t)) throw fail(409, 'A ticket stays on its board. Add it again in that project.');
       out.project = f.project;
     }
     if ('workflow' in f) {
-      if (f.workflow && f.workflow !== NO_WORKFLOW && !state.workflows.some((w) => w.id === f.workflow)) throw fail(400, 'No such workflow.');
+      if (f.workflow && f.workflow !== NO_WORKFLOW && !at.workflows.some((w) => w.id === f.workflow)) throw fail(400, 'No such workflow.');
       if (t?.steps && f.workflow && f.workflow !== t.workflow.id) throw fail(409, 'This ticket has run; its workflow cannot change.');
       out.chosen = f.workflow || '';
     }
@@ -650,7 +662,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const merged = { ...t, ...out };
       const parent = 'parent' in f ? f.parent || '' : t?.parent || '';
       if (parent) {
-        const p = get(parent);
+        const p = get(parent, scope);
         if (p.project !== merged.project) throw fail(400, 'The parent ticket is on another project.');
         if (!typeOf(merged).parents.includes(p.type)) throw fail(400, `A ${typeOf(merged).name} cannot go inside a ${typeOf(p).name}.`);
         for (let up = p; up; up = up.parent && find(up.parent)) if (up.id === t?.id) throw fail(400, 'A ticket cannot go inside itself.');
@@ -659,11 +671,11 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     }
     if ('after' in f) {
       if (!Array.isArray(f.after) || f.after.length > MAX_INSIDE) throw fail(400, `after is a list of up to ${MAX_INSIDE} ticket numbers.`);
-      out.after = [...new Set(f.after.map((x) => get(x).id))];
+      out.after = [...new Set(f.after.map((x) => get(x, scope).id))];
       if (t && started(t) && out.after.some((id) => !t.after?.includes(id))) throw fail(409, 'It has already started, so it cannot be made to wait any more.');
     }
     if ('parent' in f || 'after' in f) {
-      const next = { parent: '', n: state.next, ...t, ...out, id: t?.id || 'new' };
+      const next = { parent: '', n: at.next, ...t, ...out, id: t?.id || 'new' };
       checkWaits(t ? state.tasks.map((x) => (x === t ? next : x)) : [...state.tasks, next], next.id);
     }
     return out;
@@ -673,7 +685,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const fieldsOf = (f) => checkFields({ type: f.type || 'story', priority: f.priority || 'medium', labels: f.labels || [], points: f.points ?? null, text: f.text || '', ...('workflow' in f ? { workflow: f.workflow } : {}), project: f.project, title: f.title, parent: f.parent || '', after: f.after || [] });
   // the whole ticket in plain words, for the person to say yes to
   const spelled = (f, start) => {
-    const wf = state.workflows.find((w) => w.id === workflowFor(f));
+    const wf = here(f).workflows.find((w) => w.id === workflowFor(f));
     const running = f.parent && upFrom(find(f.parent)).find((x) => stateOf(x) === 'running');
     return [`${typeOf(f).name}: ${f.title}`, `Priority: ${f.priority}`, ...(f.points != null ? [`Points: ${f.points}`] : []), ...(f.labels.length ? [`Labels: ${f.labels.join(', ')}`] : []),
       ...(f.parent ? [`Inside: #${find(f.parent).n} ${find(f.parent).title}`] : []), ...(f.after.length ? [`Waits for: ${numbers(f.after)}`] : []), `Workflow: ${wf ? `${wf.name}${f.chosen ? '' : ' (its type’s)'}` : 'none, worked inside its parent'}`,
@@ -685,10 +697,10 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   async function run(t) {
     if (starting.has(t.id)) throw fail(409, 'It is already starting.');
     if (!homebot || !key) throw fail(503, 'Workflows run on Prefect, which reaches Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide).');
-    const wf = t.steps ? t.workflow : state.workflows.find((w) => w.id === workflowFor(t));
+    const wf = t.steps ? t.workflow : here(t).workflows.find((w) => w.id === workflowFor(t));
     if (!wf) throw fail(400, `A ${typeOf(t).name} has no workflow of its own: it is worked inside its parent. Give it a workflow to run it alone.`);
     for (let up = t.parent && find(t.parent); up; up = up.parent && find(up.parent)) if (stateOf(up) === 'running') throw fail(409, `#${up.n} is running and works through this ticket itself.`);
-    if (state.tasks.filter((x) => stateOf(x) === 'running').length >= 10) throw fail(409, 'Ten tickets are already running. Wait for one to finish.');
+    if (onBoard(scopeOf(t)).filter((x) => stateOf(x) === 'running').length >= 10) throw fail(409, 'Ten tickets are already running. Wait for one to finish.');
     const p = workspace.view().projects.find((x) => x.id === t.project && x.cwd);
     if (!p) throw fail(400, 'The ticket’s project has no folder.');
     starting.add(t.id);
@@ -705,9 +717,10 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         t.steps[id] = { state: 'waiting', ...(s.notes || s.line ? { last: s.notes || s.line } : {}), ...(s.rounds ? { rounds: s.rounds, since: s.rounds.length } : {}) };
         if (t.branch) fs.rmSync(notesFile(t, id), { force: true }); // or the old failure would be read as the new report
       }
-      Object.assign(t, { stopped: false, error: '', why: '', started: now(), finished: 0 });
+      // a key of this run's own for the flow (ask.js)
+      Object.assign(t, { stopped: false, error: '', why: '', started: now(), finished: 0, runId: crypto.randomBytes(8).toString('hex') });
       save();
-      try { t.run = (await apps.runTask({ task: t.id, homebot }, key)).run; }
+      try { t.run = (await apps.runTask({ task: t.id, homebot }, key, t.runId)).run; }
       catch (e) { t.stopped = true; t.error = e.message; t.finished = now(); }
       save();
     } finally { starting.delete(t.id); }
@@ -764,7 +777,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // several at once, each in a worktree of its own; a limit of 1, no worktree, or a run from before this: one after another
   const together = (t, id) => {
     const s = t.steps[id];
-    return !!s.open || (s.state === 'waiting' && !s.fix && !t.serial && nodeOf(t, id).each && t.workflow.worktree !== false && state.board.sessions > 1 && todo(t).length > 0);
+    return !!s.open || (s.state === 'waiting' && !s.fix && !t.serial && nodeOf(t, id).each && t.workflow.worktree !== false && here(t).board.sessions > 1 && todo(t).length > 0);
   };
 
   async function openOne(t, id, sub) {
@@ -796,7 +809,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     for (const r of s.open) if (r.state === 'joining') join(t, id, r); // a restart came between the report and the join
     const live = () => !t.stopped && t.steps[id] === s && ['waiting', 'running'].includes(s.state);
     const next = () => ready(t, s).filter((k) => !s.lost.includes(k.id) && !s.open.some((r) => r.sub === k.id));
-    while (live() && next().length && s.built + s.open.length < MAX_INSIDE && !noRoom(actor(t, id).column)) await openOne(t, id, next()[0]);
+    while (live() && next().length && s.built + s.open.length < MAX_INSIDE && !noRoom(t, actor(t, id).column)) await openOne(t, id, next()[0]);
     if (!live() || s.open.length) return;
     if (next().length && s.built < MAX_INSIDE) { Object.assign(s, { state: 'waiting', line: '' }); return save(); } // no room yet
     const held = coming(t, s);
@@ -818,30 +831,40 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const slim = ({ notes, last, after, said, ...s }) => ({ ...s, reported: !!notes, ...(s.state === 'running' && s.chat ? { live: hub.state(s.chat) } : {}) });
   const brief = (t) => {
     const all = leaves(t);
-    return { ...t, chats: undefined, work: t.work && { ...t.work, notes: undefined },
+    return { ...t, scope: scopeOf(t), chats: undefined, runId: undefined, work: t.work && { ...t.work, notes: undefined },
       steps: t.steps && Object.fromEntries(Object.entries(t.steps).map(([id, s]) => [id, { ...slim(s), ...(s.rounds ? { rounds: s.rounds.map(({ found, fixed, ...r }) => r) } : {}), ...(s.open ? { open: s.open.map(slim) } : {}) }])),
       state: stateOf(t), column: columnOf(t), needs: needsYou(t), line: lineOf(t), nested: !!t.parent && !t.steps, workflowId: t.steps ? t.workflow.id : workflowFor(t),
       after: t.after || [], started: started(t), agents: Object.keys(t.steps || {}).flatMap((id) => agentsIn(t, id)),
       children: all.length, closed: all.filter(isDone).length, progress: progress(t) };
   };
-  // the project an agent's ticket tools work on: its ticket's, or the project whose folder the chat is in
-  const projectOfChat = (chat) => {
-    const own = ticketOfChat(chat.key);
-    if (own) return own.project;
+  // the project an agent's ticket tools work on: its ticket's, or the project whose folder the chat is in. Either way
+  // only one the person the chat is for may still work in.
+  const projectOfChat = async (chat) => {
+    const own = ticketOfChat(chat.key), by = own ? own.startedBy : workspace.sessionOf(chat.key)?.by;
+    const may = async (project) => !reach || !by || reach(by, project);
     const cwd = path.resolve(chat.cwd || '/');
-    const p = workspace.view().projects.filter((x) => x.cwd && (cwd === path.resolve(x.cwd) || cwd.startsWith(`${path.resolve(x.cwd)}/`))).sort((a, b) => b.cwd.length - a.cwd.length)[0];
+    const found = own ? [{ id: own.project }] : workspace.view().projects.filter((x) => x.cwd && (cwd === path.resolve(x.cwd) || cwd.startsWith(`${path.resolve(x.cwd)}/`))).sort((a, b) => b.cwd.length - a.cwd.length);
+    let p;
+    for (const x of found) if (await may(x.id)) { p = x; break; }
     if (!p) throw fail(400, 'This chat is not in a project, so it has no board. Open the chat in a project folder.');
     return p.id;
   };
 
+    const NO_REACH = 'Whoever started it can no longer work in this project.';
   const standing = () => state.tasks.filter((t) => t.steps).map((t) => ({ told: !t.stopped && toldAlready(t), id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' }));
   const needy = (list) => new Set(list.filter((x) => x.state === 'needs').map((x) => x.id));
   let needing = needy(standing()); // what already waited when the service started is not news
 
   const api = {
+    // every board in use, by scope; `board` and `workflows` are the owner's (the server shows each person their own)
     view() {
-      return { board: state.board, workflows: state.workflows, tasks: state.tasks.map(brief), ready: !!(homebot && key) };
+      const scopes = new Set(['', ...workspace.view().projects.map((p) => workspace.boardOf(p.id))]);
+      return { board: state.board, workflows: state.workflows, boards: Object.fromEntries([...scopes].map((s) => [s, api.boardView(s)])),
+        tasks: state.tasks.map(brief), ready: !!(homebot && key) };
     },
+    boardView: (scope = '') => { const { board, workflows } = boardAt(scope); return { board, workflows }; },
+    projectOf: (id) => get(id).project,
+    runId: (id) => get(id).runId,
     // one ticket with its steps' reports and the tickets inside it
     detail(id) {
       const t = get(id);
@@ -857,8 +880,11 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     // a ticket the chat beside the New ticket form proposes, checked as Add will check it; nothing is created
     checkTicket: (f) => fieldsOf(f),
     // what that chat can choose from on a project
-    ticketOptions: (project) => ({ types: state.board.types.map(({ id, name, parents, points, workflow }) => ({ id, name, insideOf: parents, points, workflow })), points: state.board.points, priorities: PRIORITIES,
-      workflows: state.workflows.map(({ id, name }) => ({ id, name })), tickets: state.tasks.filter((t) => t.project === project).slice(0, 200).map((t) => ({ n: t.n, type: t.type, title: t.title })) }),
+    ticketOptions(project) {
+      const { board, workflows } = boardAt(workspace.boardOf(project));
+      return { types: board.types.map(({ id, name, parents, points, workflow }) => ({ id, name, insideOf: parents, points, workflow })), points: board.points, priorities: PRIORITIES,
+        workflows: workflows.map(({ id, name }) => ({ id, name })), tickets: state.tasks.filter((t) => t.project === project).slice(0, 200).map((t) => ({ n: t.n, type: t.type, title: t.title })) };
+    },
     // every minute or so, from the service: tickets whose pull request may have been merged on GitHub
     sweep: () => state.tasks.forEach((t) => checkMerged(t, SWEEP)),
     projectOfPr: (url) => state.tasks.find((t) => t.pr === url && !t.merged)?.project || '',
@@ -873,31 +899,36 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       needing = needy(list);
       return list.map(({ told, ...x }) => x);
     },
-    saveWorkflow(wf) {
-      const clean = checkWorkflow(wf, hub.providers);
-      const at = state.workflows.findIndex((w) => w.id === clean.id);
-      if (at < 0 && state.workflows.length >= 30) throw fail(400, 'That is a lot of workflows. Remove some first.');
-      if (at < 0) state.workflows.push(clean); else state.workflows[at] = clean;
+    saveWorkflow(wf, scope = '') {
+      const clean = checkWorkflow(wf, hub.providers), { workflows } = boardAt(scope);
+      const at = workflows.findIndex((w) => w.id === clean.id);
+      if (at < 0 && workflows.length >= 30) throw fail(400, 'That is a lot of workflows. Remove some first.');
+      if (at < 0) workflows.push(clean); else workflows[at] = clean;
       save();
       return clean;
     },
-    removeWorkflow(id) {
-      if (state.workflows.length === 1) throw fail(400, 'Keep at least one workflow.');
-      if (state.board.types.some((t) => t.workflow === id)) throw fail(409, 'A ticket type uses this workflow. Change that in the board settings first.');
-      state.workflows = state.workflows.filter((w) => w.id !== id); save();
+    removeWorkflow(id, scope = '') {
+      const mine = boardAt(scope);
+      if (mine.workflows.length === 1) throw fail(400, 'Keep at least one workflow.');
+      if (mine.board.types.some((t) => t.workflow === id)) throw fail(409, 'A ticket type uses this workflow. Change that in the board settings first.');
+      mine.workflows = mine.workflows.filter((w) => w.id !== id); save();
     },
-    saveBoard(b) {
-      for (const id of new Set(state.tasks.map((t) => t.type))) if (!b?.types?.some?.((t) => t?.id === id)) throw fail(409, `Tickets of type “${id}” exist. Change or forget them before removing the type.`);
-      const clean = checkBoard(b, state.workflows);
-      state.board = clean; save();
+    saveBoard(b, scope = '') {
+      const mine = boardAt(scope);
+      for (const id of new Set(onBoard(scope).map((t) => t.type))) if (!b?.types?.some?.((t) => t?.id === id)) throw fail(409, `Tickets of type “${id}” exist. Change or forget them before removing the type.`);
+      const clean = checkBoard(b, mine.workflows);
+      mine.board = clean; save();
       return clean;
     },
     // a new ticket; yours starts its workflow at once if it lands in a column that starts work, the AI's always land in the inbox
     async add(f, author = 'you', by = '') {
       if (state.tasks.length >= 2000) throw fail(400, 'The board holds 2000 tickets. Forget some done ones first.');
-      const clean = fieldsOf(f);
-      const into = author === 'ai' ? inbox() : column(f.column) || inbox();
-      const t = { id: `t_${crypto.randomBytes(5).toString('hex')}`, n: state.next++, author, created: Date.now(), updated: Date.now(), ...clean, column: into.id, ...(by ? { by, startedBy: by } : {}) };
+      const clean = fieldsOf(f), at = here(clean);
+      const into = author === 'ai' ? inbox(clean) : column(clean, f.column) || inbox(clean);
+      // past every number on the board, also those a project brought with it
+      const n = Math.max(at.next || 1, 1 + Math.max(0, ...onBoard(scopeOf(clean)).map((x) => x.n)));
+      at.next = n + 1;
+      const t = { id: `t_${crypto.randomBytes(5).toString('hex')}`, n, author, created: Date.now(), updated: Date.now(), ...clean, column: into.id, ...(by ? { by, startedBy: by } : {}) };
       state.tasks.unshift(t);
       save();
       if (author === 'you' && (into.role === 'work' || into.start) && workflowFor(t)) await api.move(t.id, into.id).catch((e) => { t.error = e.message; save(); }); // the ticket is there either way, and says why it did not start
@@ -911,7 +942,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     },
     // you drag a card: into a working column (or one set to start work) it runs; a running ticket stays where its step puts it
     async move(id, to) {
-      const t = get(id), c = column(to);
+      const t = get(id), c = column(t, to);
       if (!c) throw fail(400, 'No such column.');
       const st = stateOf(t);
       if (st === 'running') throw fail(409, 'This ticket is running; it moves by itself. Stop it to move it.');
@@ -964,24 +995,26 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       return api.status(id, stepId);
     },
     // a step Prefect has asked for begins once it is approved and there is room for it
-    async status(id, stepId) {
-      const t = get(id), s = stepOf(t, stepId);
+    // cleared: the branch has just passed its last look; this call starts the step without another
+    async status(id, stepId, cleared = false) {
+      const t = get(id);
+      stepOf(t, stepId);
+      // it goes on as whoever started it, and with no more than they may do now
+      if (reach && t.startedBy && stateOf(t) === 'running' && !(await reach(t.startedBy, t.project)) && stateOf(t) === 'running') api.stop(t.id, NO_REACH);
+      const s = stepOf(t, stepId);
       for (const r of [...records(s)]) watch(t, stepId, r);
       const early = t.workflow.edges.some((e) => e.to === stepId && t.steps[e.from].state !== 'done');
       if (s.asked && !t.stopped && !early) {
         if (together(t, stepId)) { if (['waiting', 'running'].includes(s.state)) await fill(t, stepId); }
-        else if (s.state === 'waiting' && !noRoom(actor(t, stepId).column)) {
-          if (!checkBranch || s.cleared || !publishes(t, stepId)) await begin(t, stepId);
+        else if (s.state === 'waiting' && !noRoom(t, actor(t, stepId).column)) {
+          if (!checkBranch || cleared || !publishes(t, stepId)) await begin(t, stepId);
           else verify(t, stepId, async (r) => { // the last look before anything is pushed
             if (!r.ok) { Object.assign(s, { state: 'failed', ended: now(), notes: r.text, line: 'Homebot’s check of the branch says why.' }); ended(t); return save(); }
-            s.cleared = true; // for this start only: one that has to wait for room is checked again
-            const started = api.status(t.id, stepId);
-            delete s.cleared; save();
-            await started;
+            await api.status(t.id, stepId, true); // one that has to wait for room is checked again
           });
         }
       }
-      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : records(s).some((r) => r.state === 'asking') ? 'Waiting for your answers.' : underCheck(t, stepId) ? 'Homebot is checking the branch.' : s.state === 'waiting' && s.asked && early ? 'Waiting for the steps before it.' : s.state === 'waiting' && s.asked ? s.line || (full(actor(t, stepId).column) ? 'Waiting for room in its column.' : 'Waiting for a free session.') : s.line || '';
+      const line = t.stopped ? 'The ticket was stopped.' : s.state === 'gated' ? 'Waiting for your OK.' : records(s).some((r) => r.state === 'asking') ? 'Waiting for your answers.' : underCheck(t, stepId) ? 'Homebot is checking the branch.' : s.state === 'waiting' && s.asked && early ? 'Waiting for the steps before it.' : s.state === 'waiting' && s.asked ? s.line || (full(t, actor(t, stepId).column) ? 'Waiting for room in its column.' : 'Waiting for a free session.') : s.line || '';
       const state = t.stopped && s.state !== 'done' ? 'failed' : s.state === 'gated' || s.state === 'asking' ? 'waiting' : s.state;
       const subs = s.state === 'running' ? records(s).map((r) => r.sub && find(r.sub)).filter(Boolean) : [];
       // what Prefect names its task run (the step, the sub-tickets it builds, or the fixes it waits for) and publishes when the step is over
@@ -990,7 +1023,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     },
     // whose a ticket is (`by`, who made it) and whose its run is (`startedBy`, who last set it going)
     startedBy(id, user) { get(id).startedBy = user; save(); },
-    stopFor(user) { for (const t of state.tasks) if (t.startedBy === user && stateOf(t) === 'running') api.stop(t.id); },
+    stopFor(user) { for (const t of state.tasks) if (t.startedBy === user && stateOf(t) === 'running') api.stop(t.id, 'Whoever started it was removed or suspended.'); },
     owned: (user) => state.tasks.filter((t) => t.by === user).length,
     handOver(user, to) {
       if (to) { for (const t of state.tasks) for (const key of ['by', 'startedBy']) if (t[key] === user) t[key] = to; return save(); }
@@ -1003,9 +1036,10 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       for (const t of state.tasks) if (t.by === user) delete t.by;
       save();
     },
-    stop(id) {
+    stop(id, why = '') {
       const t = get(id);
       if (stateOf(t) !== 'running') throw fail(409, 'This ticket is not running.');
+      if (why) { t.error = why; tell('needs', t, why); notices?.add({ kind: 'blocked', title: `Stopped: #${t.n} ${t.title}`, text: why, url: `/?s=${t.id}`, project: t.project }); }
       t.stopped = true; t.finished = now(); stopChecks(t);
       for (const s of Object.values(t.steps)) if (['running', 'asking', 'gated'].includes(s.state)) {
         for (const r of records(s)) {
@@ -1013,7 +1047,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
           const sub = r.sub && find(r.sub); if (sub?.work) sub.work.state = 'stopped';
         }
         if (s.open) s.open = [];
-        s.state = 'failed'; s.line = 'Stopped.';
+        s.state = 'failed'; s.line = why || 'Stopped.';
       }
       save();
     },
@@ -1033,19 +1067,20 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     },
     // the agents' ticket tools; chat is { key, cwd } of the calling chat
     async tool(chat, name, a = {}) {
-      const project = projectOfChat(chat);
+      const project = await projectOfChat(chat), scope = workspace.boardOf(project);
       const own = ticketOfChat(chat.key);
-      const mine = (id) => { const t = get(id); if (t.project !== project) throw fail(404, 'No such ticket on this project.'); return t; };
-      const line = (t) => `#${t.n} ${typeOf(t).name} · ${column(columnOf(t))?.name} · ${t.title}${t.points != null ? ` · ${t.points} pts` : ''}${t.parent ? ` · in #${find(t.parent)?.n}` : ''}${t.after?.length ? ` · waits for ${numbers(t.after)}` : ''}`;
+      const mine = (id) => { const t = get(id, scope); if (t.project !== project) throw fail(404, 'No such ticket on this project.'); return t; };
+      const line = (t) => `#${t.n} ${typeOf(t).name} · ${column(t, columnOf(t))?.name} · ${t.title}${t.points != null ? ` · ${t.points} pts` : ''}${t.parent ? ` · in #${find(t.parent)?.n}` : ''}${t.after?.length ? ` · waits for ${numbers(t.after)}` : ''}`;
       if (name === 'ticket_list') return state.tasks.filter((t) => t.project === project).map(line).join('\n') || 'The board has no tickets for this project yet.';
       if (name === 'ticket_create') {
         if (state.tasks.filter((t) => t.author === 'ai' && t.created > Date.now() - 3_600_000).length >= 100) throw fail(429, 'That is 100 tickets in an hour. Stop and report.');
         const building = own && find(stepChat(own, chat.key)?.[1].sub);
         const parent = a.parent ? mine(a.parent) : building || own;
         if (own && !within(parent, own)) throw fail(400, `A step adds tickets only inside its own ticket, #${own.n}.`);
-        const kind = a.type || state.board.types.find((x) => parent && x.parents.includes(parent.type))?.id || 'story';
-        if (own && !typeOf({ type: kind }).parents.includes(parent.type)) throw fail(400, `Inside a ${typeOf(parent).name} you can add: ${state.board.types.filter((x) => x.parents.includes(parent.type)).map((x) => x.id).join(', ') || 'nothing, so add it to the ticket around it'}.`);
-        const f = { title: a.title, text: a.text, points: a.points, priority: a.priority, labels: a.labels, after: a.after, type: kind, project, parent: parent && typeOf({ type: kind }).parents.includes(parent.type) ? parent.id : '' };
+        const { types } = boardAt(scope).board;
+        const kind = a.type || types.find((x) => parent && x.parents.includes(parent.type))?.id || 'story';
+        if (own && !typeOf({ type: kind, project }).parents.includes(parent.type)) throw fail(400, `Inside a ${typeOf(parent).name} you can add: ${types.filter((x) => x.parents.includes(parent.type)).map((x) => x.id).join(', ') || 'nothing, so add it to the ticket around it'}.`);
+        const f = { title: a.title, text: a.text, points: a.points, priority: a.priority, labels: a.labels, after: a.after, type: kind, project, parent: parent && typeOf({ type: kind, project }).parents.includes(parent.type) ? parent.id : '' };
         // it belongs to whoever the chat, or the ticket, it came from belongs to
         const by = own?.startedBy || workspace.view().sessions.find((s) => s.chat === chat.key)?.by;
         if (own) return `Created ${line(find((await api.add(f, 'ai', by)).id))}`; // a step's ticket goes inside its own; nobody is asked
@@ -1059,7 +1094,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         }
         const t = await api.add(f, 'ai', by);
         if (!start) return `Created ${line(find(t.id))}`;
-        const work = firstOf('work');
+        const work = firstOf(t, 'work');
         try { await api.move(t.id, work?.id || ''); } catch (e) { return `Created ${line(find(t.id))}, but it did not start: ${e.message}`; }
         return `Created and started ${line(find(t.id))}`;
       }
@@ -1084,7 +1119,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         }
         const was = doneFrom(t);
         Object.assign(t, checkFields(fields, t), { updated: Date.now() });
-        if (typeof done === 'boolean' && !t.steps && t.work?.state !== 'running') Object.assign(t, { column: (done ? firstOf('done') : firstOf('todo') || inbox()).id, moved: Date.now() });
+        if (typeof done === 'boolean' && !t.steps && t.work?.state !== 'running') Object.assign(t, { column: (done ? firstOf(t, 'done') : firstOf(t, 'todo') || inbox(t)).id, moved: Date.now() });
         save();
         tellDone(reached(t, was));
         return `Updated ${line(t)}`;

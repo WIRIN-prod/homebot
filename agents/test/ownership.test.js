@@ -5,89 +5,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import pg from 'pg';
 import { ownersOnly } from '../access.js';
-import { createAuth, hashPassword } from '../auth.js';
 import { createDb } from '../db.js';
-import { fakeProvider } from '../fake.js';
+import { createStore } from '../store.js';
 import { createHub } from '../hub.js';
 import { goBack } from '../move-back.js';
 import { createNotices } from '../notices.js';
-import { createServer } from '../server.js';
-import { createStore } from '../store.js';
-import { createTables } from '../tables.js';
-import { createTeams } from '../teams.js';
 import { createWorkspace } from '../workspace.js';
+import { createTables } from '../tables.js';
+import { fakeProvider } from '../fake.js';
+import { fresh, project, run, setup, url } from './two-orgs.js';
 
-const url = process.env.TEST_DATABASE_URL;
-const KEY = 'k'.repeat(16), PASSWORD = 'a long enough password', cost = { N: 2 ** 10, r: 8, p: 1 };
-const run = async (at, sql, values) => { const c = new pg.Client({ connectionString: at }); await c.connect(); try { return (await c.query(sql, values)).rows; } finally { await c.end(); } };
-
-async function fresh(t) {
-  const name = `o${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
-  await run(url, `create database ${name}`);
-  const at = new URL(url);
-  at.pathname = `/${name}`;
-  return { at: at.href, drop: () => run(url, `drop database ${name} with (force)`) };
-}
-
-// organisation one: its admin, ann and dave in team Red, bob in team Blue, vic who views Red. Another organisation: eve, its admin.
-async function setup(t) {
-  const { at, drop } = await fresh();
-  const db = createDb(at);
-  await db.ready();
-  const sql = (text, values) => run(at, text, values);
-  const person = async (org, email, role) => {
-    const [{ id }] = await sql('insert into users (org_id, email) values ($1, $2) returning id', [org, email]);
-    await sql('insert into memberships (org_id, user_id, role) values ($1, $2, $3)', [org, id, role]);
-    await sql("insert into identities (org_id, user_id, provider, subject, secret) values ($1, $2, 'password', $3, $4)", [org, id, email, await hashPassword(PASSWORD, cost)]);
-    return { id, email, who: { org, user: id } };
-  };
-  const [{ id: one }] = await sql('select id from orgs');
-  const [{ id: two }] = await sql("insert into orgs (name) values ('Other') returning id");
-  const people = {};
-  for (const [name, org, role] of [['admin', one, 'admin'], ['ann', one, 'member'], ['bob', one, 'member'], ['dave', one, 'member'], ['vic', one, 'member'], ['eve', two, 'admin']]) {
-    people[name] = await person(org, `${name}@example.test`, role);
-  }
-  const teams = createTeams(db);
-  const red = (await teams.create(people.admin.who, { name: 'Red' })).id, blue = (await teams.create(people.admin.who, { name: 'Blue' })).id;
-  for (const [name, team, role] of [['ann', red, 'member'], ['dave', red, 'member'], ['vic', red, 'viewer'], ['bob', blue, 'member']]) {
-    await teams.setMember(people.admin.who, { team, person: people[name].id, role });
-  }
-
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'own-'));
-  const folder = (name) => { const f = path.join(dir, name); fs.mkdirSync(f); return f; };
-  const store = createStore(db), tables = createTables(db, dir), notices = createNotices({ keep: tables.keepNotices });
-  const hub = createHub({ claude: fakeProvider('claude') }, { store });
-  const workspace = createWorkspace({ hub, file: path.join(dir, 'workspace.json'), every: 0, notices, tables, record: store.own });
-  const auth = createAuth(db, { cost, site: 'https://home.test' });
-  // the board's two chats beside a form, as workflow-drafts.js and ticket-drafts.js open them
-  const draft = () => workspace.createSession({ provider: 'claude', cwd: dir, workflow: 'w', name: 'draft' });
-  const server = createServer({ hub, workspace, notices, key: KEY, auth, db, teams, identityKey: 'i'.repeat(32), library: folder('library'), drafts: { chat: draft, owns: () => false }, ticketDrafts: { chat: draft, owns: () => false } });
-  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-  t.after(async () => { server.closeAllConnections(); server.close(); hub.close(); await workspace.saved(); await db.close(); await drop(); });
-  const own = { origin: 'https://home.test', 'x-forwarded-host': 'home.test' };
-  const base = `http://127.0.0.1:${server.address().port}`;
-  for (const p of Object.values(people)) {
-    const r = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { authorization: `Bearer ${KEY}`, ...own }, body: JSON.stringify({ email: p.email, password: PASSWORD }) });
-    p.cookie = r.headers.get('set-cookie')?.split(';')[0];
-    assert.ok(p.cookie, `${p.email} signs in`);
-  }
-  const ask = (p, route, body) => fetch(base + route, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${KEY}`, ...own, cookie: p.cookie }, body: body && JSON.stringify(body) });
-  const json = async (p, route, body) => (await ask(p, route, body)).json();
-  const status = async (p, route, body) => { const r = await ask(p, route, body); await r.body?.cancel(); return r.status; };
-  // a chat in a project, with a reply in the copy that search reads
-  const chat = async (p, project, cwd, text) => {
-    const made = await json(p, '/api/sessions', { provider: 'claude', cwd, project });
-    const sent = await json(p, `/api/sessions/${made.session.id}/send`, { text });
-    await workspace.saved();
-    await store.save(sent.chat, { provider: 'claude', cwd, title: text, created: Date.now() }, 'v1', [{ id: 'u', kind: 'user', text }]);
-    return { sid: made.session.id, id: sent.chat };
-  };
-  return { ...people, red, blue, people, db, sql, ask, json, status, chat, folder, dir, workspace, notices, store, hub };
-}
-
-const project = (id, cwd, team) => ({ id, label: id, cwd, ...(team === undefined ? {} : { team }) });
 const seen = async (s, p) => {
   const w = await s.json(p, '/api/workspace');
   return { projects: w.projects.map((x) => x.id).sort(), sessions: w.sessions.map((x) => x.id).sort(), schedules: w.schedules.length };
@@ -252,17 +180,17 @@ test('today’s workspace.json and chats move over with nothing lost, and back',
   fs.writeFileSync(file, JSON.stringify(before));
   const store = createStore(db);
   await store.save('claude:a', { provider: 'claude', cwd: dir, title: 'A', created: 1 }, 'v1', [{ id: 'u', kind: 'user', text: 'kept' }]);
-  assert.equal(await createTables(db, dir).load(file), null, 'nobody to own it yet: the file stays in use');
+  assert.equal(await createTables(db, dir).load('workspace.json'), undefined, 'nobody to own it yet: the file stays in use');
 
   const [{ id: org }] = await run(at, 'select id from orgs');
   const [{ id: user }] = await run(at, "insert into users (org_id, email) values ($1, 'a@example.test') returning id", [org]);
   await run(at, "insert into memberships (org_id, user_id, role) values ($1, $2, 'admin')", [org, user]);
   const tables = createTables(db, dir);
-  assert.deepEqual(await tables.load(file), before);
+  assert.deepEqual(await tables.load('workspace.json'), before);
   assert.deepEqual(await store.load('claude:a', 'v1'), [{ id: 'u', kind: 'user', text: 'kept' }]);
   // a change goes to the tables, and the old file is left as it was
   const changed = { ...before, projects: [before.projects[1]] };
-  tables.save(changed, () => assert.fail('the file is no longer written'));
+  tables.keeper('workspace.json')(changed, () => assert.fail('the file is no longer written'));
   await tables.saved();
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), before);
 
@@ -270,5 +198,5 @@ test('today’s workspace.json and chats move over with nothing lost, and back',
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), changed);
   assert.equal((await run(at, "select relrowsecurity as on from pg_class where relname = 'chats'"))[0].on, false, 'the version before reads the copies again');
   // and over once more, from the file as it now is
-  assert.deepEqual(await createTables(db, dir).load(file), changed);
+  assert.deepEqual(await createTables(db, dir).load('workspace.json'), changed);
 });

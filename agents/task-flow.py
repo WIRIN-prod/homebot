@@ -70,7 +70,7 @@ def publish(name, report):
 
 @flow(name="homebot-task", log_prints=True, timeout_seconds=30 * 86400)  # a step may wait days for your answers
 def run(task: str, homebot: str):
-    key = Secret.load("homebot-task-key").get()
+    key = Secret.load(f"homebot-run-{task.replace('_', '-')}").get()  # this run's own
     started = {}
     for s in call(homebot, key, "/task/order", {"task": task})["steps"]:
         started[s["id"]] = step.submit(homebot, key, task, s["id"], s["name"], wait_for=[started[a] for a in s["after"]])

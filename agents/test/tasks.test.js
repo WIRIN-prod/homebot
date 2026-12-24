@@ -7,7 +7,7 @@ import { createHub } from '../hub.js';
 import { createWorkspace } from '../workspace.js';
 import { fakeProvider } from '../fake.js';
 import { createTasks, checkWorkflow, checkBoard, order, DEFAULT, BOARD, NO_WORKFLOW } from '../tasks.js';
-import { createAskServer } from '../ask.js';
+import { createAskServer, runKey } from '../ask.js';
 import { createNotices } from '../notices.js';
 
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
@@ -341,7 +341,8 @@ test('the gateway passes the flow\'s calls to tasks, only with the key', async (
   await tasks.move(s.id, 'planning');
   const server = createAskServer({ key: 'k'.repeat(20), tasks });
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); t.after(() => server.close());
-  const post = (p, body, key = 'k'.repeat(20)) => fetch(`http://127.0.0.1:${server.address().port}${p}`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
+  const own = runKey('k'.repeat(20), s.id, tasks.runId(s.id));
+  const post = (p, body, key = body.task === s.id ? own : 'k'.repeat(20)) => fetch(`http://127.0.0.1:${server.address().port}${p}`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
   assert.equal((await post('/task/order', { task: s.id }, 'x'.repeat(20))).status, 401);
   assert.equal((await (await post('/task/order', { task: s.id })).json()).steps.length, 4);
   assert.equal((await (await post('/task/status', { task: s.id, step: 'plan' })).json()).state, 'waiting');
