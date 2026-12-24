@@ -4,11 +4,14 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import * as checks from '../branch-check.js';
 import * as git from '../git.js';
 import { host, remote } from '../places.js';
 import { createRunner } from '../runner.js';
 
-export const api = { ...host, githubRepo: git.githubRepo, joinWorktree: git.joinWorktree, closeWorktree: git.closeWorktree, NEEDS_YOU: (await import('../terminal.js')).NEEDS_YOU };
+// the workspace a board or a pipeline is told to work in (null: this server)
+export let away = null;
+export const api = { ...host, githubRepo: git.githubRepo, joinWorktree: git.joinWorktree, closeWorktree: git.closeWorktree, checkBranch: checks.checkBranch, NEEDS_YOU: (await import('../terminal.js')).NEEDS_YOU };
 
 if (process.env.HOMEBOT_TEST_RUNNER) {
   if (!process.env.TMUXLAB_SOCKET?.startsWith('hbr')) throw new Error('A tmux socket of the test’s own, never yours.');
@@ -19,6 +22,8 @@ if (process.env.HOMEBOT_TEST_RUNNER) {
   server.unref();
   const there = remote({ connect: async () => net.connect(socket), key: 'k', root: os.tmpdir() });
   // a stand-in passed to a function (a fake gh, a fake model) cannot cross a connection
+  away = there;
+  api.checkBranch = there.checkBranch;
   for (const name of Object.keys(there)) if (api[name]) api[name] = (...args) => (args.some((a) => typeof a === 'function') ? git[name] : there[name])(...args);
 }
-export const { addWorktree, changes, closeWorktree, commitAll, diffOf, githubRepo, joinWorktree, latestBuild, mergePullRequest, NEEDS_YOU, openPulls, prDetail, pullBranch, pullRequest, pushBranch, repo, run, screen, shell, suggestMessage, switchBranch } = api;
+export const { addWorktree, changes, closeWorktree, commitAll, diffOf, githubRepo, joinWorktree, latestBuild, mergePullRequest, NEEDS_YOU, openPulls, prDetail, pullBranch, pullRequest, pushBranch, repo, run, screen, shell, suggestMessage, switchBranch, checkBranch } = api;

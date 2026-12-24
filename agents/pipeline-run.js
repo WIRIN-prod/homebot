@@ -27,10 +27,12 @@ const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { r
 const json = (file) => { try { return JSON.parse(read(file)); } catch { return null; } };
 const write = (file, text) => { fs.writeFileSync(`${file}.tmp`, text, { mode: 0o600 }); fs.renameSync(`${file}.tmp`, file); };
 
-export function runDir(run) {
+export function runDir(run, under = path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'pipelines')) {
   if (!NAME.test(run)) throw new Error('Not a run.');
-  return path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'pipelines', run);
+  return path.join(under, run);
 }
+
+export const tail = (dir, name, size) => read(filesOf(dir, name).log).slice(-size);
 
 const runnerOf = (files) => { // the script's process id, while it is still that script
   const pid = Number(read(files.pid));
@@ -46,14 +48,15 @@ function sweep(spec) {
 
 // envDirs: where the project's .env files are (a clean copy has none, so give the project's folder too).
 // systemd: a unit of its own, as restarting the agent service kills everything in the service's group, detached or not.
-export function start(dir, name, { command, cwd, ms = RUN_MS, envDirs = [cwd], detached = !!process.env.AGENTS_FAKE }) {
+// env: stored secrets the command is given (a workspace's runs only, always detached), hidden from its log like .env values
+export function start(dir, name, { command, cwd, ms = RUN_MS, envDirs = [cwd], env = {}, hide = [], detached = !!process.env.AGENTS_FAKE }) {
   const files = filesOf(dir, name);
   if (status(dir, name)?.running) throw new Error('That step is already running.');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   for (const file of Object.values(files)) fs.rmSync(file, { force: true });
-  write(files.spec, JSON.stringify({ command, cwd, ms, envDirs, startedAt: Date.now() }));
+  write(files.spec, JSON.stringify({ command, cwd, ms, envDirs, hide, startedAt: Date.now() }));
   if (!detached && asUnit(files)) return;
-  const child = spawn(process.execPath, [SELF, files.spec], { detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, [SELF, files.spec], { detached: true, stdio: 'ignore', env: { ...process.env, ...env } });
   child.on('error', () => {}); // status() finds no process and calls it failed
   child.unref();
 }
@@ -104,10 +107,11 @@ export async function stop(dir, name) {
 // ---- the script ----
 
 // the values that must not reach the log: the project's .env files and Homebot's own keys, 8 characters or longer
-function valuesToHide(envDirs, own) {
+function valuesToHide(envDirs, own, given = []) {
   const found = new Set();
   const add = (value) => { for (const part of value.split(/\r?\n|\\n/)) if (part.trim().length >= 8) found.add(part.trim()); };
   for (const [key, value] of Object.entries(own)) if (OWN_ENV.test(key) && !fs.existsSync(value)) add(value); // a path is no secret
+  for (const key of given) add(own[key] || '');
   const walk = (dir, deep) => {
     let entries = []; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch {}
     for (const entry of entries) {
@@ -197,12 +201,12 @@ function main(specFile, hand) {
     write(files.result, JSON.stringify({ passed: code === 0 && !stopped && !timedOut, code, timedOut, stopped, lost: false, startedAt: spec.startedAt, endedAt: Date.now() }));
     process.exit();
   };
-  const values = valuesToHide(spec.envDirs, own);
+  const values = valuesToHide(spec.envDirs, own, spec.hide);
   const outputs = [cleaner(values, log.add), cleaner(values, log.add)];
   if (fs.existsSync(files.stop)) { stopped = true; return end(null); }
   const failed = (e) => { log.add(e.message); end(null); };
   try {
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !OWN_ENV.test(k))), CI: '1', HOMEBOT_JOB: files.spec };
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !OWN_ENV.test(k) || spec.hide?.includes(k))), CI: '1', HOMEBOT_JOB: files.spec };
     child = spawn('bash', ['-lc', spec.command], { cwd: spec.cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   } catch (e) { return failed(e); }
   [child.stdout, child.stderr].forEach((stream, i) => stream.setEncoding('utf8').on('data', outputs[i].data));

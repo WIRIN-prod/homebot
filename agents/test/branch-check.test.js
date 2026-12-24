@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { checkBranch, runTests, secretsIn } from '../branch-check.js';
+import { runTests, secretsIn } from '../branch-check.js';
+import { checkBranch } from './via.js';
 
 const TOKEN = `ghp_${'a1B2'.repeat(9)}`; // put together here, so this file holds no token itself
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'check-'));

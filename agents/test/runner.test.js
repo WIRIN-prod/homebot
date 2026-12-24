@@ -109,8 +109,8 @@ test('a command that outlasts its time is ended, with what it started', async (t
   assert.ok(!fs.existsSync(path.join(root, 'late')));
 });
 
-test('the git, folder, build and terminal tests pass against the runner', { timeout: 300_000 }, () => {
-  const files = ['git', 'review', 'review-exact', 'build', 'terminal'].map((n) => new URL(`${n}.test.js`, import.meta.url).pathname);
+test('the git, folder, build, terminal, board and pipeline tests pass against the runner', { timeout: 300_000 }, () => {
+  const files = ['git', 'review', 'review-exact', 'build', 'terminal', 'branch-check', 'parallel', 'pipelines'].map((n) => new URL(`${n}.test.js`, import.meta.url).pathname);
   const env = { ...process.env, HOMEBOT_TEST_RUNNER: '1', TMUXLAB_SOCKET: `hbr${process.pid}` };
   delete env.NODE_TEST_CONTEXT; // so the run reports like any other
   const r = spawnSync(process.execPath, ['--test', ...files], { env, encoding: 'utf8' });
@@ -121,10 +121,9 @@ test('the git, folder, build and terminal tests pass against the runner', { time
 // (places.js). What is left is named here, with the ticket that moves it.
 test('nothing else in the agent service runs a user’s command or git', () => {
   const dir = new URL('..', import.meta.url);
-  const INSIDE = ['runner.js', 'places.js', 'git.js', 'folder.js', 'build.js', 'terminal.js'];
+  const INSIDE = ['runner.js', 'places.js', 'git.js', 'folder.js', 'build.js', 'terminal.js', 'branch-check.js', 'pipeline-run.js', 'pipeline-git.js'];
   const LEFT = {
     'codex.js': '#119', 'opencode-server.js': '#119', 'helpers.js': '#119', 'config.js': '#121',
-    'tasks.js': '#122', 'pipelines.js': '#122', 'pipeline-run.js': '#122', 'branch-check.js': '#122',
     'app-ops.js': 'the manager’s own', 'workspaces.js': 'the manager’s own', 'fake.js': 'stand-ins', 'fake-apps.js': 'stand-ins',
   };
   // what may still be imported: none of these runs anything

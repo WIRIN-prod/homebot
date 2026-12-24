@@ -2,29 +2,19 @@
 // and its deploy steps run in the project's own folder at exactly the tested commit. Prefect walks each half with the task flow
 // (a run answers order, start and status like a ticket); the commands run on their own (pipeline-run.js), so a restart keeps them.
 import crypto from 'node:crypto';
-import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { askUrl } from './ask.js';
 import { fail } from './check.js';
-import { repo } from './git.js';
-import { safeGit } from '../tmuxlab/lib/git-safe.js';
-import * as commands from './pipeline-run.js';
+import { host } from './places.js';
+import { cannotRun } from '../lib/pipeline.js';
 import { STEP_ID } from './tasks.js';
 
 const RUNS = 30; // kept per project
 const SEEN = 500; // pull requests that have had their start
 const ACTIVE = ['queued', 'preparing', 'checking', 'waiting', 'quiet', 'deploying'];
 const NO_PREFECT = 'Waiting for a free place in Prefect.';
-
-const git = async (cwd, ...args) => {
-  const safe = await safeGit(cwd, args, { ...process.env, GIT_TERMINAL_PROMPT: '0' });
-  return new Promise((resolve, reject) => {
-    execFile('git', ['-C', cwd, ...safe.args], { env: safe.env, timeout: 120_000, maxBuffer: 4_000_000 },
-      (error, out, err) => (error ? reject(new Error(String(err || error.message).trim().slice(0, 600))) : resolve(out.trim())));
-  });
-};
 
 export function checkSteps(steps) {
   if (!Array.isArray(steps) || steps.length > 20) throw fail(400, 'A pipeline has up to 20 steps.');
@@ -57,6 +47,18 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   const project = (id) => projects().find((p) => p.id === id && p.cwd);
   const of = (projectId) => state.runs.filter((r) => r.project === projectId); // newest first
   const newer = (run) => of(run.project).slice(0, of(run.project).indexOf(run)).some((r) => ['checking', 'waiting', 'quiet', 'built'].includes(r.state));
+  // With workspaces (runIn), a run's git and commands are in the project's workspace; otherwise on this server
+  let placeFor = null;
+  const copies = path.join(path.dirname(file), 'pipeline-checkouts');
+  const local = { ...host, pipeCheckout: (cwd, key, base) => host.pipeCheckout(cwd, key, base, copies), pipeUnsaved: (cwd) => host.pipeUnsaved(cwd, copies) };
+  // whose: a private project's folder is its owner's; a team's is the project's, reached as whoever gave the OK or started it
+  const workAt = async (run) => {
+    if (!placeFor) return local;
+    const p = project(run.project);
+    return placeFor(run.project, (p?.team ? run.okBy || run.user || p.by : p?.by) || '');
+  };
+  const forget = (run) => (placeFor ? workAt(run).then((w) => w.pipeForget(run.id)).catch((e) => console.error(e.message)) : local.pipeForget(run.id));
+  const missing = (e, cwd) => (placeFor && /That folder (does not exist|is outside)/.test(e.message) ? new Error(`The project’s folder (${cwd}) is not in its workspace. Clone it there first.`) : e);
   const busy = new Set(); // projects whose clean copy is in use by this process
   const beginning = new Set(); // run/step being started: it has no files yet
 
@@ -104,34 +106,13 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     return '';
   }
 
-  // the clean copy of merged main, one per project so installed packages are reused
-  async function checkout(run, p) {
-    const found = await repo(p.cwd);
-    if (!found.repo) throw new Error('The project’s folder is not a git repository.');
-    if (run.base && run.base !== found.main) return null;
-    await git(found.root, 'fetch', 'origin', found.main);
-    const sha = await git(found.root, 'rev-parse', '--verify', `refs/remotes/origin/${found.main}`);
-    const dir = path.join(path.dirname(file), 'pipeline-checkouts', crypto.createHash('sha256').update(`${run.project}\n${found.root}`).digest('hex').slice(0, 16));
-    // only ever reset a folder that really is our copy, never a repository around it
-    const ours = fs.existsSync(dir) && await git(dir, 'rev-parse', '--show-toplevel').catch(() => '') === fs.realpathSync(dir);
-    if (ours) {
-      await git(dir, 'reset', '--hard', '--quiet');
-      await git(dir, 'checkout', '--detach', '--force', '--quiet', sha);
-      await git(dir, 'clean', '-fdq'); // ignored files (installed packages) stay
-    } else {
-      fs.rmSync(dir, { recursive: true, force: true });
-      await git(found.root, 'worktree', 'prune');
-      await git(found.root, 'worktree', 'add', '--detach', dir, sha);
-    }
-    return { sha, dir: path.join(dir, path.relative(found.root, fs.realpathSync(p.cwd))) };
-  }
-
   async function prepare(run) {
     busy.add(run.project);
     try {
       const p = project(run.project);
       if (!p) throw new Error('The project has no folder.');
-      const got = await checkout(run, p);
+      const w = await workAt(run);
+      const got = await w.pipeCheckout(p.cwd, run.project, run.base || '').catch((e) => { throw missing(e, p.cwd); });
       if (run.state !== 'preparing') return;
       if (!got) { state.runs = state.runs.filter((r) => r !== run); return save(); } // it went into another branch
       // only now is it known to count: what it replaces stops waiting for the OK
@@ -166,7 +147,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     state.runs.unshift(run);
     for (const old of of(projectId).slice(RUNS).filter((r) => !ACTIVE.includes(r.state))) {
       state.runs = state.runs.filter((r) => r !== old);
-      fs.rmSync(commands.runDir(old.id), { recursive: true, force: true });
+      forget(old);
     }
     save();
     advance(projectId);
@@ -185,9 +166,9 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   }
 
   // the tested commit is what the folder is on now, or the run says what it is on instead
-  function landed(run) {
+  async function landed(run) {
     try {
-      const head = execFileSync('git', ['-C', project(run.project).cwd, '-c', 'core.fsmonitor=false', 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim();
+      const head = await (await workAt(run)).pipeHead(project(run.project).cwd);
       return head === run.sha ? `The project’s folder is on the deployed commit ${run.sha.slice(0, 7)}.`
         : `The project’s folder is on ${head.slice(0, 7)}, not the deployed commit ${run.sha.slice(0, 7)}.`;
     } catch { return 'The project’s folder could not be checked after the deploy.'; }
@@ -196,46 +177,53 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   const phase = { check: 'checking', deploy: 'deploying' };
 
   // a running command that has ended: the step, and perhaps the run, is over
-  function settle(run, step) {
-    if (step.state !== 'running' || run.state !== phase[step.group] || beginning.has(`${run.id}/${step.id}`)) return;
-    const st = commands.status(commands.runDir(run.id), step.id);
-    if (st?.running) return;
+  async function settle(run, step) {
+    const open = () => step.state === 'running' && run.state === phase[step.group] && !beginning.has(`${run.id}/${step.id}`);
+    if (!open()) return;
+    const st = await (await workAt(run)).pipeStatus(run.id, step.id);
+    if (st?.running || !open()) return; // another call may have settled it meanwhile
     if (!st) { step.state = 'waiting'; return save(); } // the service stopped before the command did: it is started again
     Object.assign(step, { state: st.passed ? 'done' : 'failed', ended: st.endedAt });
     if (!st.passed) {
       step.line = `${step.name} failed (${st.timedOut ? 'it took too long' : st.lost ? 'it was cut off' : `exit ${st.code}`}).`;
+      const why = placeFor && cannotRun(step.command);
+      if (why) step.line += ` ${why}`;
       return failed(run, step.line);
     }
     save();
     if (run.steps.some((s) => s.group === step.group && s.state !== 'done')) return;
     if (step.group === 'check') return tested(run);
-    const where = landed(run);
+    const where = await landed(run);
+    if (run.state !== 'deploying') return;
     end(run, 'deployed', where);
     tell('board', run, 'Deployed', where);
   }
 
   async function begin(run, step) {
-    const at = `${run.id}/${step.id}`;
-    beginning.add(at);
+    const mark = `${run.id}/${step.id}`;
+    beginning.add(mark);
     Object.assign(step, { state: 'running', started: now() });
     run.line = '';
     save();
     try {
       const p = project(run.project);
       if (!p) throw new Error('The project has no folder.');
+      const w = await workAt(run);
       if (step.group === 'deploy') {
         if (await refused(run)) throw new Error(NOT_APPROVER);
-        const found = await repo(p.cwd);
-        if (found.branch !== found.main || await git(p.cwd, 'rev-parse', 'HEAD') !== run.sha) throw new Error('The project’s folder moved off the tested commit.');
+        const found = await w.repo(p.cwd);
+        if (found.branch !== found.main || await w.pipeHead(p.cwd) !== run.sha) throw new Error('The project’s folder moved off the tested commit.');
         // before the first deploy step only: a later one may find what an earlier one wrote
         if (found.dirty && !run.steps.some((s) => s.group === 'deploy' && s.state === 'done')) throw new Error('The project’s folder has uncommitted changes. Commit or remove them, then use Run again.');
       }
       if (run.state !== phase[step.group]) return;
       const cwd = step.group === 'check' ? run.dir : p.cwd;
-      commands.start(commands.runDir(run.id), step.id, { command: step.command, cwd, envDirs: [...new Set([cwd, p.cwd])], ...(detached === undefined ? {} : { detached }) });
+      const env = await w.secrets?.() || {}; // only a workspace is handed any
+      await w.pipeStart(run.id, step.id, { command: step.command, cwd, envDirs: [...new Set([cwd, p.cwd])], env, ...(detached === undefined ? {} : { detached }) });
+      if (run.state !== phase[step.group]) await w.pipeStop(run.id, step.id); // stopped while it was being started
     } catch (e) {
       if (run.state === phase[step.group]) { step.line = `${step.name}: ${e.message}`; failed(run, step.line); }
-    } finally { beginning.delete(at); }
+    } finally { beginning.delete(mark); }
   }
 
   // your OK, or the quiet it was waiting for: bring the folder to the tested commit and ask Prefect
@@ -262,32 +250,18 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   async function bring(run) {
     const p = project(run.project);
     if (!p) return 'The project has no folder.';
-    try {
-      const found = await repo(p.cwd);
-      if (!found.repo || found.branch !== found.main || found.detached) return `The project’s folder is not on ${found.main || 'main'}. Switch it, then give the OK again.`;
-      if (found.dirty) return 'The project’s folder has uncommitted changes. Commit or remove them, then give the OK again.';
-      await git(p.cwd, 'fetch', 'origin', found.main);
-      await git(p.cwd, 'merge', '--ff-only', '--no-autostash', run.sha);
-      if (await git(p.cwd, 'rev-parse', 'HEAD') !== run.sha) return `The project’s ${found.main} has commits the tested one does not. Push them, then use Run again.`;
-    } catch (e) { return `The project’s folder could not be brought to the tested commit: ${e.message}`; }
-    return '';
+    try { return await (await workAt(run)).pipeBring(p.cwd, run.sha); }
+    catch (e) { return `The project’s folder could not be brought to the tested commit: ${e.message}`; }
   }
 
-  // other worktrees with work nobody committed: it is not in what is about to be deployed
   async function warnings(run) {
     const p = project(run.project);
     if (!p) return [];
-    try {
-      const root = (await repo(p.cwd)).root;
-      const dirs = (await git(root, 'worktree', 'list', '--porcelain')).split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9));
-      const copies = path.join(path.dirname(file), 'pipeline-checkouts') + path.sep;
-      const found = await Promise.all(dirs.filter((d) => d !== root && !path.resolve(d).startsWith(copies) && fs.existsSync(d))
-        .map(async (d) => ((await git(d, 'status', '--porcelain').catch(() => '')) ? `${d} has uncommitted work.` : '')));
-      return found.filter(Boolean);
-    } catch (e) { return [`The worktrees could not be checked: ${e.message}`]; }
+    try { return await (await workAt(run)).pipeUnsaved(p.cwd); }
+    catch (e) { return [`The worktrees could not be checked: ${e.message}`]; }
   }
 
-  const slim = ({ dir, runId, okBy, ...r }) => ({ ...r, steps: r.steps.map(({ command, ...s }) => s) });
+  const slim = ({ dir, runId, okBy, user, ...r }) => ({ ...r, steps: r.steps.map(({ command, ...s }) => s) });
   // a replaced run is contained in the next newer one that was not itself replaced
   const nextOf = (run) => (run.state === 'replaced' ? of(run.project).slice(0, of(run.project).indexOf(run)).findLast((r) => r.state !== 'replaced') : undefined);
   // the pull requests in this run that no earlier deploy had
@@ -298,8 +272,8 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     const found = [run, ...older.slice(0, last < 0 ? older.length : last)].filter((r) => r.pr && !sent.has(r.pr));
     return [...new Map(found.map((r) => [r.pr, { pr: r.pr, n: r.n, title: r.title }])).values()];
   }
-  const tail = (run, step, size) => {
-    try { return fs.readFileSync(path.join(commands.runDir(run.id), `${step.id}.log`), 'utf8').slice(-size); } catch { return ''; }
+  const tail = async (run, step, size) => {
+    try { return await (await workAt(run)).pipeTail(run.id, step.id, size); } catch { return ''; }
   };
   const needKey = () => { if (!homebot || !key) throw fail(503, 'Pipelines run on Prefect, which reaches Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide).'); };
 
@@ -319,8 +293,9 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   const api = {
     // with accounts: fn(user, project) says whether they may still approve a deploy there
     guard(fn, record) { approves = fn; records = record; }, // record(run) throws when the deploy cannot be written down
+    runIn(fn) { placeFor = fn; }, // with workspaces: fn(project, user) is the workspace that project's runs are in
     view: (projectId = '') => (projectId
-      ? { steps: state.pipelines[projectId] || [], runs: of(projectId).map(slim) }
+      ? { steps: state.pipelines[projectId] || [], runs: of(projectId).map(slim), ...(placeFor ? { workspaces: true } : {}) }
       : { pipelines: state.pipelines, runs: state.runs.map(slim) }),
     savePipeline(projectId, steps) {
       if (!project(projectId)) throw fail(404, 'No such project.');
@@ -330,23 +305,23 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       return clean;
     },
     // a ticket's pull request was merged: one run for each pull request. base: the branch it went into
-    merged({ ticket, n, title, project: projectId, pr, base }) {
+    merged({ ticket, n, title, project: projectId, pr, base, user }) {
       if (!state.pipelines[projectId] || !pr || !base || state.seen.includes(pr) || !homebot || !key) return;
       state.seen = [...state.seen, pr].slice(-SEEN);
-      create(projectId, { ticket, n, title, pr, base, by: 'merge' });
+      create(projectId, { ticket, n, title, pr, base, by: 'merge', ...(user ? { user } : {}) });
     },
-    startByHand(projectId) {
+    startByHand(projectId, user = '') {
       needKey();
       if (!state.pipelines[projectId] || !project(projectId)) throw fail(404, 'That project has no pipeline.');
-      return slim(create(projectId, { ticket: '', title: project(projectId).label || projectId, by: 'you' }));
+      return slim(create(projectId, { ticket: '', title: project(projectId).label || projectId, by: 'you', ...(user ? { user } : {}) }));
     },
-    again(id) {
+    again(id, user = '') {
       needKey();
       const old = get(id);
       if (['queued', 'preparing', 'checking', 'quiet', 'deploying'].includes(old.state)) throw fail(409, 'This run is not over yet.');
       if (!state.pipelines[old.project] || !project(old.project)) throw fail(404, 'That project has no pipeline.');
       if (old.state === 'waiting') end(old, 'replaced', 'Run again.');
-      return slim(create(old.project, { ticket: old.ticket, n: old.n, title: old.title, pr: old.pr, by: 'you' }));
+      return slim(create(old.project, { ticket: old.ticket, n: old.n, title: old.title, pr: old.pr, by: 'you', ...(user ? { user } : {}) }));
     },
     // your OK: nothing else starts a deploy. when: 'now' does not wait before a step that restarts Homebot
     async ok(id, { when = 'quiet' } = {}, by = '') {
@@ -381,7 +356,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       end(run, 'stopped', 'Stopped.');
       const held = !busy.has(run.project); // keep the copy until its command is gone
       if (held) busy.add(run.project);
-      try { for (const s of going) await commands.stop(commands.runDir(run.id), s.id); }
+      try { if (going.length) { const w = await workAt(run); for (const s of going) await w.pipeStop(run.id, s.id); } }
       finally { if (held) busy.delete(run.project); }
       advance(run.project);
       return slim(run);
@@ -389,12 +364,12 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     // step: the one whose log is open, sent long; the others send their end. ok: also what the OK dialog shows
     async detail(id, { step = '', ok = true } = {}) {
       const run = get(id);
-      for (const s of run.steps) settle(run, s);
+      for (const s of run.steps) await settle(run, s).catch((e) => console.error(e.message));
       const next = nextOf(run);
       return { ...slim(run), label: project(run.project)?.label || run.project,
         next: next && { id: next.id, ticket: next.ticket, n: next.n, title: next.title },
         // shortcut: the end of a log only (200,000 characters); the whole file is in the run's folder
-        steps: run.steps.map(({ command, ...s }) => ({ ...s, log: tail(run, s, s.id === step ? 200_000 : 4000) })),
+        steps: await Promise.all(run.steps.map(async ({ command, ...s }) => ({ ...s, log: s.state === 'waiting' ? '' : await tail(run, s, s.id === step ? 200_000 : 4000) }))),
         ...(ok && run.state === 'waiting' ? { restarts: restartLeft(run), working: restartLeft(run) ? working() : [], warnings: await warnings(run), prs: contained(run), deploy: run.steps.filter((s) => s.group === 'deploy').map(({ name, command }) => ({ name, command })) } : { warnings: [] }) };
     },
     // the newest run of each ticket, for its card
@@ -404,7 +379,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     // runs waiting for your OK, for the board's count
     waiting: () => state.runs.filter((r) => r.state === 'waiting').map((r) => ({ id: r.ticket || r.id, name: titled(r), line: r.line || 'Waiting for your OK to deploy.', state: 'needs', project: r.project })),
     // every minute or so: commands that ended while Prefect was not asking
-    sweep: () => { for (const r of state.runs) for (const s of r.steps) settle(r, s); },
+    sweep: () => { for (const r of state.runs) for (const s of r.steps) settle(r, s).catch((e) => console.error(e.message)); },
 
     projectOf: (id) => get(id).project,
     // what Prefect calls, as for a ticket
@@ -418,7 +393,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     async status(id, stepId) {
       const run = get(id), step = run.steps.find((s) => s.id === stepId);
       if (!step) throw fail(404, 'No such step.');
-      settle(run, step);
+      await settle(run, step);
       const mine = run.steps.filter((s) => s.group === step.group);
       if (step.state === 'waiting' && run.state === phase[step.group] && mine.slice(0, mine.indexOf(step)).every((s) => s.state === 'done')) {
         const names = run.quiet && step.restarts ? working() : []; // a chat may have started since

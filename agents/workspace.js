@@ -36,7 +36,7 @@ function read(file, seed) {
 
 // tables: where it is kept once there are accounts (tables.js), and `initial` what they hold. owners: whose each chat is,
 // and record(key, owner, chat) to keep that
-export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000, tables = null, initial = null, owners = [], record = null, first = '', appOwner = () => undefined }) {
+export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000, tables = null, initial = null, owners = [], record = null, first = '', appOwner = () => undefined, away = false }) {
   const state = initial || read(file, seed);
   const busy = new Set(); // sessions whose first message is on its way
   const chats = new Map(owners), recorded = new Set(chats.keys());
@@ -61,6 +61,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   save();
   for (const s of state.sessions) keepOwner(s); // those opened before chats had a lasting owner
   const projectOf = (id) => state.projects.find((p) => p.id === id);
+  // away: chats work in workspaces, where only the runner can look for a folder
+  const there = away ? (p) => typeof p === 'string' && path.isAbsolute(p) : isFolder;
   // whose a board or a draft is: a team's id, a person's, or '' for the first owner (and where there are no accounts)
   const personKey = (user) => (user && user !== first ? user : '');
   notices?.whose(({ to, project, app }) => {
@@ -208,6 +210,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     },
     personKey,
     setFirst: (user) => { first = user || ''; },
+    firstUser: () => first,
     boardOf: (id) => { const p = projectOf(id); return p?.team || personKey(p?.by); },
     isTeam: (scope) => state.projects.some((p) => p.team === scope),
     async resume(id, action) {
@@ -292,14 +295,14 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (new Set(list.map((p) => p.id)).size !== list.length) throw fail(400, 'Two projects share an id.');
       const next = list.map(project);
       // an unchanged folder may have vanished since; only new or changed ones must exist
-      for (const p of next) if (p.cwd && state.projects.find((o) => o.id === p.id)?.cwd !== p.cwd && !isFolder(p.cwd)) throw fail(400, `That folder does not exist: ${p.cwd}`);
+      for (const p of next) if (p.cwd && state.projects.find((o) => o.id === p.id)?.cwd !== p.cwd && !there(p.cwd)) throw fail(400, `That folder does not exist: ${p.cwd}`);
       state.projects = next;
       for (const s of state.sessions) if (!next.some((p) => p.id === s.project)) s.project = '';
       save();
     },
     createSession({ provider, cwd, project: id, name, mode = 'ask', model = '', effort = '', ticket = '', workflow = '', newTicket = '', setup = null, by = '' }) {
       if (!hub.providers.includes(provider)) throw fail(400, 'Unknown agent.');
-      if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.');
+      if (!there(cwd)) throw fail(400, 'That folder does not exist.');
       checkMode(provider, mode); checkModel(model); checkEffort(effort);
       const team = ticket && projectOf(id)?.team; // a ticket's chats are its project team's; a draft's are one person's
       return add({ ...(by ? { by } : {}), ...(team ? { team } : {}), provider, cwd, project: projectId(id), mode, model, effort, name: title(name || '') || LABELS[provider], named: !!title(name || ''), ...(ticket ? { ticket } : {}), ...(workflow ? { workflow } : {}), ...(newTicket ? { newTicket } : {}), ...(setup ? { setup } : {}) }); // ticket: a step of that ticket's run; workflow: the chat that sets one up; newTicket: the chat beside the New ticket form (its project). All are reached from the board only
@@ -340,7 +343,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       const s = get(id);
       // whoever the chat is, as they stand now: a step, a schedule or an answer starts nothing they may not
       if (permit) await permit({ by: s.by, project: s.project, mode: mode || s.mode });
-      if (!isFolder(s.cwd)) throw fail(409, `The folder this chat worked in is gone (${s.cwd}), so it can be read but not continued. A sub-ticket’s folder goes once its work is on the ticket’s branch.`);
+      if (!there(s.cwd)) throw fail(409, `The folder this chat worked in is gone (${s.cwd}), so it can be read but not continued. A sub-ticket’s folder goes once its work is on the ticket’s branch.`);
       if (busy.has(id)) throw fail(409, 'It is still starting.');
       if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); if (s.chat) hub.setMode?.(s.chat, mode); }
       // writing yourself takes over from the wait

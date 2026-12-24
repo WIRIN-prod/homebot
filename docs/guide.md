@@ -420,6 +420,22 @@ Optional, as their own steps before the agent service:
 
 The Prefect stack (`prefect/docker-compose.yml`) is not in these steps: restarting it would end the run that is deploying. After a change to it, restart it yourself.
 
+**These steps need the server itself** (Docker and `systemctl`), so they work with workspaces off, which is the default. With `HOMEBOT_WORKSPACES=on` they cannot run in a workspace, and the Pipelines screen says so under each. Keep workspaces off to keep this pipeline, or remove its deploy steps and run those commands on the server yourself after a merge, from the project's folder:
+
+```bash
+git pull --ff-only && docker compose up -d --build --remove-orphans && (cd agents && npm ci) && systemctl --user restart homebot-workspaces homebot-agents
+```
+
+### With workspaces
+
+With [workspaces](#workspaces) on, the board and pipelines run in one too: a team project's in that project's own workspace, any other in the workspace of the project's owner (a ticket: of whoever started it, and only they can continue it).
+
+- **The project's folder must be in that workspace.** Clone it there, under `/home/homebot`, with a terminal; for a team project a team administrator does it at `/tmux/p/<project id>/`. The folder's path on the project must be the one in the workspace.
+- A ticket's worktrees, its steps, Homebot's own branch check, and a pipeline's clean copy, commands and logs are all there.
+- **A pipeline's commands get the project's stored secrets as environment variables**, by name, and their values are hidden in the logs. Model keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) are never given. Git uses the project's or the team's `GH_TOKEN`.
+- A workspace has no Docker, systemd or sudo and cannot reach this server. To deploy, have a step send the work to a machine that does the rest, with a deploy secret, for example over SSH to a public address or through your host's deploy command.
+- A ticket started before workspaces were turned on (or off) cannot be continued: add it again.
+
 ## Android
 
 An Android app that opens your Homebot and your apps, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See [`android/README.md`](../android/README.md).

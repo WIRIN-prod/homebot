@@ -594,3 +594,14 @@ What this note settles beyond the ticket titles, so no part is left between two 
   and teams: handed to agents in workspaces at start, not to agents typed into a terminal, and they do not cover skills
   or plugins. Still to come: pictures a chat shows from its workspace (`show_image`), and recent files and open tabs
   kept for each workspace (no ticket yet).
+- #122: with workspaces on, a ticket's worktrees, joins and branch check (`tasks.js`) and a pipeline's clean copy,
+  commands and logs (`pipelines.js`, `pipeline-git.js`, `pipeline-run.js`) run through the runner; a team project's in
+  its `p-…` workspace, any other in its owner's (a ticket: whoever first started it, and only they continue it). A step
+  cannot reach another team project's files, which are in another container; the private projects of one person share
+  that person's workspace, and so can reach each other. A pipeline's commands are given the project's own secrets
+  (never model keys) in their environment. The project's folder has to be cloned into the workspace first; no screen
+  does it yet (#123 copies an upgraded install's). A report left in `.task/` notes is not read from a workspace, only
+  `ticket_report`. A command naming Docker, systemd or sudo is marked on the pipeline screen. There is no runner an
+  admin can register and no allowed-address screen yet, so a deploy from a workspace reaches public addresses only;
+  Homebot's own deploy needs the host workspace (the guide). Apps were already handed over as files: the app tools
+  take a map of names to text, and the manager builds by app id.

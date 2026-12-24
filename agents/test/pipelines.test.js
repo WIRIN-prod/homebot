@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createAskServer, runKey } from '../ask.js';
 import { createNotices } from '../notices.js';
 import { checkSteps, createPipelines } from '../pipelines.js';
+import { away } from './via.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pipelines-'));
 process.env.AGENTS_STATE = path.join(root, 'state', 'workspace.json'); // where the commands keep their logs
@@ -34,13 +35,14 @@ function world({ steps = STEPS, runTask, busy } = {}) {
   }
   const merge = (file) => { fs.writeFileSync(path.join(other, file), file); git(other, 'add', file); git(other, 'commit', '-qm', file); git(other, 'push', '-q', 'origin', 'HEAD:main'); return git(other, 'rev-parse', 'HEAD'); };
   const runs = [], told = [], notices = createNotices();
-  const make = () => createPipelines({ projects: () => [{ id: 'p', label: 'P', cwd }], apps: { runTask: runTask || (async (a) => { runs.push(a.task); return { run: `flow${runs.length}` }; }) },
-    notices, notify: (x) => told.push(x), detached: true, busy, file: path.join(at, 'pipelines.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
+  const make = () => inPlace(createPipelines({ projects: () => [{ id: 'p', label: 'P', cwd }], apps: { runTask: runTask || (async (a) => { runs.push(a.task); return { run: `flow${runs.length}` }; }) },
+    notices, notify: (x) => told.push(x), detached: true, busy, file: path.join(at, 'pipelines.json'), homebot: 'http://gw', key: 'k'.repeat(20) }));
   const p = make();
   if (steps) p.savePipeline('p', steps);
   const shipped = () => { try { return fs.readFileSync(path.join(at, 'shipped'), 'utf8').trim().split('\n').length; } catch { return 0; } };
   return { p, make, at, cwd, other, merge, runs, told, notices, shipped, titles: () => notices.list().map((x) => x.title) };
 }
+const inPlace = (p) => { if (away) p.runIn(async () => away); return p; };
 const info = (pr = 1, more = {}) => ({ ticket: 't_1', n: 7, title: 'Dark mode', project: 'p', pr: `https://github.com/a/b/pull/${pr}`, base: 'main', ...more });
 const runOf = (p, i = 0) => p.view('p').runs[i];
 const state = (p, want, i = 0) => until(() => runOf(p, i)?.state === want && runOf(p, i));
@@ -119,7 +121,8 @@ test('a merge into another branch starts nothing; no pipeline, nothing', async (
   w.p.merged(info(1, { base: 'release' }));
   await until(() => !w.p.view('p').runs.length);
   none.p.merged(info());
-  assert.deepEqual(none.p.view('p'), { steps: [], runs: [] });
+  const { workspaces, ...seen } = none.p.view('p');
+  assert.deepEqual(seen, { steps: [], runs: [] });
   assert.deepEqual([w.runs, none.runs, w.titles()], [[], [], []]);
   assert.throws(() => none.p.startByHand('p'), /no pipeline/);
 });

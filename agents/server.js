@@ -108,6 +108,25 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // where commands, files and git are: this server (the host workspace) until HOMEBOT_WORKSPACES=on
   // shortcut: an environment switch for everyone, not for use before agents and files move too; #123 keeps the host for its owner
   const spaces = given || createPlaces({ isolated: !!auth && process.env.HOMEBOT_WORKSPACES === 'on', secret: identityKey, envFor: envOf({ secrets, db }) });
+  // where a ticket's and a pipeline's git, tests and commands run, and the secrets its pipeline is given
+  if (spaces.isolated) {
+    const workFor = async (project, user) => {
+      user ||= workspace.firstUser();
+      const org = user && (await db.query('select homebot_org_of($1) as id', [user]))[0]?.id;
+      if (!org) throw fail(403, 'Whoever this is for may no longer use Homebot.');
+      const team = projectTeam(project), who = { org, user };
+      const at = spaces.of(who, team ? { project, team } : null);
+      // the project's own, by their names; a model key never enters a workspace
+      const own = async () => {
+        const names = secrets ? await secrets.usable(who, { kind: 'project', owner: project }) : [];
+        const given = names.filter((n) => /^[A-Za-z_]\w*$/.test(n) && !/^(ANTHROPIC|OPENAI)_API_KEY$/.test(n));
+        return Object.fromEntries(await Promise.all(given.map(async (name) => [name, await secrets.read(who, { kind: 'project', owner: project, name }, { actor: 'run' })])));
+      };
+      return { ...at, secrets: own };
+    };
+    tasks?.runIn?.(workFor);
+    pipelines?.runIn?.(workFor);
+  }
   const providers = opencode &&createProviders({ oc: opencode, config: opencodeConfig, tasks });
   // asked at every request, so a changed role counts from the next one
   const roleOf = (who) => { if (!db) throw fail(503, 'What you may do cannot be checked without the database.'); return roleFor(db, who); };
@@ -813,12 +832,12 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       send(res, 200, { pipelines: Object.fromEntries(Object.entries(v.pipelines).filter(([p]) => mine.seeWork(p))), runs: v.runs.filter((r) => mine.seeWork(r.project)) });
     });
     post('/api/pipelines', 'deploy', async ({ res, me, input }) => { const b = await input(); mayRun(await me(), String(b.project || '')); send(res, 200, { steps: pipelines.savePipeline(String(b.project || ''), b.steps) }); });
-    post('/api/pipelines/start', 'work', async ({ res, me, input }) => { const at = String((await input()).project || ''); myWork(await me(), at, true, 'project'); send(res, 200, { run: pipelines.startByHand(at) }); });
+    post('/api/pipelines/start', 'work', async ({ res, me, input }) => { const at = String((await input()).project || ''); myWork(await me(), at, true, 'project'); send(res, 200, { run: pipelines.startByHand(at, (await me()).user) }); });
     const runOf = async (me, id, write) => { const mine = await me(), at = pipelines.projectOf(id); myWork(mine, at, write, 'run'); return { mine, at }; };
     get('/api/pipelines/:id', 'see', async ({ res, url, me, params }) => { await runOf(me, params.id); send(res, 200, await pipelines.detail(params.id, { step: url.searchParams.get('step') || '', ok: url.searchParams.has('ok') })); });
     post('/api/pipelines/:id/ok', 'deploy', async ({ res, me, input, params }) => { const { mine, at } = await runOf(me, params.id); mayRun(mine, at); send(res, 200, { run: await pipelines.ok(params.id, await input(), mine.user) }); });
     post('/api/pipelines/:id/stop', 'work', async ({ res, me, params }) => { await runOf(me, params.id, true); send(res, 200, { run: await pipelines.stop(params.id) }); });
-    post('/api/pipelines/:id/again', 'work', async ({ res, me, params }) => { await runOf(me, params.id, true); send(res, 200, { run: pipelines.again(params.id) }); });
+    post('/api/pipelines/:id/again', 'work', async ({ res, me, params }) => { const { mine } = await runOf(me, params.id, true); send(res, 200, { run: pipelines.again(params.id, mine.user) }); });
   }
 
   if (tasks) { // the Tasks screen
@@ -1092,7 +1111,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     purge();
     setInterval(purge, 86_400_000).unref();
   }
-  const workspace = createWorkspace({ hub, notices, tables: kept.tables, initial: kept.initial, owners: kept.owners, record: store?.own, first: kept.first, appOwner: (id) => owners?.of(id),
+  const workspace = createWorkspace({ hub, notices, away: !!spaced, tables: kept.tables, initial: kept.initial, owners: kept.owners, record: store?.own, first: kept.first, appOwner: (id) => owners?.of(id),
     file: stateFile,
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings

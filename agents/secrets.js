@@ -159,6 +159,12 @@ export function createSecrets({ db, access, record = async () => {}, env = '', f
       const s = which(who, body);
       return allowed(await access(who), who, s, false) && !!(await db.as(who, (c) => c.query(`select 1 from secrets where ${AT}`, at(who, s)))).rows.length;
     },
+    // the names of one owner's that may be used, for work that is given them all
+    async usable(who, { kind, owner }) {
+      const s = which(who, { kind, owner, name: 'x' });
+      if (!allowed(await access(who), who, s, false)) return [];
+      return (await db.as(who, (c) => c.query('select name from secrets where org_id = $1 and kind = $2 and owner = $3', [who.org, s.kind, s.owner]))).rows.map((r) => r.name);
+    },
     // The one way to a value: for work done for `who`, who must be allowed to use it. Each try is in the audit log,
     // and a value that cannot be recorded is not handed out.
     async read(who, body, { actor = 'person' } = {}) {

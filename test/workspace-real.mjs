@@ -194,6 +194,32 @@ print(n)'`);
   assert.ok((await cleo.setup('memory', 'read', at)).instructions);
   assert.ok((await cleo.setup('opencodeSettings', 'view', '', [])).file);
   console.log('files and set-up: OK');
+  // a board's run and a pipeline in a team project's workspace, with the image's own copy of that code
+  const red = places.of({ org: 'o', user: 'cleo' }, { project: 'red', team: 't' }), blue = places.of({ org: 'o', user: 'cleo' }, { project: 'blue', team: 't' });
+  assert.equal((await red.shell('git init -q --bare -b main origin.git && git clone -q origin.git app 2>&1 && cd app && git config user.email t@t && git config user.name t && echo 1 > a && git add a && git commit -qm first && git push -q origin HEAD:main', at)).exit, 0);
+  const tree = await red.addWorktree(`${at}/app`, '1-x');
+  const part = await red.addWorktree(tree, '2', { sub: true });
+  assert.equal((await red.shell('echo part > part', part)).exit, 0);
+  assert.equal((await red.joinWorktree(tree, part, '#2 part')).state, 'joined');
+  assert.equal((await red.closeWorktree(tree, part)).closed, true);
+  const checked = await red.checkBranch(tree, 'test -f part && test "$HOME" = /home/homebot && test "$(id -u)" = 1000');
+  assert.equal(checked.ok, true, checked.text);
+  const copy = await red.pipeCheckout(`${at}/app`, 'red', 'main');
+  const secret = 'deploy-secret-of-red';
+  await red.pipeStart('p_stage', 'env', { command: `env; ls ${os.homedir()} ${stateDir} /var/run/docker.sock 2>&1; which docker; sleep 2; echo end`, cwd: copy.dir, envDirs: [copy.dir], env: { DEPLOY_TOKEN: secret } });
+  assert.equal((await ask('workspace.sleep', { id: red.id })).slept, false, 'a pipeline command keeps its workspace awake');
+  let ended;
+  while ((ended = await red.pipeStatus('p_stage', 'env')).running) await new Promise((ok) => setTimeout(ok, 200));
+  const log = await red.pipeTail('p_stage', 'env', 100_000);
+  assert.match(log, /^end$/m, log);
+  assert.match(log, /^HOME=\/home\/homebot$/m);
+  assert.match(log, /^DEPLOY_TOKEN=•|^DEPLOY_TOKEN=\[hidden\]/m, log);
+  assert.ok(!log.includes(secret) && !/AGENTS_KEY|ASK_KEY|DATABASE_URL|AUTH_SECRET/.test(log), log);
+  assert.equal(log.match(/No such file or directory/g)?.length >= 3, true, `the server's folders and Docker are not there: ${log}`);
+  assert.equal((await blue.shell(`test -e ${tree} -o -e ${at}/app`, at)).exit, 1, 'another project’s workspace has none of it');
+  for (const space of [red, blue]) await ask('workspace.remove', { id: space.id, data: true });
+  console.log('board and pipelines: OK');
+
   await ask('workspace.remove', { id: cleo.id, data: true });
   console.log('runner: OK');
 

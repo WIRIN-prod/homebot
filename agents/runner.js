@@ -10,11 +10,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkBranch } from './branch-check.js';
 import { latestBuild } from './build.js';
 import { fail, isFolder } from './check.js';
 import { changes, findFiles, saveUpload } from './folder.js';
 import * as git from './git.js';
 import { library } from './library.js';
+import * as pipelines from './pipeline-git.js';
+import * as job from './pipeline-run.js';
 import * as terminal from './terminal.js';
 
 const SOCKET = '/tmp/homebot-runner.sock', KEY = '/tmp/homebot-runner.key';
@@ -253,6 +256,10 @@ async function setup(home, what, method, ...args) {
 const OPS = {
   ...Object.fromEntries(['repo', 'diffOf', 'commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullBranch',
     'openPulls', 'pullRequest', 'pushBranch', 'switchBranch', 'addWorktree'].map((name) => [name, { fn: git[name], cwd: 0 }])),
+  joinWorktree: { fn: git.joinWorktree, cwd: 0, also: 1 },
+  closeWorktree: { fn: git.closeWorktree, cwd: 0 }, // the second may be gone already, and it says so
+  pipeHead: { fn: pipelines.pipeHead, cwd: 0 },
+  pipeBring: { fn: (cwd, sha) => { if (!/^[0-9a-f]{7,64}$/.test(sha)) throw fail(400, 'Bad request.'); return pipelines.pipeBring(cwd, sha); }, cwd: 0 },
   changes: { fn: changes, cwd: 0 },
   findFiles: { fn: findFiles, cwd: 0 },
   latestBuild: { fn: latestBuild, cwd: 0 },
@@ -280,6 +287,24 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
     return cwd;
   };
 
+  // a pipeline's commands, their logs and its clean copies are kept in this workspace's home
+  const kept = path.join(root, '.homebot'), MISSING = Symbol('not one of these');
+  async function pipeline(op, [a, b, c]) {
+    const dir = () => job.runDir(String(a), path.join(kept, 'pipelines')), copies = path.join(kept, 'pipeline-checkouts');
+    if (op === 'pipeStart') {
+      const { command, cwd, envDirs = [cwd], env = {} } = c || {};
+      // hidden from the log: what was handed over, and the owner's GitHub token
+      return job.start(dir(), String(b), { command: String(command), cwd: inside(cwd), envDirs: envDirs.map(inside), env, hide: [...Object.keys(env), 'GH_TOKEN'], detached: true });
+    }
+    if (op === 'pipeStatus') return job.status(dir(), String(b));
+    if (op === 'pipeStop') return job.stop(dir(), String(b));
+    if (op === 'pipeTail') return job.tail(dir(), String(b), Math.min(Number(c) || 0, 200_000));
+    if (op === 'pipeForget') return fs.rmSync(dir(), { recursive: true, force: true });
+    if (op === 'pipeCheckout') return pipelines.pipeCheckout(inside(a), String(b), String(c || ''), copies);
+    if (op === 'pipeUnsaved') return pipelines.pipeUnsaved(inside(a), copies);
+    return MISSING;
+  }
+
   async function call({ op, args, env }, out, gone) {
     if (!Array.isArray(args)) throw fail(400, 'Bad request.');
     for (const name of ENV) {
@@ -289,9 +314,15 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
     const given = args.map((a) => (a === null ? undefined : a));
     if (op === 'shell') return shell(jobs, { ...given[0], cwd: inside(given[0]?.cwd) }, out, gone);
     if (op === 'setup') return setup(root, ...given);
+    if (op === 'checkBranch') {
+      const [cwd, command, tested, ms] = given, stop = new AbortController();
+      const watch = setInterval(() => { if (gone()) stop.abort(); }, 200);
+      try { return await checkBranch(inside(cwd), String(command || ''), { signal: stop.signal, tested: String(tested || ''), ms: ms || undefined }); } finally { clearInterval(watch); }
+    }
+    if (op.startsWith('pipe')) { const found = await pipeline(op, given); if (found !== MISSING) return found; }
     if (!Object.hasOwn(OPS, op)) throw fail(400, 'Not something a workspace does.');
-    const { fn, cwd } = OPS[op];
-    if (cwd !== undefined) inside(given[cwd]);
+    const { fn, cwd, also } = OPS[op];
+    for (const at of [cwd, also]) if (at !== undefined) inside(given[at]);
     const result = await fn(...given);
     // a build may be named by a path or a link that leads out
     if (op === 'latestBuild' && result && !within(fs.realpathSync(result.file), fs.realpathSync(root))) return null;

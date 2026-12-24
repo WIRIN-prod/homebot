@@ -10,7 +10,7 @@ import { askUrl } from './ask.js';
 import { STEP_SETUP } from '../lib/chat.js';
 import { MAX_ROUNDS, roundsNow } from '../lib/live.js';
 import { fail, EFFORT_RE, KEEPS, modeFits, MODEL_RE } from './check.js';
-import { closeWorktree, joinWorktree } from './git.js';
+import { host } from './places.js';
 
 export const STEP_ID = /^[a-z][a-z0-9-]{0,30}$/; // a workflow's id too
 export const NO_WORKFLOW = '_none'; // a ticket's chosen workflow: none, it is worked inside its parent (no workflow id can look like this)
@@ -230,6 +230,11 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // Each team and person has a board: columns, types, limits, workflows and ticket numbers. The owner's is `state` itself
   // (scope ''); the others are in state.boards, by the team's or person's id. A ticket is on its project's board.
   const boardAt = (scope) => (scope ? ((state.boards ||= {})[scope] ||= { board: structuredClone(BOARD), workflows: [structuredClone(DEFAULT)], next: 1, ...(workspace.isTeam(scope) ? { team: true } : {}) }) : state);
+  // With workspaces (runIn), a ticket's worktree and everything Homebot runs there is in a workspace: a team project's
+  // own, else that of whoever first started it. Otherwise on this server
+  let placeFor = null;
+  const local = { addWorktree, joinWorktree: host.joinWorktree, closeWorktree: host.closeWorktree, pullRequest, checkBranch };
+  const workAt = async (t) => (placeFor ? placeFor(t.project, t.holder || t.startedBy) : local);
   const scopeOf = (t) => workspace.boardOf(t.project);
   const here = (t) => boardAt(scopeOf(t));
   const onBoard = (scope) => state.tasks.filter((t) => scopeOf(t) === scope);
@@ -344,7 +349,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (checking.has(at)) return;
     checking.set(at, stop);
     const command = workspace.view().projects.find((p) => p.id === t.project)?.test || '';
-    Promise.resolve().then(() => checkBranch(t.cwd, command, { signal: stop.signal, tested: t.tested || '' }))
+    workAt(t).then((w) => w.checkBranch(t.cwd, command, { signal: stop.signal, tested: t.tested || '' }))
       .catch((e) => ({ ok: false, broken: true, text: `Homebot could not check the branch: ${e.message}` })) // not checked is not passed
       .then((r) => {
         if (stop.signal.aborted) return;
@@ -368,12 +373,12 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     const bad = Object.entries(t.steps).find(([, s]) => s.state === 'failed');
     if (bad) return toldAlready(t) ? undefined : tell('needs', t, `${actor(t, bad[0]).name} could not finish. ${bad[1].line || ''}`.trim());
     const done = reached(t); // now: while the pull request is looked up, another ticket may reach Done
-    Promise.resolve(t.branch ? pullRequest(t.cwd) : null).catch(() => null).then(async (pr) => {
+    (t.branch ? workAt(t).then((w) => w.pullRequest(t.cwd)) : Promise.resolve(null)).catch(() => null).then(async (pr) => {
       let link = pr?.url;
       // a link in a report counts only if this repository has that pull request, from this branch
       const said = !link && t.branch && Object.values(t.steps).map((s) => (s.notes || '').match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0]).findLast(Boolean);
       if (said) {
-        const found = await Promise.resolve(pullRequest(t.cwd, said.split('/').at(-1))).catch(() => null);
+        const found = await workAt(t).then((w) => w.pullRequest(t.cwd, said.split('/').at(-1))).catch(() => null);
         if (found?.url === said && found.headRefName === t.branch && !found.isCrossRepository) link = said;
       }
       if (link) t.pr = link;
@@ -387,7 +392,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   function markMerged(t, base) {
     if (t.merged) return;
     // before the ticket says merged: a stop in between asks again, and the pipeline starts once for a pull request
-    try { merged?.({ ticket: t.id, n: t.n, title: t.title, project: t.project, pr: t.pr, base }); } catch (e) { console.error(e); }
+    try { merged?.({ ticket: t.id, n: t.n, title: t.title, project: t.project, pr: t.pr, base, ...(t.startedBy ? { user: t.startedBy } : {}) }); } catch (e) { console.error(e); }
     const was = doneFrom(t);
     Object.assign(t, { merged: now(), updated: now() });
     if (!isDone(t)) Object.assign(t, { column: firstOf(t, 'done').id, moved: now() });
@@ -399,7 +404,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   function checkMerged(t, every) {
     if (!t.pr || t.merged || !t.cwd || now() - (t.asked || 0) < every) return;
     t.asked = now();
-    Promise.resolve().then(() => pullRequest(t.cwd, t.pr)).then((pr) => { if (pr?.state === 'MERGED' && find(t.id) === t) markMerged(t, pr.baseRefName); }, () => {});
+    workAt(t).then((w) => (every === SWEEP && w.quietly ? w.quietly(() => w.pullRequest(t.cwd, t.pr)) : w.pullRequest(t.cwd, t.pr))).then((pr) => { if (pr?.state === 'MERGED' && find(t.id) === t) markMerged(t, pr.baseRefName); }, () => {});
   }
 
   // a step's chat has nobody to answer an act element, and its turn ending moves the workflow on
@@ -451,7 +456,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
 
   const reported = (t, id, s) => {
     if (s.notes) return s.notes;
-    if (t.workflow.worktree !== false && !s.sub && !s.fix) try { return fs.readFileSync(notesFile(t, id), 'utf8').slice(0, NOTE_MAX); } catch {}
+    if (t.workflow.worktree !== false && !t.away && !s.sub && !s.fix) try { return fs.readFileSync(notesFile(t, id), 'utf8').slice(0, NOTE_MAX); } catch {}
     return '';
   };
   const NUDGE = 'Your turn ended, or Homebot restarted, before you reported on this step. Carry on where you left off, checking what is already done before repeating anything, and finish by calling ticket_report.';
@@ -493,7 +498,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (!failed && (s.fix || (s.changes && roundsNow(s) < MAX_ROUNDS))) {
       if (s.fix) Object.assign(s.rounds.at(-1), { fixed: said, fixedBy: s.session });
       else (s.rounds ||= []).push({ found: said, checked: s.session });
-      if (t.branch) fs.rmSync(notesFile(t, id), { force: true }); // or it would be read as the next report
+      if (t.branch && !t.away) fs.rmSync(notesFile(t, id), { force: true }); // or it would be read as the next report
       Object.assign(s, { state: 'waiting', fix: !s.fix, notes: '', changes: false, checked: false, questions: [] });
       t.updated = now(); save(); letGo(chat);
       setImmediate(() => api.status(t.id, id).catch(() => {}));
@@ -536,7 +541,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (joining.has(r) || !sub) return;
     joining.add(r);
     let res;
-    try { res = await joinWorktree(t.cwd, r.cwd, `#${sub.n} ${sub.title}`); }
+    try { res = await (await workAt(t)).joinWorktree(t.cwd, r.cwd, `#${sub.n} ${sub.title}`); }
     catch (e) { return lose(t, id, r, `${r.notes}\n\nIts work could not be joined: ${e.message}`); }
     finally { joining.delete(r); }
     if (find(t.id) !== t) return;
@@ -548,7 +553,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     s.built++;
     if (s.open?.includes(r)) s.open.splice(s.open.indexOf(r), 1); // a stop meanwhile has emptied it
     save(); letGo(r.chat);
-    const closed = await closeWorktree(t.cwd, r.cwd);
+    const closed = await workAt(t).then((w) => w.closeWorktree(t.cwd, r.cwd)).catch((e) => ({ closed: false, why: e.message }));
     if (!closed.closed) console.error(`${r.cwd} stays: ${closed.why}`);
     again(t, id);
   }
@@ -705,17 +710,28 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (!p) throw fail(400, 'The ticket’s project has no folder.');
     starting.add(t.id);
     try {
-      if (wf.worktree === false) t.cwd = p.cwd;
+      const away = !!placeFor;
+      if (t.branch && !!t.away !== away) throw fail(409, `This ticket’s folder (${t.cwd}) was made ${t.away ? 'in a workspace' : 'on this server'}, and workspaces are now ${away ? 'on' : 'off'}. Add the ticket again.`);
+      // a team project's workspace is everybody's who builds it; a person's own is theirs alone
+      if (t.branch && away && !p.team && t.holder !== t.startedBy) {
+        t.startedBy = t.holder; save();
+        throw fail(409, 'This ticket’s folder is in the workspace of whoever first started it, so only they can continue it.');
+      }
+      if (wf.worktree === false) Object.assign(t, { cwd: p.cwd, ...(away ? { away } : {}) });
       else if (!t.branch) {
-        const cwd = await addWorktree(p.cwd, `${t.n}-${t.title}`); // the shared sandbox: its own branch and folder
-        fs.mkdirSync(path.join(cwd, NOTES), { recursive: true });
-        fs.writeFileSync(path.join(cwd, NOTES, '.gitignore'), '*\n');
-        Object.assign(t, { cwd, branch: `homebot/${path.basename(cwd)}` });
+        let cwd;
+        try { cwd = await (await workAt(t)).addWorktree(p.cwd, `${t.n}-${t.title}`); } // the shared sandbox: its own branch and folder
+        catch (e) { throw away && /That folder (does not exist|is outside)/.test(e.message) ? fail(400, `The project’s folder (${p.cwd}) is not in its workspace. Clone it there first.`) : e; }
+        if (!away) {
+          fs.mkdirSync(path.join(cwd, NOTES), { recursive: true });
+          fs.writeFileSync(path.join(cwd, NOTES, '.gitignore'), '*\n');
+        }
+        Object.assign(t, { cwd, branch: `homebot/${path.basename(cwd)}`, ...(away ? { away, holder: t.startedBy } : {}) });
       }
       if (!t.steps) Object.assign(t, { workflow: structuredClone(wf), steps: Object.fromEntries(wf.nodes.map((n) => [n.id, { state: 'waiting' }])) });
       else for (const [id, s] of Object.entries(t.steps)) if (s.state !== 'done') {
         t.steps[id] = { state: 'waiting', ...(s.notes || s.line ? { last: s.notes || s.line } : {}), ...(s.rounds ? { rounds: s.rounds, since: s.rounds.length } : {}) };
-        if (t.branch) fs.rmSync(notesFile(t, id), { force: true }); // or the old failure would be read as the new report
+        if (t.branch && !t.away) fs.rmSync(notesFile(t, id), { force: true }); // or the old failure would be read as the new report
       }
       // a key of this run's own for the flow (ask.js)
       Object.assign(t, { stopped: false, error: '', why: '', started: now(), finished: 0, runId: crypto.randomBytes(8).toString('hex') });
@@ -789,7 +805,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     save();
     const gone = () => t.stopped || t.steps[id] !== s;
     try {
-      r.cwd = await addWorktree(t.cwd, String(sub.n), { sub: true });
+      r.cwd = await (await workAt(t)).addWorktree(t.cwd, String(sub.n), { sub: true });
       if (gone()) return;
       const session = newSession(t, id, sub, r.cwd);
       r.session = s.session = sub.work.session = session.id;
@@ -856,6 +872,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   let needing = needy(standing()); // what already waited when the service started is not news
 
   const api = {
+    runIn(fn) { placeFor = fn; }, // with workspaces: fn(project, user) is the workspace a ticket of that project works in
     // every board in use, by scope; `board` and `workflows` are the owner's (the server shows each person their own)
     view() {
       const scopes = new Set(['', ...workspace.view().projects.map((p) => workspace.boardOf(p.id))]);

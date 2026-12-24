@@ -9,7 +9,7 @@ import { createHub } from '../hub.js';
 import { createWorkspace } from '../workspace.js';
 import { fakeProvider } from '../fake.js';
 import { createTasks, checkBoard, DEFAULT, BOARD } from '../tasks.js';
-import { addWorktree } from '../git.js';
+import { addWorktree, away } from './via.js';
 
 const wait = (ms = 100) => new Promise((r) => setTimeout(r, ms));
 const until = async (f) => { for (let i = 0; i < 1000; i++) { const v = await f(); if (v) return v; await wait(5); } throw new Error(`never: ${f}`); };
@@ -47,6 +47,7 @@ function setup(t, { at = dir(), told = [], now } = {}) {
     workspace.saveProjects([{ id: 'p', label: 'P', cwd: repo }]);
   }
   const tasks = createTasks({ workspace, hub, apps: { runTask: async () => ({ run: 'r' }) }, addWorktree, notify: (n) => told.push(n), ...(now ? { now } : {}), file: path.join(at, 'tasks.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
+  if (away) tasks.runIn(async () => away);
   t.after(() => hub.close());
   return { tasks, hub, workspace, at, told };
 }

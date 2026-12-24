@@ -2,18 +2,25 @@
 // or the runner in the workspace of a person or of a team's project. Both offer the same functions.
 // A workspace is not trusted: what it sends back is checked for size, type and path before it is used.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { checkBranch } from './branch-check.js';
 import { latestBuild } from './build.js';
 import { fail } from './check.js';
 import { changes, findFiles } from './folder.js';
 import * as git from './git.js';
 import { managerAttach, managerClient } from './manager-client.js';
 import { openPipe } from './pipe.js';
+import * as pipelineGit from './pipeline-git.js';
+import * as job from './pipeline-run.js';
 import { messages, prove, same, terminalKey, UPLOADS, within } from './runner.js';
 import { run, screen, shell } from './terminal.js';
 
-export const host = { ...git, changes, findFiles, latestBuild, run, screen, shell };
+export const host = { ...git, changes, findFiles, latestBuild, run, screen, shell, checkBranch, ...pipelineGit,
+  pipeStart: (id, step, spec) => job.start(job.runDir(id), step, spec), pipeStatus: (id, step) => job.status(job.runDir(id), step),
+  pipeStop: (id, step) => job.stop(job.runDir(id), step), pipeTail: (id, step, size) => job.tail(job.runDir(id), step, size),
+  pipeForget: (id) => fs.rmSync(job.runDir(id), { recursive: true, force: true }) };
 
 export const runnerKey = (secret, id) => prove(secret, 'homebot-runner', id);
 
@@ -45,6 +52,14 @@ function answers(root) {
     prDetail: detail,
     mergePullRequest: detail.extend({ deleted: z.boolean() }),
     addWorktree: inRoot,
+    joinWorktree: z.object({ state: z.enum(['joined', 'nothing', 'conflict']), files: z.array(relative).max(10_000).optional() }),
+    closeWorktree: z.object({ closed: z.boolean(), why: str().optional() }),
+    checkBranch: z.object({ ok: z.boolean(), broken: z.boolean().optional(), text: str(200_000), tested: str(2000) }),
+    pipeHead: str(100), pipeBring: str(2000), pipeUnsaved: z.array(str(5000)).max(500),
+    pipeCheckout: z.object({ sha: str(100).regex(/^[0-9a-f]+$/), dir: inRoot }).nullable(),
+    pipeStart: nothing, pipeStop: nothing, pipeForget: nothing, pipeTail: str(300_000),
+    pipeStatus: z.object({ running: z.boolean(), passed: z.boolean().optional(), code: int.nullish(), timedOut: z.boolean().optional(), stopped: z.boolean().optional(),
+      lost: z.boolean().optional(), startedAt: z.number().optional(), endedAt: z.number().optional() }).nullable(),
     shell: z.object({ output: str(), exit: int.nullable(), timedOut: z.boolean() }),
     run: z.object({ status: z.enum(['done', 'waiting', 'running']), exit: int.optional(), screen: str(5000) }),
     screen: str(5000),
@@ -66,11 +81,11 @@ function answers(root) {
 }
 
 // these may be asked again when the connection is lost; a change may not, since it might have happened
-const READS = ['repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'screen', 'claudeHistory', 'claudeSetup', 'signedIn', 'openCodeGuard'];
+const READS = ['repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'screen', 'claudeHistory', 'claudeSetup', 'signedIn', 'openCodeGuard', 'pipeHead', 'pipeUnsaved', 'pipeStatus', 'pipeTail'];
 // a long chat is bigger than anything else a workspace answers with
 const BIG = { claudeHistory: { line: 64_000_000, total: 64_000_000 }, library: { line: 32_000_000, total: 32_000_000 }, setup: { line: 32_000_000, total: 32_000_000 } };
 // these reach GitHub or make commits, so they get the owner's token and name
-const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell'];
+const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell', 'joinWorktree', 'checkBranch', 'pipeCheckout', 'pipeBring', 'pipeStart'];
 
 // ---- the service's side of a runner ----
 
@@ -79,8 +94,11 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
   const schema = answers(root);
 
   // one request on one connection. `raw`: a good answer hands the connection over instead of ending it, with the answer
-  async function once(op, args, extra, out, ms, { dial = connect, raw = false } = {}) {
+  async function once(op, args, extra, out, ms, { dial = connect, raw = false, signal } = {}) {
     const socket = await dial();
+    // whoever asked no longer wants it: the runner sees the connection go and stops
+    signal?.addEventListener('abort', () => socket.destroy(), { once: true });
+    if (signal?.aborted) socket.destroy();
     const take = out?.();
     return new Promise((resolve, reject) => {
       const mine = crypto.randomBytes(16).toString('hex');
@@ -113,11 +131,11 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
     });
   }
 
-  async function call(op, args, { out, ms = 600_000, tries = READS.includes(op) ? 3 : 1, until } = {}) {
+  async function call(op, args, { out, ms = 600_000, tries = READS.includes(op) ? 3 : 1, until, signal } = {}) {
     const extra = SIGNED.includes(op) ? await env() : undefined;
     while (args.length && args.at(-1) === undefined) args.pop();
     for (let i = 1; ; i++) {
-      try { return await once(op, args, extra, out, ms); } catch (e) {
+      try { return await once(op, args, extra, out, ms, { signal }); } catch (e) {
         if ((e.status && !e.lost) || (until ? Date.now() > until : i >= tries)) throw e;
         await new Promise((ok) => setTimeout(ok, pause));
       }
@@ -125,6 +143,8 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
   }
 
   const space = Object.fromEntries(Object.keys(schema).filter((op) => !['library', 'upload', 'receive', 'terminals'].includes(op)).map((op) => [op, (...args) => call(op, args)]));
+  // a project's tests can take a quarter of an hour
+  space.checkBranch = (cwd, command = '', { signal, tested = '', ms } = {}) => call('checkBranch', [cwd, command, tested, ms], { ms: (ms || 900_000) + 300_000, signal });
   // asked again under the same job, the runner goes on telling about the command it already started, from the start
   space.shell = (command, cwd, ms = 60_000, onOutput) => {
     let told = 0;
@@ -210,6 +230,11 @@ export function createPlaces({ isolated = false, secret = '', envFor = async () 
         runtime: async () => (await manager('workspace.status', { id }))?.runtime,
         // marks it as in use, waking it if need be
         awake: () => manager('workspace.start', { id }),
+        // a look Homebot takes by itself leaves a sleeping workspace asleep again
+        quietly: async (work) => {
+          const was = (await manager('workspace.status', { id }))?.state;
+          try { return await work(); } finally { if (was === 'asleep') await manager('workspace.sleep', { id }).catch(() => {}); }
+        },
         ...remote({ connect: () => connect(id), peek: () => attach(id, runnerKey(secret, id)), key: runnerKey(secret, id), root, env: () => envFor(who, team) }),
       };
     },
