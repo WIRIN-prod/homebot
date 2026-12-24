@@ -177,6 +177,8 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
 
   return {
     old,
+    isOld,
+    ids: () => [...box.list().map((m) => m.id), ...oldIds()],
     guide: () => GUIDE,
     test: async (args) => { fresh(args.id); return box.test(args); },
     create: (args) => keep(args, 'create'),
@@ -216,12 +218,12 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     notify: (id, message) => (onBox(id) ? box : old).notify(id, message),
 
     // the dashboard: recent runs, what is due next, steps that ran and failed, and how many apps are up
-    async overview(window = 86400) {
+    async overview(window = 86400, visible = () => true) {
       const range = WINDOWS.includes(Number(window)) ? Number(window) : 86400;
-      const ids = box.list().map((m) => m.id);
+      const ids = box.list().map((m) => m.id).filter(visible);
       const records = ids.flatMap((id) => box.runs(id, { since: now() - range * 1000 }).map((r) => ({ app: id, ...r })));
       const [next, up] = await Promise.all([Promise.all(ids.map(async (id) => (await box.upcoming(id)).map((r) => due(id, r)))), Promise.all(ids.map(running))]);
-      const before = oldIds();
+      const before = oldIds().filter(visible);
       const was = before.length ? await old.overview(range).catch(() => null) : null;
       const theirs = (list = []) => list.filter((r) => before.includes(r.app));
       return { window: range,

@@ -1,6 +1,6 @@
 // Who may open an app at its own address. Caddy asks here before it passes anything to an app's container.
 // An app has no sign-in of Homebot's: it gets a cookie for that one app, made from a one-use token. The cookie names the
-// Homebot session it came from, and opens nothing once that session has ended.
+// Homebot session it came from, and opens nothing once that session has ended or its person may no longer use the app.
 // An app the owner opened to anyone on the network needs neither; the rule against foreign pages still holds.
 import crypto from 'node:crypto';
 
@@ -28,7 +28,7 @@ const starting = () => {
 };
 const noApp = () => page(404, 'No such app', 'There is no app at this address.');
 
-export function createGate({ box, key, auth, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', now = Date.now, hold = 2000 }) {
+export function createGate({ box, key, auth, may = async () => true, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', now = Date.now, hold = 2000 }) {
   const secret = crypto.createHmac('sha256', key || '').update('app cookies').digest();
   const sign = (...parts) => crypto.createHmac('sha256', secret).update(parts.join('\n')).digest('base64url');
   const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -54,13 +54,14 @@ export function createGate({ box, key, auth, sites = process.env.HOMEBOT_SITES |
 
   async function signedIn(headers, id) {
     const [exp, sid, signature = ''] = cookieOf(headers, APP_COOKIE(id)).split('.');
-    return Number(exp) > seconds() && same(signature, sign(id, exp, sid)) && auth.alive(sid);
+    // asked at every request: a cookie does not outlive the person's right to the app
+    return Number(exp) > seconds() && same(signature, sign(id, exp, sid)) && await auth.alive(sid) && may(sid, id);
   }
 
-  async function enter(id, query) {
+  async function enter({ id, anyone }, query) {
     const token = query.get('token') || '', entry = tokens.get(token);
     tokens.delete(token); // one use, right or wrong
-    if (!entry || entry.app !== id || entry.until < now() || !await auth.alive(entry.sid)) return page(403, 'This link no longer works', 'Open the app again.');
+    if (!entry || entry.app !== id || entry.until < now() || !await auth.alive(entry.sid) || (anyone !== true && !await may(entry.sid, id))) return page(403, 'This link no longer works', 'Open the app again.');
     const cookie = `${entry.exp}.${entry.sid}.${sign(id, entry.exp, entry.sid)}`;
     return to(local(query.get('to')), { 'set-cookie': `${APP_COOKIE(id)}=${cookie}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${entry.exp - seconds()}` });
   }
@@ -74,7 +75,7 @@ export function createGate({ box, key, auth, sites = process.env.HOMEBOT_SITES |
       if (foreign(headers, method)) return page(403, 'Refused', 'That request did not come from this app.');
       const { id } = found.app;
       let url; try { url = new URL(`https://app${headers['x-forwarded-uri'] || '/'}`); } catch { return noApp(); }
-      if (url.pathname === '/_homebot/enter') return enter(id, url.searchParams);
+      if (url.pathname === '/_homebot/enter') return enter(found.app, url.searchParams);
       const visit = method === 'GET' && [undefined, 'document'].includes(headers['sec-fetch-dest']);
       if (found.app.anyone !== true && !await signedIn(headers, id)) { // "anyone": the owner's switch for this one app
         if (!visit) return page(401, 'Sign in required', 'Open the app again.');
@@ -100,6 +101,7 @@ export function createGate({ box, key, auth, sites = process.env.HOMEBOT_SITES |
       const app = box.find({ id: query.get('app') || '' }), who = app && await auth.who(headers);
       if (!app) return noApp();
       if (!who) return page(401, 'Sign in required', 'Sign in to Homebot, then open the app again.');
+      if (app.anyone !== true && !await may(who.id, app.id)) return noApp(); // not theirs: as if it were not there
       const home = new URL(`https://${headers['x-forwarded-host']}`);
       const back = query.get('by') === 'port' ? origin(home.hostname, app.port) : origin(`${app.id}.${home.hostname}`, home.port);
       for (const [t, e] of tokens) if (e.until < now()) tokens.delete(t);

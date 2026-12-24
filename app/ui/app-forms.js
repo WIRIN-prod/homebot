@@ -107,12 +107,17 @@ export function Access({ app, busy, act }) {
   useEffect(() => setLimit(null), [app.claudeLimit]);
   const devices = app.devices || [];
   const send = (name, action, body) => act(name, () => agentApi(`apps/${app.id}/${action}`, body));
-  const toggle = (label, checked, name, change) => <label className="flex w-fit items-center gap-2 text-sm font-medium">{label}
-    <Switch checked={checked} disabled={busy === name} onCheckedChange={change} aria-label={label}/></label>;
+  const closed = app.mayOpen === false; // who may open it wider is for whose app it is, or who leads its team
+  const toggle = (label, checked, name, change, off) => <label className="flex w-fit items-center gap-2 text-sm font-medium">{label}
+    <Switch checked={checked} disabled={off || busy === name} onCheckedChange={change} aria-label={label}/></label>;
   const note = (text) => <p className="text-sm text-muted-foreground">{text}</p>;
   return <section className="app-access flex flex-col gap-4" aria-label="Access"><h3 className="text-sm font-medium">Access</h3>
+    {app.shared !== undefined && <div className="flex flex-col gap-1">
+      {toggle('Everyone in my organisation', app.shared, 'share', (on) => send('share', 'share', { on }), closed)}
+      {note(`Without this, only ${app.team ? 'the app’s team' : 'you'} and administrators can open it. With it, anyone signed in to your organisation can use its page.`)}
+    </div>}
     <div className="flex flex-col gap-1">
-      {toggle('Anyone on my network', !!app.anyone, 'anyone', (on) => send('anyone', 'anyone', { on }))}
+      {toggle('Anyone on my network', !!app.anyone, 'anyone', (on) => send('anyone', 'anyone', { on }), closed)}
       {note('Opens without signing in, for everyone who can reach its address, also over Tailscale. They can do whatever its page does. Its canvas, settings and runs still need your sign-in.')}
     </div>
     <div className="app-devices flex flex-col gap-1.5">

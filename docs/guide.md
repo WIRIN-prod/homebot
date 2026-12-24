@@ -224,8 +224,16 @@ An app opens only for someone signed in to Homebot. It gets a cookie of its own 
 
 ### Access
 
-An app's **Settings** tab has an **Access** part. Only you can change it: no agent tool does, in Auto mode either. An
-agent that needs something asks you in words.
+An app's **Settings** tab has an **Access** part. No agent tool changes it, in Auto mode either: an agent that needs
+something asks you in words.
+
+With accounts, an app is one person's or a team's. Only they (a team's viewers read only) and the organisation's
+administrators see it, and its address opens only for them. A name is taken for everyone. Apps made before there were
+accounts are the first administrator's. Apps not yet moved from Prefect, and Prefect's own screens, are for
+administrators only. Removing a person pauses their own apps; hand them over or delete them on the People screen.
+
+- **Everyone in my organisation** (off at first): anyone signed in there can open the app's page, and nothing else of it.
+  This and the next two switches are for whose app it is, or who leads its team.
 
 - **Anyone on my network** (off at first): the app opens without signing in, for everyone who can reach its address, also
   over Tailscale. They can do whatever its page does. Its canvas, settings and runs stay behind your sign-in. Turning it
@@ -453,7 +461,7 @@ node --env-file="$HOME/.config/homebot/agents.env" agents/admin-password.js you@
 
 **Teams:** **Customize** → **Teams** (on a phone, **Settings** → **Teams**). An organisation administrator creates, renames and archives teams; they and each team's own **Team admin** add and remove its members and set their role (team admin, member or viewer). An archived team's members still read what it has but cannot change it. Removing a person takes them out of their teams.
 
-**Who sees what:** a project is your own, or a team’s (**Edit project** → **Who sees it**). A chat is private to whoever started it, also inside a team’s project, until they switch on **Share with the team, to read** (in its rename dialog); teammates can then read it, not write in it. Lists, search, notices and the Android app’s notices show only what you may see. An administrator sees every project but not other people’s chats. Chats started outside Homebot, known only from the agents’ own files, are the first administrator’s. The phone topic (ntfy) is the first administrator’s too; other people get their notices in the page and the Android app. Each team has its own [board](#board), and so has each person for their own projects: columns, types, limits, workflows and ticket numbers. A board's tickets and pipelines are seen by who sees their project; drafts in the workflow editor and the New ticket form are one person's. A run acts as whoever started or last set it going, and stops when they can no longer work in its project; only whose project it is, or who leads its team, edits its pipeline or gives the OK to deploy. Apps, uploads, settings and the terminal are not yet separated, and agents still run on the server as one user, so this does not keep apart people who do not trust each other.
+**Who sees what:** a project is your own, or a team’s (**Edit project** → **Who sees it**). A chat is private to whoever started it, also inside a team’s project, until they switch on **Share with the team, to read** (in its rename dialog); teammates can then read it, not write in it. Lists, search, notices and the Android app’s notices show only what you may see. An administrator sees every project but not other people’s chats. Chats started outside Homebot, known only from the agents’ own files, are the first administrator’s. The phone topic (ntfy) is the first administrator’s too; other people get their notices in the page and the Android app. Each team has its own [board](#board), and so has each person for their own projects: columns, types, limits, workflows and ticket numbers. A board's tickets and pipelines are seen by who sees their project; drafts in the workflow editor and the New ticket form are one person's. A run acts as whoever started or last set it going, and stops when they can no longer work in its project; only whose project it is, or who leads its team, edits its pipeline or gives the OK to deploy. An app is its maker’s, or the team’s when a chat in a team’s project made it; its runs, logs, versions, secrets and notices follow it (see [Access](#access)). A chat can be given only files the person sending uploaded. Settings, memory, model providers, the terminal and the files on the server are not yet separated, and agents still run on the server as one user, so this does not keep apart people who do not trust each other.
 
 **Going back to the version before:** stop the agent service, then `node --env-file="$HOME/.config/homebot/agents.env" agents/move-back.js`. It writes `workspace.json` from the database and lets the older version read the copied chats again.
 

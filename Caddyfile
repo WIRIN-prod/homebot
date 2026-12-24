@@ -140,7 +140,7 @@
 		handle /prefect/* {
 			route {
 				forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
-					uri /auth
+					uri /auth?prefect
 					header_up Authorization "Bearer {$AGENTS_KEY}"
 					header_up -Connection
 					header_up -Upgrade

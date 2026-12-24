@@ -6,12 +6,13 @@ import { fail } from './check.js';
 const BOARD = (s) => !!(s.ticket || s.workflow || s.newTicket); // a chat of the board's: its team's, not one person's
 const yes = () => true;
 // no accounts (stand-ins and tests): there is nobody to keep anything from
-export const EVERYTHING = { user: undefined, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes };
+export const EVERYTHING = { user: undefined, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes, seeApp: yes, useApp: yes, leadsApp: yes, runsServer: true };
 
-export function createAccess({ db, workspace, stored = () => false, saved = async () => {} }) {
+export function createAccess({ db, workspace, stored = () => false, saved = async () => {}, appOwners = null }) {
   return async (who) => {
     if (!who) return EVERYTHING;
     await saved(); // so the database holds what memory holds
+    await appOwners?.adopt();
     const found = await db.as(who, async (c) => {
       const ids = async (sql) => new Set((await c.query(sql)).rows.map((r) => r.id));
       return {
@@ -20,6 +21,7 @@ export function createAccess({ db, workspace, stored = () => false, saved = asyn
         teams: new Map((await c.query('select team_id, role from homebot_teams()')).rows.map((r) => [r.team_id, r.role])),
         projects: await ids('select id from projects'), sessions: await ids('select id from open_chats'),
         schedules: await ids('select id from schedules'), notices: await ids('select id from notices'), chats: await ids('select key as id from chats'),
+        apps: new Map((await c.query('select id, team_id, user_id from apps')).rows.map((r) => [r.id, r])),
       };
     });
     workspace.setFirst?.(found.first?.user_id); // a stand-in has no board
@@ -27,14 +29,20 @@ export function createAccess({ db, workspace, stored = () => false, saved = asyn
   };
 }
 
-function person(user, { admin, owner, home, teams, projects, sessions, schedules, notices, chats }, workspace, stored) {
+function person(user, { admin, owner, home, teams, projects, sessions, schedules, notices, chats, apps }, workspace, stored) {
   const mine = (x) => (x.by ? x.by === user : owner); // what nobody is named for is the owner's
   const member = (team) => teams.has(team);
   const works = (team) => member(team) && teams.get(team) !== 'viewer';
   const ofProject = (p) => (p.team ? member(p.team) : mine(p));
   const shared = (x) => !!x.team && (admin || member(x.team));
   const me = {
-    user, admin, mine,
+    user, admin, mine, owner,
+    // the server's own things that are nobody's in particular (Prefect): the first organisation's administrators
+    runsServer: home && admin,
+    // an app: the database lists those of their own and their teams'. One Prefect still runs (no row) is the server's
+    seeApp: (id) => apps.has(id),
+    useApp: (id) => { const a = apps.get(id); return !!a && (admin || (a.team_id ? works(a.team_id) : a.user_id === user)); },
+    leadsApp: (id) => { const a = apps.get(id); return !!a && (admin || (a.team_id ? me.leads(a.team_id) : a.user_id === user)); },
     // a table that could not be written yet hides the record rather than shows it
     seeProject: (p) => projects.has(p.id) && (admin || ofProject(p)),
     useProject: (p) => me.seeProject(p) && (admin || (p.team ? works(p.team) : mine(p))),
@@ -84,9 +92,9 @@ export const mayWork = (db, workspace) => async (user, project) => {
 };
 
 // ntfy is one topic, the owner's: what is another person's is not sent there (their page and Android notices reach them)
-export function ownersOnly(send, { workspace, owner }) {
+export function ownersOnly(send, { workspace, owner, appOwner = () => undefined }) {
   return async (n) => {
-    const by = n.chat ? workspace.chatOwner(n.chat).by : workspace.view().projects.find((p) => p.id === n.project)?.by;
+    const by = n.app ? appOwner(n.app)?.user : n.chat ? workspace.chatOwner(n.chat).by : workspace.view().projects.find((p) => p.id === n.project)?.by;
     return (!by || by === await owner()) && send(n);
   };
 }

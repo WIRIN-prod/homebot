@@ -49,6 +49,7 @@ export const plain = (text) => flat(text.replace(/```[\s\S]*?(```|$)/g, ' ').rep
   || flat(text.replace(/```\w*/g, ' ')); // a reply that is only code shows the code
 
 export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = realTerminal, bridge = null, notify = null, apps = null } = {}) {
+  let forChat = null; // guardApps
   const lists = new Map();
   const listed = (name) => {
     const hit = lists.get(name);
@@ -517,11 +518,15 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!chat) throw fail(404, 'That chat is not running.');
       return { key: chat.key, cwd: chat.cwd, mode: chat.mode, ask: (a) => raise(chat, a) }; // ask: puts a question to the person, for tools that need their yes
     },
+    // with accounts, the server says what each chat's person may see of the apps (app-owners.js)
+    guardApps(fn) { forChat = fn; },
     // the agent's app tools. Reading and testing are free; changing or running an app needs the person's yes unless the chat is in auto mode
     async appTool(tid, tool, a = {}) {
       const chat = chatBy(tid);
       if (!chat) throw fail(404, 'That chat is not running.');
       if (!apps) return 'Apps are not available here.';
+      let mine; // the apps as this chat's person may use them
+      try { mine = forChat ? await forChat(chat.key) : apps; } catch (e) { return `Failed: ${e.message}`; }
       const page = a.files?.['ui/index.html'] !== undefined ? ' with its own page' : '';
       const crons = Object.values(a.schedules || {}).map((s) => s?.cron).filter(Boolean).join(', ');
       const change = { create: `Create the app “${a.id}”${page}${crons ? ` (runs ${crons})` : ''}?`, update: `Change the app “${a.id}”${page}?`, delete: `Delete the app “${a.id}”?`, run: `Run the app “${a.id}” now?` }[tool];
@@ -541,8 +546,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       }
       // kept with the version, to get back to the chat that made it; never what the model says it is
       const from = chat.key ? { id: chat.key, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat' } : undefined;
-      const out = { guide: () => apps.guide(), test: () => apps.test(a), list: () => apps.list(), get: () => apps.get(a.id, { agent: true }), logs: () => apps.logs(a.id, a.run),
-        secrets: () => apps.secrets(), create: () => apps.create({ ...a, chat: from }), update: () => apps.update({ ...a, chat: from }), delete: () => apps.remove(a.id), run: () => apps.run(a.id, a.parameters || {}, a.flow) }[tool];
+      const out = { guide: () => mine.guide(), test: () => mine.test(a), list: () => mine.list(), get: () => mine.get(a.id, { agent: true }), logs: () => mine.logs(a.id, a.run),
+        secrets: () => mine.secrets(), create: () => mine.create({ ...a, chat: from }), update: () => mine.update({ ...a, chat: from }), delete: () => mine.remove(a.id), run: () => mine.run(a.id, a.parameters || {}, a.flow) }[tool];
       if (!out) throw fail(400, 'Unknown app tool.');
       try { const r = await out(); return typeof r === 'string' ? r : JSON.stringify(r ?? { ok: true }, null, 1).slice(0, tool === 'get' ? 100_000 : 12000); }
       catch (e) { return `Failed: ${e.message}`; }

@@ -36,7 +36,7 @@ function read(file, seed) {
 
 // tables: where it is kept once there are accounts (tables.js), and `initial` what they hold. owners: whose each chat is,
 // and record(key, owner, chat) to keep that
-export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000, tables = null, initial = null, owners = [], record = null, first = '' }) {
+export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000, tables = null, initial = null, owners = [], record = null, first = '', appOwner = () => undefined }) {
   const state = initial || read(file, seed);
   const busy = new Set(); // sessions whose first message is on its way
   const chats = new Map(owners), recorded = new Set(chats.keys());
@@ -60,7 +60,9 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   const projectOf = (id) => state.projects.find((p) => p.id === id);
   // whose a board or a draft is: a team's id, a person's, or '' for the first owner (and where there are no accounts)
   const personKey = (user) => (user && user !== first ? user : '');
-  notices?.whose(({ to, project }) => {
+  notices?.whose(({ to, project, app }) => {
+    const owner = app && appOwner(app);
+    if (owner) return { by: owner.user, ...(owner.team ? { team: owner.team } : {}) };
     const p = !to && projectOf(project);
     const by = to || p?.by;
     return { ...(by ? { by } : {}), ...(p?.team ? { team: p.team } : {}) };

@@ -6,6 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import pg from 'pg';
 import { mayWork } from '../access.js';
+import { createAppOwners } from '../app-owners.js';
+import { fakeApps } from '../fake-apps.js';
+import { createGate } from '../gate.js';
 import { createAuth, hashPassword } from '../auth.js';
 import { createDb } from '../db.js';
 import { fakeProvider } from '../fake.js';
@@ -34,7 +37,7 @@ export async function fresh(t) {
 }
 
 // organisation one: its admin, ann and dave in team Red, bob in team Blue, vic who views Red. Another organisation: eve, its admin.
-export async function setup(t, { board = false } = {}) {
+export async function setup(t, { board = false, apps: withApps = false } = {}) {
   const { at, drop } = await fresh();
   const db = createDb(at);
   await db.ready();
@@ -60,9 +63,18 @@ export async function setup(t, { board = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'own-'));
   const folder = (name) => { const f = path.join(dir, name); fs.mkdirSync(f); return f; };
   const store = createStore(db), tables = createTables(db, dir), notices = createNotices({ keep: tables.keepNotices });
-  const hub = createHub({ claude: fakeProvider('claude') }, { store });
-  const workspace = createWorkspace({ hub, file: path.join(dir, 'workspace.json'), every: 0, notices, tables, record: store.own });
+  const apps = withApps ? fakeApps({ notices }) : null;
+  const hub = createHub({ claude: fakeProvider('claude') }, { store, apps });
+  let owners = null;
+  const workspace = createWorkspace({ hub, file: path.join(dir, 'workspace.json'), every: 0, notices, tables, record: store.own, appOwner: (id) => owners?.of(id) });
   const auth = createAuth(db, { cost, site: 'https://home.test' });
+  // the real app platform, with docker and the old apps' Prefect pretended
+  let platform = {};
+  if (apps) {
+    owners = createAppOwners(db, apps.ids);
+    platform = { apps, owners, gate: createGate({ box: apps.box, key: KEY, auth, may: owners.mayOpen, sites: 'https://home.test' }) };
+  }
+  const uploads = folder('uploads');
   // the board's two chats beside a form, as workflow-drafts.js and ticket-drafts.js open them
   const draft = () => workspace.createSession({ provider: 'claude', cwd: dir, workflow: 'w', name: 'draft' });
   let kept = { drafts: { chat: draft, owns: () => false }, ticketDrafts: { chat: draft, owns: () => false } };
@@ -80,7 +92,8 @@ export async function setup(t, { board = false } = {}) {
       ticketDrafts: createTicketDrafts({ workspace, hub, tasks, helpers, ...await file('ticket-drafts.json') }),
       pipelines: createPipelines({ projects: () => workspace.view().projects, apps, notices, homebot: 'http://gw', key: 'k'.repeat(20), ...await file('pipelines.json') }) };
   }
-  const server = createServer({ hub, workspace, notices, key: KEY, auth, db, teams, identityKey: 'i'.repeat(32), library: folder('library'), ...kept });
+  const server = createServer({ hub, workspace, notices, key: KEY, auth, db, teams, identityKey: 'i'.repeat(32), library: folder('library'), uploads, ...kept,
+    ...(platform.apps ? { apps: platform.apps, gate: platform.gate, appOwners: platform.owners } : {}) });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(async () => { server.closeAllConnections(); server.close(); hub.close(); await workspace.saved(); await db.close(); await drop(); });
   const own = { origin: 'https://home.test', 'x-forwarded-host': 'home.test' };
@@ -101,7 +114,7 @@ export async function setup(t, { board = false } = {}) {
     await store.save(sent.chat, { provider: 'claude', cwd, title: text, created: Date.now() }, 'v1', [{ id: 'u', kind: 'user', text }]);
     return { sid: made.session.id, id: sent.chat };
   };
-  return { ...people, ...kept, dbUrl: at, tables, runs, red, blue, people, db, sql, ask, json, status, chat, folder, dir, workspace, notices, store, hub };
+  return { ...people, ...kept, ...platform, uploads, base, dbUrl: at, tables, runs, red, blue, people, db, sql, ask, json, status, chat, folder, dir, workspace, notices, store, hub };
 }
 
 export const project = (id, cwd, team) => ({ id, label: id, cwd, ...(team === undefined ? {} : { team }) });

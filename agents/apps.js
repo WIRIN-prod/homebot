@@ -51,7 +51,7 @@ export function appNotifier(notices, now = Date.now) {
     if (link && !/^\/(\?.*)?$/.test(link)) throw fail(400, 'A link opens a Homebot page, like "/?app=my-app".');
     if (m.muted) return { sent: false, why: 'this app’s notifications are off' };
     if (!allow(id)) return { sent: false, why: `an app can send ${NOTIFY_MAX} an hour` };
-    notices?.add({ kind: 'apps', title: `${m.name}: ${title.trim().slice(0, 100)}`, text, url: link || `/?app=${id}` });
+    notices?.add({ kind: 'apps', title: `${m.name}: ${title.trim().slice(0, 100)}`, text, url: link || `/?app=${id}`, app: id });
     return { sent: true };
   };
 }

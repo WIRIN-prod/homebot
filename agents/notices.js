@@ -5,11 +5,11 @@ export function createNotices({ limit = 500, now = Date.now, initial = [], keep 
   let list = initial, last = initial.at(-1)?.id || 0, whose = ({ to }) => (to ? { by: to } : {});
   return {
     // title: the whole headline; url: the Homebot link a tap opens, such as /?app=weather; session: the chat it is about, if any.
-    // to: the person it is for; project: or the project it is about
-    add({ kind, title, text = '', url, session, to, project }) {
+    // to: the person it is for; project: or the project it is about; app: or the app
+    add({ kind, title, text = '', url, session, to, project, app }) {
       const at = now();
       last = Math.max(at, last + 1); // from the clock, so ids keep growing after a restart: devices remember the last one they showed
-      list = [...list, { id: last, at, kind, title, text: String(text).slice(0, 300), url, ...(session ? { session } : {}), ...whose({ to, project }) }].slice(-limit);
+      list = [...list, { id: last, at, kind, title, text: String(text).slice(0, 300), url, ...(session ? { session } : {}), ...whose({ to, project, app }) }].slice(-limit);
       keep?.(list);
     },
     whose(fn) { whose = fn; },

@@ -21,17 +21,26 @@ export function createLive(auth, every = 25_000) {
 }
 
 // Stops everything a person has running or waiting to run. What they made stays with the organisation.
-export function stopPerson(user, { live, workspace, tasks }) {
+export async function stopPerson(user, { live, workspace, tasks, apps, owners }) {
   live.cut((it) => it.user === user);
   tasks?.stopFor(user); // before the chats, so a ticket does not take a stopped chat for a failure
   workspace.stopFor(user);
+  // their own apps' schedules and webhooks; a team's are the team's
+  for (const id of owners?.privateOf(user) || []) await apps.pause(id, true).catch((e) => console.error(`apps: ${id}: ${e.message}`));
 }
 
 // what a removed person still owns
-export const owned = (user, { workspace, tasks }) => workspace.owned(user) + (tasks?.owned(user) || 0);
+export const owned = (user, { workspace, tasks, owners }) => workspace.owned(user) + (tasks?.owned(user) || 0) + (owners?.count(user) || 0);
 
 // hands what a removed person owned to someone else, or with no `to` deletes it
-export function handOver(user, to, { workspace, tasks }) {
+export async function handOver(user, to, { workspace, tasks, apps, owners }) {
   tasks?.handOver(user, to);
   workspace.handOver(user, to);
+  if (to) return owners?.handOver(user, to);
+  // deleted: their own apps (into the apps' trash folder), not a team's, nor one Prefect still runs
+  for (const id of owners?.privateOf(user) || []) {
+    if (apps.isOld(id)) continue;
+    await apps.remove(id);
+    await owners.release(id);
+  }
 }

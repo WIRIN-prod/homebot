@@ -45,6 +45,7 @@ import { createTables } from './tables.js';
 import { createAppBox } from './app-box.js';
 import { createGate } from './gate.js';
 import { createAuth } from './auth.js';
+import { appsFor, createAppOwners } from './app-owners.js';
 import { createTeams } from './teams.js';
 import { createLive, handOver, owned, stopPerson } from './removal.js';
 import { terminalProxy } from './terminal-proxy.js';
@@ -83,12 +84,12 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 25_000, terminals = '127.0.0.1:7681',library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 25_000, terminals = '127.0.0.1:7681',library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
   const live = createLive(auth, streamCheck);
   // with accounts, the database says who may see what: without it nothing owned is served
-  const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
+  const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
   const providers = opencode &&createProviders({ oc: opencode, config: opencodeConfig, tasks });
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
 
@@ -179,6 +180,18 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     throw fail(404, 'Not found.');
   }
 
+  // an agent's app tools act as whoever its chat is, and what they make is their team's in a team's project
+  if (auth && apps) hub.guardApps(async (key) => {
+    const chat = key && workspace.chatOwner(key);
+    if (!chat) throw fail(409, 'Apps are not available to this chat yet.');
+    await appOwners?.adopt();
+    const user = chat.by || (await db.query('select user_id from homebot_first_owner()'))[0]?.user_id;
+    const org = (await db.query('select homebot_org_of($1) as id', [user]))[0].id;
+    if (!org) throw fail(403, 'Whoever this chat is may no longer use Homebot.');
+    const who = { org, user };
+    return appsFor(apps, await access(who), appOwners, { who, team: workspace.view().projects.find((p) => p.id === workspace.sessionOf(key)?.project)?.team });
+  });
+
   // a project the person may not start a chat or a ticket in is, to them, not there
   const useProject = (mine, id) => { if (id && workspace.view().projects.some((p) => p.id === id && !mine.useProject(p))) throw fail(400, 'No such project.'); };
   const onBoard = (chat) => !!(tasks?.owns(chat) || drafts?.owns(chat) || ticketDrafts?.owns(chat));
@@ -263,13 +276,15 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     send(res, 200, { step: step ?? null });
   }
 
-  // Caddy's forward_auth, for every way in but apps' own addresses (/gate). ?pages: the reader, which also shows the
+  // Caddy's forward_auth, for every way in but apps' own addresses (/gate). ?prefect: its screens. ?pages: the reader, which also shows the
   // sign-in page, so it is let through without a name.
-  async function whoIs(req, res, pages) {
+  async function whoIs(req, res, pages, prefect) {
     let who = null;
     try { who = await auth.who(req.headers); } catch (e) { if (!pages) throw e; }
     if (!pages) {
       const h = (name) => req.headers[name];
+      // Prefect's screens show every app it runs, whosever
+      if (who && prefect && !(await access(who)).runsServer) throw fail(403, 'Only an organisation administrator can see Prefect.');
       const { status, error } = terminalAccess({ signedIn: !!who, uri: h('x-forwarded-uri') || '', method: h('x-forwarded-method') || 'GET', origin: h('origin'), host: h('x-forwarded-host') ?? h('host') });
       if (error) throw fail(status, error);
     }
@@ -292,7 +307,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   // removing, suspending and restoring people, and what becomes of what they owned. auth.js refuses anyone but an administrator.
   async function person(req, res, action, who) {
-    const b = await body(req), id = String(b.id), parts = { live, workspace, tasks };
+    const b = await body(req), id = String(b.id), parts = { live, workspace, tasks, apps, owners: appOwners };
+    await appOwners?.adopt();
     if (action === 'restore') { await auth.restore(who, id); workspace.resumeFor?.(id); return send(res, 200, {}); }
     const data = action === 'suspend' ? 'keep' : b.data;
     if (!['keep', 'hand', 'delete'].includes(data) || (action === 'data' && data === 'keep')) throw fail(400, 'Say what happens to what they owned.');
@@ -300,10 +316,12 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const to = data === 'hand' ? String(b.to) : '';
     if (to) await auth.person(who, to === id ? '' : to);
     if (action === 'data') await auth.person(who, id, { removed: true });
-    else { await auth.remove(who, id, { suspend: action === 'suspend' }); stopPerson(id, parts); }
-    if (data !== 'keep') handOver(id, to, parts);
+    else { await auth.remove(who, id, { suspend: action === 'suspend' }); await stopPerson(id, parts); }
+    if (data !== 'keep') await handOver(id, to, parts);
     send(res, 200, {});
   }
+
+  const mayAttach = async (files, mine, who) => (who && appOwners ? appOwners.ownUploads(who, files, mine.owner) : files);
 
   async function route(req, res) {
     const url = new URL(req.url, 'http://agents'), given = digest(req.headers.authorization || '');
@@ -319,14 +337,15 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     }
     const hook = post && apps && url.pathname.match(/^\/hook\/([^/]+)\/([^/]+)$/); // Caddy's /hooks/*, the one way in without signing in
     if (hook) return send(res, 202, await apps.hooked(hook[1], hook[2], (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8')));
-    if (auth && get && url.pathname === '/auth') return whoIs(req, res, url.searchParams.has('pages'));
+    if (auth && get && url.pathname === '/auth') return whoIs(req, res, url.searchParams.has('pages'), url.searchParams.has('prefect'));
     if (auth && url.pathname.startsWith('/api/auth/')) return signIn(req, res, url.pathname.slice('/api/auth/'.length));
     // the key says it came by way of Caddy; this says who sent it. Agents' tools come with the key alone.
     let who = null;
     if (auth && !TOOL_ROUTES.test(url.pathname) && !(who = await auth.who(req.headers))) throw fail(403, 'Sign in again.');
     if (auth && url.pathname === '/api/people' && get) {
       const { removed, ...found } = await auth.people(who);
-      return send(res, 200, { ...found, left: removed.map((p) => ({ ...p, owns: owned(p.id, { workspace, tasks }) })).filter((p) => p.owns) });
+      await appOwners?.adopt();
+      return send(res, 200, { ...found, left: removed.map((p) => ({ ...p, owns: owned(p.id, { workspace, tasks, owners: appOwners }) })).filter((p) => p.owns) });
     }
     const act = auth && post && url.pathname.match(/^\/api\/people\/(remove|suspend|restore|data)$/);
     if (act) return person(req, res, act[1], who);
@@ -394,6 +413,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (url.pathname === '/api/uploads' && post) {
       const data = await bytes(req);
       const file = saveUpload(uploads, url.searchParams.get('name') || 'file', data);
+      if (who) await appOwners?.addUpload(who, file);
       return send(res, 200, { path: file, size: data.length });
     }
     if (url.pathname === '/api/catalog' && get) return send(res, 200, await hub.catalog(url.searchParams.get('provider'), folder(url.searchParams.get('cwd'), await me())));
@@ -489,33 +509,35 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       if (post && action === '/tool') { const b = await body(req); return send(res, 200, { text: await ticketDrafts.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) }); }
     }
     if (url.pathname.startsWith('/api/apps') && apps) { // the Apps screen
+      const mine = appsFor(apps, await me(), appOwners);
       const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | [id] | [id, 'run'] ...
       const window = Number(url.searchParams.get('seconds'));
-      if (get && !parts.length) return send(res, 200, { apps: await apps.list() });
-      if (get && parts[0] === 'overview') return send(res, 200, await apps.overview(window || 86400));
+      if (get && !parts.length) return send(res, 200, { apps: await mine.list() });
+      if (get && parts[0] === 'overview') return send(res, 200, await mine.overview(window || 86400));
       // Prefect's own screens: the Board's flow and the apps not moved yet
-      if (get && parts[0] === 'runs') return send(res, 200, parts[1] ? await apps.old.runDetail(parts[1]) : await apps.old.runs(window || 604800, url.searchParams.get('flow') || ''));
-      if (get && parts[0] === 'flows') return send(res, 200, { flows: await apps.old.flows() });
-      if (get && parts.length === 3 && parts[1] === 'runs') return send(res, 200, apps.runOf(parts[0], parts[2]));
-      if (get && parts.length === 1) return send(res, 200, await apps.get(parts[0]));
-      if (get && parts.length === 2 && parts[1] === 'canvas') return send(res, 200, apps.canvas(parts[0], url.searchParams.get('run') || ''));
+      if (get && parts[0] === 'runs') return send(res, 200, parts[1] ? await mine.old.runDetail(parts[1]) : await mine.old.runs(window || 604800, url.searchParams.get('flow') || ''));
+      if (get && parts[0] === 'flows') return send(res, 200, { flows: await mine.old.flows() });
+      if (get && parts.length === 3 && parts[1] === 'runs') return send(res, 200, mine.runOf(parts[0], parts[2]));
+      if (get && parts.length === 1) return send(res, 200, await mine.get(parts[0]));
+      if (get && parts.length === 2 && parts[1] === 'canvas') return send(res, 200, mine.canvas(parts[0], url.searchParams.get('run') || ''));
       if (post && parts.length === 2) {
         const [id, action] = parts, b = await body(req);
-        if (action === 'run') return send(res, 200, await apps.run(id, b.parameters, b.flow && String(b.flow)));
+        if (action === 'run') return send(res, 200, await mine.run(id, b.parameters, b.flow && String(b.flow)));
         const change = {
-          secrets: () => apps.setSecret(id, String(b.name), b.remove ? '' : String(b.value || '') || null),
-          settings: () => apps.settings(id, b.settings),
-          pause: () => apps.pause(id, b.paused === true),
-          mute: () => apps.mute(id, b.muted === true),
-          hook: () => apps.hook(id, b.on === true),
-          schedule: () => apps.schedule(id, String(b.flow || 'run'), { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }),
-          start: () => apps.start(id),
-          back: () => apps.back(id, Number(b.version), b.data === 'copy'),
-          awake: () => apps.awake(id, b.on === true),
-          anyone: () => apps.anyone(id, b.on === true),
-          devices: () => apps.devices(id, b.devices ?? null),
-          claude: () => apps.claude(id, b.on === true, b.limit),
-          delete: () => apps.remove(id),
+          secrets: () => mine.setSecret(id, String(b.name), b.remove ? '' : String(b.value || '') || null),
+          settings: () => mine.settings(id, b.settings),
+          pause: () => mine.pause(id, b.paused === true),
+          mute: () => mine.mute(id, b.muted === true),
+          hook: () => mine.hook(id, b.on === true),
+          schedule: () => mine.schedule(id, String(b.flow || 'run'), { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }),
+          start: () => mine.start(id),
+          back: () => mine.back(id, Number(b.version), b.data === 'copy'),
+          awake: () => mine.awake(id, b.on === true),
+          anyone: () => mine.anyone(id, b.on === true),
+          devices: () => mine.devices(id, b.devices ?? null),
+          claude: () => mine.claude(id, b.on === true, b.limit),
+          ...(mine.share ? { share: () => mine.share(id, b.on === true) } : {}),
+          delete: () => mine.remove(id),
         };
         if (Object.hasOwn(change, action)) { await change[action](); return send(res, 200, {}); }
       }
@@ -610,7 +632,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       const b = await body(req), mine = await me();
       mySession(mine, id);
       if (who) workspace.own(id, who.user);
-      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
+      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: await mayAttach(uploaded(uploads, b.files), mine, who), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
       if (action === 'resume') {
         if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.');
         await workspace.resume(id, b.action);
@@ -714,10 +736,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.AGENTS_PORT) || 7690;
   // how an agent's terminal tools reach this service
   const notices = createNotices({ initial: kept.notices, keep: kept.tables?.keepNotices });
-  const phone = ownersOnly(notify, { workspace: { chatOwner: (chat) => workspace.chatOwner(chat), view: () => workspace.view() }, owner: async () => kept.tables?.owner() });
+  const phone = ownersOnly(notify, { workspace: { chatOwner: (chat) => workspace.chatOwner(chat), view: () => workspace.view() }, owner: async () => kept.tables?.owner(), appOwner: (id) => owners?.of(id) });
   // an app is on the platform, or an old one until ticket 15 has moved it over. The stage sets HOMEBOT_WEBAPPS, so it never reads the live apps.
   const real = createAppBox({ notices });
   const apps = fake ? fakeApps({ demo: true, notices }) : createAppApi({ box: real, old: createApps({ notices }) });
+  // whose each app and upload is: in the database, so there is nobody to keep them from without one
+  // (the stage's gate test makes real containers beside the stand-ins: they need an owner too)
+  const owners = DATABASE_URL ? createAppOwners(db, fake ? () => [...apps.ids(), ...real.list().map((m) => m.id)] : apps.ids) : null;
+  await owners?.adopt();
   // taken out of the environment, which every agent, terminal and command started from here inherits
   const { AGENTS_KEY } = process.env;
   delete process.env.AGENTS_KEY;
@@ -732,7 +758,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
   }
-  const workspace = createWorkspace({ hub, notices, tables: kept.tables, initial: kept.initial, owners: kept.owners, record: store?.own, first: kept.first,
+  const workspace = createWorkspace({ hub, notices, tables: kept.tables, initial: kept.initial, owners: kept.owners, record: store?.own, first: kept.first, appOwner: (id) => owners?.of(id),
     file: stateFile,
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
@@ -749,8 +775,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, helpers, ...held('ticket-drafts.json') });
   if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; board.apps = apps; board.appTool = (key, tool, args) => hub.appTool(hub.terminalId(key), tool, args); apps.old.runTask = async ({ task }) => { fakeFlow(task.startsWith('p_') ? pipelines : tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
   const appFailed = (app, text) => {
-    notices.add({ kind: 'failed', title: `App failed: ${app}`, text, url: `/?app=${encodeURIComponent(app)}` });
-    if (!fake) notify({ kind: 'failed', title: app, text }).catch(() => {}); // ntfy out of reach must not stop the service
+    notices.add({ kind: 'failed', title: `App failed: ${app}`, text, url: `/?app=${encodeURIComponent(app)}`, app });
+    if (!fake) phone({ kind: 'failed', title: app, text, app }).catch(() => {}); // ntfy out of reach must not stop the service
   };
   apps.old.watch(({ app, run }) => appFailed(app, run.message), fake ? 1000 : undefined);
   const box = fake ? apps.box : real;
@@ -758,8 +784,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // the gate: who may open which app. The stage's also knows the real containers that its gate test makes.
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
-  const gate = createGate({ box: doors, key: AGENTS_KEY, auth });
-  createServer({ hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681',opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  const gate = createGate({ box: doors, key: AGENTS_KEY, auth, may: owners?.mayOpen });
+  createServer({ hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close();
     // what was last said is written before the service goes, if the database still answers

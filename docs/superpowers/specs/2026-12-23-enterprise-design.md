@@ -100,8 +100,8 @@ the person). What is inside a project takes the project's team.
 | `tickets`, `workflows`, `boards` | the board, one for each team and person | project's owner |
 | `workflow_drafts`, `ticket_drafts` | drafts | person |
 | `pipelines`, `pipeline_runs` | steps and run records (logs stay as files in the workspace) | project's owner |
-| `apps` | id (unique in the install), owner, address; code and data stay in folders | person or team |
-| `uploads`, `notices`, `settings` | files' owner and path, notices, per organisation/team/person settings (ntfy topic too) | as named |
+| `apps` | id (unique in the install), owner, shared with the organisation or not; code, data and address stay in the folders | person or team |
+| `uploads`, `notices`, `settings` | each uploaded file's owner, notices, the service's stored settings | as named |
 | `secrets`, `data_keys` | encrypted values | person, team or organisation |
 | `workspaces` | container, state, limits, runner key | person or team project |
 | `audit` | who did what | organisation |
@@ -121,13 +121,36 @@ the record's owner. The few lookups that happen before anyone is known (sign-in,
 | `workspace.json` | `projects`, `open_chats`, `schedules`, `settings` |
 | `tasks.json`, `workflow-drafts.json`, `ticket-drafts.json` | `tickets`, `workflows`, `boards`, `workflow_drafts`, `ticket_drafts` |
 | `pipelines.json` | `pipelines`, `pipeline_runs` |
-| `webapps/<id>/app.json` | gains a row in `apps`; the file stays, the container mounts it |
-| `webapps/<id>/secrets.json` | `secrets`; written again for the container at start |
-| `webapps/<id>/usage.json`, `.signed-out.json` | `usage`, `auth_sessions` |
-| notices (in memory), tmuxlab's ntfy setting | `notices`, `settings` |
+| `webapps/<id>/app.json`, `apps/<id>/app.json` (old) | gains a row in `apps`, the first administrator's; the files stay as they are |
+| `webapps/<id>/secrets.json` (part 7) | `secrets`; written again for the container at start |
+| `webapps/<id>/usage.json`, `.signed-out.json` (part 9, #104) | `usage`, `auth_sessions` |
+| notices (in memory) | `notices` |
 
 Agent sign-ins and settings (`~/.claude`, `~/.codex`, OpenCode's) are not database records: they live in the
 workspace's home folder.
+
+### Every kind of stored data, and whose it is
+
+| Kind | Where | Owner |
+|---|---|---|
+| Accounts, teams, sessions, invitations, resets | Postgres | organisation, team, person |
+| Projects, chats (copy), open tabs, schedules, notices, usage-limit waits | Postgres | person or team |
+| Tickets, boards, workflows, drafts, pipelines and runs | Postgres | person or team |
+| Apps | Postgres `apps`; code, data, versions, runs, secrets in `webapps/<id>/` (old: `apps/<id>/`) | person or team |
+| Uploaded files | Postgres `uploads`; the files in `~/homebot-uploads` | person |
+| Old apps' runs and secrets, run keys | Prefect's own database | organisation (administrators) |
+| Master key, `agents.env`, `.env`, Android build, backups, audit reports | files | server |
+
+**Settings, memory and provider setup** are still files shared by everyone; part 6 gives each its own copy where marked.
+
+| Kind | Where today | Marked |
+|---|---|---|
+| Claude, Codex, OpenCode sign-ins | `~/.claude`, `~/.codex`, OpenCode's data folder | personal |
+| Own agent settings, MCP servers, plugins, skills, rules (`CLAUDE.md`, `AGENTS.md`) | the same folders | personal |
+| Claude's memory of a folder; a project's rules and settings | `~/.claude/projects/…`; in the project's folder | the project's: personal or team |
+| Folders trusted for OpenCode | `opencode-trusted.json` | personal or team: the workspace's |
+| Model providers and keys set up in OpenCode | OpenCode's config and data | organisation (team and personal keys: secret store, part 7) |
+| ntfy topic (tmuxlab's setting) | tmuxlab's data folder | personal: each workspace has its own tmuxlab |
 
 **More organisations later** needs no new columns: everything already carries `org_id`, names are unique per
 organisation (app ids and emails per install, since they are addresses), each organisation has its own data key, and
@@ -186,7 +209,8 @@ whole organisation. A person alone in an organisation is its admin.
 | See and export the audit log, set retention | yes | no | no | no |
 | Backups, export or delete a person's data | yes | no | no | no |
 | Export own data | yes | yes | yes | yes |
-| Host workspace, Prefect's screens | owner of an upgraded one-person install | no | no | no |
+| Host workspace | owner of an upgraded one-person install | no | no | no |
+| Prefect's screens and apps not moved off it | yes | no | no | no |
 
 The table lives in one module, `agents/permissions.js`. Every route is registered with its permission there; a test
 fails for a route without one. An organisation admin can switch Auto mode and terminals off for everyone. Admins act on
@@ -447,7 +471,7 @@ What this note settles beyond the ticket titles, so no part is left between two 
   The service's own writing is not for anybody: `db.service()`, which the policies let through (this replaces "a
   background job acts as the record's owner" for these tables). A shared chat is read-only for the team; a ticket's
   chats are its project team's. **Organisation and team administrators do not yet read others' chats**: #128 adds that
-  with its record. ntfy stays one topic, the owner's; a person's own topic comes with settings (#111). Way back:
+  with its record. ntfy stays one topic, the owner's; a person's own topic comes with their workspace's tmuxlab (part 6). Way back:
   `agents/move-back.js`. Still to come: tickets, workflows and pipelines themselves (#110), and a project's `cwd` is not
   held to its people until workspaces (part 6).
 - #110: migration 009; `mover.js` takes the board's four files in once and writes them back, and the service keeps
@@ -459,3 +483,10 @@ What this note settles beyond the ticket titles, so no part is left between two 
   shared keys open only runs started before the upgrade. **Way back** keeps every ticket, but the version before knows
   one board: team and personal boards' columns and workflows are kept in `tasks.json` and not used by it. Still to
   come: a project's `cwd` and the pull request checks use the server's own git and `gh` until workspaces (part 6).
+- #111: `agents/app-owners.js` and migration 010. `apps` and `uploads` hold whose each app and file is; apps made before
+  are taken in as the first administrator's, their folders untouched. `appsFor` is the one check for the Apps routes and
+  for agents' app tools (which act as the chat's person), and `homebot_may_open` for the gate, at every request. An app
+  may be shared with the organisation (its page only). Its notices are its owner's. Prefect's screens and unmoved apps
+  are for the organisation's administrators. Removing a person pauses their own apps; a team's stay. Still to come: apps'
+  open connections are not closed at once (#113), an app's Claude switch uses the server's sign-in (part 9), and agents
+  can read the whole upload folder and file library until workspaces (part 6).
