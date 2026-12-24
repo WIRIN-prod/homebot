@@ -63,7 +63,7 @@
 			handle @terminal {
 				route {
 					forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
-						uri /auth
+						uri /auth?terminal
 						header_up Authorization "Bearer {$AGENTS_KEY}"
 						header_up -Connection
 						header_up -Upgrade
@@ -78,7 +78,7 @@
 			handle @engine {
 				route {
 					forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
-						uri /auth
+						uri /auth?terminal
 						header_up Authorization "Bearer {$AGENTS_KEY}"
 						# this is a plain question, even about a WebSocket: Next.js drops requests that ask to upgrade
 						header_up -Connection

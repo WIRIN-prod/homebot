@@ -212,8 +212,8 @@ whole organisation. A person alone in an organisation is its admin.
 | Host workspace | owner of an upgraded one-person install | no | no | no |
 | Prefect's screens and apps not moved off it | yes | no | no | no |
 
-The table lives in one module, `agents/permissions.js`. Every route is registered with its permission there; a test
-fails for a route without one. An organisation admin can switch Auto mode and terminals off for everyone. Admins act on
+The table lives in one module, `agents/permissions.js`. Every route is registered with its permission (the agent service
+in `server.js`, the reader with `route()` from `lib/auth.js`, tmuxlab in its route list); a test fails for a route without one. An organisation admin can switch Auto mode and terminals off for everyone. Admins act on
 other people's work only as listed: they read chats but cannot send in them.
 
 ## Isolation
@@ -490,3 +490,11 @@ What this note settles beyond the ticket titles, so no part is left between two 
   are for the organisation's administrators. Removing a person pauses their own apps; a team's stay. Still to come: apps'
   open connections are not closed at once (#113), an app's Claude switch uses the server's sign-in (part 9), and agents
   can read the whole upload folder and file library until workspaces (part 6).
+- #112: `agents/permissions.js` and migration 011. The agent service's routes are one list, each with its permission;
+  an unlisted path is refused. `/auth` puts what the role may do into the signed identity, which the reader checks, and
+  Caddy asks `/auth?terminal` for the terminals. An organisation's viewer is a viewer in every team. Team admin is the
+  member's column plus the team rows; `access.js` says which team. tmuxlab has no Homebot roles: its routes are marked
+  `watch` (a view link may) or `full`. MCP servers, plugins and agent settings are one shared set until part 6, so a
+  change not held to one project takes `providers`. `POST /api/people/role` changes an organisation role (fresh
+  sign-in, never your own). Still to come: agent tool routes, live connections and app addresses (#113); the switch that
+  turns Auto mode and terminals off for everyone (#136).

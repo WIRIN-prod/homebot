@@ -238,8 +238,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     saved: async () => { if (tables) save(); await recording; await tables?.saved(); }, // only what changed is written
     ownSchedule(id, by) { const sc = state.schedules.find((x) => x.id === id); if (sc) { sc.by = by; save(); } },
     // a removed or suspended person: their replies and waits end, and their scheduled messages stay but do not run
-    stopFor(user) {
-      for (const sc of state.schedules) if (sc.by === user && !sc.failed) Object.assign(sc, { failed: true, off: true, error: 'Its owner was removed or suspended.' });
+    stopFor(user, why = 'Its owner was removed or suspended.') {
+      for (const sc of state.schedules) if (sc.by === user && !sc.failed) Object.assign(sc, { failed: true, off: true, error: why });
       for (const s of state.sessions.filter((x) => x.by === user)) {
         delete s.resume;
         if (busy.has(s.id)) api.closeSession(s.id); // still starting: closing is what stops it from arriving

@@ -355,6 +355,27 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     },
     async endOtherSessions(session) { await db.as(session, (c) => endOthers(c, session)); },
 
+    // the organisation role of someone else; returns the one they had. Nobody changes their own, so an administrator stays.
+    async setRole(session, id, role) {
+      const none = fail(404, 'No such person.');
+      if (!ROLES.includes(role)) throw fail(400, 'Choose a role.');
+      if (!UUID.test(id)) throw none;
+      return asAdmin(session, async (c) => {
+        await c.query('lock table memberships in share row exclusive mode'); // as remove() does
+        if (!(await c.query('select homebot_admin() as ok')).rows[0].ok) throw fail(403, 'Only an administrator can do that.');
+        const { rows: [it] } = await c.query('select m.role from users u join memberships m on m.user_id = u.id where u.id = $1 and u.removed is null', [id]);
+        if (!it) throw none;
+        if (id === session.user) throw fail(409, 'Another administrator has to do that.');
+        await c.query('update memberships set role = $2 where user_id = $1', [id, role]);
+        // links an administrator made or was handed must not outlive the role
+        if (it.role === 'admin' && role !== 'admin') {
+          await c.query('delete from invitations where invited_by = $1 and used is null', [id]);
+          await c.query('delete from resets where used is null');
+        }
+        return it.role;
+      }, true);
+    },
+
     // ends a person's access, for good or (suspend) until restored. What they started is stopped by removal.js.
     async remove(session, id, { suspend = false } = {}) {
       const none = fail(404, 'No such person.');

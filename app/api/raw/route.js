@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { requestIsAuthorized } from '../../../lib/auth';
+import { route } from '../../../lib/auth';
 import { IMAGE_TYPES, resolveInside, sandboxHeaders } from '../../../lib/files';
 
 export const runtime = 'nodejs';
@@ -19,8 +19,7 @@ const types = new Map([
 ]);
 const inlineExtensions = new Set(types.keys());
 
-export async function GET(request) {
-  if (!requestIsAuthorized(request)) return new NextResponse('Sign in required.', { status: 401 });
+export const GET = route('files', async (request) => {
   try {
     const relative = new URL(request.url).searchParams.get('path') || '';
     const { target } = await resolveInside(relative);
@@ -56,4 +55,4 @@ export async function GET(request) {
   } catch (error) {
     return new NextResponse(error.status === 403 ? error.message : 'File not found.', { status: error.status || (error.code === 'ENOENT' ? 404 : 500) });
   }
-}
+});

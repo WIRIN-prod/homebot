@@ -114,48 +114,62 @@ async function runSchedule(s) {
 // --- REST API ---
 const W = '/api/windows/([^/]+)/(\\d+(?:\\.\\d+)?)';
 const r = (s) => new RegExp(`^${s}$`);
-const routes = [
-  ['GET', r('/api/sessions'), () => listSessions()],
-  ['POST', r('/api/sessions'), (_, b) => createSession(b)],
+// who may use a route. public: before sign-in; watch: a view link too; full: a device or the server token.
+// (In Homebot, whether a person may reach this server at all is their role's `terminal` permission, asked by its Caddy.)
+export function route(method, at, permission, fn, raw = false) {
+  if (!['public', 'watch', 'full'].includes(permission)) throw new Error(`${method} ${at} has no permission`);
+  return { method, re: r(at), permission, fn, raw };
+}
+export const routes = [
+  route('GET', '/api/proof', 'public', (_, __, q) => {
+    const nonce = q.get('nonce') || '';
+    const mac = /^[\w-]{16,64}$/.test(nonce) && auth.prove(q.get('id') || '', `tmuxlab-proof:${PORT}:${nonce}`);
+    if (!mac) throw httpErr(404, 'unknown');
+    return { port: PORT, mac };
+  }),
+  // the body is the file itself, not JSON
+  route('POST', '/api/upload', 'full', (_, __, q, ___, ____, req) => upload(req, q), true),
+  route('GET', '/api/sessions', 'watch', () => listSessions()),
+  route('POST', '/api/sessions', 'full', (_, b) => createSession(b)),
   // after a reboot: offer to recreate the sessions that were open before
-  ['GET', r('/api/restore'), () => rs.offer()],
+  route('GET', '/api/restore', 'full', () => rs.offer()),
   // output of every pane, live and saved
-  ['GET', r('/api/logs/search'), (_, __, q) => logs.search(q.get('q'))],
-  ['GET', r('/api/logs/([\\w.-]+)'), ([f]) => { const l = logs.readLog(f); if (!l) throw httpErr(404, 'no such log'); return l; }],
-  ['POST', r('/api/restore'), (_, b) => rs.restore({ run: b.run !== false })],
-  ['DELETE', r('/api/restore'), () => { rs.dismiss(); return {}; }],
-  ['DELETE', r('/api/sessions/([^/]+)'), async ([s]) => { await logs.saveLogs(sess(s)).catch(() => {}); await killViews(s); await tmux('kill-session', '-t', `=${s}`); return {}; }],
-  ['POST', r('/api/sessions/([^/]+)/rename'), async ([s], b) => {
+  route('GET', '/api/logs/search', 'full', (_, __, q) => logs.search(q.get('q'))),
+  route('GET', '/api/logs/([\\w.-]+)', 'full', ([f]) => { const l = logs.readLog(f); if (!l) throw httpErr(404, 'no such log'); return l; }),
+  route('POST', '/api/restore', 'full', (_, b) => rs.restore({ run: b.run !== false })),
+  route('DELETE', '/api/restore', 'full', () => { rs.dismiss(); return {}; }),
+  route('DELETE', '/api/sessions/([^/]+)', 'full', async ([s]) => { await logs.saveLogs(sess(s)).catch(() => {}); await killViews(s); await tmux('kill-session', '-t', `=${s}`); return {}; }),
+  route('POST', '/api/sessions/([^/]+)/rename', 'full', async ([s], b) => {
     if (!NAME_RE.test(b.to || '')) throw httpErr(400, 'bad name');
     await tmux('rename-session', '-t', `=${sess(s)}`, b.to); return {};
-  }],
-  ['POST', r('/api/sessions/([^/]+)/project'), async ([s], b) => { await setProject(s, b.project || ''); return {}; }],
-  ['POST', r('/api/sessions/([^/]+)/windows'), async ([s], b) =>
-    ({ window: +(await addStep(sess(s), b.cwd ? resolveCwd(b.cwd) : undefined, b)).split('.')[0] })],
-  ['DELETE', r(W), async ([s, w]) => { await tmux(w.includes('.') ? 'kill-pane' : 'kill-window', '-t', tgt(s, w)); return {}; }],
-  ['POST', r(`${W}/select`), async ([s, w]) => {
+  }),
+  route('POST', '/api/sessions/([^/]+)/project', 'full', async ([s], b) => { await setProject(s, b.project || ''); return {}; }),
+  route('POST', '/api/sessions/([^/]+)/windows', 'full', async ([s], b) =>
+    ({ window: +(await addStep(sess(s), b.cwd ? resolveCwd(b.cwd) : undefined, b)).split('.')[0] })),
+  route('DELETE', W, 'full', async ([s, w]) => { await tmux(w.includes('.') ? 'kill-pane' : 'kill-window', '-t', tgt(s, w)); return {}; }),
+  route('POST', `${W}/select`, 'full', async ([s, w]) => {
     await tmux('select-window', '-t', tgt(s, w.split('.')[0]));
     if (w.includes('.')) await tmux('select-pane', '-t', tgt(s, w));
     return {};
-  }],
-  ['POST', r(`${W}/rename`), async ([s, w], b) => {
+  }),
+  route('POST', `${W}/rename`, 'full', async ([s, w], b) => {
     if (typeof b.to !== 'string' || !b.to || b.to.length > 64) throw httpErr(400, 'bad name');
     await tmux('rename-window', '-t', tgt(s, w.split('.')[0]), lit(b.to)); return {};
-  }],
+  }),
   // pin an agent to the top of the Agents list (kept on the pane, so every device sees it), or mark its finished work unread
-  ['POST', r(`${W}/pin`), async ([s, w], b) => {
+  route('POST', `${W}/pin`, 'full', async ([s, w], b) => {
     const t = tgt(s, w.includes('.') ? w : `${w}`);
     if (b.pinned) await tmux('set-option', '-p', '-t', t, '@tl_pin', '1'); else await tmux('set-option', '-p', '-u', '-t', t, '@tl_pin').catch(() => {});
     return {};
-  }],
-  ['POST', r(`${W}/unread`), async ([s, w]) => {
+  }),
+  route('POST', `${W}/unread`, 'full', async ([s, w]) => {
     unread.add((await tmux('display-message', '-p', '-t', tgt(s, w), '#{pane_id}')).trim()); return {};
-  }],
-  ['POST', r(`${W}/move`), async ([s, w], b) => {
+  }),
+  route('POST', `${W}/move`, 'full', async ([s, w], b) => {
     await tmux('swap-window', '-d', '-s', tgt(s, w.split('.')[0]), '-t', tgt(s, String(b.to | 0))); return {};
-  }],
+  }),
   // literal text and/or tmux key names (C-c, Enter, Up...)
-  ['POST', r(`${W}/keys`), async ([s, w], b) => {
+  route('POST', `${W}/keys`, 'full', async ([s, w], b) => {
     const t = tgt(s, w);
     if (typeof b.text === 'string' && b.text) await tmux('send-keys', '-t', t, '-l', b.text);
     for (const k of Array.isArray(b.keys) ? b.keys : []) {
@@ -163,16 +177,16 @@ const routes = [
       await tmux('send-keys', '-t', t, k);
     }
     return {};
-  }],
-  ['POST', r(`${W}/stop`), async ([s, w]) => { await interrupt(tgt(s, w)); return {}; }],
-  ['POST', r(`${W}/start`), async ([s, w], b) => {
+  }),
+  route('POST', `${W}/stop`, 'full', async ([s, w]) => { await interrupt(tgt(s, w)); return {}; }),
+  route('POST', `${W}/start`, 'full', async ([s, w], b) => {
     const t = tgt(s, w);
     const cmd = (b.cmd ?? b.preset) ? stepCmd(b) : await storedCmd(t);
     if (!cmd) throw httpErr(400, 'no command for this pane');
     await startCmd(t, cmd); return {};
-  }],
-  ['POST', r(`${W}/split`), async ([s, w], b) => ({ pane: await addStep(sess(s), undefined, { ...b, split: b.dir === 'down' ? 'down' : 'right' }, w) })],
-  ['POST', r(`${W}/pane`), async ([s, w], b) => {
+  }),
+  route('POST', `${W}/split`, 'full', async ([s, w], b) => ({ pane: await addStep(sess(s), undefined, { ...b, split: b.dir === 'down' ? 'down' : 'right' }, w) })),
+  route('POST', `${W}/pane`, 'full', async ([s, w], b) => {
     const win = tgt(s, w.split('.')[0]);
     const acts = {
       next: () => tmux('select-pane', '-t', `${win}.+`),
@@ -182,13 +196,13 @@ const routes = [
     };
     if (!acts[b.action]) throw httpErr(400, 'bad action');
     await acts[b.action](); return {};
-  }],
+  }),
   // past Claude Code / Codex conversations started in a folder
-  ['GET', r('/api/agents/(claude|codex)/history'), ([a], _, q) => {
+  route('GET', '/api/agents/(claude|codex)/history', 'full', ([a], _, q) => {
     const cwd = resolveCwd(q.get('cwd') || '');
     return a === 'claude' ? claudeHistory(cwd) : codexHistory(cwd);
-  }],
-  ['POST', r(`${W}/scroll`), async ([s, w], b) => {
+  }),
+  route('POST', `${W}/scroll`, 'full', async ([s, w], b) => {
     const t = tgt(s, w);
     const lines = Math.max(1, Math.min(b.lines | 0 || 10, 500)), n = String(lines);
     if (b.dir === 'cancel') { await tmux('send-keys', '-t', t, '-X', 'cancel').catch(() => {}); return { mode: 'copy' }; }
@@ -209,81 +223,81 @@ const routes = [
     if (up) { await tmux('copy-mode', '-e', '-t', t); await tmux('send-keys', '-t', t, '-X', '-N', n, 'scroll-up'); return { mode: 'copy' }; }
     if (inMode) await tmux('send-keys', '-t', t, '-X', '-N', n, 'scroll-down').catch(() => {});
     return { mode: inMode ? 'copy' : 'none' };
-  }],
-  ['GET', r(`${W}/capture`), async ([s, w], _, q) => {
+  }),
+  route('GET', `${W}/capture`, 'full', async ([s, w], _, q) => {
     const lines = Math.min(+(q.get('lines') || 30), 5000);
     return { text: await tmux('capture-pane', '-p', '-J', '-t', tgt(s, w), '-S', `-${lines}`) };
-  }],
+  }),
   // open a dev server port through tmuxlab; the link carries a key that only works for that port
-  ['POST', r('/api/ports/(\\d{2,5})/open'), async ([p]) => {
+  route('POST', '/api/ports/(\\d{2,5})/open', 'full', async ([p]) => {
     const port = +p;
     if (!openPorts.has(port)) throw httpErr(404, `nothing in a session listens on port ${port}`);
     const f = await forward(port); return { port: f.port, key: f.key };
-  }],
-  ['GET', r('/api/stats'), async () => {
+  }),
+  route('GET', '/api/stats', 'full', async () => {
     return stats(await panePids());
-  }],
-  ['GET', r('/api/(?:config/)?(presets|stacks|schedules|settings|projects|snippets)'), ([n]) => loadConf(n)],
-  ['PUT', r('/api/(?:config/)?(presets|stacks|schedules|settings|projects|snippets)'), ([n], b) => {
+  }),
+  route('GET', '/api/(?:config/)?(presets|stacks|schedules|settings|projects|snippets)', 'full', ([n]) => loadConf(n)),
+  route('PUT', '/api/(?:config/)?(presets|stacks|schedules|settings|projects|snippets)', 'full', ([n], b) => {
     if (n === 'schedules') for (const s of Array.isArray(b) ? b : []) try { parseCron(s.cron); } catch (e) { throw httpErr(400, `${s.label}: ${e.message}`); }
     return saveConf(n, b);
-  }],
-  ['POST', r('/api/alerts/test'), async () => {
+  }),
+  route('POST', '/api/alerts/test', 'full', async () => {
     if (!(await notify('tmuxlab test', `Alerts from ${os.hostname()} work.`, { tags: 'bell' }))) throw httpErr(400, 'set an ntfy topic URL first');
     return {};
-  }],
+  }),
   // the tmuxlab command: an agent tells you something (phone alert)
-  ['POST', r('/api/notify'), async (_, b) => {
+  route('POST', '/api/notify', 'full', async (_, b) => {
     const title = String(b?.title || '').slice(0, 120), message = String(b?.message || '').slice(0, 2000);
     if (!title) throw httpErr(400, 'title is required');
     if (!(await notify(title, message || title, { tags: 'robot' }))) throw httpErr(400, 'set an ntfy topic URL in Settings › Phone alerts first');
     return {};
-  }],
-  ['GET', r('/api/schedules/status'), () => Object.fromEntries(loadConf('schedules').map((s) => {
+  }),
+  route('GET', '/api/schedules/status', 'full', () => Object.fromEntries(loadConf('schedules').map((s) => {
     let next = null; try { next = nextRun(parseCron(s.cron))?.toISOString(); } catch {}
     return [s.id, { last: lastRuns[s.id] || null, next }];
-  }))],
-  ['POST', r('/api/schedules/([^/]+)/run'), async ([id]) => {
+  }))),
+  route('POST', '/api/schedules/([^/]+)/run', 'full', async ([id]) => {
     const s = loadConf('schedules').find((x) => x.id === id);
     if (!s) throw httpErr(404, 'no such schedule');
     await runSchedule(s); return {};
-  }],
-  ['GET', r('/api/git'), (_, __, q) => G.info(q.get('path'))],
-  ['GET', r('/api/repos'), async () => G.overview((await listPanes()).filter((p) => !VIEW_RE.test(p.session_name)).map((p) => p.pane_current_path))],
-  ['GET', r('/api/git/diff'), async (_, __, q) => ({ diff: await G.diff(q.get('path'), q.get('file')) })],
-  ['POST', r('/api/git/commit'), async (_, b) => ({ result: await G.commit(b.path, b.message) })],
-  ['POST', r('/api/git/push'), async (_, b) => ({ result: await G.push(b.path) })],
-  ['POST', r('/api/git/pr'), async (_, b) => ({ url: await G.pr(b.path, b.title, b.body) })],
-  ['POST', r('/api/git/worktree'), async (_, b) => ({ path: await G.addWorktree(b.path, b.branch) })],
-  ['DELETE', r('/api/git/worktree'), async (_, b) => ({ main: await G.removeWorktree(b.path, !!b.force) })],
-  ['GET', r('/api/fs'), (_, __, q) => {
+  }),
+  route('GET', '/api/git', 'full', (_, __, q) => G.info(q.get('path'))),
+  route('GET', '/api/repos', 'full', async () => G.overview((await listPanes()).filter((p) => !VIEW_RE.test(p.session_name)).map((p) => p.pane_current_path))),
+  route('GET', '/api/git/diff', 'full', async (_, __, q) => ({ diff: await G.diff(q.get('path'), q.get('file')) })),
+  route('POST', '/api/git/commit', 'full', async (_, b) => ({ result: await G.commit(b.path, b.message) })),
+  route('POST', '/api/git/push', 'full', async (_, b) => ({ result: await G.push(b.path) })),
+  route('POST', '/api/git/pr', 'full', async (_, b) => ({ url: await G.pr(b.path, b.title, b.body) })),
+  route('POST', '/api/git/worktree', 'full', async (_, b) => ({ path: await G.addWorktree(b.path, b.branch) })),
+  route('DELETE', '/api/git/worktree', 'full', async (_, b) => ({ main: await G.removeWorktree(b.path, !!b.force) })),
+  route('GET', '/api/fs', 'full', (_, __, q) => {
     const dir = resolveCwd(q.get('path') || '~');
     const dirs = fs.readdirSync(dir, { withFileTypes: true })
       .filter((d) => d.isDirectory() && (q.get('hidden') || !d.name.startsWith('.')))
       .map((d) => d.name).sort((a, b) => a.localeCompare(b)).slice(0, 500);
     return { path: dir, parent: path.dirname(dir), dirs, git: fs.existsSync(path.join(dir, '.git')), home: os.homedir() };
-  }],
-  ['GET', r('/api/info'), async (_, __, ___, who) => ({ host: os.hostname(), user: os.userInfo().username, tmux: (await tmux('-V')).trim(), version: 2,
-    addrs: lanAddrs(), port: PORT, apk: apkVersion(), role: who.role, session: who.session, self: who.id, auth: who.master ? 'server' : 'device' })],
+  }),
+  route('GET', '/api/info', 'watch', async (_, __, ___, who) => ({ host: os.hostname(), user: os.userInfo().username, tmux: (await tmux('-V')).trim(), version: 2,
+    addrs: lanAddrs(), port: PORT, apk: apkVersion(), role: who.role, session: who.session, self: who.id, auth: who.master ? 'server' : 'device' })),
   // devices: each gets its own token (the server token only signs devices in); share links are view-only devices
-  ['GET', r('/api/devices'), (_, __, ___, who) => ({ self: who.id, devices: auth.list() })],
-  ['POST', r('/api/devices'), (_, b) => auth.issue({ name: b.name })],
-  ['POST', r('/api/devices/self/name'), (_, b, __, who) => { if (!who.master) auth.rename(who.id, b.name || 'Device'); return {}; }],
-  ['DELETE', r('/api/devices/([0-9a-f]{12})'), ([id]) => { if (!auth.revoke(id)) throw httpErr(404, 'no such device'); closeForwards(); dropStale(); return {}; }],
-  ['POST', r('/api/share'), async (_, b) => {
+  route('GET', '/api/devices', 'full', (_, __, ___, who) => ({ self: who.id, devices: auth.list() })),
+  route('POST', '/api/devices', 'full', (_, b) => auth.issue({ name: b.name })),
+  route('POST', '/api/devices/self/name', 'full', (_, b, __, who) => { if (!who.master) auth.rename(who.id, b.name || 'Device'); return {}; }),
+  route('DELETE', '/api/devices/([0-9a-f]{12})', 'full', ([id]) => { if (!auth.revoke(id)) throw httpErr(404, 'no such device'); closeForwards(); dropStale(); return {}; }),
+  route('POST', '/api/share', 'full', async (_, b) => {
     const hours = b.hours | 0;
     if (!NAME_RE.test(b.session || '') || !(await listSessions()).some((s) => s.name === b.session)) throw httpErr(404, 'no such session');
     if (hours < 1 || hours > 168) throw httpErr(400, 'a link lasts 1 to 168 hours');
     return auth.issue({ name: `View link: ${b.session}`, role: 'view', session: b.session, sid: await sessionId(b.session), hours });
-  }],
+  }),
   // one terminal connection each: the browser cannot send a header there
-  ['POST', r('/api/ws-ticket'), (_, __, ___, who, token) => ({ ticket: newTicket(token) })],
-  ['POST', r('/api/token/rotate'), () => {
+  route('POST', '/api/ws-ticket', 'watch', (_, __, ___, who, token) => ({ ticket: newTicket(token) })),
+  route('POST', '/api/token/rotate', 'full', () => {
     if (process.env.TMUXLAB_TOKEN) throw httpErr(400, 'the server token is set by TMUXLAB_TOKEN; change it there');
     TOKEN = crypto.randomBytes(24).toString('base64url');
     fs.writeFileSync(tokenFile, TOKEN, { mode: 0o600 }); setMaster(TOKEN); closeForwards(); dropStale();
     return {};
-  }],
+  }),
 ];
 
 const tickets = new Map(); // ticket -> { token, until }
@@ -366,29 +380,21 @@ async function handle(req, res) {
   res.setHeader('access-control-allow-headers', 'authorization, content-type');
   res.setHeader('access-control-allow-methods', 'GET, POST, PUT, DELETE');
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-  if (req.method === 'GET' && url.pathname === '/api/proof') {
-    const nonce = url.searchParams.get('nonce') || '';
-    const mac = /^[\w-]{16,64}$/.test(nonce) && auth.prove(url.searchParams.get('id') || '', `tmuxlab-proof:${PORT}:${nonce}`);
-    return mac ? send(res, 200, { port: PORT, mac }) : send(res, 404, { error: 'unknown' });
-  }
+  let hit;
+  const found = routes.find((x) => x.method === req.method && (hit = url.pathname.match(x.re)));
   const token = (req.headers.authorization || '').replace(/^Bearer /, '');
-  const who = auth.check(token, req.socket.remoteAddress);
-  if (!who) return send(res, 401, { error: 'unauthorized' });
+  const who = found?.permission === 'public' ? null : auth.check(token, req.socket.remoteAddress);
+  if (found?.permission !== 'public' && !who) return send(res, 401, { error: 'unauthorized' });
   // a view-only link can read its one session and nothing else
-  const viewer = who.role === 'view';
-  if (viewer && !(req.method === 'GET' && ['/api/info', '/api/sessions'].includes(url.pathname)) && !(req.method === 'POST' && url.pathname === '/api/ws-ticket')) return send(res, 403, { error: 'this link can only watch' });
+  const viewer = who?.role === 'view';
+  if (viewer && found?.permission !== 'watch') return send(res, 403, { error: 'this link can only watch' });
   try {
     // a watch link is for one session, not for a later one with the same name
     const live = !viewer || await sessionId(who.session) === who.sid;
-    if (req.method === 'POST' && url.pathname === '/api/upload') return send(res, 200, await upload(req, url.searchParams));
-    for (const [m, re, fn] of routes) {
-      const hit = req.method === m && url.pathname.match(re);
-      if (!hit) continue;
-      const body = m === 'GET' ? {} : await readBody(req);
-      const out = await fn(hit.slice(1).map(decodeURIComponent), body, url.searchParams, who, token);
-      return send(res, 200, viewer && url.pathname === '/api/sessions' ? out.filter((s) => live && s.name === who.session) : out);
-    }
-    send(res, 404, { error: 'no route' });
+    if (!found) return send(res, 404, { error: 'no route' });
+    const body = found.method === 'GET' || found.raw ? {} : await readBody(req);
+    const out = await found.fn(hit.slice(1).map(decodeURIComponent), body, url.searchParams, who, token, req);
+    return send(res, 200, viewer && url.pathname === '/api/sessions' ? out.filter((s) => live && s.name === who.session) : out);
   } catch (e) {
     send(res, e.code >= 400 && e.code < 600 ? e.code : 500, { error: (e.stderr || e.message || '').trim() });
   }

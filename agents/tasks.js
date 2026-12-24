@@ -1023,7 +1023,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     },
     // whose a ticket is (`by`, who made it) and whose its run is (`startedBy`, who last set it going)
     startedBy(id, user) { get(id).startedBy = user; save(); },
-    stopFor(user) { for (const t of state.tasks) if (t.startedBy === user && stateOf(t) === 'running') api.stop(t.id, 'Whoever started it was removed or suspended.'); },
+    stopFor(user, why = 'Whoever started it was removed or suspended.') { for (const t of state.tasks) if (t.startedBy === user && stateOf(t) === 'running') api.stop(t.id, why); },
     owned: (user) => state.tasks.filter((t) => t.by === user).length,
     handOver(user, to) {
       if (to) { for (const t of state.tasks) for (const key of ['by', 'startedBy']) if (t[key] === user) t[key] = to; return save(); }

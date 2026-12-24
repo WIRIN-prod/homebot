@@ -1,15 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { requestIsAuthorized } from '../../../lib/auth';
+import { route } from '../../../lib/auth';
 import { resolveInside } from '../../../lib/files';
 import { pagePolicy, selfContained } from '../../../lib/page';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(request) {
-  if (!requestIsAuthorized(request)) return new NextResponse('Sign in required.', { status: 401 });
+export const GET = route('files', async (request) => {
   // only inside Homebot's own frame: as a page of its own it could leave for another address
   if (request.headers.get('sec-fetch-dest') === 'document') return new NextResponse('Open this page inside Homebot.', { status: 403 });
   try {
@@ -26,4 +25,4 @@ export async function GET(request) {
   } catch (error) {
     return new NextResponse(error.status === 403 ? error.message : 'File not found.', { status: error.status || 404 });
   }
-}
+});

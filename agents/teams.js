@@ -1,6 +1,6 @@
 // Teams and who is in them. The organisation's administrator makes, renames and archives them; they and a team's own
 // administrator add and remove its members. The database holds the same rules (migration 007).
-// #112 moves who may do what into permissions.js, and #114 records these in the audit log.
+// permissions.js says which roles may ask at all; #114 records these in the audit log.
 import { fail } from './check.js';
 
 const ROLES = ['admin', 'member', 'viewer'];

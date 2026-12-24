@@ -40,6 +40,7 @@ import FiveHourBar from './phone/usage-bar';
 import UsageSheet from './phone/usage-sheet';
 import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash, backInBox } from '../../lib/chat';
 import { appFacts } from '../../lib/app-state';
+import { useWhy } from './me';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'], opencode: [AGENT_ICON.opencode, 'text-opencode'] };
 // sending always takes you to the bottom, wherever you were reading
@@ -216,6 +217,7 @@ function Older({ onLoad }) {
 
 export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, hello, phone, project, onTicket }) {
   const [view, setView] = useState(null);
+  const why = useWhy('chat');
   const [started, setStarted] = useState('');
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
@@ -465,14 +467,14 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       </div>)}
       {!side && cwd && !session?.readOnly && !past?.readOnly && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
       {session && !session.readOnly && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setCatalogRound((n) => n + 1)} onCustomize={onCustomize}/>}
-      {session?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">Shared with your team. You can read this chat, not write in it.</p>
+      {session?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">{why || 'Shared with your team. You can read this chat, not write in it.'}</p>
         : session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider !== 'codex' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, model: !!hello, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}
             {running > 0 && <button type="button" className="tasks-running shrink-0 cursor-pointer text-xs text-link hover:underline" onClick={() => showPanel(true)}>{running} {running === 1 ? 'task' : 'tasks'} running</button>}
           </> }}/>
-        : past?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">Shared with your team. You can read this chat, not write in it.</p>
+        : past?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">{why || 'Shared with your team. You can read this chat, not write in it.'}</p>
         : past?.archived ? <p className="self-center text-center text-sm text-muted-foreground">The original chat was deleted. This copy can only be read.</p>
         : <Button variant="outline" className="self-center" onClick={onReopen}><RotateCcw data-icon="inline-start"/>Reopen as session</Button>}
     </div>

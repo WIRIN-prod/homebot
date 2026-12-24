@@ -22,11 +22,13 @@ import { agentApi, ago, isClutter, newProject, projectFor, PROVIDERS, relOf, sho
 import { hostPath } from '../../lib/terminal/api';
 import { SessionList, terminalState } from './sessions';
 import { wantsHiddenUpdates } from './agents';
+import { setMe } from './me';
+import { useWhy } from './me';
 
 export function useWorkspace() {
   const [state, setState] = useState({ projects: [], sessions: [], steps: [], tickets: [], notices: [], loaded: false, error: '' });
   const refresh = useCallback(async () => {
-    try { const next = { steps: [], tickets: [], notices: [], ...(await agentApi('workspace')), loaded: true, error: '' }; setState((old) => same(old, next)); }
+    try { const next = { steps: [], tickets: [], notices: [], ...(await agentApi('workspace')), loaded: true, error: '' }; setMe(next.me); setState((old) => same(old, next)); }
     catch (e) { setState((old) => same(old, { ...old, error: e.message })); }
   }, []);
   useEffect(() => {
@@ -124,6 +126,7 @@ const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)) || 
 
 // sessions under their projects, open and closed; what is waiting for you is on top
 export function ChatList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject, onMemory, onArrange, onFlag, onAnswer }) {
+  const noTerminal = useWhy('terminal');
   const { projects, loaded, error } = workspace;
   const sessions = workspace.sessions.filter((s) => !s.side); // side chats live in their own sheet
   const [folded, setFolded] = useState({}); // what you chose; otherwise a project with something open is open
@@ -185,7 +188,7 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
 
   return <>
     {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
-    {terminals.error && <Alert role="status" className="mx-2.5 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
+    {!noTerminal && terminals.error && <Alert role="status" className="mx-2.5 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
     {!loaded && !error && <SidebarMenu><SidebarMenuSkeleton/><SidebarMenuSkeleton/></SidebarMenu>}
     {waiting.chats.length + waiting.shells.length > 0 && <Group label="Waiting for you">
       {waiting.chats.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
@@ -338,6 +341,7 @@ function FolderBrowser({ hostRoot, folder, onPick }) {
 
 // dialog: { cwd } for a new one, { project } to change one, or null
 export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
+  const why = useWhy('chat');
   const [name, setName] = useState('');
   const [cwd, setCwd] = useState('');
   const [typed, setTyped] = useState(false);
@@ -390,13 +394,13 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
           <Field><FieldLabel htmlFor="project-app">Where the app runs</FieldLabel><Input id="project-app" type="url" value={app} onChange={(e) => setApp(e.target.value)} placeholder="https://" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-build">Where builds are saved</FieldLabel><Input id="project-build" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="dist, or the file itself" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-test">Test command</FieldLabel><Input id="project-test" value={test} onChange={(e) => setTest(e.target.value)} maxLength={500} placeholder="npm test" spellCheck={false} aria-describedby="project-test-hint"/><FieldDescription id="project-test-hint">Homebot runs it on a ticket’s branch before the pull request.</FieldDescription></Field>
-          <Problem>{error}</Problem>
+          <Problem>{error || why}</Problem>
           {editing && <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => move(-1)} disabled={at <= 0}>Move up</Button>
             <Button type="button" variant="outline" size="sm" onClick={() => move(1)} disabled={at < 0 || at >= projects.length - 1}>Move down</Button>
             <Button type="button" variant="destructive" size="sm" className="ml-auto" onClick={() => (sure ? save(projects.filter((p) => p.id !== editing.id), {}) : setSure(true))}>{sure ? 'Delete? Its sessions stay open' : 'Delete project'}</Button>
           </div>}
-          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit">{editing ? 'Save' : 'Create project'}</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" disabled={!!why}>{editing ? 'Save' : 'Create project'}</Button></DialogFooter>
         </FieldGroup>
       </form>
     </DialogContent>

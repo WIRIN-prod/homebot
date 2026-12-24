@@ -1,14 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { requestIsAuthorized } from '../../../lib/auth';
+import { route } from '../../../lib/auth';
 import { IMAGE_TYPES, resolveInside, sandboxHeaders } from '../../../lib/files';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(request) {
-  if (!requestIsAuthorized(request)) return new NextResponse('Sign in required.', { status: 401 });
+export const GET = route('files', async (request) => {
   try {
     const relative = new URL(request.url).searchParams.get('path') || '';
     const { target } = await resolveInside(relative);
@@ -21,4 +20,4 @@ export async function GET(request) {
   } catch (error) {
     return new NextResponse('Image not found.', { status: error.status || 404 });
   }
-}
+});

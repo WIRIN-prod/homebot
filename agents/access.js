@@ -1,12 +1,13 @@
 // What a person may see and change of what the service holds in memory: projects, chats, scheduled messages and
 // notices. Two checks, and both must pass: the rules here, and row-level security, which says which rows are theirs.
-// #112 moves the rules into permissions.js.
+// permissions.js says what a role may do at all; this says on whose records.
 import { fail } from './check.js';
+import { may, roleOf } from './permissions.js';
 
 const BOARD = (s) => !!(s.ticket || s.workflow || s.newTicket); // a chat of the board's: its team's, not one person's
 const yes = () => true;
 // no accounts (stand-ins and tests): there is nobody to keep anything from
-export const EVERYTHING = { user: undefined, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes, seeApp: yes, useApp: yes, leadsApp: yes, runsServer: true };
+export const EVERYTHING = { user: undefined, can: yes, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes, seeApp: yes, useApp: yes, leadsApp: yes, runsServer: true };
 
 export function createAccess({ db, workspace, stored = () => false, saved = async () => {}, appOwners = null }) {
   return async (who) => {
@@ -16,7 +17,7 @@ export function createAccess({ db, workspace, stored = () => false, saved = asyn
     const found = await db.as(who, async (c) => {
       const ids = async (sql) => new Set((await c.query(sql)).rows.map((r) => r.id));
       return {
-        admin: (await c.query('select homebot_admin() as ok')).rows[0].ok,
+        org: (await c.query('select role from memberships where user_id = $1', [who.user])).rows[0]?.role,
         first: (await c.query('select org_id, user_id from homebot_first_owner()')).rows[0],
         teams: new Map((await c.query('select team_id, role from homebot_teams()')).rows.map((r) => [r.team_id, r.role])),
         projects: await ids('select id from projects'), sessions: await ids('select id from open_chats'),
@@ -29,23 +30,26 @@ export function createAccess({ db, workspace, stored = () => false, saved = asyn
   };
 }
 
-function person(user, { admin, owner, home, teams, projects, sessions, schedules, notices, chats, apps }, workspace, stored) {
+function person(user, { org, owner, home, teams, projects, sessions, schedules, notices, chats, apps }, workspace, stored) {
+  const role = roleOf({ org, teams: teams.values() }), admin = role === 'admin';
+  const writes = may(role, 'chat'); // false for a viewer, whose own things from before are theirs to read
   const mine = (x) => (x.by ? x.by === user : owner); // what nobody is named for is the owner's
   const member = (team) => teams.has(team);
   const works = (team) => member(team) && teams.get(team) !== 'viewer';
   const ofProject = (p) => (p.team ? member(p.team) : mine(p));
   const shared = (x) => !!x.team && (admin || member(x.team));
   const me = {
-    user, admin, mine, owner,
+    user, role, admin, mine, owner,
+    can: (permission) => may(role, permission),
     // the server's own things that are nobody's in particular (Prefect): the first organisation's administrators
     runsServer: home && admin,
     // an app: the database lists those of their own and their teams'. One Prefect still runs (no row) is the server's
     seeApp: (id) => apps.has(id),
-    useApp: (id) => { const a = apps.get(id); return !!a && (admin || (a.team_id ? works(a.team_id) : a.user_id === user)); },
-    leadsApp: (id) => { const a = apps.get(id); return !!a && (admin || (a.team_id ? me.leads(a.team_id) : a.user_id === user)); },
+    useApp: (id) => { const a = apps.get(id); return writes && !!a && (admin || (a.team_id ? works(a.team_id) : a.user_id === user)); },
+    leadsApp: (id) => { const a = apps.get(id); return writes && !!a && (admin || (a.team_id ? me.leads(a.team_id) : a.user_id === user)); },
     // a table that could not be written yet hides the record rather than shows it
     seeProject: (p) => projects.has(p.id) && (admin || ofProject(p)),
-    useProject: (p) => me.seeProject(p) && (admin || (p.team ? works(p.team) : mine(p))),
+    useProject: (p) => writes && me.seeProject(p) && (admin || (p.team ? works(p.team) : mine(p))),
     leads: (team) => admin || teams.get(team) === 'admin',
     canJoin: (team) => admin || works(team),
     // `s`: an open chat; `key`: a chat, open or not
@@ -57,7 +61,7 @@ function person(user, { admin, owner, home, teams, projects, sessions, schedules
     },
     // your own; a ticket's chats also those who work in its team. Nobody writes in another's chat
     writeChat(key, s = workspace.sessionOf(key)) {
-      if (!me.seeChat(key, s)) return false;
+      if (!writes || !me.seeChat(key, s)) return false;
       const it = s || workspace.chatOwner(key);
       return mine(it) || (!!s && BOARD(s) && !!s.team && (admin || works(s.team)));
     },
@@ -71,16 +75,16 @@ function person(user, { admin, owner, home, teams, projects, sessions, schedules
     },
     useWork(id) {
       const p = workspace.view().projects.find((x) => x.id === id);
-      return p ? me.useProject(p) : owner;
+      return p ? me.useProject(p) : writes && owner;
     },
     // what a merge and a deploy are set to do: for whose project it is, or who leads its team
     runsWork(id) {
       const p = workspace.view().projects.find((x) => x.id === id);
-      return p ? me.seeProject(p) && (p.team ? me.leads(p.team) : admin || mine(p)) : owner;
+      return p ? writes && me.seeProject(p) && (p.team ? me.leads(p.team) : admin || mine(p)) : writes && owner;
     },
     // a board, by its scope (workspace.boardOf). The boards are the first organisation's, but for your own.
     seeBoard: (scope) => (scope !== '' && scope === user) || (home && (admin || (scope === '' ? owner : member(scope)))),
-    useBoard: (scope) => (scope !== '' && scope === user) || (home && (admin || (scope === '' ? owner : works(scope)))),
+    useBoard: (scope) => writes && ((scope !== '' && scope === user) || (home && (admin || (scope === '' ? owner : works(scope))))),
   };
   return me;
 }

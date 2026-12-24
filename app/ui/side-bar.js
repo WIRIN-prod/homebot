@@ -9,6 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Sidebar, SidebarContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
 import { KindSwitches } from './agents';
 import AppMenu from './app-menu';
+import { useWhy } from './me';
 
 const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], history: ['History', History], apps: ['Apps', Workflow], more: ['Settings', Settings] };
 
@@ -31,6 +32,7 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
 export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, asking, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject, apps, onApps, onBoard, boardOpen, initialTab = 'chats' }) {
   const [tab, setTab] = useState(initialTab);
   const { isMobile } = useSidebar();
+  const noChat = useWhy('chat'), noTerminal = useWhy('terminal');
   const covered = (atHome || boardOpen) && !isMobile; // Home and the board are what you are on, not the list beside it
   const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="px-3" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
   const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={tab === key && !covered} onClick={() => { setTab(key); if (key === 'chats' && atHome && !isMobile) onNewChat(); if (key === 'apps') onApps(); }} {...extra}/>;
@@ -56,12 +58,13 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
               <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm"/>} aria-label="New session" title="New session in this folder"><Plus/></DropdownMenuTrigger>
               <DropdownMenuContent className="w-44" align="end">
                 <DropdownMenuGroup>
-                  <DropdownMenuItem onClick={onNewChat}><MessageCircle/>New chat</DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onStart('claude')}><Asterisk/>Claude</DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onStart('codex')}><Code2/>Codex</DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onStart('opencode')}><Braces/>OpenCode</DropdownMenuItem>
-                  <DropdownMenuItem onClick={onTerminal}><SquareTerminal/>Terminal</DropdownMenuItem>
-                  <DropdownMenuItem onClick={onProject}><FolderPlus/>New project</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!!noChat} title={noChat || undefined} onClick={onNewChat}><MessageCircle/>New chat</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!!noChat} title={noChat || undefined} onClick={() => onStart('claude')}><Asterisk/>Claude</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!!noChat} title={noChat || undefined} onClick={() => onStart('codex')}><Code2/>Codex</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!!noChat} title={noChat || undefined} onClick={() => onStart('opencode')}><Braces/>OpenCode</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!!noTerminal} title={noTerminal || undefined} onClick={onTerminal}><SquareTerminal/>Terminal</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!!noChat} title={noChat || undefined} onClick={onProject}><FolderPlus/>New project</DropdownMenuItem>
+                  {(noChat || noTerminal) && <p className="px-2 py-1.5 text-xs text-muted-foreground">{noChat || noTerminal}</p>}
                 </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>}

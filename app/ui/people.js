@@ -99,7 +99,8 @@ export default function People({ onAsk }) {
     {data.people.map((p) => <Fragment key={p.id}><Row className="flex-wrap">
       <div className="min-w-0 flex-1 basis-40"><div className="truncate font-medium">{p.name || p.email}</div>{p.name && <div className="truncate text-xs text-muted-foreground">{p.email}</div>}</div>
       {p.suspended && <Badge variant="destructive">Suspended</Badge>}
-      <Badge variant="outline">{roleName(p.role)}</Badge>
+      {p.id === data.me || p.suspended ? <Badge variant="outline">{roleName(p.role)}</Badge>
+        : <Select value={p.role} onValueChange={(role) => act('people/role', { id: p.id, role })} items={ROLES}><SelectTrigger size="sm" disabled={busy} aria-label={`Role of ${p.email}`}><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}</SelectGroup></SelectContent></Select>}
       {p.twoStep && !p.suspended && p.id !== data.me && <Button size="sm" variant="ghost" disabled={busy} aria-label={`Reset two-step sign-in for ${p.email}`} onClick={() => resetTwoStep(p)}>Reset two-step</Button>}
       {!p.suspended && <Button size="sm" variant="ghost" disabled={busy} aria-label={`Password reset link for ${p.email}`} onClick={() => reset(p)}>Reset link</Button>}
       {p.id !== data.me && <>

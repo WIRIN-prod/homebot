@@ -8,13 +8,19 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import StatusDot from './status-dot';
 import KeyBar from './key-bar';
 import { tmux, W } from '../../lib/terminal/api';
+import { Refused, useWhy } from './me';
 
 const asks = (p) => p.prompt || p.agent?.state === 'blocked';
 const dotOf = (windows = []) => (windows.some((w) => (w.panes || []).some(asks)) ? 'asking' : windows.some((w) => w.running) ? 'running' : '');
 
 // goto: { window, pane } to show once connected, from the agent list or a notification
 // tabs: the open terminals' names, for a switcher where there is no workbench tab strip (phones); null hides it
-export default function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
+export default function Terminal(props) {
+  const why = useWhy('terminal');
+  return why ? <section className="flex size-full min-w-0 flex-col bg-background" aria-label="Terminal"><header className="flex min-h-12 items-center border-b px-2">{props.nav}</header><Refused>{why}</Refused></section> : <TerminalPane {...props}/>;
+}
+
+function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
   const host = useRef(null);
   const engine = useRef(null);
   const view = useRef(null);

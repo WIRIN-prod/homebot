@@ -1,15 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { requestIsAuthorized } from '../../../lib/auth';
+import { route } from '../../../lib/auth';
 import { classify, resolveInside } from '../../../lib/files';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const MAX_BYTES = 2 * 1024 * 1024;
 
-export async function GET(request) {
-  if (!requestIsAuthorized(request)) return NextResponse.json({ error: 'Sign in required.' }, { status: 401 });
+export const GET = route('files', async (request) => {
   try {
     const relative = new URL(request.url).searchParams.get('path') || '';
     const { target } = await resolveInside(relative);
@@ -26,4 +25,4 @@ export async function GET(request) {
     const status = error.status || (error.code === 'ENOENT' ? 404 : 500);
     return NextResponse.json({ error: status === 500 ? 'Could not read this file.' : error.message }, { status });
   }
-}
+});

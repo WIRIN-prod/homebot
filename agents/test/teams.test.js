@@ -234,7 +234,7 @@ test('the team routes answer the person signed in', { skip: !url }, async (t) =>
   const { db, admin, ann, teams } = await setup(t);
   const people = { admin, ann };
   const auth = { who: async (headers) => people[headers.cookie] && { ...people[headers.cookie], id: headers.cookie } };
-  const server = createServer({ hub: {}, workspace: {}, key: 'k'.repeat(16), auth, teams });
+  const server = createServer({ hub: {}, workspace: {}, key: 'k'.repeat(16), auth, db, teams });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const ask = async (who, route, body) => {
@@ -245,7 +245,7 @@ test('the team routes answer the person signed in', { skip: !url }, async (t) =>
   assert.equal((await ask('ann', '/api/teams', { name: 'Red' })).status, 403);
   const { id } = await ask('admin', '/api/teams', { name: 'Red' });
   assert.equal((await ask('admin', '/api/teams/rename', { id, name: 'Blue' })).status, 200);
-  assert.equal((await ask('ann', '/api/teams/members', { team: id, person: ann.user, role: 'admin' })).status, 404);
+  assert.equal((await ask('ann', '/api/teams/members', { team: id, person: ann.user, role: 'admin' })).status, 403);
   assert.equal((await ask('admin', '/api/teams/members', { team: id, person: ann.user, role: 'member' })).status, 200);
   assert.equal((await ask('ann', '/api/teams')).teams[0].name, 'Blue');
   assert.equal((await ask('admin', '/api/teams/members/remove', { team: id, person: ann.user })).status, 200);

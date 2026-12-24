@@ -37,7 +37,7 @@ export async function fresh(t) {
 }
 
 // organisation one: its admin, ann and dave in team Red, bob in team Blue, vic who views Red. Another organisation: eve, its admin.
-export async function setup(t, { board = false, apps: withApps = false } = {}) {
+export async function setup(t, { board = false, apps: withApps = false, server: more = {} } = {}) {
   const { at, drop } = await fresh();
   const db = createDb(at);
   await db.ready();
@@ -93,7 +93,7 @@ export async function setup(t, { board = false, apps: withApps = false } = {}) {
       pipelines: createPipelines({ projects: () => workspace.view().projects, apps, notices, homebot: 'http://gw', key: 'k'.repeat(20), ...await file('pipelines.json') }) };
   }
   const server = createServer({ hub, workspace, notices, key: KEY, auth, db, teams, identityKey: 'i'.repeat(32), library: folder('library'), uploads, ...kept,
-    ...(platform.apps ? { apps: platform.apps, gate: platform.gate, appOwners: platform.owners } : {}) });
+    ...(platform.apps ? { apps: platform.apps, gate: platform.gate, appOwners: platform.owners } : {}), ...more });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(async () => { server.closeAllConnections(); server.close(); hub.close(); await workspace.saved(); await db.close(); await drop(); });
   const own = { origin: 'https://home.test', 'x-forwarded-host': 'home.test' };
@@ -114,7 +114,7 @@ export async function setup(t, { board = false, apps: withApps = false } = {}) {
     await store.save(sent.chat, { provider: 'claude', cwd, title: text, created: Date.now() }, 'v1', [{ id: 'u', kind: 'user', text }]);
     return { sid: made.session.id, id: sent.chat };
   };
-  return { ...people, ...kept, ...platform, uploads, base, dbUrl: at, tables, runs, red, blue, people, db, sql, ask, json, status, chat, folder, dir, workspace, notices, store, hub };
+  return { ...people, ...kept, ...platform, server, teams, uploads, base, dbUrl: at, tables, runs, red, blue, people, db, sql, ask, json, status, chat, folder, dir, workspace, notices, store, hub };
 }
 
 export const project = (id, cwd, team) => ({ id, label: id, cwd, ...(team === undefined ? {} : { team }) });

@@ -15,7 +15,7 @@ import { createOpencode } from './opencode-server.js';
 import { createOpencodeConfig } from './opencode-config.js';
 import { createSettings } from './opencode-settings.js';
 import { guard, trust } from './opencode-trust.js';
-import { TOOL_ROUTES, toolKey, writeBridge, mcpBridge } from './homebot-tools.js';
+import { toolKey, writeBridge, mcpBridge } from './homebot-tools.js';
 import { opencodeProvider } from './opencode.js';
 import { createProviders } from './opencode-providers.js';
 import { board, fakeFlow, fakeProvider, fakeRun } from './fake.js';
@@ -47,6 +47,7 @@ import { createGate } from './gate.js';
 import { createAuth } from './auth.js';
 import { appsFor, createAppOwners } from './app-owners.js';
 import { createTeams } from './teams.js';
+import { allowed, may, OPEN, PERMISSIONS, reason, roleFor } from './permissions.js';
 import { createLive, handOver, owned, stopPerson } from './removal.js';
 import { terminalProxy } from './terminal-proxy.js';
 import { createMail, siteAddress } from './mail.js';
@@ -91,6 +92,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // with accounts, the database says who may see what: without it nothing owned is served
   const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
   const providers = opencode &&createProviders({ oc: opencode, config: opencodeConfig, tasks });
+  // asked at every request, so a changed role counts from the next one
+  const roleOf = (who) => { if (!db) throw fail(503, 'What you may do cannot be checked without the database.'); return roleFor(db, who); };
+  const refused = (permission) => Object.assign(fail(403, reason(permission)), { permission });
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
 
   // a tool call that waits for the person answers "still waiting" after `poll`, and the tool server asks again with the same askId,
@@ -134,52 +138,6 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   // the folders you work in, for what is set up per project
   const folders = (me) => { const w = workspace.view(); return [...new Set([...w.projects.filter(me.useProject), ...w.sessions.filter((s) => me.writeChat(s.chat, s))].map((x) => x.cwd).filter((c) => c && isFolder(c) && apart(c)))]; };
-  async function settings(req, res, url, name, me) {
-    if (req.method === 'GET') {
-      if (name === 'opencode') return send(res, 200, { ...opencodeConfig.read(url.searchParams.get('project') || '', folders(me)), folders: folders(me), settings: opencodeConfig.settings });
-      if (name === 'mcp') {
-        const found = await config.mcpList(folders(me));
-        return send(res, 200, { ...found, servers: [...found.servers, ...opencodeSettings.mcpRows(folders(me))], folders: folders(me) });
-      }
-      if (name === 'opencode/settings') return send(res, 200, { ...opencodeSettings.view(url.searchParams.get('project') || '', folders(me)), folders: folders(me) });
-      if (name === 'opencode/loaded') return send(res, 200, await opencodeSettings.loaded(url.searchParams.get('project') || '', folders(me)));
-      if (name === 'skills') return send(res, 200, { skills: config.skills(folders(me)) });
-      if (name === 'plugins') return send(res, 200, await config.plugins());
-      if (name === 'plugins/search') return send(res, 200, { plugins: await config.pluginSearch((url.searchParams.get('q') || '').slice(0, 100)) });
-    } else if (req.method === 'POST') {
-      const b = await body(req);
-      if (name.startsWith('mcp') && b.cwd && b.agent !== 'opencode' && !b.agents?.includes?.('opencode')) folder(b.cwd, me, true); // the CLI is started there
-      if (name === 'opencode') return send(res, 200, opencodeConfig.save(b.project || '', b.text, b.revision, folders(me)));
-      if (name === 'opencode/check') return send(res, 200, opencodeConfig.check(b.project || '', b.text, folders(me)));
-      if (name === 'opencode/add') return send(res, 200, opencodeConfig.add(b.project || '', b.text, b.key, folders(me)));
-      if (name === 'opencode/undo') return send(res, 200, opencodeConfig.undo(b.project || '', b.revision, folders(me)));
-      if (name === 'opencode/edit') return send(res, 200, opencodeConfig.edit(b.project || '', b.path, b.value, folders(me)));
-      if (name === 'opencode/settings') { opencodeSettings.save(b, folders(me)); return send(res, 200, {}); }
-      if (name === 'opencode/trust') { // only from this button: nothing an agent sends trusts a folder
-        if (!folders(me).includes(b.project)) throw fail(404, 'No project or chat uses that folder.');
-        trust(b.project);
-        return send(res, 200, {});
-      }
-      if (name === 'mcp') {
-        if (!Array.isArray(b.agents) || !b.agents.includes('opencode')) { await config.mcpAdd(b); return send(res, 200, {}); }
-        const others = b.agents.filter((a) => a !== 'opencode');
-        opencodeSettings.mcpAdd(b, folders(me), true); // refused before anything is added anywhere
-        if (others.length) await config.mcpAdd({ ...b, agents: others });
-        opencodeSettings.mcpAdd(b, folders(me));
-        return send(res, 200, {});
-      }
-      if (name === 'mcp/remove') {
-        if (b.agent === 'opencode') opencodeSettings.save({ section: 'mcp', op: 'remove', name: b.name, project: b.cwd }, folders(me));
-        else await config.mcpRemove(b);
-        return send(res, 200, {});
-      }
-      if (name === 'mcp/check') return send(res, 200, { servers: await config.mcpCheck(String(b.cwd || '')) });
-      if (name === 'plugins') { await config.pluginDo(b); await hub.reload(); return send(res, 200, {}); }
-      if (name === 'reload') return send(res, 200, { chats: await hub.reload() });
-    }
-    throw fail(404, 'Not found.');
-  }
-
   // an agent's app tools act as whoever its chat is, and what they make is their team's in a team's project
   if (auth && apps) hub.guardApps(async (key) => {
     const chat = key && workspace.chatOwner(key);
@@ -247,14 +205,13 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (!me.user) return s;
     const project = workspace.view().projects.find((p) => p.id === s.project);
     const write = me.writeChat(s.chat, s);
-    return { ...s, ...(write ? {} : { readOnly: true, ask: undefined, resume: undefined }), ...(s.team ? { shared: true } : {}), ...(me.mine(s) && project?.team && !boardOnly(s) ? { canShare: true } : {}) };
+    return { ...s, ...(write ? {} : { readOnly: true, ask: undefined, resume: undefined }), ...(s.team ? { shared: true } : {}), ...(write && me.mine(s) && project?.team && !boardOnly(s) ? { canShare: true } : {}) };
   };
   const chatsFor = (me, chats) => chats.filter((c) => !onBoard(c.id) && me.seeChat(c.id)).map((c) => (me.writeChat(c.id) ? c : { ...c, readOnly: true }));
 
   // signing in: what Caddy lets through without a session, so these check for themselves that Homebot's own page asks
   async function signIn(req, res, action) {
     if (req.method === 'GET' && action === 'state') return send(res, 200, { setUp: await auth.setUp(), mail: auth.mails, step: await auth.owes(req.headers) });
-    if (req.method !== 'POST' || !['login', 'setup', 'logout', 'invitation', 'join', 'forgot', 'reset', 'two-step', 'two-step/start', 'two-step/confirm'].includes(action)) throw fail(404, 'Not found.');
     if (!sameOrigin(req.headers.origin, req.headers['x-forwarded-host'] ?? req.headers.host)) throw fail(403, 'That request did not come from Homebot.');
     const cookie = (value, age) => res.setHeader('set-cookie', `${COOKIE_NAME}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`);
     if (action === 'logout') {
@@ -278,24 +235,27 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   // Caddy's forward_auth, for every way in but apps' own addresses (/gate). ?prefect: its screens. ?pages: the reader, which also shows the
   // sign-in page, so it is let through without a name.
-  async function whoIs(req, res, pages, prefect) {
-    let who = null;
-    try { who = await auth.who(req.headers); } catch (e) { if (!pages) throw e; }
+  async function whoIs(req, res, pages, prefect, terminal) {
+    let who = null, can = [];
+    try {
+      who = await auth.who(req.headers);
+      if (who) can = allowed(await roleOf(who));
+    } catch (e) { if (!pages) throw e; who = null; }
     if (!pages) {
       const h = (name) => req.headers[name];
       // Prefect's screens show every app it runs, whosever
       if (who && prefect && !(await access(who)).runsServer) throw fail(403, 'Only an organisation administrator can see Prefect.');
       const { status, error } = terminalAccess({ signedIn: !!who, uri: h('x-forwarded-uri') || '', method: h('x-forwarded-method') || 'GET', origin: h('origin'), host: h('x-forwarded-host') ?? h('host') });
       if (error) throw fail(status, error);
+      if (terminal && !can.includes('terminal')) throw refused('terminal');
     }
-    res.writeHead(200, who ? { [IDENTITY_HEADER]: signIdentity(who, identityKey) } : {});
+    res.writeHead(200, who ? { [IDENTITY_HEADER]: signIdentity({ ...who, can }, identityKey) } : {});
     res.end();
   }
 
   // your own account: name, password, and where you are signed in
   async function account(req, res, action, who) {
     if (req.method === 'GET' && !action) return send(res, 200, await auth.account(who));
-    if (req.method !== 'POST' || !['name', 'password', 'sessions/end', 'sessions/end-others'].includes(action)) throw fail(404, 'Not found.');
     const b = await body(req, 4096, fail(413, 'That request is too large.'));
     const others = () => live.cut((it) => it.user === who.user && it.session !== who.id);
     if (action === 'name') await auth.setName(who, b);
@@ -306,6 +266,15 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   }
 
   // removing, suspending and restoring people, and what becomes of what they owned. auth.js refuses anyone but an administrator.
+  // what a role change stops or lets go on again, as removing does
+  async function setRole(who, id, role) {
+    const was = await auth.setRole(who, id, role);
+    const parts = { live, workspace, tasks, apps, owners: appOwners };
+    await appOwners?.adopt();
+    if (role === 'viewer') await stopPerson(id, parts, 'Its owner may now only look.');
+    else { live.cut((it) => it.user === id); if (was === 'viewer') workspace.resumeFor?.(id); }
+  }
+
   async function person(req, res, action, who) {
     const b = await body(req), id = String(b.id), parts = { live, workspace, tasks, apps, owners: appOwners };
     await appOwners?.adopt();
@@ -323,381 +292,458 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   const mayAttach = async (files, mine, who) => (who && appOwners ? appOwners.ownUploads(who, files, mine.owner) : files);
 
-  async function route(req, res) {
-    const url = new URL(req.url, 'http://agents'), given = digest(req.headers.authorization || '');
-    // the OpenCode plugin's key opens the tool routes and nothing else
-    if (!crypto.timingSafeEqual(given, expected) && !(TOOL_ROUTES.test(url.pathname) && crypto.timingSafeEqual(given, tools))) throw fail(401, 'Wrong key.');
-    const get = req.method === 'GET', post = req.method === 'POST';
-    let asked;
-    const me = () => (asked ||= access(who));
-    if (gate) { // apps' own addresses: Caddy asks /gate about every request, and sends a sign-in by way of /open-app
-      const reply = ({ status, headers, body: text }) => { res.writeHead(status, headers); res.end(text); };
-      if (url.pathname === '/gate') return reply(await gate.check(req.headers));
-      if (url.pathname === '/open-app' && get) return reply(await gate.open(url.searchParams, req.headers));
-    }
-    const hook = post && apps && url.pathname.match(/^\/hook\/([^/]+)\/([^/]+)$/); // Caddy's /hooks/*, the one way in without signing in
-    if (hook) return send(res, 202, await apps.hooked(hook[1], hook[2], (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8')));
-    if (auth && get && url.pathname === '/auth') return whoIs(req, res, url.searchParams.has('pages'), url.searchParams.has('prefect'));
-    if (auth && url.pathname.startsWith('/api/auth/')) return signIn(req, res, url.pathname.slice('/api/auth/'.length));
-    // the key says it came by way of Caddy; this says who sent it. Agents' tools come with the key alone.
-    let who = null;
-    if (auth && !TOOL_ROUTES.test(url.pathname) && !(who = await auth.who(req.headers))) throw fail(403, 'Sign in again.');
-    if (auth && url.pathname === '/api/people' && get) {
+  // every path this service answers, each with the permission it takes. permissions.js says which roles have it.
+  const routes = [];
+  const on = (method, at, permission, handler) => {
+    if (!PERMISSIONS.includes(permission) && !OPEN.includes(permission)) throw new Error(`${method} ${at} has no permission`);
+    routes.push({ method, path: at, permission, handler, match: new RegExp(`^${at.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`) });
+  };
+  const get = (at, permission, handler) => on('GET', at, permission, handler);
+  const post = (at, permission, handler) => on('POST', at, permission, handler);
+  const args = (b) => (b.args && typeof b.args === 'object' ? b.args : {});
+
+  // apps' own addresses: Caddy asks /gate about every request, and sends a sign-in by way of /open-app
+  const reply = (res, { status, headers, body: text }) => { res.writeHead(status, headers); res.end(text); };
+  if (gate) {
+    on('*', '/gate', 'public', async ({ req, res }) => reply(res, await gate.check(req.headers)));
+    get('/open-app', 'public', async ({ req, res, url }) => reply(res, await gate.open(url.searchParams, req.headers)));
+  }
+  // Caddy's /hooks/*, the one way in without signing in
+  if (apps) post('/hook/:app/:token', 'public', async ({ req, res, params }) => send(res, 202, await apps.hooked(params.app, params.token, (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8'))));
+  if (auth) {
+    get('/auth', 'public', ({ req, res, url }) => whoIs(req, res, url.searchParams.has('pages'), url.searchParams.has('prefect'), url.searchParams.has('terminal')));
+    get('/api/auth/state', 'public', ({ req, res }) => signIn(req, res, 'state'));
+    for (const action of ['login', 'setup', 'logout', 'invitation', 'join', 'forgot', 'reset', 'two-step', 'two-step/start', 'two-step/confirm']) post(`/api/auth/${action}`, 'public', ({ req, res }) => signIn(req, res, action));
+
+    get('/api/account', 'account', ({ req, res, who }) => account(req, res, '', who));
+    for (const action of ['name', 'password', 'sessions/end', 'sessions/end-others']) post(`/api/account/${action}`, 'account', ({ req, res, who }) => account(req, res, action, who));
+    get('/api/two-step', 'account', async ({ res, who }) => send(res, 200, await auth.twoStep(who)));
+    const from = (req) => ({ address: String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim() });
+    post('/api/two-step/off', 'account', async ({ req, res, who }) => send(res, 200, await auth.twoStepOff(who, await body(req), from(req)) || {}));
+    post('/api/two-step/codes', 'account', async ({ req, res, who }) => send(res, 200, await auth.recoveryCodes(who, await body(req), from(req))));
+
+    get('/api/people', 'people', async ({ res, who }) => {
       const { removed, ...found } = await auth.people(who);
       await appOwners?.adopt();
-      return send(res, 200, { ...found, left: removed.map((p) => ({ ...p, owns: owned(p.id, { workspace, tasks, owners: appOwners }) })).filter((p) => p.owns) });
-    }
-    const act = auth && post && url.pathname.match(/^\/api\/people\/(remove|suspend|restore|data)$/);
-    if (act) return person(req, res, act[1], who);
-    if (auth && (url.pathname === '/api/account' || url.pathname.startsWith('/api/account/'))) return account(req, res, url.pathname.slice('/api/account/'.length), who);
-    if (teams && url.pathname === '/api/teams' && get) return send(res, 200, await teams.list(who));
-    const team = teams && post && url.pathname.match(/^\/api\/teams(?:\/(rename|archive|members|members\/remove))?$/);
-    if (team) {
-      const change = { rename: teams.rename, archive: teams.archive, members: teams.setMember, 'members/remove': teams.removeMember }[team[1]] || teams.create;
+      send(res, 200, { ...found, left: removed.map((p) => ({ ...p, owns: owned(p.id, { workspace, tasks, owners: appOwners }) })).filter((p) => p.owns) });
+    });
+    for (const action of ['remove', 'suspend', 'restore', 'data']) post(`/api/people/${action}`, 'people', ({ req, res, who }) => person(req, res, action, who));
+    post('/api/people/role', 'people', async ({ req, res, who }) => { const b = await body(req); await setRole(who, String(b.id), b.role); send(res, 200, {}); });
+    post('/api/people/reset-link', 'people', async ({ req, res, who }) => send(res, 200, await auth.resetLink(who, String((await body(req)).id))));
+    post('/api/people/reset-two-step', 'people', async ({ req, res, who }) => { const id = String((await body(req)).id); await auth.resetTwoStep(who, id); live.cut((it) => it.user === id); send(res, 200, {}); });
+    post('/api/two-step/require', 'people', async ({ req, res, who }) => { await auth.requireTwoStep(who, (await body(req)).on); send(res, 200, {}); });
+    post('/api/invitations', 'people', async ({ req, res, who }) => send(res, 200, await auth.invite(who, await body(req))));
+    post('/api/invitations/cancel', 'people', async ({ req, res, who }) => { await auth.cancelInvitation(who, String((await body(req)).id)); send(res, 200, {}); });
+  }
+  if (teams) {
+    get('/api/teams', 'see', async ({ res, who }) => send(res, 200, await teams.list(who)));
+    const change = (at, permission, what, members) => post(at, permission, async ({ req, res, who }) => {
       const b = await body(req);
-      const done = await change(who, b);
-      if (team[1]?.startsWith('members')) live.cut((it) => it.user === b.person); // what they may read changed: their streams are checked anew
-      return send(res, 200, done || {});
+      const done = await teams[what](who, b);
+      if (members) live.cut((it) => it.user === b.person); // what they may read changed: their streams are checked anew
+      send(res, 200, done || {});
+    });
+    change('/api/teams', 'people', 'create');
+    change('/api/teams/rename', 'people', 'rename');
+    change('/api/teams/archive', 'people', 'archive');
+    change('/api/teams/members', 'team.members', 'setMember', true);
+    change('/api/teams/members/remove', 'team.members', 'removeMember', true);
+  }
+
+  if (opencode) {
+    get('/api/opencode/status', 'see', ({ res }) => send(res, 200, opencode.status()));
+    post('/api/opencode/install', 'providers', ({ res }) => { opencode.install().catch((e) => console.error(e.message)); send(res, 200, opencode.status()); }); // a long download: the page watches the status
+    post('/api/opencode/restart', 'providers', async ({ res }) => { await opencode.restart(); send(res, 200, opencode.status()); });
+    get('/api/opencode/providers', 'providers', async ({ res }) => send(res, 200, await providers.list()));
+    get('/api/opencode/providers/known', 'providers', async ({ res }) => send(res, 200, await providers.known()));
+    get('/api/opencode/providers/uses', 'providers', async ({ res, url }) => send(res, 200, await providers.uses(url.searchParams.get('id') || '')));
+    for (const [what, call] of Object.entries({ save: (b) => providers.save(b), test: (b) => providers.test(b), models: (b) => providers.readModels(b), remove: (b) => providers.remove(String(b.id || '')), default: (b) => providers.setDefault(b.model) })) {
+      post(`/api/opencode/providers/${what}`, 'providers', async ({ res, input }) => send(res, 200, await call(await input())));
     }
-    if (auth && url.pathname === '/api/people/reset-link' && post) return send(res, 200, await auth.resetLink(who, String((await body(req)).id)));
-    if (auth && url.pathname === '/api/people/reset-two-step' && post) { const id = String((await body(req)).id); await auth.resetTwoStep(who, id); live.cut((it) => it.user === id); return send(res, 200, {}); }
-    if (auth && url.pathname === '/api/two-step' && get) return send(res, 200, await auth.twoStep(who));
-    if (auth && url.pathname === '/api/two-step/require' && post) { await auth.requireTwoStep(who, (await body(req)).on); return send(res, 200, {}); }
-    if (auth && ['/api/two-step/off', '/api/two-step/codes'].includes(url.pathname) && post) {
-      const from = { address: String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim() };
-      return send(res, 200, await (url.pathname.endsWith('off') ? auth.twoStepOff : auth.recoveryCodes)(who, await body(req), from) || {});
-    }
-    if (auth && url.pathname === '/api/invitations' && post) return send(res, 200, await auth.invite(who, await body(req)));
-    if (auth && url.pathname === '/api/invitations/cancel' && post) { await auth.cancelInvitation(who, String((await body(req)).id)); return send(res, 200, {}); }
-    if (url.pathname.startsWith('/api/opencode/') && opencode) {
-      const action = url.pathname.slice('/api/opencode/'.length);
-      if (get && action === 'status') return send(res, 200, opencode.status());
-      if (post && action === 'install') { opencode.install().catch((e) => console.error(e.message)); return send(res, 200, opencode.status()); } // a long download: the page watches the status
-      if (post && action === 'restart') { await opencode.restart(); return send(res, 200, opencode.status()); }
-      if (get && action === 'providers') return send(res, 200, await providers.list());
-      if (get && action === 'providers/known') return send(res, 200, await providers.known());
-      if (get && action === 'providers/uses') return send(res, 200, await providers.uses(url.searchParams.get('id') || ''));
-      if (post && action.startsWith('providers/')) {
-        const b = await body(req), what = action.slice('providers/'.length);
-        if (what === 'save') return send(res, 200, await providers.save(b));
-        if (what === 'test') return send(res, 200, await providers.test(b));
-        if (what === 'models') return send(res, 200, await providers.readModels(b));
-        if (what === 'remove') return send(res, 200, await providers.remove(String(b.id || '')));
-        if (what === 'default') return send(res, 200, await providers.setDefault(b.model));
-        const s = providers.signins; // a pasted code is in b: it goes nowhere but to these
+    // a pasted code is in b: it goes nowhere but to these
+    for (const [what, call] of Object.entries({ 'signin/start': (s, b) => s.start(b), 'signin/status': (s, b) => s.status(b), 'signin/complete': (s, b) => s.complete(b), 'signin/cancel': (s, b) => s.cancel(b),
+      'accounts/activate': (s, b) => s.activate(String(b.id || '')), 'accounts/remove': (s, b) => s.removeAccount(String(b.id || '')) })) {
+      post(`/api/opencode/providers/${what}`, 'providers', async ({ res, input }) => {
+        const b = await input();
         if (b.directory && !folders().includes(b.directory)) throw fail(404, 'No project or chat uses that folder.');
         if (b.directory) guard(b.directory);
-        if (['signin/start', 'signin/status', 'signin/complete', 'signin/cancel'].includes(what)) return send(res, 200, await s[what.slice('signin/'.length)](b));
-        if (what === 'accounts/activate') return send(res, 200, await s.activate(String(b.id || '')));
-        if (what === 'accounts/remove') return send(res, 200, await s.removeAccount(String(b.id || '')));
-      }
+        send(res, 200, await call(providers.signins, b));
+      });
     }
-    if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length), await me());
-    if (url.pathname === '/api/chats' && get) { const l = await hub.list(), mine = await me(); return send(res, 200, { ...l, chats: chatsFor(mine, l.chats) }); } // past conversations; a ticket's and a workflow's are on the board
-    if (url.pathname === '/api/chats/search' && get) { const mine = await me(), found = await hub.search(url.searchParams.get('q') || '', who); return send(res, 200, { chats: chatsFor(mine, found) }); }
-    if (url.pathname === '/api/build' && get) {
-      const mine = await me(), p = workspace.view().projects.find((x) => x.id === url.searchParams.get('project') && mine.seeProject(x));
-      return send(res, 200, { build: p?.cwd ? latestBuild(p.cwd, p.build) : null });
-    }
-    if (url.pathname === '/api/workspace' && get) { // the chats of a ticket's run come apart from yours
-      const mine = await me(), w = workspace.view();
-      const open = w.sessions.filter((s) => mine.seeChat(s.chat, s)).map((s) => shown(mine, s));
-      return send(res, 200, { ...w, projects: w.projects.filter(mine.seeProject), schedules: w.schedules.filter(mine.seeSchedule), ready: ready(), sessions: open.filter((s) => !boardOnly(s)), steps: open.filter(boardOnly), tickets: boardFor(mine), notices: notices.list().filter(mine.seeNotice) });
-    }
-    if (url.pathname === '/api/notices' && get) { // the Android app asks by itself while its page is closed or asleep
-      const after = url.searchParams.get('after');
-      const board = boardFor(await me()), mine = await me(); // the board first: looking at it is what adds its notices
-      const agents = [...board, ...workspace.view().sessions.filter((s) => mine.seeChat(s.chat, s))].map((x) => ({ key: x.id, state: x.state === 'needs' ? 'blocked' : x.state }));
-      return send(res, 200, forApp({ after: after === null ? null : Number(after), off: (url.searchParams.get('off') || '').split(',') }, notices.list().filter(mine.seeNotice), agents));
-    }
-    if (url.pathname === '/api/uploads' && post) {
-      const data = await bytes(req);
-      const file = saveUpload(uploads, url.searchParams.get('name') || 'file', data);
-      if (who) await appOwners?.addUpload(who, file);
-      return send(res, 200, { path: file, size: data.length });
-    }
-    if (url.pathname === '/api/catalog' && get) return send(res, 200, await hub.catalog(url.searchParams.get('provider'), folder(url.searchParams.get('cwd'), await me())));
-    if (url.pathname === '/api/usage' && get) return send(res, 200, { windows: await hub.usage(url.searchParams.get('provider')) });
-    if (url.pathname === '/api/files' && get) return send(res, 200, { files: await findFiles(folder(url.searchParams.get('cwd'), await me()), (url.searchParams.get('q') || '').slice(0, 200)) });
-    if (url.pathname === '/api/changes' && get) return send(res, 200, await changes(folder(url.searchParams.get('cwd'), await me())));
-    if (url.pathname === '/api/git' && get) { // asked for whatever folder is on screen: one that is not yours simply shows no git
-      const cwd = there(url.searchParams.get('cwd'));
-      return send(res, 200, known(cwd, await me()) ? await repo(cwd) : { repo: false });
-    }
-    if (url.pathname === '/api/memory' && get) { // read-only, and only for folders you work in
-      const cwd = path.resolve(url.searchParams.get('cwd') || '/');
-      if (!places(await me()).some((x) => path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
-      return send(res, 200, await readMemory(home, cwd));
-    }
-    if (url.pathname === '/api/memory' && post) { // edit a memory or a rule file, by name from the list above
-      const b = await body(req);
-      const cwd = path.resolve(String(b.cwd || '/'));
-      if (!places(await me(), true).some((x) => path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
-      await writeMemory(home, cwd, { file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, remove: b.remove === true });
-      return send(res, 200, await readMemory(home, cwd));
-    }
-    if (url.pathname === '/api/diff' && get) return send(res, 200, await diffOf(folder(url.searchParams.get('cwd'), await me()), url.searchParams.get('source') || 'uncommitted', url.searchParams.get('sha') || ''));
-    if (url.pathname === '/api/git/message' && post) return send(res, 200, { message: await suggestMessage(folder((await body(req)).cwd, await me()), helpers.ask) });
-    if (url.pathname === '/api/git/commit' && post) { const b = await body(req); await commitAll(folder(b.cwd, await me(), true), b.message, String(b.state || '')); return send(res, 200, await repo(b.cwd)); }
-    if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd, await me(), true), String(b.branch || '')) }); }
-    if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode));
-    if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'), await me())) });
-    if (url.pathname === '/api/git/prs' && get) return send(res, 200, { pulls: await openPulls(folder(url.searchParams.get('cwd'), await me())) });
-    if (url.pathname === '/api/git/pr/detail' && get) {
-      const cwd = folder(url.searchParams.get('cwd'), await me());
-      const found = await prDetail(cwd, url.searchParams.get('pr') || '');
-      // a ticket's pull request into main: merging it starts its project's pipeline
-      const project = tasks?.projectOfPr(found.url), starts = project && pipelines?.startsOn(project);
-      return send(res, 200, { ...found, pipeline: starts && (await repo(cwd)).main === found.base ? starts : '' });
-    }
-    if (url.pathname === '/api/git/pr/merge' && post) { // on GitHub only: this folder's branch stays as it is
-      const b = await body(req);
-      const done = await mergePullRequest(folder(b.cwd, await me(), true), { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || ''), base: String(b.base || '') });
-      tasks?.merged(done.url, done.base);
-      return send(res, 200, done);
-    }
-    if (url.pathname.startsWith('/api/git/') && post && ['switch', 'push', 'pull'].includes(url.pathname.slice(9))) {
-      const action = url.pathname.slice(9);
-      const b = await body(req);
-      const found = await repo(folder(b.cwd, await me(), true));
-      const inside = (cwd) => cwd === found.root || cwd?.startsWith(`${found.root}/`);
-      // an agent in the middle of editing must not have the files changed under it (a push changes nothing, so it may go)
-      if (action !== 'push' && found.repo && workspace.view().sessions.some((s) => (s.state === 'working' || s.state === 'needs') && inside(s.cwd))) throw fail(409, `A chat is working in this folder. ${action === 'switch' ? 'Switch' : 'Pull'} when it has finished.`);
-      if (action === 'switch') await switchBranch(b.cwd, String(b.branch || ''));
-      else if (action === 'push') await pushBranch(b.cwd, String(b.branch || ''));
-      else await pullBranch(b.cwd);
-      return send(res, 200, await repo(b.cwd));
-    }
-    if (url.pathname === '/api/shell' && post) { // `!command` in a chat box
-      const b = await body(req);
-      if (typeof b.command !== 'string' || !b.command.trim() || b.command.length > 4000) throw fail(400, 'Write a command after the !.');
-      return send(res, 200, await shell(b.command, folder(b.cwd, await me(), true)));
-    }
-    if ((url.pathname === '/api/terminal/run' || url.pathname === '/api/terminal/read') && post) { // the agent's terminal tools
-      const b = await body(req);
-      return longPoll(res, b.askId, () => hub.terminal(String(b.term), url.pathname.slice(14), { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }));
-    }
-    const ui = url.pathname.match(/^\/api\/ui\/(\w{1,40})$/);
-    if (ui && post) { // the agent's UI tools
-      const b = await body(req, 3_000_000, fail(400, 'data: images can be up to 2 MB in total per call. Send more calls, or use files from the chat folder.')); // room for 2 MB as base64; the model is told the limit
-      return send(res, 200, { text: await hub.ui(String(b.term), ui[1], b.args && typeof b.args === 'object' ? b.args : {}) }); // never waits: an ask_* answer comes as the next message
-    }
-    if (url.pathname === '/api/apps/tool' && post) { // the agent's app tools
-      const b = await body(req);
-      return longPoll(res, b.askId, () => hub.appTool(String(b.term), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}));
-    }
-    if (url.pathname === '/api/tickets/tool' && post && tasks) { // the agent's ticket tools
-      const b = await body(req);
-      return longPoll(res, b.askId, () => tasks.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {})); // ticket_create may wait for the person's yes
-    }
-    if (url.pathname.startsWith('/api/workflows/') && drafts) { // workflows being changed, in the editor and the chat beside it
-      const [, , , id, action] = url.pathname.split('/').map(decodeURIComponent);
-      // the person's own draft, of a workflow on the board named (their own without one)
-      const whose = async (write) => { const mine = await me(), user = workspace.personKey(mine.user); return { user, scope: myBoard(mine, url.searchParams.get('board') ?? user, write) }; };
-      if (get && id === 'options') return send(res, 200, await drafts.options((await whose()).scope));
-      if (post && id === 'tool') { const b = await body(req); return send(res, 200, { text: await drafts.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) }); }
-      if (get && action === 'draft') return send(res, 200, drafts.view(id, await whose()));
-      if (post && action === 'draft') { const b = await body(req), at = await whose(true); return send(res, 200, b.undo ? drafts.undo(id, at) : b.drop ? drafts.drop(id, at) : drafts.edit(id, b, at)); }
-      if (post && action === 'chat') { const b = await body(req); const session = drafts.chat(id, { again: b.again === true }, await whose(true)); if (who) workspace.own(session.id, who.user); return send(res, 200, { session }); }
-    }
-    if (url.pathname.startsWith('/api/ticket-draft') && ticketDrafts) { // the New ticket form's draft and the chat beside it
-      const action = url.pathname.slice('/api/ticket-draft'.length);
-      const user = async () => workspace.personKey((await me()).user);
-      if (get && !action) return send(res, 200, ticketDrafts.view(await user()));
-      if (post && !action) { const b = await body(req); return send(res, 200, b.drop ? ticketDrafts.drop(await user()) : ticketDrafts.edit(b, await user())); }
-      if (post && action === '/chat') { const b = await body(req); useProject(await me(), String(b.project || '')); const session = ticketDrafts.chat(String(b.project || ''), { again: b.again === true }, await user()); if (who) workspace.own(session.id, who.user); return send(res, 200, { session }); }
-      if (post && action === '/tool') { const b = await body(req); return send(res, 200, { text: await ticketDrafts.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) }); }
-    }
-    if (url.pathname.startsWith('/api/apps') && apps) { // the Apps screen
-      const mine = appsFor(apps, await me(), appOwners);
-      const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | [id] | [id, 'run'] ...
-      const window = Number(url.searchParams.get('seconds'));
-      if (get && !parts.length) return send(res, 200, { apps: await mine.list() });
-      if (get && parts[0] === 'overview') return send(res, 200, await mine.overview(window || 86400));
-      // Prefect's own screens: the Board's flow and the apps not moved yet
-      if (get && parts[0] === 'runs') return send(res, 200, parts[1] ? await mine.old.runDetail(parts[1]) : await mine.old.runs(window || 604800, url.searchParams.get('flow') || ''));
-      if (get && parts[0] === 'flows') return send(res, 200, { flows: await mine.old.flows() });
-      if (get && parts.length === 3 && parts[1] === 'runs') return send(res, 200, mine.runOf(parts[0], parts[2]));
-      if (get && parts.length === 1) return send(res, 200, await mine.get(parts[0]));
-      if (get && parts.length === 2 && parts[1] === 'canvas') return send(res, 200, mine.canvas(parts[0], url.searchParams.get('run') || ''));
-      if (post && parts.length === 2) {
-        const [id, action] = parts, b = await body(req);
-        if (action === 'run') return send(res, 200, await mine.run(id, b.parameters, b.flow && String(b.flow)));
-        const change = {
-          secrets: () => mine.setSecret(id, String(b.name), b.remove ? '' : String(b.value || '') || null),
-          settings: () => mine.settings(id, b.settings),
-          pause: () => mine.pause(id, b.paused === true),
-          mute: () => mine.mute(id, b.muted === true),
-          hook: () => mine.hook(id, b.on === true),
-          schedule: () => mine.schedule(id, String(b.flow || 'run'), { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }),
-          start: () => mine.start(id),
-          back: () => mine.back(id, Number(b.version), b.data === 'copy'),
-          awake: () => mine.awake(id, b.on === true),
-          anyone: () => mine.anyone(id, b.on === true),
-          devices: () => mine.devices(id, b.devices ?? null),
-          claude: () => mine.claude(id, b.on === true, b.limit),
-          ...(mine.share ? { share: () => mine.share(id, b.on === true) } : {}),
-          delete: () => mine.remove(id),
-        };
-        if (Object.hasOwn(change, action)) { await change[action](); return send(res, 200, {}); }
-      }
-    }
-    if (url.pathname.startsWith('/api/pipelines') && pipelines) {
-      const [id = '', action = ''] = url.pathname.split('/').slice(3).map(decodeURIComponent);
-      const mine = await me();
-      // a pipeline's steps and its deploy are for whoever runs the project; a run is its project's
-      const mayRun = (project) => { myWork(mine, project, false, 'run'); if (!mine.runsWork(project)) throw fail(403, 'Only whose project it is, or who leads its team, can do that.'); };
-      if (get && !id) {
-        const project = url.searchParams.get('project') || '';
-        if (project) { myWork(mine, project, false, 'project'); return send(res, 200, pipelines.view(project)); }
-        const v = pipelines.view();
-        return send(res, 200, { pipelines: Object.fromEntries(Object.entries(v.pipelines).filter(([p]) => mine.seeWork(p))), runs: v.runs.filter((r) => mine.seeWork(r.project)) });
-      }
-      if (post && !id) { const b = await body(req); mayRun(String(b.project || '')); return send(res, 200, { steps: pipelines.savePipeline(String(b.project || ''), b.steps) }); }
-      if (post && id === 'start' && !action) { const project = String((await body(req)).project || ''); myWork(mine, project, true, 'project'); return send(res, 200, { run: pipelines.startByHand(project) }); }
-      const project = pipelines.projectOf(id);
-      myWork(mine, project, post && action !== 'ok', 'run');
-      if (get && !action) return send(res, 200, await pipelines.detail(id, { step: url.searchParams.get('step') || '', ok: url.searchParams.has('ok') }));
-      if (post && action === 'ok') { mayRun(project); return send(res, 200, { run: await pipelines.ok(id, await body(req)) }); }
-      if (post && action === 'stop') return send(res, 200, { run: await pipelines.stop(id) });
-      if (post && action === 'again') return send(res, 200, { run: pipelines.again(id) });
-    }
-    if (url.pathname.startsWith('/api/tasks') && tasks) { // the Tasks screen
-      const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // [] | ['workflows'] | [id, 'stop'] ...
-      // each ticket carries the state of its pipeline run
-      const runs = pipelines?.byTicket() || {};
-      const mine = await me();
-      const listed = async () => { const v = await boards(mine, who); return { ...v, tasks: v.tasks.map((t) => ({ ...t, run: runs[t.id] })) }; };
-      if (get && !parts.length) return send(res, 200, await listed());
-      if (get && parts.length === 1) { myWork(mine, tasks.projectOf(parts[0]), false, 'ticket'); return send(res, 200, { ...tasks.detail(parts[0]), run: runs[parts[0]] }); }
-      if (post && !parts.length) { const b = await body(req); useProject(mine, b.project); return send(res, 200, { task: await tasks.add(b, 'you', who?.user) }); }
-      if (post && parts[0] === 'workflows') {
-        const b = await body(req), scope = myBoard(mine, String(b.scope ?? workspace.personKey(mine.user)), true);
-        if (b.remove) { tasks.removeWorkflow(String(b.remove), scope); drafts?.forget(String(b.remove), scope); }
-        else drafts?.drop(tasks.saveWorkflow(b.workflow, scope).id, { user: workspace.personKey(mine.user), scope });
-        return send(res, 200, await listed());
-      }
-      if (post && parts[0] === 'board') { const b = await body(req); tasks.saveBoard(b.board, myBoard(mine, String(b.scope ?? workspace.personKey(mine.user)), true)); return send(res, 200, await listed()); }
-      if (post && parts.length === 2) {
-        const b = await body(req);
-        myWork(mine, tasks.projectOf(parts[0]), true, 'ticket');
-        // what sets a run going makes it theirs, so that removing them stops it
-        if (who && ['move', 'approve', 'answer', 'continue'].includes(parts[1])) tasks.startedBy(parts[0], who.user);
-        if (parts[1] === 'edit') {
-          const fields = b.fields && typeof b.fields === 'object' ? b.fields : {};
-          useProject(mine, fields.project);
-          return send(res, 200, { task: tasks.edit(parts[0], fields) });
-        }
-        if (parts[1] === 'move') return send(res, 200, { task: await tasks.move(parts[0], String(b.column || '')) });
-        if (parts[1] === 'approve') return send(res, 200, await tasks.approve(parts[0], String(b.step || '')));
-        if (parts[1] === 'answer') return send(res, 200, { task: await tasks.answer(parts[0], String(b.step || ''), b.answers) });
-        if (parts[1] === 'continue') return send(res, 200, { task: await tasks.resume(parts[0], b.note ?? '') });
-        if (parts[1] === 'stop') { tasks.stop(parts[0]); return send(res, 200, {}); }
-        if (parts[1] === 'remove') { tasks.remove(parts[0]); return send(res, 200, {}); }
-      }
-    }
-    if (url.pathname === '/api/schedules' && post) {
-      const b = await body(req), mine = await me(), w = workspace.view();
-      if (b.remove) {
-        if (w.schedules.some((x) => x.id === b.remove && !mine.seeSchedule(x))) throw fail(404, 'That is not scheduled any more.');
-        workspace.removeSchedule(String(b.remove));
-        return send(res, 200, {});
-      }
-      if (b.chat) myChat(mine, String(b.chat), true);
-      else if (w.projects.some((p) => p.id === b.project && !mine.useProject(p))) throw fail(400, 'Choose a project that has a folder.');
-      const schedule = await workspace.addSchedule({ project: String(b.project || ''), provider: String(b.provider || ''), chat: String(b.chat || ''), text: b.text, at: b.at, repeat: b.repeat, mode: b.mode });
-      if (who) workspace.ownSchedule(schedule.id, who.user);
-      return send(res, 200, { schedule });
-    }
-    if (url.pathname === '/api/projects' && post) {
-      const { projects } = await body(req);
-      if (Array.isArray(projects)) for (const p of projects) ownFolder(p?.cwd);
-      workspace.saveProjects(mergeProjects(await me(), workspace.view().projects, projects));
+  }
+
+  // what the agents are set up with: still one set of files for everyone (part 6 gives each their own), so a change
+  // that is not held to one project is a change for everyone, and takes `providers`
+  const project = (url) => url.searchParams.get('project') || '';
+  const reads = (name, read) => get(`/api/config/${name}`, 'tools', async ({ res, url, me }) => send(res, 200, await read(url, folders(await me()))));
+  const writes = (name, permission, write) => post(`/api/config/${name}`, permission, async ({ res, input, me, need }) => send(res, 200, await write(await input(), await me(), need) ?? {}));
+  reads('opencode', (url, mine) => ({ ...opencodeConfig.read(project(url), mine), folders: mine, settings: opencodeConfig.settings }));
+  reads('mcp', async (url, mine) => { const found = await config.mcpList(mine); return { ...found, servers: [...found.servers, ...opencodeSettings.mcpRows(mine)], folders: mine }; });
+  reads('opencode/settings', (url, mine) => ({ ...opencodeSettings.view(project(url), mine), folders: mine }));
+  reads('opencode/loaded', (url, mine) => opencodeSettings.loaded(project(url), mine));
+  reads('skills', (url, mine) => ({ skills: config.skills(mine) }));
+  reads('plugins', () => config.plugins());
+  reads('plugins/search', async (url) => ({ plugins: await config.pluginSearch((url.searchParams.get('q') || '').slice(0, 100)) }));
+  const file = (name, change) => writes(name, 'tools', async (b, me, need) => { if (!b.project) await need('providers'); return change(b, folders(me)); });
+  file('opencode', (b, mine) => opencodeConfig.save(b.project || '', b.text, b.revision, mine));
+  file('opencode/add', (b, mine) => opencodeConfig.add(b.project || '', b.text, b.key, mine));
+  file('opencode/undo', (b, mine) => opencodeConfig.undo(b.project || '', b.revision, mine));
+  file('opencode/edit', (b, mine) => opencodeConfig.edit(b.project || '', b.path, b.value, mine));
+  file('opencode/settings', (b, mine) => { opencodeSettings.save(b, mine); });
+  writes('opencode/check', 'tools', (b, me) => opencodeConfig.check(b.project || '', b.text, folders(me)));
+  writes('opencode/trust', 'tools', (b, me) => { // only from this button: nothing an agent sends trusts a folder
+    if (!folders(me).includes(b.project)) throw fail(404, 'No project or chat uses that folder.');
+    trust(b.project);
+  });
+  // the CLI is started in the folder a server is for
+  const started = (b, me) => { if (b.cwd && b.agent !== 'opencode' && !b.agents?.includes?.('opencode')) folder(b.cwd, me, true); };
+  writes('mcp', 'tools', async (b, me, need) => {
+    if (!(b.cwd && b.scope === 'local' && !b.agents?.includes?.('codex'))) await need('providers'); // Codex has no other place
+    started(b, me);
+    if (!Array.isArray(b.agents) || !b.agents.includes('opencode')) return void await config.mcpAdd(b);
+    const others = b.agents.filter((a) => a !== 'opencode');
+    opencodeSettings.mcpAdd(b, folders(me), true); // refused before anything is added anywhere
+    if (others.length) await config.mcpAdd({ ...b, agents: others });
+    opencodeSettings.mcpAdd(b, folders(me));
+  });
+  writes('mcp/remove', 'tools', async (b, me, need) => {
+    if (!(b.cwd && (b.agent === 'opencode' || (b.agent === 'claude' && ['local', 'project'].includes(b.scope))))) await need('providers');
+    started(b, me);
+    if (b.agent === 'opencode') opencodeSettings.save({ section: 'mcp', op: 'remove', name: b.name, project: b.cwd }, folders(me));
+    else await config.mcpRemove(b);
+  });
+  writes('mcp/check', 'tools', async (b, me) => { started(b, me); return { servers: await config.mcpCheck(String(b.cwd || '')) }; });
+  writes('plugins', 'providers', async (b) => { await config.pluginDo(b); await hub.reload(); });
+  writes('reload', 'providers', async () => ({ chats: await hub.reload() }));
+
+  // past conversations; a ticket's and a workflow's are on the board
+  get('/api/chats', 'see', async ({ res, me }) => { const l = await hub.list(), mine = await me(); send(res, 200, { ...l, chats: chatsFor(mine, l.chats) }); });
+  get('/api/chats/search', 'see', async ({ res, url, me, who }) => { const mine = await me(), found = await hub.search(url.searchParams.get('q') || '', who); send(res, 200, { chats: chatsFor(mine, found) }); });
+  get('/api/build', 'see', async ({ res, url, me }) => {
+    const mine = await me(), p = workspace.view().projects.find((x) => x.id === url.searchParams.get('project') && mine.seeProject(x));
+    send(res, 200, { build: p?.cwd ? latestBuild(p.cwd, p.build) : null });
+  });
+  get('/api/workspace', 'see', async ({ res, me }) => { // the chats of a ticket's run come apart from yours
+    const mine = await me(), w = workspace.view();
+    const open = w.sessions.filter((s) => mine.seeChat(s.chat, s)).map((s) => shown(mine, s));
+    send(res, 200, { ...w, projects: w.projects.filter(mine.seeProject), schedules: w.schedules.filter(mine.seeSchedule), ready: ready(), sessions: open.filter((s) => !boardOnly(s)), steps: open.filter(boardOnly), tickets: boardFor(mine), notices: notices.list().filter(mine.seeNotice),
+      // what the screens disable, and the words they say why with
+      ...(mine.user ? { me: { role: mine.role, why: Object.fromEntries(PERMISSIONS.filter((p) => !mine.can(p)).map((p) => [p, reason(p)])) } } : {}) });
+  });
+  get('/api/notices', 'see', async ({ res, url, me }) => { // the Android app asks by itself while its page is closed or asleep
+    const after = url.searchParams.get('after');
+    const board = boardFor(await me()), mine = await me(); // the board first: looking at it is what adds its notices
+    const agents = [...board, ...workspace.view().sessions.filter((s) => mine.seeChat(s.chat, s))].map((x) => ({ key: x.id, state: x.state === 'needs' ? 'blocked' : x.state }));
+    send(res, 200, forApp({ after: after === null ? null : Number(after), off: (url.searchParams.get('off') || '').split(',') }, notices.list().filter(mine.seeNotice), agents));
+  });
+  post('/api/uploads', 'chat', async ({ req, res, url, who }) => {
+    const data = await bytes(req);
+    const file = saveUpload(uploads, url.searchParams.get('name') || 'file', data);
+    if (who) await appOwners?.addUpload(who, file);
+    send(res, 200, { path: file, size: data.length });
+  });
+  const inFolder = async (url, me) => folder(url.searchParams.get('cwd'), await me());
+  get('/api/catalog', 'see', async ({ res, url, me }) => send(res, 200, await hub.catalog(url.searchParams.get('provider'), await inFolder(url, me))));
+  get('/api/usage', 'see', async ({ res, url }) => send(res, 200, { windows: await hub.usage(url.searchParams.get('provider')) }));
+  get('/api/usage/history', 'cost.all', async ({ res, url }) => send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode)));
+  get('/api/files', 'files', async ({ res, url, me }) => send(res, 200, { files: await findFiles(await inFolder(url, me), (url.searchParams.get('q') || '').slice(0, 200)) }));
+  get('/api/changes', 'files', async ({ res, url, me }) => send(res, 200, await changes(await inFolder(url, me))));
+  get('/api/git', 'files', async ({ res, url, me }) => { // asked for whatever folder is on screen: one that is not yours simply shows no git
+    const cwd = there(url.searchParams.get('cwd'));
+    send(res, 200, known(cwd, await me()) ? await repo(cwd) : { repo: false });
+  });
+  get('/api/memory', 'tools', async ({ res, url, me }) => { // read-only, and only for folders you work in
+    const cwd = path.resolve(url.searchParams.get('cwd') || '/');
+    if (!places(await me()).some((x) => path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
+    send(res, 200, await readMemory(home, cwd));
+  });
+  post('/api/memory', 'tools', async ({ res, input, me }) => { // edit a memory or a rule file, by name from the list above
+    const b = await input();
+    const cwd = path.resolve(String(b.cwd || '/'));
+    if (!places(await me(), true).some((x) => path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
+    await writeMemory(home, cwd, { file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, remove: b.remove === true });
+    send(res, 200, await readMemory(home, cwd));
+  });
+
+  get('/api/diff', 'files', async ({ res, url, me }) => send(res, 200, await diffOf(await inFolder(url, me), url.searchParams.get('source') || 'uncommitted', url.searchParams.get('sha') || '')));
+  get('/api/git/pr', 'files', async ({ res, url, me }) => send(res, 200, { pr: await pullRequest(await inFolder(url, me)) }));
+  get('/api/git/prs', 'files', async ({ res, url, me }) => send(res, 200, { pulls: await openPulls(await inFolder(url, me)) }));
+  get('/api/git/pr/detail', 'files', async ({ res, url, me }) => {
+    const cwd = await inFolder(url, me);
+    const found = await prDetail(cwd, url.searchParams.get('pr') || '');
+    // a ticket's pull request into main: merging it starts its project's pipeline
+    const project = tasks?.projectOfPr(found.url), starts = project && pipelines?.startsOn(project);
+    send(res, 200, { ...found, pipeline: starts && (await repo(cwd)).main === found.base ? starts : '' });
+  });
+  post('/api/git/message', 'chat', async ({ res, input, me }) => send(res, 200, { message: await suggestMessage(folder((await input()).cwd, await me()), helpers.ask) }));
+  post('/api/git/commit', 'chat', async ({ res, input, me }) => { const b = await input(); await commitAll(folder(b.cwd, await me(), true), b.message, String(b.state || '')); send(res, 200, await repo(b.cwd)); });
+  post('/api/git/pr/create', 'chat', async ({ res, input, me }) => { const b = await input(); send(res, 200, { url: await createPullRequest(folder(b.cwd, await me(), true), String(b.branch || '')) }); });
+  post('/api/git/pr/merge', 'deploy', async ({ res, input, me }) => { // on GitHub only: this folder's branch stays as it is
+    const b = await input();
+    const done = await mergePullRequest(folder(b.cwd, await me(), true), { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || ''), base: String(b.base || '') });
+    tasks?.merged(done.url, done.base);
+    send(res, 200, done);
+  });
+  for (const action of ['switch', 'push', 'pull']) post(`/api/git/${action}`, 'chat', async ({ res, input, me }) => {
+    const b = await input();
+    const found = await repo(folder(b.cwd, await me(), true));
+    const inside = (cwd) => cwd === found.root || cwd?.startsWith(`${found.root}/`);
+    // an agent in the middle of editing must not have the files changed under it (a push changes nothing, so it may go)
+    if (action !== 'push' && found.repo && workspace.view().sessions.some((s) => (s.state === 'working' || s.state === 'needs') && inside(s.cwd))) throw fail(409, `A chat is working in this folder. ${action === 'switch' ? 'Switch' : 'Pull'} when it has finished.`);
+    if (action === 'switch') await switchBranch(b.cwd, String(b.branch || ''));
+    else if (action === 'push') await pushBranch(b.cwd, String(b.branch || ''));
+    else await pullBranch(b.cwd);
+    send(res, 200, await repo(b.cwd));
+  });
+  post('/api/shell', 'terminal', async ({ res, input, me }) => { // `!command` in a chat box
+    const b = await input();
+    if (typeof b.command !== 'string' || !b.command.trim() || b.command.length > 4000) throw fail(400, 'Write a command after the !.');
+    send(res, 200, await shell(b.command, folder(b.cwd, await me(), true)));
+  });
+
+  // the agents' own tools: their key, and the chat they name (#113 gives them permissions)
+  for (const what of ['run', 'read']) post(`/api/terminal/${what}`, 'tool', async ({ res, input }) => { // the terminal tools
+    const b = await input();
+    await longPoll(res, b.askId, () => hub.terminal(String(b.term), what, { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }));
+  });
+  post('/api/ui/:name', 'tool', async ({ req, res, params }) => { // the UI tools
+    if (!/^\w{1,40}$/.test(params.name)) throw fail(404, 'Not found.');
+    const b = await body(req, 3_000_000, fail(400, 'data: images can be up to 2 MB in total per call. Send more calls, or use files from the chat folder.')); // room for 2 MB as base64; the model is told the limit
+    send(res, 200, { text: await hub.ui(String(b.term), params.name, args(b)) }); // never waits: an ask_* answer comes as the next message
+  });
+  post('/api/apps/tool', 'tool', async ({ res, input }) => { // the app tools
+    const b = await input();
+    await longPoll(res, b.askId, () => hub.appTool(String(b.term), String(b.tool), args(b)));
+  });
+  if (tasks) post('/api/tickets/tool', 'tool', async ({ res, req }) => { // the ticket tools
+    const b = await body(req);
+    await longPoll(res, b.askId, () => tasks.tool(hub.chatOf(String(b.term)), String(b.tool), args(b))); // ticket_create may wait for the person's yes
+  });
+  if (drafts) { // workflows being changed, in the editor and the chat beside it
+    post('/api/workflows/tool', 'tool', async ({ req, res }) => { const b = await body(req); send(res, 200, { text: await drafts.tool(hub.chatOf(String(b.term)), String(b.tool), args(b)) }); });
+    // the person's own draft, of a workflow on the board named (their own without one)
+    const whose = async (url, me, write) => { const mine = await me(), user = workspace.personKey(mine.user); return { user, scope: myBoard(mine, url.searchParams.get('board') ?? user, write) }; };
+    get('/api/workflows/options', 'work', async ({ res, url, me }) => send(res, 200, await drafts.options((await whose(url, me)).scope)));
+    get('/api/workflows/:id/draft', 'work', async ({ res, url, me, params }) => send(res, 200, drafts.view(params.id, await whose(url, me))));
+    post('/api/workflows/:id/draft', 'work', async ({ res, url, me, input, params }) => { const b = await input(), at = await whose(url, me, true); send(res, 200, b.undo ? drafts.undo(params.id, at) : b.drop ? drafts.drop(params.id, at) : drafts.edit(params.id, b, at)); });
+    post('/api/workflows/:id/chat', 'work', async ({ res, url, me, who, input, params }) => { const b = await input(); const session = drafts.chat(params.id, { again: b.again === true }, await whose(url, me, true)); if (who) workspace.own(session.id, who.user); send(res, 200, { session }); });
+  }
+  if (ticketDrafts) { // the New ticket form's draft and the chat beside it
+    const user = async (me) => workspace.personKey((await me()).user);
+    get('/api/ticket-draft', 'work', async ({ res, me }) => send(res, 200, ticketDrafts.view(await user(me))));
+    post('/api/ticket-draft', 'work', async ({ res, me, input }) => { const b = await input(); send(res, 200, b.drop ? ticketDrafts.drop(await user(me)) : ticketDrafts.edit(b, await user(me))); });
+    post('/api/ticket-draft/chat', 'work', async ({ res, me, who, input }) => { const b = await input(); useProject(await me(), String(b.project || '')); const session = ticketDrafts.chat(String(b.project || ''), { again: b.again === true }, await user(me)); if (who) workspace.own(session.id, who.user); send(res, 200, { session }); });
+    post('/api/ticket-draft/tool', 'tool', async ({ req, res }) => { const b = await body(req); send(res, 200, { text: await ticketDrafts.tool(hub.chatOf(String(b.term)), String(b.tool), args(b)) }); });
+  }
+
+  if (apps) { // the Apps screen
+    const mine = async (me) => appsFor(apps, await me(), appOwners);
+    const view = (at, permission, read) => get(`/api/apps${at}`, permission, async ({ res, url, me, params }) => send(res, 200, await read(await mine(me), params, url, Number(url.searchParams.get('seconds')))));
+    view('', 'see', async (a) => ({ apps: await a.list() }));
+    view('/overview', 'see', (a, p, url, window) => a.overview(window || 86400));
+    // Prefect's own screens: the Board's flow and the apps not moved yet
+    view('/runs', 'server', (a, p, url, window) => a.old.runs(window || 604800, url.searchParams.get('flow') || ''));
+    view('/runs/:run', 'server', (a, p) => a.old.runDetail(p.run));
+    view('/flows', 'server', async (a) => ({ flows: await a.old.flows() }));
+    view('/:id', 'see', (a, p) => a.get(p.id));
+    view('/:id/canvas', 'see', (a, p, url) => a.canvas(p.id, url.searchParams.get('run') || ''));
+    view('/:id/runs/:run', 'see', (a, p) => a.runOf(p.id, p.run));
+    const act = (action, permission, change) => post(`/api/apps/:id/${action}`, permission, async ({ res, me, input, params }) => {
+      const b = await input(), a = await mine(me);
+      send(res, 200, await change(a, params.id, b) ?? {});
+    });
+    const done = (action, permission, change) => act(action, permission, async (a, id, b) => { await change(a, id, b); });
+    act('run', 'apps', (a, id, b) => a.run(id, b.parameters, b.flow && String(b.flow)));
+    done('secrets', 'secrets', (a, id, b) => a.setSecret(id, String(b.name), b.remove ? '' : String(b.value || '') || null));
+    done('settings', 'apps', (a, id, b) => a.settings(id, b.settings));
+    done('pause', 'apps', (a, id, b) => a.pause(id, b.paused === true));
+    done('mute', 'apps', (a, id, b) => a.mute(id, b.muted === true));
+    done('hook', 'apps', (a, id, b) => a.hook(id, b.on === true));
+    done('schedule', 'apps', (a, id, b) => a.schedule(id, String(b.flow || 'run'), { cron: String(b.cron || ''), timezone: String(b.timezone || 'UTC') }));
+    done('start', 'apps', (a, id) => a.start(id));
+    done('back', 'apps', (a, id, b) => a.back(id, Number(b.version), b.data === 'copy'));
+    done('awake', 'apps', (a, id, b) => a.awake(id, b.on === true));
+    done('anyone', 'apps.network', (a, id, b) => a.anyone(id, b.on === true));
+    done('devices', 'apps.network', (a, id, b) => a.devices(id, b.devices ?? null));
+    done('claude', 'apps', (a, id, b) => a.claude(id, b.on === true, b.limit));
+    done('share', 'apps', (a, id, b) => { if (!a.share) throw fail(404, 'Not found.'); return a.share(id, b.on === true); });
+    done('delete', 'apps', (a, id) => a.remove(id));
+  }
+
+  if (pipelines) {
+    // a pipeline's steps and its deploy are for whoever runs the project; a run is its project's
+    const mayRun = (mine, project) => { myWork(mine, project, false, 'run'); if (!mine.runsWork(project)) throw fail(403, 'Only whose project it is, or who leads its team, can do that.'); };
+    get('/api/pipelines', 'see', async ({ res, url, me }) => {
+      const mine = await me(), at = url.searchParams.get('project') || '';
+      if (at) { myWork(mine, at, false, 'project'); return send(res, 200, pipelines.view(at)); }
+      const v = pipelines.view();
+      send(res, 200, { pipelines: Object.fromEntries(Object.entries(v.pipelines).filter(([p]) => mine.seeWork(p))), runs: v.runs.filter((r) => mine.seeWork(r.project)) });
+    });
+    post('/api/pipelines', 'deploy', async ({ res, me, input }) => { const b = await input(); mayRun(await me(), String(b.project || '')); send(res, 200, { steps: pipelines.savePipeline(String(b.project || ''), b.steps) }); });
+    post('/api/pipelines/start', 'work', async ({ res, me, input }) => { const at = String((await input()).project || ''); myWork(await me(), at, true, 'project'); send(res, 200, { run: pipelines.startByHand(at) }); });
+    const runOf = async (me, id, write) => { const mine = await me(), at = pipelines.projectOf(id); myWork(mine, at, write, 'run'); return { mine, at }; };
+    get('/api/pipelines/:id', 'see', async ({ res, url, me, params }) => { await runOf(me, params.id); send(res, 200, await pipelines.detail(params.id, { step: url.searchParams.get('step') || '', ok: url.searchParams.has('ok') })); });
+    post('/api/pipelines/:id/ok', 'deploy', async ({ res, me, input, params }) => { const { mine, at } = await runOf(me, params.id); mayRun(mine, at); send(res, 200, { run: await pipelines.ok(params.id, await input()) }); });
+    post('/api/pipelines/:id/stop', 'work', async ({ res, me, params }) => { await runOf(me, params.id, true); send(res, 200, { run: await pipelines.stop(params.id) }); });
+    post('/api/pipelines/:id/again', 'work', async ({ res, me, params }) => { await runOf(me, params.id, true); send(res, 200, { run: pipelines.again(params.id) }); });
+  }
+
+  if (tasks) { // the Tasks screen
+    // each ticket carries the state of its pipeline run
+    const runs = () => pipelines?.byTicket() || {};
+    const listed = async (mine, who) => { const v = await boards(mine, who), of = runs(); return { ...v, tasks: v.tasks.map((t) => ({ ...t, run: of[t.id] })) }; };
+    const scopeOf = (mine, b) => myBoard(mine, String(b.scope ?? workspace.personKey(mine.user)), true);
+    get('/api/tasks', 'see', async ({ res, me, who }) => send(res, 200, await listed(await me(), who)));
+    get('/api/tasks/:id', 'see', async ({ res, me, params }) => { myWork(await me(), tasks.projectOf(params.id), false, 'ticket'); send(res, 200, { ...tasks.detail(params.id), run: runs()[params.id] }); });
+    post('/api/tasks', 'work', async ({ res, me, who, input }) => { const b = await input(); useProject(await me(), b.project); send(res, 200, { task: await tasks.add(b, 'you', who?.user) }); });
+    post('/api/tasks/workflows', 'work', async ({ res, me, who, input }) => {
+      const b = await input(), mine = await me(), scope = scopeOf(mine, b);
+      if (b.remove) { tasks.removeWorkflow(String(b.remove), scope); drafts?.forget(String(b.remove), scope); }
+      else drafts?.drop(tasks.saveWorkflow(b.workflow, scope).id, { user: workspace.personKey(mine.user), scope });
+      send(res, 200, await listed(mine, who));
+    });
+    post('/api/tasks/board', 'work', async ({ res, me, who, input }) => { const b = await input(), mine = await me(); tasks.saveBoard(b.board, scopeOf(mine, b)); send(res, 200, await listed(mine, who)); });
+    const act = (action, change) => post(`/api/tasks/:id/${action}`, 'work', async ({ res, me, who, input, params }) => {
+      const b = await input(), mine = await me();
+      myWork(mine, tasks.projectOf(params.id), true, 'ticket');
+      // what sets a run going makes it theirs, so that removing them stops it
+      if (who && ['move', 'approve', 'answer', 'continue'].includes(action)) tasks.startedBy(params.id, who.user);
+      send(res, 200, await change(params.id, b, mine));
+    });
+    act('edit', (id, b, mine) => { const fields = args({ args: b.fields }); useProject(mine, fields.project); return { task: tasks.edit(id, fields) }; });
+    act('move', async (id, b) => ({ task: await tasks.move(id, String(b.column || '')) }));
+    act('approve', (id, b) => tasks.approve(id, String(b.step || '')));
+    act('answer', async (id, b) => ({ task: await tasks.answer(id, String(b.step || ''), b.answers) }));
+    act('continue', async (id, b) => ({ task: await tasks.resume(id, b.note ?? '') }));
+    act('stop', (id) => { tasks.stop(id); return {}; });
+    act('remove', (id) => { tasks.remove(id); return {}; });
+  }
+
+  post('/api/schedules', 'chat', async ({ res, me, who, input }) => {
+    const b = await input(), mine = await me(), w = workspace.view();
+    if (b.remove) {
+      if (w.schedules.some((x) => x.id === b.remove && !mine.seeSchedule(x))) throw fail(404, 'That is not scheduled any more.');
+      workspace.removeSchedule(String(b.remove));
       return send(res, 200, {});
     }
-    if (url.pathname === '/api/sessions' && post) {
-      let b = await body(req);
-      if (b.chat && !CHAT_RE.test(b.chat)) throw fail(400, 'Bad request.');
-      const mine = await me();
-      if (!b.chat) { ownFolder(b.cwd); useProject(mine, b.project); }
-      else myChat(mine, b.chat, true);
-      if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd, mine, true), String(b.worktreeName || '')) }; // its own branch and folder
-      const made = b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null, by: who?.user });
-      if (who) workspace.own(made.id, who.user);
-      return send(res, 200, { session: made });
-    }
-    const session = url.pathname.match(/^\/api\/sessions\/(s_\w{1,40})(?:\/(send|close|fork|resume))?$/);
-    if (session && post) {
-      const [, id, action] = session;
-      const b = await body(req), mine = await me();
-      mySession(mine, id);
-      if (who) workspace.own(id, who.user);
-      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: await mayAttach(uploaded(uploads, b.files), mine, who), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
-      if (action === 'resume') {
-        if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.');
-        await workspace.resume(id, b.action);
-        return send(res, 200, {});
-      }
-      if (action === 'fork') return send(res, 200, { session: await workspace.fork(id, { before: b.before && String(b.before), side: !!b.side, by: who?.user }) });
-      if (action === 'close') { workspace.closeSession(id); return send(res, 200, {}); }
-      if (b.shared !== undefined) {
-        const s = workspace.view().sessions.find((x) => x.id === id);
-        if (typeof b.shared !== 'boolean' || boardOnly(s)) throw fail(400, 'Bad request.');
-        if (!mine.mine(s)) throw fail(403, 'Only whoever started a chat can share it.');
-      }
-      if (b.project !== undefined) useProject(mine, b.project);
-      const changed = workspace.updateSession(id, b);
-      if (b.shared !== undefined) {
-        workspace.share(id, b.shared);
-        if (!b.shared) live.cut((it) => it.chat === changed.chat && it.user !== who?.user);
-      }
-      return send(res, 200, { session: changed });
-    }
-    const m = url.pathname.match(new RegExp(`^/api/chats/(${CHAT})/(events|inside|older|last|stop|answer|unqueue|restart|control)$`));
-    if (!m) throw fail(404, 'Not found.');
-    const [, id, action] = m;
-    myChat(await me(), id, !['events', 'inside', 'older', 'last'].includes(action));
-    if (action === 'events' && get) {
-      const queued = [];
-      let write = (e) => queued.push(e);
-      const stop = await hub.subscribe(id, (e) => write(e));
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-      res.flushHeaders();
-      write =(e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
-      queued.forEach(write);
-      // a stream does not outlive its sign-in: closed at once when that is ended here, and otherwise within a ping
-      const ping = () => res.write(': ping\n\n');
-      const timer = !who && setInterval(ping, streamCheck);
-      const release = who ? live.hold(who, () => res.end(), ping, id) : () => clearInterval(timer);
-      res.on('close', () => { release(); stop(); });
-      return;
-    }
-    if (action === 'last' && get) return send(res, 200, { text: await hub.last(id) });
-    if (action === 'older' && get) return send(res, 200, await hub.older(id, url.searchParams.get('before') || ''));
-    if (action === 'inside' && get) return send(res, 200, { items: await hub.inside(id, url.searchParams.get('parent') || '') });
-    if (!post) throw fail(404, 'Not found.');
-    const b = await body(req);
-    if (action === 'stop') return send(res, 200, hub.stop(id));
-    if (action === 'unqueue') hub.unqueue(id, String(b.queueId));
-    if (action === 'restart') await hub.restart(id);
-    if (action === 'control') {
-      if (!ACTIONS.includes(b.action)) throw fail(400, 'That is not supported.');
-      return send(res, 200, { result: await hub.control(id, b.action, b.args) ?? null });
-    }
-    if (action === 'answer') {
-      if (!['allow', 'always', 'deny'].includes(b.decision)) throw fail(400, 'Bad answer.');
-      const answers = Object.fromEntries(Object.entries(b.answers || {}).filter(([, v]) => Array.isArray(v) && v.every((x) => typeof x === 'string')));
-      hub.answer(id, String(b.askId), { decision: b.decision, answers });
-    }
+    if (b.chat) myChat(mine, String(b.chat), true);
+    else if (w.projects.some((p) => p.id === b.project && !mine.useProject(p))) throw fail(400, 'Choose a project that has a folder.');
+    const schedule = await workspace.addSchedule({ project: String(b.project || ''), provider: String(b.provider || ''), chat: String(b.chat || ''), text: b.text, at: b.at, repeat: b.repeat, mode: b.mode });
+    if (who) workspace.ownSchedule(schedule.id, who.user);
+    send(res, 200, { schedule });
+  });
+  post('/api/projects', 'chat', async ({ res, me, input }) => {
+    const { projects } = await input();
+    if (Array.isArray(projects)) for (const p of projects) ownFolder(p?.cwd);
+    workspace.saveProjects(mergeProjects(await me(), workspace.view().projects, projects));
     send(res, 200, {});
+  });
+  post('/api/sessions', 'chat', async ({ res, me, who, input }) => {
+    let b = await input();
+    if (b.chat && !CHAT_RE.test(b.chat)) throw fail(400, 'Bad request.');
+    const mine = await me();
+    if (!b.chat) { ownFolder(b.cwd); useProject(mine, b.project); }
+    else myChat(mine, b.chat, true);
+    if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd, mine, true), String(b.worktreeName || '')) }; // its own branch and folder
+    const made = b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null, by: who?.user });
+    if (who) workspace.own(made.id, who.user);
+    send(res, 200, { session: made });
+  });
+  // an open session, as the person who may write in it
+  const session = (action, handle) => post(`/api/sessions/:sid${action && `/${action}`}`, 'chat', async (c) => {
+    const id = c.params.sid;
+    if (!/^s_\w{1,40}$/.test(id)) throw fail(404, 'Not found.');
+    const b = await c.input(), mine = await c.me();
+    mySession(mine, id);
+    if (c.who) workspace.own(id, c.who.user);
+    send(c.res, 200, await handle(id, b, mine, c.who));
+  });
+  session('send', async (id, b, mine, who) => workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: await mayAttach(uploaded(uploads, b.files), mine, who), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
+  session('resume', async (id, b) => { if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.'); await workspace.resume(id, b.action); return {}; });
+  session('fork', async (id, b, mine, who) => ({ session: await workspace.fork(id, { before: b.before && String(b.before), side: !!b.side, by: who?.user }) }));
+  session('close', (id) => { workspace.closeSession(id); return {}; });
+  session('', (id, b, mine, who) => {
+    if (b.shared !== undefined) {
+      const s = workspace.view().sessions.find((x) => x.id === id);
+      if (typeof b.shared !== 'boolean' || boardOnly(s)) throw fail(400, 'Bad request.');
+      if (!mine.mine(s)) throw fail(403, 'Only whoever started a chat can share it.');
+    }
+    if (b.project !== undefined) useProject(mine, b.project);
+    const changed = workspace.updateSession(id, b);
+    if (b.shared !== undefined) {
+      workspace.share(id, b.shared);
+      if (!b.shared) live.cut((it) => it.chat === changed.chat && it.user !== who?.user);
+    }
+    return { session: changed };
+  });
+
+  const chatRoute = (method, action, permission, handle) => on(method, `/api/chats/:id/${action}`, permission, async (c) => {
+    const { id } = c.params;
+    if (!new RegExp(`^${CHAT}$`).test(id)) throw fail(404, 'Not found.');
+    myChat(await c.me(), id, method === 'POST');
+    await handle(id, c);
+  });
+  chatRoute('GET', 'events', 'see', async (id, { res, who }) => {
+    const queued = [];
+    let write = (e) => queued.push(e);
+    const stop = await hub.subscribe(id, (e) => write(e));
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+    res.flushHeaders();
+    write = (e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
+    queued.forEach(write);
+    // a stream does not outlive its sign-in: closed at once when that is ended here, and otherwise within a ping
+    const ping = () => res.write(': ping\n\n');
+    const timer = !who && setInterval(ping, streamCheck);
+    const release = who ? live.hold(who, () => res.end(), ping, id) : () => clearInterval(timer);
+    res.on('close', () => { release(); stop(); });
+  });
+  chatRoute('GET', 'last', 'see', async (id, { res }) => send(res, 200, { text: await hub.last(id) }));
+  chatRoute('GET', 'older', 'see', async (id, { res, url }) => send(res, 200, await hub.older(id, url.searchParams.get('before') || '')));
+  chatRoute('GET', 'inside', 'see', async (id, { res, url }) => send(res, 200, { items: await hub.inside(id, url.searchParams.get('parent') || '') }));
+  chatRoute('POST', 'stop', 'chat', async (id, { res, input }) => { await input(); send(res, 200, hub.stop(id)); });
+  chatRoute('POST', 'unqueue', 'chat', async (id, { res, input }) => { hub.unqueue(id, String((await input()).queueId)); send(res, 200, {}); });
+  chatRoute('POST', 'restart', 'chat', async (id, { res, input }) => { await input(); await hub.restart(id); send(res, 200, {}); });
+  chatRoute('POST', 'control', 'chat', async (id, { res, input }) => {
+    const b = await input();
+    if (!ACTIONS.includes(b.action)) throw fail(400, 'That is not supported.');
+    send(res, 200, { result: await hub.control(id, b.action, b.args) ?? null });
+  });
+  chatRoute('POST', 'answer', 'chat', async (id, { res, input }) => {
+    const b = await input();
+    if (!['allow', 'always', 'deny'].includes(b.decision)) throw fail(400, 'Bad answer.');
+    const given = Object.fromEntries(Object.entries(b.answers || {}).filter(([, v]) => Array.isArray(v) && v.every((x) => typeof x === 'string')));
+    hub.answer(id, String(b.askId), { decision: b.decision, answers: given });
+    send(res, 200, {});
+  });
+
+  async function route(req, res) {
+    const url = new URL(req.url, 'http://agents'), given = digest(req.headers.authorization || '');
+    let params;
+    const found = routes.find((r) => (r.method === req.method || r.method === '*') && (params = r.match.exec(url.pathname)));
+    // the OpenCode plugin's key opens the tool routes and nothing else
+    if (!crypto.timingSafeEqual(given, expected) && !(found?.permission === 'tool' && crypto.timingSafeEqual(given, tools))) throw fail(401, 'Wrong key.');
+    params = Object.fromEntries(Object.entries((found && params.groups) || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
+    if (found?.permission === 'public') return found.handler({ req, res, url, params });
+    // the key says it came by way of Caddy; this says who sent it. Agents' tools come with the key alone.
+    let who = null;
+    if (auth && found?.permission !== 'tool' && !(who = await auth.who(req.headers))) throw fail(403, 'Sign in again.');
+    if (!found) throw fail(404, 'Not found.'); // what is not listed is refused
+    let role, asked;
+    const need = async (permission) => { if (who && !may(await (role ||= roleOf(who)), permission)) throw refused(permission); };
+    if (!['account', 'tool'].includes(found.permission)) await need(found.permission);
+    const me = () => (asked ||= access(who));
+    // the body; asking for Auto mode in it takes that permission too
+    const input = async () => { const b = await body(req); if (b?.mode === 'auto') await need('auto'); return b; };
+    await found.handler({ req, res, url, params, who, me, need, input });
   }
 
   const server = http.createServer((req, res) => route(req, res).catch((e) => {
     if (!e.status) console.error(e);
     if (res.headersSent) return res.end();
-    send(res, e.status || 500, { error: e.status ? e.message : `Something went wrong: ${e.message}` });
+    send(res, e.status || 500, { error: e.status ? e.message : `Something went wrong: ${e.message}`, permission: e.permission });
   }));
   const terminal = terminalProxy({ at: terminals, auth, live, trusted: (given) => crypto.timingSafeEqual(digest(`Bearer ${given || ''}`), expected) });
+  Object.assign(server, { routes, register: on });
   server.on('upgrade', (req, socket, head) => terminal(req, socket, head).catch((e) => { console.error(e); socket.destroy(); }));
   return server;
 }

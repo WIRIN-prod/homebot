@@ -1,15 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { requestIsAuthorized } from '../../../lib/auth';
+import { route } from '../../../lib/auth';
 import { classify, OMIT_DIRS, resolveInside } from '../../../lib/files';
 import { skipInSearch } from '../../../lib/whole-disk';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(request) {
-  if (!requestIsAuthorized(request)) return NextResponse.json({ error: 'Sign in required.' }, { status: 401 });
+export const GET = route('files', async (request) => {
   const query = (new URL(request.url).searchParams.get('q') || '').trim().toLocaleLowerCase();
   if (query.length < 2) return NextResponse.json({ results: [], scanned: 0 });
   if (query.length > 100) return NextResponse.json({ error: 'Search is too long.' }, { status: 400 });
@@ -47,4 +46,4 @@ export async function GET(request) {
   } catch {
     return NextResponse.json({ error: 'Search could not finish.' }, { status: 500 });
   }
-}
+});

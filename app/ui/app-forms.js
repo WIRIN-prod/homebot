@@ -132,7 +132,7 @@ export function Access({ app, busy, act }) {
       {busy === 'devices' && <p className="text-sm text-muted-foreground" role="status">Restarting the app…</p>}
     </div>
     <div className="app-claude flex flex-col gap-1.5">
-      {toggle('Use Claude', !!app.claude, 'claude', (on) => send('claude', 'claude', { on }))}
+      {toggle('Use Claude', !!app.claude, 'claude', (on) => send('claude', 'claude', { on }), app.mayChange === false)}
       {note('Lets the app’s steps ask Claude. Each question counts towards your Claude plan’s usage limits.')}
       <form className="flex flex-wrap items-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); act('claude', async () => { await agentApi(`apps/${app.id}/claude`, { on: !!app.claude, limit: String(limit).trim() ? Number(limit) : null }); }); }}>
         <label htmlFor="app-claude-limit">Daily limit</label>
