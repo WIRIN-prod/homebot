@@ -1,5 +1,6 @@
 // Who did what, when and from where. A row is written before what it records is done, so a change that cannot be
 // recorded does not happen; a second row follows if it then fails or is refused. Never message text or a secret value.
+import { requestId } from '../lib/trace.js';
 import { fail } from './check.js';
 
 const APP_TOOL_LOOKS = ['guide', 'list', 'get', 'logs', 'secrets'];
@@ -93,7 +94,7 @@ const text = (v) => String(v ?? '').replaceAll('\0', '').slice(0, 500);
 
 // `client`: to write inside a transaction under way, so that the row and the change stand or fall together.
 // With no database there are no accounts, and nobody to record.
-export const createAudit = (db) => async ({ action, target, result = 'allowed', actor = 'person', user, org, team, ref, address, session, request }, client) => {
+export const createAudit = (db) => async ({ action, target, result = 'allowed', actor = 'person', user, org, team, ref, address, session, request = requestId() }, client) => {
   if (!db) return;
   const sql = 'insert into audit (org_id, actor, user_id, ref, team_id, action, target, result, address, session, request) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)';
   const values = [uuid(org), actor, uuid(user), text(ref), uuid(team), action, text(target), result, text(address).slice(0, 100), uuid(session), uuid(request)];

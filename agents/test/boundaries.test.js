@@ -222,7 +222,7 @@ test('nobody gets at what is another person’s, team’s or organisation’s, o
   const LISTS = sessionRoutes(s).filter((r) => r.method === 'GET' && !r.path.includes(':') && OWN.includes(`GET ${r.path}`)).map((r) => r.path);
   const told = async (person) => Object.fromEntries(await Promise.all(LISTS.map(async (at) => {
     const { status, text } = await call(s, person, 'GET', at);
-    return [at, `${status} ${text.replace(/\d{12,}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'when')}`];
+    return [at, `${status} ${text.replace(/"request":"[0-9a-f-]{36}"/g, '"request"').replace(/\d{12,}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'when')}`];
   })));
   const before = {};
   for (const [who, p] of Object.entries(outsiders)) before[who] = await told(p);

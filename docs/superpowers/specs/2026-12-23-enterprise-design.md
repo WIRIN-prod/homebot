@@ -444,6 +444,12 @@ What this note settles beyond the ticket titles, so no part is left between two 
 
 ## Built
 
+- #129: `lib/trace.js`, a small OTLP/HTTP JSON exporter with no SDK: attributes are an allowed list. The trace id is the
+  request id (as a uuid) in error answers, log lines and audit rows. Every request starts its own trace; Caddy drops a
+  client's `traceparent`. A tool call joins its chat's turn by the chat's key, and `/task/*` takes the id a board run was
+  started with, after the run's key. The runner and app containers cannot reach the collector and send no spans: the
+  service records theirs from their timings. There is no model proxy span inside a turn (the workspace's server is
+  shared by its chats); a request from it is traced on its own.
 - #103: `agents/db.js` (migrations under a lock, one transaction each; `db.as({ org, user }, work)` sets who a
   transaction is for and refuses with 503 without a database) and `agents/migrations/`. The service makes
   `homebot_app` itself, with a password derived from the one in `DATABASE_URL`, so nothing new is set up. Row-level

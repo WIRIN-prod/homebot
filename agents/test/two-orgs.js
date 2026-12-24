@@ -37,7 +37,7 @@ export async function fresh(t) {
 }
 
 // organisation one: its admin, ann and dave in team Red, bob in team Blue, vic who views Red. Another organisation: eve, its admin.
-export async function setup(t, { board = false, apps: withApps = false, server: more = {} } = {}) {
+export async function setup(t, { board = false, apps: withApps = false, providers, server: more = {} } = {}) {
   const { at, drop } = await fresh();
   const db = createDb(at);
   await db.ready();
@@ -64,7 +64,7 @@ export async function setup(t, { board = false, apps: withApps = false, server: 
   const folder = (name) => { const f = path.join(dir, name); fs.mkdirSync(f); return f; };
   const store = createStore(db), tables = createTables(db, dir), notices = createNotices({ keep: tables.keepNotices });
   const apps = withApps ? fakeApps({ notices }) : null;
-  const hub = createHub({ claude: fakeProvider('claude') }, { store, apps });
+  const hub = createHub(providers || { claude: fakeProvider('claude') }, { store, apps });
   let owners = null;
   const workspace = createWorkspace({ hub, file: path.join(dir, 'workspace.json'), every: 0, notices, tables, record: store.own, appOwner: (id) => owners?.of(id) });
   const auth = createAuth(db, { cost, site: 'https://home.test' });

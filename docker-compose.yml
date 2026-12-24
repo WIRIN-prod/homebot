@@ -9,6 +9,7 @@ services:
       HOST_DOCS_ROOT: ${DOCS_DIR:-/home/w1} # only its name, for the paths on screen: the agent service reads the files
       DOCS_PASSWORD: ${DOCS_PASSWORD:?Add DOCS_PASSWORD to .env}
       AUTH_SECRET: ${AUTH_SECRET:?Add AUTH_SECRET to .env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${READER_OTLP_ENDPOINT:-} # http://traces:4318 with the tracing profile; empty is off
     volumes:
       - "${APK_DIR:-./dist}:/apk:ro" # the Android app, if android/build.sh has made one
     ports:
@@ -59,6 +60,16 @@ services:
     depends_on:
       reader:
         condition: service_healthy
+    restart: unless-stopped
+
+  # to try tracing: docker compose --profile tracing up -d, then http://127.0.0.1:16686 (docs/guide.md)
+  traces:
+    image: jaegertracing/jaeger:2.11.0
+    container_name: ${TRACES_NAME:-homebot-traces}
+    profiles: [tracing]
+    ports: # this machine only: the viewer has no sign-in
+      - "127.0.0.1:${TRACES_UI_PORT:-16686}:16686"
+      - "127.0.0.1:${TRACES_PORT:-4318}:4318"
     restart: unless-stopped
 
 volumes:

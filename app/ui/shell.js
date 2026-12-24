@@ -2,6 +2,7 @@
 
 // The frame around everything: the side bar, the title bar's search, the two tab groups, the status bar and the address bar (?path= ?file= ?term= ?s= ?chat= ?new= ?app= ?memory=, and ?ticket= on the board). With none of them it is Home.
 // Below 1000px it is the phone (./phone): ?tab= picks the tab, and the same keys (plus ?project= ?set=) are pushed screens over it.
+import { said } from '@/lib/said';
 import { lock } from '../../lib/lock';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -239,7 +240,7 @@ export default function Shell({ hostRoot: serverRoot, home }) {
   async function toggleNavFolder(folderPath) {
     if(navExpanded[folderPath]){setNavExpanded(old=>({...old,[folderPath]:false}));return}
     if(!navChildren[folderPath]){
-      try{const response=await fetch(inSpace(`/api/files?path=${encodeURIComponent(folderPath)}&hidden=${hidden}`,space),{cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.error);setNavChildren(old=>({...old,[folderPath]:data.entries||[]}))}catch(e){showToast(e.message||'Could not expand folder');return}
+      try{const response=await fetch(inSpace(`/api/files?path=${encodeURIComponent(folderPath)}&hidden=${hidden}`,space),{cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(said(data,'Could not expand folder'));setNavChildren(old=>({...old,[folderPath]:data.entries||[]}))}catch(e){showToast(e.message||'Could not expand folder');return}
     }
     setNavExpanded(old=>({...old,[folderPath]:true}));
   }

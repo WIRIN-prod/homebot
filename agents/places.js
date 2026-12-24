@@ -1,6 +1,7 @@
 // Where a request's commands, files and git are: the host workspace (this server, as before accounts had workspaces),
 // or the runner in the workspace of a person or of a team's project. Both offer the same functions.
 // A workspace is not trusted: what it sends back is checked for size, type and path before it is used.
+import { begin, now, span } from '../lib/trace.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -94,7 +95,9 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
   const schema = answers(root);
 
   // one request on one connection. `raw`: a good answer hands the connection over instead of ending it, with the answer
-  async function once(op, args, extra, out, ms, { dial = connect, raw = false, signal } = {}) {
+  const once = (op, ...rest) => span(`workspace ${op}`, { 'homebot.operation': op }, () => onceNow(op, ...rest), { kind: 'client' });
+
+  async function onceNow(op, args, extra, out, ms, { dial = connect, raw = false, signal } = {}) {
     const socket = await dial();
     // whoever asked no longer wants it: the runner sees the connection go and stops
     signal?.addEventListener('abort', () => socket.destroy(), { once: true });
@@ -102,7 +105,7 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
     const take = out?.();
     return new Promise((resolve, reject) => {
       const mine = crypto.randomBytes(16).toString('hex');
-      let theirs, step = 0, failed;
+      let theirs, step = 0, failed, asked;
       const end = (settle, value) => { clearTimeout(timer); settle(value); socket.destroy(); };
       const send = (m) => socket.write(`${JSON.stringify(m)}\n`);
       const timer = setTimeout(() => socket.destroy(fail(504, 'The workspace did not answer in time.')), ms);
@@ -120,9 +123,15 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
         if (step === 1) {
           if (!same(m.proof, prove(key, 'runner', mine, theirs))) return end(reject, fail(502, 'The workspace does not hold its key.'));
           step = 2;
+          asked = now();
           return void send({ op, args, env: extra });
         }
         if (typeof m.out === 'string') return take?.(m.out);
+        // The runner cannot reach the collector and is not believed with ids: only how long it took, never more than we waited.
+        if (Array.isArray(m.took) && asked) {
+          const at = now(), ms = Math.min(Math.max(Number(m.took[1] - m.took[0]) || 0, 0), at - asked);
+          begin(`runner ${op}`, { 'homebot.operation': op }, { kind: 'server', service: 'homebot-runner', start: at - ms }).end({ at });
+        }
         const read = schema[raw && op === 'upload' ? 'receive' : op].safeParse(m.result);
         if (read.success && raw) { clearTimeout(timer); stop(); resolve({ socket, result: read.data }); }
         else if (read.success) end(resolve, read.data);

@@ -438,6 +438,27 @@ With [workspaces](#workspaces) on, the board and pipelines run in one too: a tea
 - A workspace has no Docker, systemd or sudo and cannot reach this server. To deploy, have a step send the work to a machine that does the rest, with a deploy secret, for example over SSH to a public address or through your host's deploy command.
 - A ticket started before workspaces were turned on (or off) cannot be continued: add it again.
 
+## Tracing
+
+Off until an address to send traces to is set, and then one request can be followed from the agent service through the workspace manager, the runner, the agent's turn and tools, the database and an app. Traces hold ids, routes and timings: never message text, prompts, tool input or output, folders, email addresses, query strings or secrets. A trace id a browser sends is ignored.
+
+Every error Homebot shows carries a **request** id. It is the trace's id, and the same one is on the service's log lines (one JSON object a line) and on the audit log's row.
+
+To try it, with a collector and viewer reachable from this server only:
+
+```bash
+echo 'READER_OTLP_ENDPOINT=http://traces:4318' >> .env
+docker compose --profile tracing up -d --build
+docker compose up -d --force-recreate caddy
+# the services on the host: add this line to ~/.config/homebot/agents.env, then restart them when no chat is running
+echo 'OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318' >> ~/.config/homebot/agents.env
+systemctl --user restart homebot-workspaces homebot-agents
+```
+
+Open `http://127.0.0.1:16686` on the server (or through `ssh -L 16686:127.0.0.1:16686`). It has no sign-in, so do not publish it. Any OTLP/HTTP receiver works in its place. If it is down, traces are dropped and nothing waits. Both host services read that file.
+
+The browser itself sends no spans. A runner and an app cannot reach the collector, so the agent service records their part from how long they took.
+
 ## Android
 
 An Android app that opens your Homebot and your apps, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See [`android/README.md`](../android/README.md).

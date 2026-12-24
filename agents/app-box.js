@@ -1,5 +1,6 @@
 // The app platform's folders and containers: one of each per app, built from the image in apps-runtime/.
 // Design: docs/superpowers/specs/2026-12-22-app-platform-design.md
+import { span, traceparent } from '../lib/trace.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -222,6 +223,12 @@ export function createAppBox({
     }
     return null;
   }
+
+  // a call into an app, which carries the trace id; the app cannot reach the collector, so its part is measured here
+  const toApp = (url, init) => span('app.request', {}, () => {
+    const trace = traceparent();
+    return fetcher(url, trace ? { ...init, headers: { ...init.headers, traceparent: trace } } : init);
+  }, { kind: 'client', service: 'homebot-app' });
 
   // one request the agent listed, or one run of a flow; no redirects, so an app cannot send Homebot's request somewhere else
   async function call(url, { method = 'GET', path: p, body, status, contains, flow, parameters }, key) {
@@ -652,7 +659,7 @@ export function createAppBox({
     const ip = m.flows ? await running(id) : '';
     if (!ip) throw fail(409, 'This app is not running.');
     let r;
-    try { r = await fetcher(`http://${ip}:${FLOWS}/hook`, { method: 'POST', headers: keyed(appDir(id)), body: raw, redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
+    try { r = await toApp(`http://${ip}:${FLOWS}/hook`, { method: 'POST', headers: keyed(appDir(id)), body: raw, redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
     catch { throw fail(409, 'This app is still starting. Try again in a moment.'); }
     const answer = await reply(r).catch(() => ({}));
     if (r.status === 202) return { run: String(answer.run).slice(0, 64) };
@@ -670,7 +677,7 @@ export function createAppBox({
     const ip = await running(id);
     if (!ip) throw fail(409, 'This app is not running.');
     let r;
-    try { r = await fetcher(`http://${ip}:${FLOWS}/run/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', ...keyed(appDir(id)) }, body: JSON.stringify(parameters), redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
+    try { r = await toApp(`http://${ip}:${FLOWS}/run/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', ...keyed(appDir(id)) }, body: JSON.stringify(parameters), redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
     catch { throw fail(409, 'This app is still starting. Try again in a moment.'); }
     const answer = await reply(r).catch(() => ({}));
     if (!r.ok) throw fail(r.status === 503 ? 409 : 502, `The app did not start it: ${String(answer.error || r.status).slice(0, 300)}`);

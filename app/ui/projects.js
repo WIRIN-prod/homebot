@@ -1,6 +1,7 @@
 'use client';
 
 // The Chats and History lists, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
+import { said } from '@/lib/said';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
 import { cn } from 'cn';
@@ -325,7 +326,7 @@ function FolderBrowser({ hostRoot, folder, onPick }) {
       const r = await fetch(`/api/files?path=${encodeURIComponent(rel)}`, { cache: 'no-store' });
       const data = await r.json().catch(() => ({}));
       if (stale) return;
-      setEntries((data.entries || []).filter((x) => x.kind === 'folder')); setError(r.ok ? '' : data.error || 'Could not open this folder.');
+      setEntries((data.entries || []).filter((x) => x.kind === 'folder')); setError(r.ok ? '' : said(data, 'Could not open this folder.'));
     }, 150);
     return () => { stale = true; clearTimeout(timer); };
   }, [rel]);

@@ -2,13 +2,15 @@
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { span, traceparent } from '../lib/trace.js';
 import { fail } from './check.js';
 
 export const managerSocket = (env = process.env) => env.HOMEBOT_MANAGER_SOCKET || path.join(os.homedir(), '.config', 'homebot', 'manager.sock');
 
-export const managerClient = (socketPath = managerSocket()) => (op, params = {}) => new Promise((resolve, reject) => {
+export const managerClient = (socketPath = managerSocket()) => (op, params = {}) => span(`manager ${op}`, { 'homebot.operation': op }, () => new Promise((resolve, reject) => {
   const gone = (why) => reject(fail(503, `The workspace manager does not answer, so nothing that needs Docker can run. Start it with: systemctl --user start homebot-workspaces (${why})`));
-  const req = http.request({ socketPath, method: 'POST', path: '/', agent: false }, (res) => { // no kept connection: a closed one reused would fail a request
+  const trace = traceparent();
+  const req = http.request({ socketPath, method: 'POST', path: '/', agent: false, headers: trace ? { traceparent: trace } : {} }, (res) => { // no kept connection: a closed one reused would fail a request
     let body = '';
     res.setEncoding('utf8').on('data', (part) => { body += part; }).on('error', (e) => gone(e.message)).on('end', () => {
       let reply;
@@ -18,7 +20,7 @@ export const managerClient = (socketPath = managerSocket()) => (op, params = {})
     });
   }).on('error', (e) => gone(e.code || e.message));
   req.end(JSON.stringify({ ...params, op }));
-});
+}), { kind: 'client' });
 
 // a stream to the runner in a workspace: the manager runs `docker exec` and hands on its stdin and stdout
 export const managerAttach = (socketPath = managerSocket()) => (id, key) => new Promise((resolve, reject) => {

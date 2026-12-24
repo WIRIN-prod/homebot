@@ -12,10 +12,10 @@ from prefect.blocks.system import Secret
 from prefect.runtime import task_run
 
 
-def call(base, key, path, body):
+def call(base, key, path, body, trace=""):
     for wait in [5] * 12 + [60] * 30 + [0]:  # Homebot restarts now and then: half an hour of that is not a failed ticket
         try:
-            r = httpx.post(f"{base}{path}", json=body, headers={"authorization": f"Bearer {key}"}, timeout=120)
+            r = httpx.post(f"{base}{path}", json=body, headers={"authorization": f"Bearer {key}", **({"traceparent": trace} if trace else {})}, timeout=120)
             break
         except httpx.TransportError:
             if not wait:
@@ -26,15 +26,15 @@ def call(base, key, path, body):
 
 
 @task(task_run_name="{name}", retries=2, retry_delay_seconds=30)  # a retry only asks again; a started step is not started twice
-def step(base, key, task_id, step_id, name):
-    s = call(base, key, "/task/start", {"task": task_id, "step": step_id})
+def step(base, key, task_id, step_id, name, trace=""):
+    s = call(base, key, "/task/start", {"task": task_id, "step": step_id}, trace)
     shown = name
     while True:
         shown = rename(shown, s.get("name"))
         if s["state"] not in ("waiting", "running"):
             break
         time.sleep(10)
-        s = call(base, key, "/task/status", {"task": task_id, "step": step_id})
+        s = call(base, key, "/task/status", {"task": task_id, "step": step_id}, trace)
     if s["state"] == "later":  # a deploy waiting for Homebot to be quiet: it asks Prefect again then
         print(f"{name}: {s.get('line')}")
         return
@@ -69,10 +69,10 @@ def publish(name, report):
 
 
 @flow(name="homebot-task", log_prints=True, timeout_seconds=30 * 86400)  # a step may wait days for your answers
-def run(task: str, homebot: str):
+def run(task: str, homebot: str, traceparent: str = ""):
     key = Secret.load(f"homebot-run-{task.replace('_', '-')}").get()  # this run's own
     started = {}
-    for s in call(homebot, key, "/task/order", {"task": task})["steps"]:
-        started[s["id"]] = step.submit(homebot, key, task, s["id"], s["name"], wait_for=[started[a] for a in s["after"]])
+    for s in call(homebot, key, "/task/order", {"task": task}, traceparent)["steps"]:
+        started[s["id"]] = step.submit(homebot, key, task, s["id"], s["name"], traceparent, wait_for=[started[a] for a in s["after"]])
     for f in started.values():
         f.result()

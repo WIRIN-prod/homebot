@@ -1,4 +1,5 @@
 // The live chats. Providers own the history; this only holds what is running or waiting for you.
+import { begin, current, within } from '../lib/trace.js';
 import crypto from 'node:crypto';
 import { fail } from './check.js';
 import { NEEDS_YOU } from './terminal.js';
@@ -48,6 +49,10 @@ function page(items, before) {
 const flat = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#>\[\]]+/g, '').replace(/\s+/g, ' ').replace(/^:\s*/, '').trim();
 export const plain = (text) => flat(text.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/^\s*#+\s+(.*?)[\s:.]*$/gm, '$1:').replace(/^\s*(?:[-*+]|\d{1,3}[.)])\s+/gm, ''))
   || flat(text.replace(/```\w*/g, ' ')); // a reply that is only code shows the code
+
+// a tool's name on a span: only the agents' own and Homebot's; any other could be named after what it is for
+const BUILTIN = new Set(['Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'TodoWrite', 'Skill']);
+const toolName = (name = '') => { const n = String(name).replace(/^homebot: /, 'mcp__homebot__'); return BUILTIN.has(n) || /^mcp__homebot__\w+$/.test(n) ? n : n.startsWith('mcp__') ? 'mcp' : 'other'; };
 
 export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = host, bridge = null, notify = null, apps = null } = {}) {
   let forChat = null; // guardApps
@@ -207,8 +212,38 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     orphan(chat);
   }
 
+  // One span for each turn, with one inside for each tool. Its context is what the turn's own work and its tools'
+  // calls of Homebot belong to (server.js), so it is kept after the turn ends.
+  const sent = new WeakMap(); // a waiting message: the request that sent it
+  function startTurn(chat, parent) {
+    endTurn(chat);
+    chat.traced = { turn: begin('agent.turn', { 'homebot.agent': chat.provider }, { parent }), tools: new Map() };
+  }
+  function endTurn(chat, error) {
+    const t = chat.traced;
+    if (!t) return;
+    t.over = true;
+    for (const tool of t.tools.values()) tool.end();
+    t.tools.clear();
+    t.turn.attrs['homebot.chat_id'] = chat.key;
+    t.turn.end({ error });
+  }
+  function toolSpan(chat, item) {
+    const t = chat.traced;
+    if (!t || item.kind !== 'tool') return;
+    let tool = t.tools.get(item.id);
+    if (!tool) {
+      if (item.status !== 'running') return;
+      t.tools.set(item.id, tool = begin('agent.tool', { 'homebot.tool': toolName(item.name) }, { parent: t.turn.ctx }));
+    } else if (item.status !== 'running') { tool.end(item.status === 'error' ? { error: { code: 'error' } } : {}); t.tools.delete(item.id); }
+  }
+
   // hands one message to the agent, reopening it first if its settings changed
-  async function dispatch(chat, { text, files }) {
+  async function dispatch(chat, message) {
+    startTurn(chat, current());
+    return within(chat.traced.turn.ctx, () => dispatchNow(chat, message));
+  }
+  async function dispatchNow(chat, { text, files }) {
     clearTimeout(chat.timer);
     chat.working = true; // claimed before any await, so two messages cannot both get through
     ended.delete(chat.key);
@@ -228,7 +263,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       spent?.(chat, { rows: [] }); // whose it is, noted while its session is surely there
       await hold(chat);
       chat.session.send(text, files);
-    } catch (e) { free(chat); chat.working = false; if (e.budget) rest(chat); throw e; }
+    } catch (e) { endTurn(chat, e); free(chat); chat.working = false; if (e.budget) rest(chat); throw e; }
   }
 
   function next(chat) {
@@ -239,17 +274,17 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (e.budget) { chat.queue.unshift(message); queueList(chat); } // not lost: it goes after the next reply
       note(chat, e.message); tell(chat.key, { type: 'state', state: 'idle' });
     };
-    if (!gate) return void dispatch(chat, message).catch(failed);
+    const go = () => within(sent.get(message), () => dispatch(chat, message)); // not of the turn that just ended
+    if (!gate) return void go().catch(failed);
     chat.working = true; // claimed while asking, as dispatch does
     Promise.resolve(gate(chat.key)).then(
-      () => { chat.working = false; if (live.get(chat.key) === chat) return dispatch(chat, message); },
+      () => { chat.working = false; if (live.get(chat.key) === chat) return go(); },
       (e) => { chat.working = false; chat.queue = []; queueList(chat); throw e; }).catch(failed);
   }
 
   function handlers(chat, identified) {
     const gen = chat.gen;
-    return {
-      emit(event) {
+    const take = (event) => {
         // also from a process already dropped: what it used was used
         if (event.type === 'usage') { try { spent?.(chat, event); } catch (e) { console.error(`usage: ${e.message}`); } return; }
         if (gen !== chat.gen) return;
@@ -261,16 +296,18 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         if (event.type === 'account') { chat.account = event.label; chat.paid = { kind: event.kind, proxied: event.proxied || [] }; } // which account pays, shown with the chat
         if (event.type === 'limit') { chat.limit = { resets: event.resets }; return; }
         if (event.type === 'failed') { chat.failed = event.error; return; } // the turn ended in an error, said in its notes
-        if (event.type === 'item') chat.items.set(event.item.id, { ...event.item });
+        if (event.type === 'item') { toolSpan(chat, event.item); chat.items.set(event.item.id, { ...event.item }); }
         if (event.type === 'delta') { const it = chat.items.get(event.id); if (!it) return; it.text += event.text; }
         if (event.type === 'state') {
           // a turn the limit refused before it streamed (one Claude started by itself) never said working, but it ended too
           const finished = (chat.working || !!chat.limit) && event.state === 'idle';
           // a turn the agent started by itself is a new one too
+          if (event.state === 'working' && !chat.working && !(chat.traced && !chat.traced.over)) startTurn(chat, null);
           if (event.state === 'working' && !chat.working && !chat.hold && chat.key) hold(chat).catch((e) => halt(chat, e.message));
           chat.working = event.state === 'working';
           if (finished) {
             settle(chat); askList(chat);
+            endTurn(chat, chat.failed ? { code: 'failed' } : undefined);
             const limit = chat.limit, failed = chat.failed || '';
             chat.limit = chat.failed = null;
             // a turn the usage limit refused never answered what was sent into it: it goes again when the chat continues
@@ -293,6 +330,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           orphan(chat);
           if (event.error) { const it = { id: `x${Date.now()}`, kind: 'note', text: event.error }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); }
           const broke = chat.working;
+          endTurn(chat, event.error ? { code: 'closed' } : undefined);
           settle(chat); askList(chat); tell(chat.key, { type: 'state', state: 'idle' });
           if (broke) tellPage(chat, 'done'); // the agent died while working: its last line says why
           identified?.(null, event.error);
@@ -300,7 +338,10 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         }
         chat.updated = Date.now();
         tell(chat.key, event);
-      },
+    };
+    return {
+      // whatever context the agent's process was started in, what it says now belongs to the turn that is running
+      emit: (event) => within(chat.traced?.turn.ctx, () => take(event)),
       ask(ask, signal) {
         if (gen !== chat.gen) return Promise.resolve({ decision: 'deny' });
         if (ask.kind === 'question' && unattended(chat)) return Promise.resolve({ decision: 'deny', message: 'Nobody answers here: this chat is a step of a ticket. If this step may ask the user, use ticket_ask. Otherwise make a sensible choice and say so in your report.' });
@@ -361,6 +402,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     onEnd(fn) { enders.push(fn); },
     // what a turn used (spend.js): fn(chat, event)
     onUsage(fn) { spent = fn; },
+    traceOf: (key) => live.get(key)?.traced?.turn.ctx,
     // fn(chat, reserve) throws where a budget has no room, else returns what gives its hold back
     budget(fn) { charge = fn; },
     halt(key, why) { const chat = live.get(key); if (chat?.working) halt(chat, why); },
@@ -429,12 +471,15 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const chat = blank(provider, cwd, mode, model, effort, kind, setup);
       chat.owner = owner; // whose it is, before there is a chat to look that up by
       await hold(chat);
-      try {
-        const { opened, known } = connect(chat);
-        await opened;
-        chat.session.send(text, files);
-        return await known;
-      } catch (e) { free(chat); throw e; }
+      startTurn(chat, current());
+      return within(chat.traced.turn.ctx, async () => {
+        try {
+          const { opened, known } = connect(chat);
+          await opened;
+          chat.session.send(text, files);
+          return await known;
+        } catch (e) { endTurn(chat, e); free(chat); throw e; }
+      });
     },
     async send(key, text, mode, files, { steer = false, decline = false, answer = false } = {}) {
       const chat = await load(key);
@@ -454,7 +499,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       }
       if (chat.working || chat.asks.size) {
         if (chat.queue.length >= 20) throw fail(409, 'Too many messages are waiting.');
-        chat.queue.push({ id: `q${++queued}`, text, files: files || [] });
+        const waiting = { id: `q${++queued}`, text, files: files || [] };
+        sent.set(waiting, current());
+        chat.queue.push(waiting);
         queueList(chat);
         return { queued: true };
       }

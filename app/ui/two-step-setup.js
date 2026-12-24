@@ -2,6 +2,7 @@
 
 // Adding Homebot to an authenticator app, and the recovery codes that come with it. Used on the sign-in screen, when the
 // organisation requires two-step, and in the settings.
+import { said } from '@/lib/said';
 import { useEffect, useRef, useState } from 'react';
 import { Copy } from 'lucide-react';
 import qrcode from 'qrcode-generator';
@@ -14,7 +15,7 @@ import { Spinner } from '@/components/ui/spinner';
 export async function authCall(url, body, method = 'POST') {
   const response = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || 'Homebot’s agent service did not answer. Check that it is running.');
+  if (!response.ok) throw new Error(said(result, 'Homebot’s agent service did not answer. Check that it is running.'));
   return result;
 }
 

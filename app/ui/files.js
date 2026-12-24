@@ -1,6 +1,7 @@
 'use client';
 
 // Browsing and reading the library.
+import { said } from '@/lib/said';
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -171,7 +172,7 @@ const BROWSER_VIEWED = ['.pdf','.mp4','.m4v','.webm','.mov','.ogv','.mp3','.m4a'
 async function list(path, hidden, space) {
   const response = await fetch(inSpace(`/api/files?path=${encodeURIComponent(path)}&hidden=${hidden}`, space), { cache: 'no-store' });
   const body = await response.json();
-  if (!response.ok) throw new Error(body.error || 'Could not open this folder.');
+  if (!response.ok) throw new Error(said(body, 'Could not open this folder.'));
   return body.entries || [];
 }
 
@@ -197,7 +198,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
       if (meta.kind !== 'image' && !BROWSER_VIEWED.includes(ext(filePath)) && ['markdown','code'].includes(meta.kind)) {
         const response = await fetch(fileUrl(filePath, space), { cache: 'no-store' });
         file = await response.json();
-        if (!response.ok) throw new Error(file.error || 'Could not open this file.');
+        if (!response.ok) throw new Error(said(file, 'Could not open this file.'));
       }
       file.space = space; // what the viewers build their addresses with
       return { entries, file };

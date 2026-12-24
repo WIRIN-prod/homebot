@@ -29,6 +29,10 @@
 		respond @away "That request did not come from Homebot." 403
 		# who is asking is said only by the agent service (/auth below): whatever a client sends by that name is dropped
 		request_header -X-Homebot-Identity
+		# nor is a trace id a client sends ours: Homebot's own start at the agent service
+		request_header -Traceparent
+		request_header -Tracestate
+		request_header -Baggage
 
 		# signing in, out and the first account: the only part of the agent service open without a session
 		handle /api/auth/* {
@@ -140,7 +144,7 @@
 					header_up Authorization "Bearer {$AGENTS_KEY}"
 					header_up -Connection
 					header_up -Upgrade
-					copy_headers X-Homebot-Identity
+					copy_headers X-Homebot-Identity Traceparent
 				}
 				reverse_proxy 127.0.0.1:{$READER_PORT:13000}
 			}
@@ -155,6 +159,9 @@
 	route {
 		request_header -X-Homebot-Upstream
 		request_header -X-Homebot-Identity
+		request_header -Traceparent
+		request_header -Tracestate
+		request_header -Baggage
 		request_body {
 			max_size 10MB
 		}
@@ -164,7 +171,7 @@
 			header_up Authorization "Bearer {$AGENTS_KEY}"
 			header_up -Connection
 			header_up -Upgrade
-			copy_headers X-Homebot-Upstream
+			copy_headers X-Homebot-Upstream Traceparent
 		}
 		# an app never sees a cookie, and cannot set or clear one
 		request_header -Cookie

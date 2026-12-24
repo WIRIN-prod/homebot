@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
+import { newTrace, span, within } from '../lib/trace.js';
 import { fail } from './check.js';
 import { chunks, messages, prove, same } from './runner.js';
 
@@ -44,7 +45,7 @@ export async function openPipe({ connect, key, back = async () => ({ status: 404
 
   async function answer(n, request) {
     let reply;
-    try { reply = await back(request); } catch (e) {
+    try { reply = await within(newTrace(), () => span('runner request', {}, () => back(request), { kind: 'server' })); } catch (e) {
       if (!e.status) console.error(`workspace request: ${e.message}`);
       reply = { status: e.status || 502, headers: { 'content-type': 'application/json' }, body: Buffer.from(JSON.stringify({ error: e.status ? e.message : 'Homebot could not do that.' })) };
     }

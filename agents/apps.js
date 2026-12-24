@@ -1,5 +1,6 @@
 // The old apps: one shared Prefect worker runs them all. New apps are on the platform (app-box.js, app-api.js); these keep
 // running until they are moved there, and the Board's own flow (runTask) stays here.
+import { traceparent } from '../lib/trace.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -262,7 +263,8 @@ export function createApps({
       }
       // never ASK_KEY itself: apps can read this. shortcut: a block stays for each ticket and run; remove them when they pile up
       await api_.setSecret(`homebot-run-${parameters.task.replace('_', '-')}`, runKey(key, parameters.task, run));
-      const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message: 'Task' } });
+      const trace = traceparent(); // the flow sends it back with each call about its steps
+      const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters: trace ? { ...parameters, traceparent: trace } : parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message: 'Task' } });
       return { run: r.id };
     },
   };

@@ -2,6 +2,7 @@
 // With `tasks`, also the three calls the task flow makes to walk a task's steps (or, with `pipelines`, a pipeline run's). With `apps`, also the notifications the apps send,
 // with `apps.useClaude`, an app's own questions, and with `apps.record`, the reports of its runs, each with that app's key.
 // It listens on the Docker network's gateway only, so the apps' worker can reach it and nothing else can.
+import { newTrace, parse, span, within } from '../lib/trace.js';
 import crypto from 'node:crypto';
 import http from 'node:http';
 
@@ -52,7 +53,10 @@ export function createAskServer({ key, run, tasks = null, pipelines = null, apps
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }
       }
       if (task) { // the task flow walking a task's steps, or a pipeline run's (its ids start with p_)
-        try { return reply(res, 200, await (task === 'order' ? walked.order(String(b.task)) : walked[task](String(b.task), String(b.step)))); }
+        // past the run's own key, so the id it was started with is ours again
+        const from = parse(req.headers.traceparent) || newTrace();
+        try { return reply(res, 200, await within(from, () => span(`task.${task}`, { 'homebot.run_id': String(b.task), 'homebot.step_id': task === 'order' ? '' : String(b.step) },
+          async () => (task === 'order' ? walked.order(String(b.task)) : walked[task](String(b.task), String(b.step))), { kind: 'server' }))); }
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }
       }
       const model = b.model || 'sonnet';

@@ -384,8 +384,9 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
           socket.on('data', (data) => { parts.push(data); if ((got += data.length) === size + 1) save(); else if (got > size + 1) socket.destroy(); });
           return void send({ result: null });
         }
+        const began = Date.now(); // for the service's trace (places.js)
         call(m, (text) => send({ out: text }), () => socket.destroyed)
-          .then((result) => { send({ result: result ?? null }); socket.end(); }, refuse);
+          .then((result) => { send({ result: result ?? null, took: [began, Date.now()] }); socket.end(); }, refuse);
       } else if (open) open.take(m);
       else early.push(m);
     });

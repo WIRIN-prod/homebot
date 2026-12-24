@@ -134,9 +134,12 @@ startSending(); // what ran, here and in the flows, told to Homebot
 createServer((req, res) => {
   answer(req, res).catch((e) => {
     const status = e instanceof HttpError ? e.status : 500;
+    // the id of Homebot's trace, when it sent one: in the answer and the log, so the two can be matched
+    const trace = /^00-([0-9a-f]{32})-/.exec(req.headers.traceparent || '')?.[1].replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+    if (trace) console.error(JSON.stringify({ level: status >= 500 ? 'error' : 'warn', request: trace, status }));
     if (status === 500) console.error(e);
     const message = hideSecrets(status === 500 ? `${e?.name ?? 'Error'}: ${e?.message ?? e}` : String(e.message));
     if (res.headersSent) res.destroy();
-    else send(res, status, { error: message.slice(0, 2000) });
+    else send(res, status, { error: message.slice(0, 2000), request: trace });
   });
 }).listen(Number(process.env.HOMEBOT_PORT || 8000), '0.0.0.0');

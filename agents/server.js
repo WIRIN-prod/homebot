@@ -60,6 +60,7 @@ import { createLive, handOver, owned, stopPerson } from './removal.js';
 import { terminalProxy } from './terminal-proxy.js';
 import { createMail, siteAddress, storedMail } from './mail.js';
 import { COOKIE_NAME, IDENTITY_HEADER, signIdentity } from '../lib/auth.js';
+import { begin, requestId, startTracing, structure, traceparent, uuidOf, within as traced } from '../lib/trace.js';
 import { sameOrigin, terminalAccess } from '../lib/guard.js';
 import { forApp } from '../lib/notify.js';
 import { createBilling, createSpend } from './spend.js';
@@ -384,7 +385,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       const { status, error } = terminalAccess({ signedIn: !!who, uri: h('x-forwarded-uri') || '', method: h('x-forwarded-method') || 'GET', origin: h('origin'), host: h('x-forwarded-host') ?? h('host') });
       if (error) throw fail(status, error);
     }
-    res.writeHead(200, who ? { [IDENTITY_HEADER]: signIdentity({ ...who, can }, identityKey) } : {});
+    const trace = pages && traceparent(); // the reader's part of this page is in the same trace
+    res.writeHead(200, { ...(who ? { [IDENTITY_HEADER]: signIdentity({ ...who, can }, identityKey) } : {}), ...(trace ? { traceparent: trace } : {}) });
     res.end();
   }
 
@@ -441,7 +443,12 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // apps' own addresses: Caddy asks /gate about every request, and sends a sign-in by way of /open-app
   const reply = (res, { status, headers, body: text }) => { res.writeHead(status, headers); res.end(text); };
   if (gate) {
-    on('*', '/gate', 'public', async ({ req, res }) => reply(res, await gate.check(req.headers)));
+    on('*', '/gate', 'public', async ({ req, res }) => {
+      const found = await gate.check(req.headers), trace = traceparent();
+      if (found.status === 200 && trace) found.headers = { ...found.headers, traceparent: trace }; // Caddy hands it to the app
+      if (found.status >= 400 && found.body) found.body = found.body.replace('</body>', `<p><small>Request ${requestId()}</small></p></body>`);
+      reply(res, found);
+    });
     get('/open-app', 'public', async ({ req, res, url }) => reply(res, await gate.open(url.searchParams, req.headers)));
   }
   // Caddy's /hooks/*, the one way in without signing in
@@ -982,11 +989,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     queued.forEach(write);
     // a stream does not outlive its sign-in: closed at once when that is ended here, and otherwise within a ping
     const ping = () => res.write(': ping\n\n');
+    // what goes on for as long as the stream does is not part of the request that opened it
+    traced(undefined, () => {
     const timer = !who && setInterval(ping, streamCheck);
     // shortcut: asked again for every open stream every few seconds; answer once per person and tick if many are open
     const still = async () => may(await roleOf(who), 'see') && (await access(who)).seeChat(id);
     const release = who ? live.hold(who, () => res.end(), { ping, chat: id, still }) : () => clearInterval(timer);
     res.on('close', () => { release(); stop(); });
+    });
   });
   chatRoute('GET', 'last', 'see', async (id, { res }) => send(res, 200, { text: await hub.last(id) }));
   chatRoute('GET', 'older', 'see', async (id, { res, url }) => send(res, 200, await hub.older(id, url.searchParams.get('before') || '')));
@@ -1016,6 +1026,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const chat = found?.permission === 'tool' ? hub.keyed(String(req.headers.authorization || '').replace(/^Bearer /, '')) : null;
     if (found?.permission === 'tool' ? !chat : !crypto.timingSafeEqual(given, expected)) throw fail(401, 'Wrong key.');
     res.toAgent = !!chat;
+    if (found) Object.assign(res.traced, { name: `${req.method} ${found.path}`, attrs: { ...res.traced.attrs, 'http.route': found.path } });
+    // an agent's tool is part of the turn that called it: the service knows which, whatever the caller says
+    if (chat) { res.traced.adopt(hub.traceOf?.(chat.key)); res.traced.attrs['homebot.chat_id'] = chat.key; }
     params = Object.fromEntries(Object.entries((found && params.groups) || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
     if (found?.permission === 'public') {
       try { return await found.handler({ req, res, url, params }); } catch (e) {
@@ -1028,9 +1041,11 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     // the file library answers a signed-out browser as the reader did
     if (auth && found?.permission !== 'tool' && !(who = await auth.who(req.headers))) throw fail(found?.path.startsWith('/library/') ? 401 : 403, 'Sign in again.');
     if (!found) throw fail(404, 'Not found.'); // what is not listed is refused
+    if (who) Object.assign(res.traced.attrs, { 'homebot.user_id': who.user, 'homebot.org_id': who.org });
+    if (found.path.startsWith('/api/chats/:id')) res.traced.attrs['homebot.chat_id'] = params.id;
     let role, asked;
     const by = who ? { user: who.user, org: who.org, session: who.id } : chat ? { actor: 'agent', ref: chat.key, ...chatBy(chat.key) } : {};
-    const entry = { ...by, address: chat ? '' : addressOf(req), request: crypto.randomUUID() };
+    const entry = { ...by, address: chat ? '' : addressOf(req), request: requestId() };
     const need = async (permission) => {
       if (!who || await holds(who, permission, await (role ||= roleOf(who)))) return;
       throw may(await role, permission) ? refused(permission, 'This belongs to the organisation this server is for.') : refused(permission);
@@ -1064,11 +1079,19 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   }
 
   // terminals are passed on whole, so they are not among the routes above
-  const server = http.createServer((req, res) => (req.url.startsWith('/terminal/') ? terminal.request(req, res) : route(req, res)).catch((e) => {
-    if (!e.status) console.error(hide(e.stack || e));
-    if (res.headersSent) return res.end();
-    send(res, e.status || 500, { error: hide(e.status ? e.message : `Something went wrong: ${e.message}`), permission: e.permission });
-  }));
+  const server = http.createServer((req, res) => {
+    // a trace id a caller sends is never taken as ours: every request starts its own
+    const made = res.traced = begin(req.method, { 'http.request.method': req.method }, { parent: null, kind: 'server' });
+    res.on('close', () => {
+      Object.assign(made.attrs, { 'http.response.status_code': res.statusCode, 'homebot.request_id': uuidOf(made.ctx.trace) });
+      made.end(res.statusCode >= 500 ? { error: { status: res.statusCode } } : {});
+    });
+    traced(made.ctx, () => (req.url.startsWith('/terminal/') ? terminal.request(req, res) : route(req, res)).catch((e) => {
+      if (!e.status) console.error(hide(e.stack || e));
+      if (res.headersSent) return res.end();
+      send(res, e.status || 500, { error: hide(e.status ? e.message : `Something went wrong: ${e.message}`), permission: e.permission, request: requestId() });
+    }));
+  });
   // whose terminals: the signed-in person's own workspace, or a team project's for who leads that team
   const terminalSpace = async (who, project) => {
     const lead = project && (await access(who)).leads(projectTeam(project));
@@ -1098,6 +1121,10 @@ async function stored(db, url, file) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const fake = process.env.AGENTS_FAKE === '1';
     const { DATABASE_URL } = process.env;
+  startTracing({ service: 'homebot-agents' });
+  structure('homebot-agents', { hide });
+  // no agent's own telemetry follows Homebot's to the collector
+  for (const name of Object.keys(process.env)) if (name.startsWith('OTEL_')) delete process.env[name];
   delete process.env.DATABASE_URL; // it names the database's owner: no agent, terminal or command inherits it
   const db = createDb(DATABASE_URL);
   // the reader's two, also from .env; kept out of the environment, which agents and terminals inherit

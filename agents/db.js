@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import pg from 'pg';
+import { current, span } from '../lib/trace.js';
 import { fail } from './check.js';
 
 const MIGRATIONS = new URL('./migrations/', import.meta.url);
@@ -48,6 +49,10 @@ export async function migrate(url, dir = MIGRATIONS) {
   } finally { await client.end(); }
 }
 
+// only what belongs to a request or a turn: a span for each piece of the service's own housekeeping would bury those.
+// The first word of the statement, never the statement: it may hold a value.
+const measured = (operation, work) => (current() ? span(`db ${operation}`, { 'db.system.name': 'postgresql', 'db.operation.name': operation }, work, { kind: 'client' }) : work());
+
 export function createDb(url) {
   let pool = null, made = null;
   // migrates on first use, and again on the next one if that failed
@@ -63,10 +68,11 @@ export function createDb(url) {
   return {
     ready,
     connect,
-    async query(sql, values) { await ready(); return (await pool.query(sql, values)).rows; },
+    async query(sql, values) { await ready(); return measured(/^\s*([a-z]+)/i.exec(sql)?.[1].toUpperCase() || 'QUERY', async () => (await pool.query(sql, values)).rows); },
     // One transaction for one person: row-level security shows it only what they may see.
     // With no database it refuses, so nothing that asks who someone is can let them in.
-    async as({ org, user = '' }, work) {
+    async as(who, work) { return measured('TRANSACTION', () => this.asNow(who, work)); },
+    async asNow({ org, user = '' }, work) {
       if (!url) throw fail(503, 'Nobody can sign in: accounts need the database. Set DATABASE_URL for the agent service.');
       let client;
       try {
@@ -89,7 +95,8 @@ export function createDb(url) {
       } finally { client.release(broken); }
     },
     // for what the service does for nobody in particular (the copy of the chats, saving its memory): every owned row
-    async service(work) {
+    async service(work) { return measured('TRANSACTION', () => this.serviceNow(work)); },
+    async serviceNow(work) {
       const client = await connect();
       let broken;
       try {

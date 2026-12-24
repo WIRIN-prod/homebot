@@ -5,7 +5,9 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { newTrace, parse, span, startTracing, structure, within } from '../lib/trace.js';
 import { appOps } from './app-ops.js';
+import { hide } from './hide.js';
 import { managerSocket } from './manager-client.js';
 import { createWorkspaces } from './workspaces.js';
 
@@ -43,7 +45,8 @@ export function createManager({ apps = appOps(), workspaces = createWorkspaces()
       const [kind, name, ...more] = op.split('.');
       const call = !more.length && { app: apps, workspace: workspaces.call }[kind];
       if (!call) return reply(400, { error: 'Not a request the manager takes: the operation.' });
-      reply(200, { result: await call(name, params) });
+      // the socket is the service's own user's alone, so its trace id is ours
+      reply(200, { result: await within(parse(req.headers.traceparent) || newTrace(), () => span(op, { 'homebot.operation': op }, () => call(name, params), { kind: 'server', service: 'homebot-workspaces' })) });
     } catch (e) {
       if (!e.status) console.error('workspace manager:', e);
       reply(e.status || 500, { error: e.status ? e.message : 'The workspace manager failed; see its log.' });
@@ -67,6 +70,8 @@ export async function listen(server, socketPath) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
+  startTracing({ service: 'homebot-workspaces' });
+  structure('homebot-workspaces', { hide });
   const workspaces = createWorkspaces();
   const server = createManager({ workspaces });
   await listen(server, managerSocket());

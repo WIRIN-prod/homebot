@@ -3,6 +3,7 @@ import functools
 import inspect
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -158,8 +159,14 @@ def _hide_secrets(text):
         return "The app failed, and its secrets file cannot be read."
 
 
-def _error(status, message):
-    return JSONResponse({"error": message[:2000]}, status_code=status)
+def _error(status, message, request=None):
+    body = {"error": message[:2000]}
+    # the id of Homebot's trace, when it sent one: in the answer and the log, so the two can be matched
+    trace = re.match(r"00-([0-9a-f]{32})-", request.headers.get("traceparent", "")) if request else None
+    if trace:
+        body["request"] = str(uuid.UUID(trace[1]))
+        print(json.dumps({"level": "error" if status >= 500 else "warn", "request": body["request"], "status": status}), flush=True)
+    return JSONResponse(body, status_code=status)
 
 
 BODY = 10_000_000  # the most a request may carry, as at Caddy
@@ -195,17 +202,17 @@ app.add_middleware(Limited)
 
 @app.exception_handler(Exception)
 async def _failed(request, e):
-    return _error(500, _hide_secrets(f"{type(e).__name__}: {e}"))
+    return _error(500, _hide_secrets(f"{type(e).__name__}: {e}"), request)
 
 
 @app.exception_handler(HTTPException)
 async def _refused(request, e):
-    return _error(e.status_code, _hide_secrets(str(e.detail)))
+    return _error(e.status_code, _hide_secrets(str(e.detail)), request)
 
 
 @app.exception_handler(RequestValidationError)
 async def _invalid(request, e):
-    return _error(422, "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()))
+    return _error(422, "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()), request)
 
 
 @app.get("/_homebot/health")
