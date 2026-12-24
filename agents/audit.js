@@ -23,6 +23,9 @@ export const ROUTES = {
 
   'GET /api/people': NOT, 'GET /api/people/access': 'access-list.export', 'POST /api/people/remove': 'person.remove', 'POST /api/people/suspend': 'person.suspend', 'POST /api/people/restore': 'person.restore',
   'POST /api/people/data': 'person.data', 'POST /api/people/role': 'role.set', 'POST /api/people/reset-link': 'password.reset-link', 'POST /api/people/reset-two-step': 'two-step.reset',
+  'GET /api/people/one': NOT, 'POST /api/people/sessions/end': 'session.end',
+  'GET /api/workspaces': NOT, 'POST /api/workspaces/stop': 'workspace.stop', 'POST /api/workspaces/sleep': 'workspace.sleep',
+  'GET /api/space-rules': NOT, 'POST /api/space-rules': 'workspace.rules',
   'POST /api/invitations': 'invitation.make', 'POST /api/invitations/cancel': 'invitation.cancel',
   'GET /api/teams': NOT, 'POST /api/teams': 'team.make', 'POST /api/teams/rename': 'team.rename', 'POST /api/teams/archive': 'team.archive',
   'POST /api/teams/members': 'team.member.set', 'POST /api/teams/members/remove': 'team.member.remove',

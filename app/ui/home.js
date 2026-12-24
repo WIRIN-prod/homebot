@@ -10,6 +10,7 @@ import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } 
 import { MainFacts, PrLink, PullList, useGit, usePulls } from './git-bar';
 import { AGENT_ICON, ChatRows, ProjectMenu, useChats, Waiting } from './projects';
 import { Problem } from './forms';
+import Welcome from './welcome';
 import { SessionList, terminalState } from './sessions';
 import ScheduleDialog from './schedule-dialog';
 import UsageHistory from './usage-history';
@@ -122,7 +123,7 @@ function Usage({ provider }) {
   </div>;
 }
 
-export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onFlag, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer }) {
+export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onFlag, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer, onAccount }) {
   const { projects, loaded, schedules = [] } = workspace;
   const [later, setLater] = useState(null);
   const sessions = workspace.sessions.filter((s) => !s.side);
@@ -159,6 +160,7 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
       <div className="mx-auto grid w-full max-w-5xl gap-4 p-4 @3xl:grid-cols-[minmax(0,1fr)_16rem] @3xl:items-start">
         <div className="stagger flex min-w-0 flex-col gap-4">
           <Problem onRetry={workspace.refresh}>{workspace.error || failed}</Problem>
+          {loaded && chats && !chats.length && !sessions.length && <Welcome onAccount={onAccount} onNewChat={onNewChat}/>}
           <Section className="home-now" title="Now" empty={nothing && 'Nothing is waiting or running.'}>
             <SidebarMenu>
               {!loaded && <SidebarMenuSkeleton/>}

@@ -31,7 +31,7 @@ const OWN = [
   'GET /api/chats/others', 'GET /api/audit', 'GET /api/audit/export', 'GET /api/teams', 'GET /api/defaults', 'GET /api/pipelines', 'GET /api/build', 'GET /api/git', 'GET /api/secrets', 'GET /api/budgets',
   // your own account, and your own organisation's people and teams
   // exports are each person's own; deletions and retention are of your own organisation
-  'GET /api/exports', 'GET /api/deletions', 'GET /api/retention', 'POST /api/retention',
+  'GET /api/exports', 'GET /api/deletions', 'GET /api/workspaces', 'GET /api/space-rules', 'GET /api/retention', 'POST /api/retention',
   'GET /api/account', 'GET /api/two-step', 'GET /api/account/agents', 'POST /api/account/name', 'POST /api/account/sessions/end-others', 'POST /api/account/notice', 'GET /api/people', 'GET /api/people/access', 'POST /api/two-step/require', 'POST /api/teams', 'POST /api/invitations',
   // your own project list, upload, and the drafts beside a form
   'POST /api/projects', 'POST /api/uploads', 'GET /api/ticket-draft', 'POST /api/ticket-draft', 'GET /api/workflows/options', 'GET /api/workflows/:id/draft', 'POST /api/workflows/:id/draft', 'POST /api/workflows/:id/chat',

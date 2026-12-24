@@ -34,7 +34,7 @@ import { saveUpload, uploaded } from './folder.js';
 import { library as browse, LIBRARY, reply as libraryReply } from './library.js';
 import { UPLOADS as UPLOAD_DIR } from './runner.js';
 import { readMemory, writeMemory } from './memory.js';
-import { createPlaces, envOf, host } from './places.js';
+import { createPlaces, envOf, host, idOf } from './places.js';
 import { HOST_KEPT, hostWorkspace } from './host-workspace.js';
 import { createAccounts, createSpaceAgents } from './space-agents.js';
 import { createApps, HOOK_BODY } from './apps.js';
@@ -60,6 +60,7 @@ import { createGate } from './gate.js';
 import { createAuth } from './auth.js';
 import { appsFor, createAppOwners } from './app-owners.js';
 import { createTeams } from './teams.js';
+import { createSpaceRules } from './space-rules.js';
 import { allowed, may, OPEN, PERMISSIONS, reason, roleFor, SERVER_WIDE } from './permissions.js';
 import { createAudit, ROUTES, targetOf } from './audit.js';
 import { createAuditLog, filtersOf } from './audit-log.js';
@@ -125,7 +126,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const secrets = auth && db ? createSecrets({ db, access, record, file: keyFile, env: masterKey }) : null;
   if (keyFile || masterKey) auth?.keepIn?.(secrets?.own); // without a master key to make or use, two-step keys stay in their column
   // where commands, files and git are: each one's workspace, or this server (the host workspace, host-workspace.js)
-  const spaces = given || createPlaces({ isolated: !!auth && isolated, secret: identityKey, envFor: envOf({ secrets, db }) });
+  const spaceRules = auth && db ? createSpaceRules(db) : null;
+  const spaces = given || createPlaces({ isolated: !!auth && isolated, secret: identityKey, envFor: envOf({ secrets, db }), choiceFor: spaceRules?.choiceFor });
   // where a ticket's and a pipeline's git, tests and commands run, and the secrets its pipeline is given
   if (spaces.isolated) {
     const workFor = async (project, user) => {
@@ -559,6 +561,18 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       res.end(line(columns) + rows.map((r) => line(columns.map((k) => (r[k] instanceof Date ? r[k].toISOString() : r[k])))).join(''));
     });
     for (const action of ['remove', 'suspend', 'restore', 'data']) post(`/api/people/${action}`, 'people', ({ req, res, who }) => person(req, res, action, who, data?.deletions));
+    // what a dangerous action on this person would end, and where they are signed in
+    get('/api/people/one', 'people', async ({ res, url, who }) => {
+      const id = String(url.searchParams.get('id') || '');
+      const sessions = await auth.personSessions(who, id);
+      send(res, 200, { sessions, chats: workspace.running(id), tickets: tasks?.running(id) || 0, pipelines: pipelines?.queuedFor(id) || 0 });
+    });
+    post('/api/people/sessions/end', 'people', async ({ req, res, who }) => {
+      const b = await body(req), id = String(b.id), one = b.session ? String(b.session) : '';
+      await auth.endSessions(who, id, one);
+      live.cut((it) => (one ? it.session === one : it.user === id));
+      send(res, 200, {});
+    });
     post('/api/people/role', 'people', async ({ req, res, who }) => { const b = await body(req); await setRole(who, String(b.id), b.role); send(res, 200, {}); });
     post('/api/people/reset-link', 'people', async ({ req, res, who }) => send(res, 200, await auth.resetLink(who, String((await body(req)).id))));
     post('/api/people/reset-two-step', 'people', async ({ req, res, who }) => { const id = String((await body(req)).id); await auth.resetTwoStep(who, id); live.cut((it) => it.user === id); send(res, 200, {}); });
@@ -615,8 +629,47 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       send(res, 200, await deletions.settings(who.org));
     });
   }
+  if (db && auth) {
+    // The workspaces this person looks after: an administrator all of the organisation's, a team's administrator
+    // those of its projects. Each id is made from its owner (places.js), so nobody else's can be named.
+    const spacesFor = async (who, mine) => {
+      const projects = workspace.projects().filter((p) => p.team && mine.leads(p.team));
+      const people = mine.admin ? await db.as(who, async (c) => (await c.query('select id, email, name from users')).rows) : [];
+      const known = new Map([
+        ...people.map((p) => [idOf('u', who.org, p.id), { label: p.name || p.email, who: { org: who.org, user: p.id }, team: null }]),
+        ...projects.map((p) => [idOf('p', who.org, p.id), { label: `${p.label} (team project)`, who, team: { project: p.id, team: p.team } }]),
+      ]);
+      return (await spaces.all()).filter((w) => known.has(w.id)).map((w) => ({ ...w, ...known.get(w.id) }));
+    };
+    const listed = (found) => found.map(({ who: _, team, ...w }) => ({ ...w, team: team?.team || '' })).sort((a, b) => a.label.localeCompare(b.label));
+    const on = () => { if (!spaces.isolated) throw fail(404, 'Workspaces are not on.'); };
+    get('/api/workspaces', 'team.members', async ({ res, me, who }) => send(res, 200, spaces.isolated ? { on: true, workspaces: listed(await spacesFor(who, await me())) } : { on: false, workspaces: [] }));
+    for (const [action, op] of [['stop', 'halt'], ['sleep', 'sleep']]) {
+      post(`/api/workspaces/${action}`, 'team.members', async ({ res, me, who, input }) => {
+        on();
+        const { id } = await input();
+        if (!(await spacesFor(who, await me())).some((w) => w.id === id)) throw fail(404, 'No such workspace.');
+        send(res, 200, await spaces[op](id) || {});
+      });
+    }
+    get('/api/space-rules', 'team.members', async ({ res, who }) => send(res, 200, { on: spaces.isolated, rules: await spaceRules.all(who) }));
+    post('/api/space-rules', 'team.members', async ({ res, me, who, input }) => {
+      const b = await input(), mine = await me(), team = String(b.team || '');
+      if (team ? !mine.leads(team) : !mine.admin) throw fail(403, team ? 'Only that team’s administrator can do that.' : 'Only an administrator can do that.');
+      await spaceRules.save(who, { team, limits: b.limits, only: b.only, allow: b.allow }, mine.admin);
+      // the workspaces there are take the new rules now: each is made again, its files kept
+      const failed = [];
+      for (const w of spaces.isolated ? await spacesFor(who, mine) : []) {
+        if (!team || w.team?.team === team) await spaces.remake(w.id, w.who, w.team).catch((e) => failed.push(`${w.label}: ${e.message}`));
+      }
+      send(res, 200, { rules: await spaceRules.all(who), failed });
+    });
+  }
   if (teams) {
-    get('/api/teams', 'see', async ({ res, who }) => send(res, 200, await teams.list(who)));
+    get('/api/teams', 'see', async ({ res, who }) => {
+      const found = await teams.list(who), projects = workspace.projects();
+      send(res, 200, { ...found, teams: found.teams.map((t) => ({ ...t, projects: projects.filter((p) => p.team === t.id).map((p) => ({ id: p.id, label: p.label })) })) });
+    });
     const change = (at, permission, what, members) => post(at, permission, async ({ req, res, who }) => {
       const b = await body(req);
       const done = await teams[what](who, b);
@@ -773,7 +826,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       // what the screens disable, and the words they say why with
       // with workspaces: where the files are, and which workspaces you can look into
       ...(spaces.isolated ? { library: SPACE_HOME } : {}),
-      ...(mine.user ? { me: { role: mine.role, ...(spaces.isolated ? { spaces: [{ id: '', label: 'My workspace' }, ...w.projects.filter((p) => p.team && mine.useProject(p)).map((p) => ({ id: p.id, label: `${p.label} (team)` }))] } : {}), why: Object.fromEntries(PERMISSIONS.filter((p) => !mine.can(p)).map((p) => [p, reason(p)])) } } : {}) });
+      ...(mine.user ? { me: { role: mine.role, alone: mine.alone, ...(spaces.isolated ? { spaces: [{ id: '', label: 'My workspace' }, ...w.projects.filter((p) => p.team && mine.useProject(p)).map((p) => ({ id: p.id, label: `${p.label} (team)` }))] } : {}), why: Object.fromEntries(PERMISSIONS.filter((p) => !mine.can(p)).map((p) => [p, reason(p)])) } } : {}) });
   });
   get('/api/notices', 'see', async ({ res, url, me }) => { // the Android app asks by itself while its page is closed or asleep
     const after = url.searchParams.get('after');

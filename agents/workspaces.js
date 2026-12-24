@@ -61,6 +61,19 @@ function hostDns() {
   return ['1.1.1.1'];
 }
 
+// what a caller may choose about a workspace, filled in; everything else is made by the manager
+export function checkChoice({ limits = {}, only = null, allow = [] }, interfaces = os.networkInterfaces) {
+  if (!object(limits) || !Object.entries(limits).every(([k, v]) => Object.hasOwn(BOUNDS, k) && typeof v === 'number' && v >= BOUNDS[k][0] && v <= BOUNDS[k][1])) {
+    throw fail(400, `"limits" may set ${Object.entries(BOUNDS).map(([k, [a, b]]) => `${k} (${a} to ${b})`).join(', ')}.`);
+  }
+  // shortcut: addresses and ranges, not names, since the fence is made of addresses; names need a proxy
+  const range = (r) => { const [a, bits = '32', ...more] = typeof r === 'string' ? r.split('/') : []; return !more.length && isIPv4(a || '') && /^([0-9]|[12]\d|3[0-2])$/.test(bits); };
+  if (only !== null && !(Array.isArray(only) && only.length <= ONLY && only.every(range))) throw fail(400, `"only" is null (the whole internet) or a list of at most ${ONLY} IPv4 addresses or ranges.`);
+  if (!Array.isArray(allow)) throw fail(400, '"allow" is a list of addresses and ports.');
+  homeAllowed(allow, { interfaces });
+  return { limits: { ...DEFAULTS, ...limits }, only, allow: allow.map(({ address, port }) => ({ address, port })) };
+}
+
 export function createWorkspaces({
   prefix = process.env.HOMEBOT_WORKSPACE_PREFIX || 'homebot-ws',
   net = process.env.HOMEBOT_WORKSPACE_NET || '10.215',
@@ -90,17 +103,7 @@ export function createWorkspaces({
   const queue = new Map(); // id: its last change, so two changes to one workspace never run into each other
   const locked = (id, fn) => { const next = (queue.get(id) || Promise.resolve()).catch(() => {}).then(fn); queue.set(id, next); return next; };
 
-  // what a caller may choose about a workspace; everything else is made here
-  function asked({ limits = {}, only = null, allow = [] }) {
-    if (!object(limits) || !Object.entries(limits).every(([k, v]) => Object.hasOwn(BOUNDS, k) && typeof v === 'number' && v >= BOUNDS[k][0] && v <= BOUNDS[k][1])) {
-      throw fail(400, `"limits" may set ${Object.entries(BOUNDS).map(([k, [a, b]]) => `${k} (${a} to ${b})`).join(', ')}.`);
-    }
-    // shortcut: addresses and ranges, not names, since the fence is made of addresses; names need a proxy
-    const range = (r) => { const [a, bits = '32', ...more] = typeof r === 'string' ? r.split('/') : []; return !more.length && isIPv4(a || '') && /^([0-9]|[12]\d|3[0-2])$/.test(bits); };
-    if (only !== null && !(Array.isArray(only) && only.length <= ONLY && only.every(range))) throw fail(400, `"only" is null (the whole internet) or a list of at most ${ONLY} IPv4 addresses or ranges.`);
-    homeAllowed(allow, { interfaces });
-    return { limits: { ...DEFAULTS, ...limits }, only, allow: allow.map(({ address, port }) => ({ address, port })) };
-  }
+  const asked = (choice) => checkChoice(choice, interfaces);
 
   let checked, built; // once per start
   const runtimeThere = () => (checked ??= must(['info', '-f', '{{range $name, $r := .Runtimes}}{{$name}} {{end}}'], 'Asking Docker failed').then((out) => {
@@ -212,6 +215,12 @@ export function createWorkspaces({
   const ids = async () => (await must(['ps', '-a', '--filter', `label=${label}`, '--filter', 'label=homebot.workspace-id', '--format', '{{.Label "homebot.workspace-id"}}'], 'Listing the workspaces failed'))
     .split('\n').filter((id) => ID_RE.test(id));
 
+  // what each running one holds in memory, by id
+  async function memoryOf() {
+    const stats = await docker(['stats', '--no-stream', '--format', '{{.Name}}\t{{.MemUsage}}']);
+    return new Map((stats.code ? [] : stats.out.split('\n')).filter((l) => l.startsWith(`${prefix}-`)).map((l) => l.split('\t')).map(([name, used]) => [name.slice(prefix.length + 1), sizeOf(used)]));
+  }
+
   // ---- room to wake one: within the limits and with memory for it, after idle ones are put to sleep ----
   let awake = [], starting = 0;
   const line = createQueue({ limits: { workspaces: { server: awakeMost, team: awakeTeam, person: Infinity } }, now, every: 0 });
@@ -319,12 +328,15 @@ export function createWorkspaces({
     // all of them added up, for the metrics: nothing says whose
     usage: [[], async () => {
       const all = (await Promise.all((await ids()).map(status))).filter(Boolean);
-      const stats = await docker(['stats', '--no-stream', '--format', '{{.Name}}\t{{.MemUsage}}']);
-      const memoryBytes = stats.code ? 0 : stats.out.split('\n').filter((l) => l.startsWith(`${prefix}-`)).reduce((sum, l) => sum + sizeOf(l.split('\t')[1]), 0);
+      const memoryBytes = [...(await memoryOf()).values()].reduce((sum, n) => sum + n, 0);
       const running = all.filter((w) => w.state === 'running').length;
       return { running, asleep: all.length - running, memoryBytes, diskBytes: all.reduce((sum, w) => sum + (w.disk.used || 0), 0) };
     }],
-    status: [['id'], async ({ id }) => (id === undefined ? Promise.all((await ids()).map(status)) : status(id))],
+    status: [['id'], async ({ id }) => {
+      if (id !== undefined) return status(id);
+      const [all, memory] = await Promise.all([Promise.all((await ids()).map(status)), memoryOf()]);
+      return all.filter(Boolean).map((w) => ({ ...w, memoryBytes: memory.get(w.id) ?? 0 }));
+    }],
   };
 
   // every minute: unused ones are put to sleep, running ones measured

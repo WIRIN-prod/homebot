@@ -296,6 +296,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     stored: (chat) => recorded.has(chat),
     saved: async () => { if (tables && !tables.holds?.('workspace.json')) save(); await recording; await tables?.saved(); }, // only what changed is written
     ownSchedule(id, by) { const sc = state.schedules.find((x) => x.id === id); if (sc) { sc.by = by; save(); } },
+    // how many of their chats are answering or waiting for them: what stopFor would end
+    running: (user) => state.sessions.filter((s) => s.by === user && s.chat && (['working', 'needs'].includes(hub.state(s.chat).state) || hub.background?.(s.chat))).length,
     // a removed or suspended person: their replies and waits end, and their scheduled messages stay but do not run
     stopFor(user, why = 'Its owner was removed or suspended.') {
       for (const sc of state.schedules) if (sc.by === user && !sc.failed) Object.assign(sc, { failed: true, off: true, error: why });

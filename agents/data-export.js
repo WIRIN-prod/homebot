@@ -31,6 +31,7 @@ const TABLES = {
   usage: { person: `${owned('usage')} and user_id = $2 order by id`, team: `${owned('usage')} and team_id = $2 order by id`, org: `${owned('usage')} order by id` },
   budgets: { person: `${owned('budgets')} and user_id = $2`, team: `${owned('budgets')} and team_id = $2`, org: owned('budgets') },
   shared_defaults: { team: `${owned('shared_defaults')} and team_id = $2`, org: owned('shared_defaults') },
+  space_rules: { team: `${owned('space_rules')} and team_id = $2`, org: owned('space_rules') },
   audit: { person: 'select id, at, actor, user_id, team_id, action, target, result, address from audit where org_id = $1 and user_id = $2 order by id', team: 'select id, at, actor, user_id, team_id, action, target, result, address from audit where org_id = $1 and team_id = $2 order by id', org: 'select id, at, actor, user_id, team_id, action, target, result, address from audit where org_id = $1 order by id' },
 };
 const CHATS = { person: 'user_id = $2', team: 'team_id = $2', org: 'true' };

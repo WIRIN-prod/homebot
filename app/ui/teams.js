@@ -1,14 +1,20 @@
 'use client';
 
-// Teams and their members: your own, or all of them for an organisation administrator. The full admin screens come later.
+// Teams: members, projects, keys, budget, limits and network rules. Your own, or all for an organisation administrator.
 import { useCallback, useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import Costs from './costs';
 import { Muted, Problem, Row, Rows } from './forms';
+import { useSpaces } from './me';
+import Secrets from './secrets';
+import { SpaceRules } from './workspaces';
 import { agentApi } from '../../lib/chat';
+import { budgetState, money, tokensText } from '../../lib/costs';
 
 const ROLES = [{ value: 'member', label: 'Member' }, { value: 'viewer', label: 'Viewer' }, { value: 'admin', label: 'Team admin' }];
 const roleName = (role) => ROLES.find((r) => r.value === role)?.label || role;
@@ -20,6 +26,8 @@ function Pick({ label, value, onChange, items, className }) {
   </Select>;
 }
 
+const count = (n, word) => `${n} ${n === 1 ? word : `${word}s`}`;
+
 // a name and a button: for a new team, and for renaming one
 function NameForm({ label, action, initial = '', busy, onSubmit }) {
   const [name, setName] = useState(initial);
@@ -30,8 +38,10 @@ function NameForm({ label, action, initial = '', busy, onSubmit }) {
   </form>;
 }
 
-function Team({ team, data, busy, act, onAsk }) {
+function Team({ team, data, budgets, busy, act, onAsk }) {
   const [renaming, setRenaming] = useState(false);
+  const [open, setOpen] = useState(''); // 'keys' or 'rules'
+  const spaces = useSpaces();
   const [adding, setAdding] = useState({ person: '', role: 'member' });
   const others = data.people.filter((p) => !team.members.some((m) => m.id === p.id)).map((p) => ({ value: p.id, label: p.name || p.email }));
   const add = async (e) => {
@@ -40,7 +50,7 @@ function Team({ team, data, busy, act, onAsk }) {
   };
   const archive = () => onAsk({
     title: `Archive ${team.name}?`,
-    text: 'Its members can still read what it has, but not change it, until you restore it.',
+    text: `Its ${count(team.members.length, 'member')} can still read its ${count(team.projects.length, 'project')}, but not change anything, until you restore it.`,
     action: 'Archive',
     run: () => act('teams/archive', { id: team.id }),
   });
@@ -68,17 +78,34 @@ function Team({ team, data, busy, act, onAsk }) {
       <Pick label={`Their role in ${team.name}`} value={adding.role} items={ROLES} onChange={(role) => setAdding((a) => ({ ...a, role }))}/>
       <Button type="submit" variant="outline" disabled={busy || !adding.person}>Add</Button>
     </form>}
+    <p className="team-projects text-sm text-muted-foreground wrap-anywhere">{team.projects.length ? `Projects: ${team.projects.map((p) => p.label).join(', ')}` : 'No projects yet.'}</p>
+    {budgets.filter((b) => b.scope === 'team' && b.team === team.id).map((b) => <p key={b.id} className="team-budget text-sm text-muted-foreground">
+      Budget {b.period === 'day' ? 'by the day' : 'by the month'}: {budgetState(b).percent}% of {[b.money !== null && money(b.money), b.tokens !== null && `${tokensText(b.tokens)} tokens`].filter(Boolean).join(' and ')} used.</p>)}
+    {team.manage && <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="outline" aria-label={`Keys of ${team.name}`} onClick={() => setOpen('keys')}>Keys</Button>
+      <Costs/>
+      {spaces && <Button size="sm" variant="outline" aria-expanded={open === 'rules'} aria-label={`Limits and network rules of ${team.name}`} onClick={() => setOpen(open === 'rules' ? '' : 'rules')}>Limits and network</Button>}
+    </div>}
+    {open === 'rules' && <SpaceRules team={team.id} admin={data.admin} onAsk={onAsk}/>}
+    <Dialog open={open === 'keys'} onOpenChange={(next) => !next && setOpen('')}>
+      <DialogContent className="max-h-[85dvh] overflow-auto">
+        <DialogHeader><DialogTitle>Keys of {team.name}</DialogTitle><DialogDescription>The team’s and its projects’ secrets.</DialogDescription></DialogHeader>
+        {open === 'keys' && <Secrets onAsk={onAsk} team={team}/>}
+      </DialogContent>
+    </Dialog>
   </section>;
 }
 
 export default function Teams({ onAsk }) {
   const [data, setData] = useState();
+  const [budgets, setBudgets] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try { setData(await agentApi('teams')); } catch (e) { setError(e.message); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { agentApi('budgets').then((d) => setBudgets(d.budgets), () => {}); }, []); // without budgets the teams still show
   const act = async (path, body) => {
     setBusy(true); setError('');
     try { await agentApi(path, body); await load(); return true; }
@@ -86,11 +113,11 @@ export default function Teams({ onAsk }) {
     finally { setBusy(false); }
   };
 
-  if (!data) return error ? <Problem>{error}</Problem> : <Rows/>;
+  if (!data) return error ? <Problem onRetry={() => { setError(''); load(); }}>{error}</Problem> : <Rows/>;
   return <div className="flex flex-col gap-2">
     {data.admin && <NameForm label="New team" action="Create" busy={busy} onSubmit={(name) => act('teams', { name })}/>}
     <Problem>{error}</Problem>
     {!data.teams.length && <Muted>{data.admin ? 'No teams yet.' : 'You are not in a team.'}</Muted>}
-    {data.teams.map((team) => <Team key={team.id} team={team} data={data} busy={busy} act={act} onAsk={onAsk}/>)}
+    {data.teams.map((team) => <Team key={team.id} team={team} data={data} budgets={budgets} busy={busy} act={act} onAsk={onAsk}/>)}
   </div>;
 }

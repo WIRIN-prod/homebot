@@ -19,6 +19,8 @@ const subscribe = (tell) => { listeners.add(tell); return () => listeners.delete
 // why you may not, in words; '' when you may
 export const useWhy = (permission) => useSyncExternalStore(subscribe, () => me?.why[permission] || '', () => '');
 
+export const useMe = () => useSyncExternalStore(subscribe, () => me, () => null);
+
 export const useSpaces = () => useSyncExternalStore(subscribe, () => me?.spaces, () => undefined);
 
 export const Refused = ({ children }) => <p className="refused p-4 text-center text-sm text-muted-foreground" role="note">{children}</p>;

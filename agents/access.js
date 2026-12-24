@@ -19,7 +19,9 @@ const EVERYTHING_OF = `select (select role from memberships where user_id = $1) 
   -- those in a project of a team this person leads, whoever's they are
   (select json_agg(c.key) from chats c join projects p on p.org_id = c.org_id and p.id = c.project and p.team_id = c.project_team
     join homebot_teams() h on h.team_id = p.team_id and h.role = 'admin') as led,
-  (select json_agg(a) from (select id, team_id, user_id from apps) a) as apps`;
+  (select json_agg(a) from (select id, team_id, user_id from apps) a) as apps,
+  -- nobody else and no team: the screens leave out what only several people need
+  not exists (select 1 from users where id <> $1 and removed is null) and not exists (select 1 from teams) as alone`;
 
 export function createAccess({ db, workspace, stored = () => false, saved = async () => {}, appOwners = null }) {
   return async (who) => {
@@ -29,7 +31,7 @@ export function createAccess({ db, workspace, stored = () => false, saved = asyn
     // one statement, so one round trip: this is asked for every request and every open stream
     const row = await db.as(who, async (c) => (await c.query(EVERYTHING_OF, [who.user])).rows[0]);
     const found = {
-      org: row.org, first: row.first,
+      org: row.org, first: row.first, alone: row.alone,
       teams: new Map((row.teams || []).map((r) => [r.team_id, r.role])),
       ...Object.fromEntries(['projects', 'sessions', 'schedules', 'notices', 'chats', 'led'].map((k) => [k, new Set(row[k] || [])])),
       apps: new Map((row.apps || []).map((r) => [r.id, r])),
@@ -39,7 +41,7 @@ export function createAccess({ db, workspace, stored = () => false, saved = asyn
   };
 }
 
-function person(user, { org, owner, home, teams, projects, sessions, schedules, notices, chats, led, apps }, workspace, stored) {
+function person(user, { org, owner, home, alone, teams, projects, sessions, schedules, notices, chats, led, apps }, workspace, stored) {
   const role = roleOf({ org, teams: teams.values() }), admin = role === 'admin';
   const writes = may(role, 'chat'); // false for a viewer, whose own things from before are theirs to read
   const mine = (x) => (x.by ? x.by === user : owner); // what nobody is named for is the owner's
@@ -48,7 +50,7 @@ function person(user, { org, owner, home, teams, projects, sessions, schedules, 
   const ofProject = (p) => (p.team ? member(p.team) : mine(p));
   const shared = (x) => !!x.team && (admin || member(x.team));
   const me = {
-    user, role, admin, mine, owner, home,
+    user, role, admin, mine, owner, home, alone,
     can: (permission) => may(role, permission) && (home || !SERVER_WIDE.includes(permission)),
     // the server's own things that are nobody's in particular (Prefect): the first organisation's administrators
     runsServer: home && admin,

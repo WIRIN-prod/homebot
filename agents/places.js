@@ -216,20 +216,25 @@ export const envOf = ({ secrets, db }) => async (who, team) => {
   return env;
 };
 
-const idOf = (kind, ...parts) => `${kind}-${crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 32)}`;
+export const idOf = (kind, ...parts) => `${kind}-${crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 32)}`;
 
 // `isolated`: off, everything is in the host workspace. `secret`: what each workspace's key is made from
-export function createPlaces({ isolated = false, secret = '', envFor = async () => ({}), manager = managerClient(), attach = managerAttach(), root = '/home/homebot' } = {}) {
-  async function connect(id, group) {
+export function createPlaces({ isolated = false, secret = '', envFor = async () => ({}), choiceFor = async () => ({}), manager = managerClient(), attach = managerAttach(), root = '/home/homebot' } = {}) {
+  async function connect(id, who, team) {
     try { await manager('workspace.start', { id }); } catch (e) {
       if (e.status !== 404) throw e;
-      await manager('workspace.make', { id, ...(group ? { group } : {}) });
+      await manager('workspace.make', { id, ...(team ? { group: team.team } : {}), ...await choiceFor(who, team) });
       await manager('workspace.start', { id });
     }
     return attach(id, runnerKey(secret, id));
   }
   return {
     isolated,
+    // for the administrator's screen: every workspace there is, stopping one, sleeping an idle one, and new rules for one
+    all: async () => (isolated ? manager('workspace.status', {}) : []),
+    halt: (id) => manager('workspace.stop', { id }),
+    sleep: (id) => manager('workspace.sleep', { id }),
+    remake: async (id, who, team = null) => manager('workspace.make', { id, ...(team ? { group: team.team } : {}), ...await choiceFor(who, team) }),
     // ends whatever runs in a person's own workspace, at once
     stop: (who) => (isolated ? manager('workspace.stop', { id: idOf('u', who.org, who.user) }).catch((e) => { if (e.status !== 404) console.error(`workspaces: ${e.message}`); }) : undefined),
     // whether there is one, and removing it with its files, for good
@@ -250,7 +255,7 @@ export function createPlaces({ isolated = false, secret = '', envFor = async () 
           const was = (await manager('workspace.status', { id }))?.state;
           try { return await work(); } finally { if (was === 'asleep') await manager('workspace.sleep', { id }).catch(() => {}); }
         },
-        ...remote({ connect: () => connect(id, team?.team), peek: () => attach(id, runnerKey(secret, id)), key: runnerKey(secret, id), root, env: () => envFor(who, team) }),
+        ...remote({ connect: () => connect(id, who, team), peek: () => attach(id, runnerKey(secret, id)), key: runnerKey(secret, id), root, env: () => envFor(who, team) }),
       };
     },
   };

@@ -94,7 +94,7 @@ The first runs did not meet most targets. The numbers above include these change
 - the database pool was too small for this many people;
 - the permission checks now take fewer database queries;
 - database just-in-time compiling is off (it added about half a second to some queries);
-- message search by people who are not admins uses a cheaper row-level rule (migration 022);
+- message search by people who are not admins uses a cheaper row-level rule (migration 023);
 - lists that were rebuilt in full for every request are now read directly, and repeated file writes are combined.
 
 ## Size of a server for 50 real agents

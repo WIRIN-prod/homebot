@@ -234,7 +234,7 @@ test('the team routes answer the person signed in', { skip: !url }, async (t) =>
   const { db, admin, ann, teams } = await setup(t);
   const people = { admin, ann };
   const auth = { who: async (headers) => people[headers.cookie] && { ...people[headers.cookie], id: headers.cookie } };
-  const server = createServer({ hub: {}, workspace: {}, key: 'k'.repeat(16), auth, db, teams });
+  const server = createServer({ hub: {}, workspace: { projects: () => [] }, key: 'k'.repeat(16), auth, db, teams });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const ask = async (who, route, body) => {

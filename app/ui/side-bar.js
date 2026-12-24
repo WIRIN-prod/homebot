@@ -2,7 +2,7 @@
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
 import { useEffect, useState } from 'react';
-import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
+import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban, ShieldCheck } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -29,7 +29,7 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, asking, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject, apps, onApps, onBoard, boardOpen, initialTab = 'chats' }) {
+export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, asking, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onAdmin, onStart, onTerminal, onProject, apps, onApps, onBoard, boardOpen, initialTab = 'chats' }) {
   const [tab, setTab] = useState(initialTab);
   const { isMobile } = useSidebar();
   const noChat = useWhy('chat'), noTerminal = useWhy('terminal');
@@ -48,6 +48,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
           {rail('apps')}
           <RailButton label="Board" icon={SquareKanban} active={boardOpen} count={asking} onClick={onBoard}/>
           <RailButton label="Customize" icon={Blocks} className="max-md:hidden" onClick={() => onCustomize()}/>
+          {onAdmin && <RailButton label="Admin" icon={ShieldCheck} className="max-md:hidden" onClick={onAdmin}/>}
           {rail('more', { short: 'More', className: 'md:mt-auto' })}
         </nav>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -79,6 +80,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
               {row('notify', notify.on ? 'Notifications: on' : 'Notifications: off', notify.on ? Bell : BellOff, notify.toggle, { 'aria-label': 'Agent notifications', 'aria-pressed': notify.on })}
               <SidebarMenuItem className="flex flex-col gap-3 py-2 pr-3.5 pl-9.5"><KindSwitches notify={notify}/></SidebarMenuItem>
               <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="px-3" onClick={() => onCustomize()}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>
+              {onAdmin && <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="px-3" onClick={onAdmin}><ShieldCheck/><span>Admin</span></SidebarMenuButton></SidebarMenuItem>}
               <AppMenu/>
               {row('theme', theme === 'dark' ? 'Light theme' : 'Dark theme', theme === 'dark' ? Sun : Moon, onTheme)}
               {row('lock', 'Lock library', LogOut, onLock)}

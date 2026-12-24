@@ -176,7 +176,7 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
       ["delete from secrets where org_id = $1 and kind = 'team' and owner = $2::text", org, id],
       ["delete from exports where org_id = $1 and (target = $2 or kind = 'org')", org, id],
       ...['projects', 'open_chats', 'schedules', 'notices', 'settings', 'tickets', 'boards', 'workflows', 'workflow_drafts', 'ticket_drafts', 'pipelines', 'pipeline_runs',
-        'apps', 'app_trash', 'budgets', 'shared_defaults', 'invitations', 'team_members'].map((t) => [`delete from ${t} where org_id = $1 and team_id = $2`, org, id]),
+        'apps', 'app_trash', 'budgets', 'shared_defaults', 'space_rules', 'invitations', 'team_members'].map((t) => [`delete from ${t} where org_id = $1 and team_id = $2`, org, id]),
       ['delete from teams where org_id = $1 and id = $2', org, id],
     ]);
     await owners?.adopt();

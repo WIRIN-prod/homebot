@@ -307,6 +307,27 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       }, true);
     },
 
+    // where someone else is signed in, and ending one of those sessions or all of them
+    async personSessions(session, id) {
+      const none = fail(404, 'No such person.');
+      if (!UUID.test(id)) throw none;
+      return asAdmin(session, async (c) => {
+        if (!(await c.query('select 1 from users where id = $1', [id])).rows.length) throw none;
+        return (await c.query("select id, address, agent, created, seen, id = $2 as current from auth_sessions where user_id = $1 and not pending and expires > now() and seen > now() - interval '7 days' order by seen desc", [id, session.id])).rows;
+      });
+    },
+    async endSessions(session, id, one = '') {
+      const none = fail(404, 'That session has already ended.');
+      if (!UUID.test(id) || (one && !UUID.test(one))) throw none;
+      if (id === session.user) throw fail(409, 'End your own under Account.');
+      await asAdmin(session, async (c) => {
+        // the server cuts their open connections next, so someone else's organisation must stop here
+        if (!(await c.query('select 1 from users where id = $1', [id])).rows.length) throw fail(404, 'No such person.');
+        const { rowCount } = await c.query("delete from auth_sessions where user_id = $1 and ($2 = '' or id::text = $2)", [id, one]);
+        if (one && !rowCount) throw none;
+      });
+    },
+
     // what an administrator does; `session` is what who() returned
     async people(session) {
       return asAdmin(session, async (c) => ({

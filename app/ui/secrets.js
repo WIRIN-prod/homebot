@@ -35,7 +35,8 @@ function Secret({ secret, busy, onSave, onRemove }) {
   </li>;
 }
 
-export default function Secrets({ onAsk }) {
+// `team`: only its own and its projects', as the Teams screen shows them
+export default function Secrets({ onAsk, team }) {
   const [data, setData] = useState();
   const [form, setForm] = useState({ place: '', name: '', value: '' });
   const [error, setError] = useState('');
@@ -51,10 +52,12 @@ export default function Secrets({ onAsk }) {
   };
 
   if (!data) return error ? <Problem>{error}</Problem> : <Rows/>;
-  const items = data.places.map((p) => ({ value: key(p), label: p.label }));
-  const place = data.places.find((p) => key(p) === form.place) || data.places[0];
+  const theirs = (s) => !team || (s.kind === 'team' && s.owner === team.id) || (s.kind === 'project' && team.projects.some((p) => p.id === s.owner));
+  const places = data.places.filter(theirs), secrets = data.secrets.filter(theirs);
+  const items = places.map((p) => ({ value: key(p), label: p.label }));
+  const place = places.find((p) => key(p) === form.place) || places[0];
   const groups = new Map();
-  for (const s of data.secrets) groups.set(key(s), [...groups.get(key(s)) || [], s]);
+  for (const s of secrets) groups.set(key(s), [...groups.get(key(s)) || [], s]);
   const add = async (e) => {
     e.preventDefault();
     if (await send('secrets', { kind: place.kind, owner: place.owner, name: form.name.trim(), value: form.value }, 'Secret saved')) setForm((f) => ({ ...f, name: '', value: '' }));
@@ -62,7 +65,7 @@ export default function Secrets({ onAsk }) {
   return <div className="flex flex-col gap-3">
     <Muted>A value cannot be shown again. An agent or program that is given a secret can read it, and could send it elsewhere: give each only what it needs.</Muted>
     <Problem>{error}</Problem>
-    {!data.secrets.length && <Muted>Nothing stored yet.</Muted>}
+    {!secrets.length && <Muted>Nothing stored yet.</Muted>}
     {[...groups].map(([group, list]) => <section key={group} aria-label={list[0].label} className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold wrap-anywhere">{list[0].label}</h3>
       <ul className="flex flex-col gap-2">{list.map((s) => <Secret key={s.name} secret={s} busy={busy}

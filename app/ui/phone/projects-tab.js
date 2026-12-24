@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import StatusDot from '../status-dot';
 import { terminalState } from '../sessions';
+import { useChats } from '../projects';
+import Welcome from '../welcome';
 import { groupProjects, loadSeen, unseen } from '../../../lib/seen';
 
 export { groupProjects };
@@ -36,8 +38,9 @@ function Row({ id, label, fav, sessions, seen, now, onOpen }) {
 const Label = ({ children, ...props }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground" {...props}>{children}</h2>;
 
 // workspace: useWorkspace(); terminals: tmux sessions; onOpen(projectId), 'none' for chats in no project
-export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, onAdd }) {
+export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, onAdd, onAccount, onNewChat }) {
   const { projects, loaded, error } = workspace;
+  const { chats } = useChats(workspace.sessions.map((s) => s.chat).filter(Boolean));
   const [open, setOpen] = useState(false);
   const sessions = [...workspace.sessions, ...asSessions(terminals)];
   const seen = loadSeen(), now = Date.now(); // read each render: opening a chat writes it, and the 3s poll redraws
@@ -54,6 +57,7 @@ export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, on
     </header>
     <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
       {error && <Alert variant="destructive" className="m-2 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
+      {loaded && chats && !chats.length && !workspace.sessions.length && <div className="m-3"><Welcome onAccount={onAccount} onNewChat={onNewChat}/></div>}
       {!loaded && !error && <div className="flex flex-col gap-2 p-4"><Skeleton className="h-8"/><Skeleton className="h-8"/><Skeleton className="h-8"/></div>}
       {(top.length > 0 || other.length > 0) && <ul className="stagger" role="group" aria-label="Active">
         {top.map(row)}

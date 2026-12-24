@@ -368,6 +368,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     },
     running: () => state.runs.filter((r) => ['preparing', 'checking'].includes(r.state)).map(jobOf),
     // a removed or suspended person's runs that wait for their turn
+    queuedFor: (user) => state.runs.filter((x) => x.user === user && x.state === 'queued').length,
     stopFor(user) {
       for (const r of state.runs.filter((x) => x.user === user && x.state === 'queued')) end(r, 'stopped', 'Whoever started it was removed or suspended.');
       save();
