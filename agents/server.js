@@ -66,6 +66,7 @@ import { forApp } from '../lib/notify.js';
 import { createBilling, createSpend } from './spend.js';
 import { createBudgets } from './budgets.js';
 import { usageHistory } from './usage-history.js';
+import { createUsageReport } from './usage-report.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
@@ -222,6 +223,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const spend = auth && db ? createSpend({ db }) : null;
   const billing = spend && createBilling({ spend, hub, workspace, tasks, projectTeam });
   if (billing) { hub.onUsage?.(billing.turn); helpers.onUsage?.(billing.question); }
+  const usageReport = spend && createUsageReport({ db, spend, workspace, tasks });
   // how much may be used (budgets.js): asked before every turn and question
   const budgets = spend && createBudgets({ db, spend, notices, projects: () => workspace.view().projects, halt: (key, why) => hub.halt(key, why),
     running: () => (hub.providers || []).flatMap((p) => hub.replying(p)).map((c) => ({ key: c.key, who: billing.billOf(c) })) });
@@ -708,8 +710,16 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   get('/api/prices', 'cost', async ({ res, who }) => send(res, 200, { prices: await priced().prices(who) }));
   post('/api/prices', 'prices', async (c) => { await priced().setPrice(c.who, await c.input()); send(c.res, 200, { prices: await spend.prices(c.who) }); });
   const budgeted = () => { if (!budgets) throw fail(503, 'Budgets need accounts and a database.'); return budgets; };
-  get('/api/budgets', 'cost', async ({ res, who }) => send(res, 200, { budgets: await budgeted().list(who) }));
-  post('/api/budgets', 'budgets', async ({ res, who, input }) => { await budgeted().set(who, await input()); send(res, 200, { budgets: await budgets.list(who) }); });
+  const budgetList = async (who) => ({ budgets: await usageReport.labelled(who, await budgeted().list(who)), places: (await usageReport.places(who)) });
+  get('/api/budgets', 'cost', async ({ res, who }) => send(res, 200, await budgetList(who)));
+  post('/api/budgets', 'budgets', async ({ res, who, input }) => { await budgeted().set(who, await input()); send(res, 200, await budgetList(who)); });
+  get('/api/usage/report', 'cost', async ({ res, url, who }) => {
+    if (!usageReport) throw fail(503, 'Costs are counted once there are accounts and a database.');
+    const report = await usageReport.report(who, url.searchParams);
+    if (url.searchParams.get('format') !== 'csv') return send(res, 200, report);
+    res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="homebot-usage-by-${report.by}.csv"` });
+    res.end(usageReport.csv(report));
+  });
   get('/api/usage/history', 'cost.all', async ({ res, url }) => send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode)));
   // the folder a request names, and the workspace it is in
   const spot = async ({ url, me, who }) => { const cwd = await inFolder(url, me); return [placeFor(who, await me(), cwd), cwd]; };

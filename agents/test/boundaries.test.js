@@ -36,7 +36,7 @@ const OWN = [
   // the server's own, the same whoever asks in the first organisation; a second one is refused them (below)
   // (with workspaces on, each reads their own: workspace-routes.test.js)
   'GET /library/files', 'GET /library/read', 'GET /library/raw', 'GET /library/asset', 'GET /library/page', 'GET /library/search',
-  'GET /api/opencode/status', 'GET /api/usage', 'GET /api/usage/history', 'GET /api/prices', 'POST /api/prices', 'GET /api/opencode/providers', 'GET /api/opencode/providers/known', 'GET /api/opencode/providers/uses',
+  'GET /api/opencode/status', 'GET /api/usage', 'GET /api/usage/history', 'GET /api/usage/report', 'GET /api/prices', 'POST /api/prices', 'GET /api/opencode/providers', 'GET /api/opencode/providers/known', 'GET /api/opencode/providers/uses',
   ...['opencode', 'mcp', 'opencode/settings', 'opencode/loaded', 'skills', 'plugins', 'plugins/search'].map((n) => `GET /api/config/${n}`),
   'POST /api/config/opencode/check', 'POST /api/config/reload', 'POST /api/opencode/install', 'POST /api/opencode/restart',
 ];

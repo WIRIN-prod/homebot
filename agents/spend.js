@@ -104,7 +104,7 @@ export async function* meter(vendor, body, done) {
 
 // ---- the rows ----
 
-const BY = { person: 'user_id', team: 'team_id', project: 'project', ticket: 'ticket', chat: 'chat', agent: 'agent', model: 'model' };
+const BY = { day: "to_char(at at time zone 'UTC', 'YYYY-MM-DD')", person: 'user_id', team: 'team_id', project: 'project', ticket: 'ticket', chat: 'chat', agent: 'agent', model: 'model' };
 const text = (v, most = 200) => String(v || '').slice(0, most);
 const PRICE = ['input', 'output', 'cacheRead', 'cacheWrite', 'cacheWrite1h'];
 
@@ -175,14 +175,19 @@ export function createSpend({ db }) {
       } catch (e) { console.error(`usage history: ${e.message}`); }
     },
 
-    // what `who` may see, in all or split `by`; cost is null where none of it is known
-    totals: (who, { by = '', since = 0 } = {}) => db.as(who, async (c) => {
-      if (by && !Object.hasOwn(BY, by)) throw fail(400, 'Unknown way of splitting usage.');
-      const key = by ? `coalesce(${BY[by]}::text, '')` : "''";
-      return (await c.query(`select ${key} as key, count(*)::int as rows, sum(input)::float as input, sum(output)::float as output,
+    // what `who` may see, in all or split `by` (a way of BY, or two), from `since`, of some tickets or one chat. Money
+    // is told apart by how sure it is; `unknown` counts the rows that have none. null: nothing of that kind.
+    totals: (who, { by = '', since = 0, tickets = null, chat = '' } = {}) => db.as(who, async (c) => {
+      const ways = [by].flat().filter(Boolean);
+      if (!ways.every((w) => Object.hasOwn(BY, w))) throw fail(400, 'Unknown way of splitting usage.');
+      const keys = ways.map((w, i) => `coalesce(${BY[w]}::text, '') as "${i ? 'key2' : 'key'}"`);
+      return (await c.query(`select ${keys.join(', ') || `'' as key`}, count(*)::int as rows, sum(input)::float as input, sum(output)::float as output,
           sum(cache_read)::float as "cacheRead", sum(cache_write)::float as "cacheWrite", sum(reasoning)::float as reasoning, sum(unsplit)::float as unsplit,
-          sum(cost)::float as cost, count(*) filter (where sure = 'unknown')::int as unknown
-        from usage where at >= to_timestamp($1) group by 1 order by 1`, [since / 1000])).rows;
+          sum(cost)::float as cost, sum(cost) filter (where sure = 'exact')::float as exact, sum(cost) filter (where sure = 'estimate')::float as estimate,
+          count(*) filter (where sure = 'unknown')::int as unknown
+        from (select * from usage union all select * from homebot_team_usage(to_timestamp($1))) u
+        where at >= to_timestamp($1) and ($2::text[] is null or ticket = any($2)) and ($3 = '' or chat = $3)
+        group by ${ways.map((_, i) => i + 1).join(', ') || '1'} order by ${ways.map((_, i) => i + 1).join(', ') || '1'}`, [since / 1000, tickets, chat])).rows;
     }),
 
     // the price list in use, by model

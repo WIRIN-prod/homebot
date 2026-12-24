@@ -642,3 +642,7 @@ What this note settles beyond the ticket titles, so no part is left between two 
   `stopRunning` cannot cut such a turn short on its own use. `unknown`: `count` (the default) counts work of unknown
   cost in tokens only, so a money-only budget does not see it; `refuse` refuses under a money budget that holds any.
   A warning is sent once a period, and again after the budget is changed. Terminals are not counted or stopped.
+- #127: `app/ui/costs.js` over `GET /api/usage/report` (`agents/usage-report.js`, JSON or CSV) and `/api/budgets`, which
+  now also names each budget and lists what the person may set one for. A member gets their team projects' rows from
+  `homebot_team_usage()` (migration 018), without who made them and without the chat unless it is a ticket's; a viewer
+  sees their own only. The old Token history stays for the server's administrators, as it also counts terminals.

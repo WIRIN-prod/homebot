@@ -5,6 +5,7 @@
 #   | gate (apps at their own addresses, in a browser; needs `up` first) | move (an old app moved over, on a throwaway Prefect)
 #   | whole (one app's whole life with real containers, in a browser; needs `up` first)
 #   | boundaries (every route tried through Caddy signed out, as a viewer and from another site; needs `up` first)
+#   | costs: node test/costs-e2e.mjs (the cost screens with known figures; needs `up` first)
 #   | workspaces (real workspace containers: the image, the fence, the limits, sleep and wake)
 #   | agents-real (Claude, Codex and OpenCode in real workspaces, asked by a stand-in model)
 set -eu

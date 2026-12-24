@@ -6,6 +6,7 @@ import { Brain, Circle, CircleCheck, CircleDot, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { agentApi, changeCounts } from '../../lib/chat';
+import { OwnCost } from './costs';
 
 function Section({ title, extra, className = '', children }) {
   return <section className={`flex flex-col gap-2 rounded-xl border bg-card p-4 shadow-sm ${className}`} aria-label={title}>
@@ -40,6 +41,7 @@ export default function SessionPanel({ chatId, live, cwd, round, tasks, plan, dr
       <Muted>{!changes ? 'Reading…' : !changes.repo ? 'Not a git repository.' : counts.files ? `${counts.files} uncommitted ${counts.files === 1 ? 'file' : 'files'}.` : 'Nothing changed since the last commit.'}</Muted>
       {counts.files > 0 && <Button variant="outline" size="xs" className="self-start" onClick={onReview}>Review changes</Button>}
     </Section>
+    <Section title="Cost"><OwnCost chat={chatId} round={round}/></Section>
     {onMemory && <Button variant="outline" size="xs" className="self-start" onClick={onMemory}><Brain data-icon="inline-start"/>Memory</Button>}
     {live && <Section title="Context" extra={context && <span className="text-xs">{context.percent}%</span>}>
       {context ? <>

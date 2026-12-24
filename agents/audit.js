@@ -46,7 +46,7 @@ export const ROUTES = {
   // reading someone else's chat is recorded where it happens (server.js, `seen`)
   'GET /api/chats': NOT, 'GET /api/chats/search': NOT, 'GET /api/chats/:id/events': NOT, 'GET /api/chats/:id/last': NOT, 'GET /api/chats/:id/older': NOT, 'GET /api/chats/:id/inside': NOT,
   'POST /api/chats/:id/stop': NOT, 'POST /api/chats/:id/unqueue': NOT, 'POST /api/chats/:id/restart': NOT, 'POST /api/chats/:id/control': NOT, 'POST /api/chats/:id/answer': 'approval.answer',
-  'GET /api/build': NOT, 'GET /api/workspace': NOT, 'GET /api/notices': NOT, 'POST /api/uploads': NOT, 'GET /api/catalog': NOT, 'GET /api/usage': NOT, 'GET /api/usage/history': NOT, 'GET /api/prices': NOT, 'POST /api/prices': 'price.change',
+  'GET /api/build': NOT, 'GET /api/workspace': NOT, 'GET /api/notices': NOT, 'POST /api/uploads': NOT, 'GET /api/catalog': NOT, 'GET /api/usage': NOT, 'GET /api/usage/history': NOT, 'GET /api/usage/report': NOT, 'GET /api/prices': NOT, 'POST /api/prices': 'price.change',
   'GET /api/budgets': NOT, 'POST /api/budgets': (b) => (b.remove ? 'budget.remove' : 'budget.set'),
   'GET /library/files': NOT, 'GET /library/read': NOT, 'GET /library/raw': NOT, 'GET /library/asset': NOT, 'GET /library/page': NOT, 'GET /library/search': NOT,
   'GET /api/files': NOT, 'GET /api/changes': NOT, 'GET /api/git': NOT, 'GET /api/memory': NOT, 'POST /api/memory': 'memory.change',
