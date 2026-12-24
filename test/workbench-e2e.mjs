@@ -274,6 +274,7 @@ await check('phone screens slide in and Back slides them out; reduced motion and
   assert.deepEqual(await p.evaluate(() => window.__moves), ['push-in', 'push-in', 'pop-out'], 'Back slides the file out');
   await p.locator('.phone-stack .pop-out').waitFor({ state: 'detached' });
   // a terminal opened by load is not remounted by the narrow flip
+  await post('/tmux/api/sessions', { name: 'wbterm', cwd: DOCS, project: 'bench' }); // closed by a check above
   await p.goto(`${BASE}/?term=wbterm`); await p.locator('.xterm').waitFor(); await p.waitForTimeout(1500);
   assert.equal(await p.locator('.xterm[data-first]').count(), 1, 'terminal kept after load');
   // a chat's message box is not remounted by the narrow flip after load either

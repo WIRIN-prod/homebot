@@ -1,9 +1,11 @@
 #!/bin/sh
 # A throwaway copy of the whole stack on https://localhost:18444: its own docs folder and its own tmux socket.
 # The live Homebot, the live tmuxlab and your tmux sessions are never touched.
-#   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits, the fence)
+#   test/stage.sh up | down | fresh (empty database and state, for the next suite) | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits, the fence)
 #   | gate (apps at their own addresses, in a browser; needs `up` first) | move (an old app moved over, on a throwaway Prefect)
 #   | whole (one app's whole life with real containers, in a browser; needs `up` first)
+#   | company (one company from its first account to a removal: real workspaces, a stand-in model; needs `up` first)
+#   | upgrade (a one-person Homebot made by main, upgraded, compared, taken back; needs `up` first)
 #   | boundaries (every route tried through Caddy signed out, as a viewer and from another site; needs `up` first)
 #   | costs: node test/costs-e2e.mjs (the cost screens with known figures; needs `up` first)
 #   | workspaces (real workspace containers: the image, the fence, the limits, sleep and wake)
@@ -12,7 +14,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
-TMUXLAB_DIR="${TMUXLAB_DIR:-/home/w1/tmuxlab}"
+TMUXLAB_DIR="${TMUXLAB_DIR:-$PWD/tmuxlab}" # this branch’s terminal server (npm ci there once)
 export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PORT=13001 \
   HOMEBOT_SITES='https://localhost:18444, https://127.0.0.1:18444' TMUXLAB_UPSTREAM=127.0.0.1:7682 TMUXLAB_KEY=stage-token-1234 \
   DOCS_PASSWORD=stage-passphrase-0123 AUTH_SECRET=stage-secret-0123456789 DOCS_DIR="${STAGE_DOCS:-$STAGE/docs}" \
@@ -109,9 +111,16 @@ workspaces_down() { # only what carries the stage's label
   docker network ls -q --filter "label=homebot.workspace=$HOMEBOT_WORKSPACE_PREFIX" | xargs -r docker network rm
   docker volume ls -q --filter "label=homebot.workspace=$HOMEBOT_WORKSPACE_PREFIX" | xargs -r docker volume rm
 }
+# an empty database and none of an earlier suite's chats, tickets or sessions
+empty() {
+  agents_stop
+  docker exec "$DB_NAME" psql -q -U homebot -d postgres -c 'drop database homebot with (force)' -c 'create database homebot'
+  rm -rf "$STAGE"/workspace.json* "$STAGE"/tasks.json* "$STAGE"/pipelines.json* "$STAGE"/*drafts.json* "$STAGE/alerts.json" "$STAGE/uploads" "$STAGE/home" "$STAGE/opencode-bridge" "$STAGE/webapps" "$STAGE/company"
+  tmux -L tlstage kill-server 2>/dev/null || true
+}
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
-case "${1:-}" in up|down|apps|gate|move|whole|boundaries|workspaces|agents-real|engine-stop|engine-start) not_taken ;; esac
-case "${1:-}" in apps|move|whole) no_apps ;; esac
+case "${1:-}" in up|down|fresh|company|upgrade|apps|gate|move|whole|boundaries|workspaces|agents-real|engine-stop|engine-start) not_taken ;; esac
+case "${1:-}" in apps|move|whole|company|upgrade) no_apps ;; esac
 case "${1:-}" in
   up)
     claim
@@ -142,7 +151,22 @@ AGENT
     engine_stop
     agents_stop
     tmux -L tlstage kill-server 2>/dev/null || true
+    # the apps' secrets this stage wrote to memory-backed storage (agents/secrets-file.js)
+    node -e "import('./agents/secrets-file.js').then((m) => require('node:fs').rmSync(m.memoryDir(process.env.HOMEBOT_WEBAPPS), { recursive: true, force: true }))"
     rm -f "$STAGE/owner" ;;
+  fresh) empty; agents_start ;; # as after "up", without the build
+  company) # its own agent service, on the stage's port, with real workspaces and apps; leaves a fresh stage
+    empty; workspaces_down; apps_down; manager_start
+    ok=0; node test/company-e2e.mjs || ok=1
+    manager_stop; sleep 1 # nothing may start a container while they are removed
+    workspaces_down && apps_down || ok=1
+    empty; agents_start; exit $ok ;;
+  upgrade) # the code of UPGRADE_FROM (main), filled, upgraded to this one and taken back; leaves a fresh stage
+    empty; workspaces_down; manager_start
+    ok=0; node test/upgrade-e2e.mjs || ok=1
+    manager_stop; sleep 1
+    workspaces_down && apps_down || ok=1
+    empty; agents_start; exit $ok ;;
   agents) agents_start ;; # the stand-ins again, after test/opencode-e2e.mjs had the port
   agents-stop) agents_stop ;;
   engine-stop) engine_stop ;;
@@ -155,5 +179,5 @@ AGENT
   agents-real) node test/workspace-agents-real.mjs ;;
   whole) # its own agent service, on the stage's port, with the real app platform
     agents_stop; node test/whole-real.mjs || { agents_start; exit 1; }; agents_start ;;
-  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate|move|whole|boundaries|workspaces|agents-real" >&2; exit 2 ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|fresh|company|upgrade|apps|gate|move|whole|boundaries|workspaces|agents-real" >&2; exit 2 ;;
 esac

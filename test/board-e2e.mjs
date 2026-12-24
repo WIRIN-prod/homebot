@@ -25,7 +25,7 @@ assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST'
 const post = (path, body) => page.evaluate(([p, b]) => fetch(p, { method: b ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })), [path, body]);
 const check = async (name, fn) => {
   try { await fn(); console.log('ok -', name); }
-  catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.stack.split('\n').slice(0, 4).join(' | ')); await page.keyboard.press('Escape').catch(() => {}); }
+  catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.message); console.log(e.stack.split('\n').filter((l) => l.startsWith('    at ')).slice(0, 3).join('\n')); await page.keyboard.press('Escape').catch(() => {}); }
 };
 
 await post('/agents/api/projects', { projects: [{ id: 'board', label: 'Board repo', cwd: REPO }] });
@@ -693,6 +693,7 @@ await check('on the phone, by touch: a step is added, moved, saved and removed',
   for (const name of ['Lint', 'Tests', 'Ship']) await phone.getByRole('button', { name: `Remove ${name}` }).tap();
   await phone.getByRole('button', { name: 'Save', exact: true }).tap();
   await phone.getByRole('button', { name: /Add its test command/ }).waitFor();
+  await phone.getByText('Saved.', { exact: true }).waitFor(); // the button shows as soon as the list is empty, before it is saved
   assert.deepEqual(await names(), []);
 });
 

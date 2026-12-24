@@ -29,8 +29,8 @@ export function Cost({ figures }) {
 }
 const Figures = ({ figures }) => <span className="text-right tabular-nums">{tokensText(figures.tokens)} tokens, <Cost figures={figures}/></span>;
 
-// round: changes when the figures may have moved
-export function OwnCost({ chat, tickets, round }) {
+// round: changes when the figures may have moved. quiet: nothing until there is something to say (a ticket has no room to spare)
+export function OwnCost({ chat, tickets, round, quiet = false }) {
   const [got, setGot] = useState(null);
   const [error, setError] = useState('');
   const query = [['days', 0], ...(chat ? [['chat', chat]] : []), ...(tickets || []).map((t) => ['ticket', t])];
@@ -42,6 +42,7 @@ export function OwnCost({ chat, tickets, round }) {
     agentApi(`usage/report?${asked}`).then((d) => { if (!stale) { setGot(d.total); setError(''); } }, (e) => { if (!stale) setError(e.message); });
     return () => { stale = true; };
   }, [asked, round, none]);
+  if (quiet && !error && !(got && (got.tokens || got.unknown))) return null;
   return <p className="own-cost text-xs text-muted-foreground" aria-live="polite">
     {error ? `Cost not read: ${error}` : none || (got && !got.tokens && !got.unknown) ? 'Nothing used yet.' : got ? <>Used {tokensText(got.tokens)} tokens, <Cost figures={got}/></> : 'Reading the cost…'}
   </p>;

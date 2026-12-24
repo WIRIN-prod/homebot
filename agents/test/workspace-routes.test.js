@@ -15,6 +15,7 @@ function stand(asked) {
         if (method === 'mcpList') return { servers: [], error: '' };
         return what === 'memory' ? { memories: [], instructions: [] } : method === 'mcpRows' ? [] : { in: id };
       },
+      shell: async (command, cwd) => ({ in: id, cwd }),
       upload: async (name) => { asked.push([id, name]); return `/home/homebot/homebot-uploads/0a0a0a0a-${name}`; },
     };
   };
@@ -49,6 +50,14 @@ test('a person reaches their own workspace and their teams’, and no other', { 
   // bob cannot attach ann’s, though the name is one a workspace would take
   const his = await s.json(s.bob, '/api/sessions', { provider: 'claude', cwd: s.folder('his'), project: '' });
   assert.equal(await s.status(s.bob, `/api/sessions/${his.session.id}/send`, { text: 'hi', files: [file] }), 400);
+});
+
+test('your own home folder needs no chat in it before a command runs there', { skip: !url }, async (t) => {
+  const s = await setup(t, { server: { spaces: stand([]) } });
+  const run = (who, cwd) => s.ask(who, '/api/shell', { command: 'ls', cwd });
+  assert.equal((await (await run(s.ann, '/home/homebot')).json()).in, `u:${s.ann.id}`);
+  assert.equal((await run(s.ann, '/home/homebot/unused')).status, 404);
+  assert.equal((await (await run(s.bob, '/home/homebot')).json()).in, `u:${s.bob.id}`); // each their own
 });
 
 test('set-up and memory are those of the workspace chosen, changed by its person or its team’s administrator', { skip: !url }, async (t) => {

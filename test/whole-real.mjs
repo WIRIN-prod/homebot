@@ -18,6 +18,7 @@ import { createDb } from '../agents/db.js';
 import { createHub } from '../agents/hub.js';
 import { createNotices } from '../agents/notices.js';
 import { createServer } from '../agents/server.js';
+import { createTeams } from '../agents/teams.js';
 import { createWorkspace } from '../agents/workspace.js';
 
 assert.match(process.env.HOMEBOT_APP_PREFIX || '', /stage/, 'run me with test/stage.sh whole, never against live apps');
@@ -41,7 +42,7 @@ const workspace = createWorkspace({ hub, notices, file: path.join(STAGE, 'whole-
 const db = createDb(`postgres://homebot:${process.env.DB_PASSWORD}@127.0.0.1:${process.env.DB_PORT}/homebot`);
 const auth = createAuth(db);
 const gate = createGate({ box, key: process.env.AGENTS_KEY, auth });
-const server = createServer({ hub, workspace, auth, identityKey: process.env.AUTH_SECRET, apps, gate, notices, ready: () => ['claude'], key: process.env.AGENTS_KEY });
+const server = createServer({ hub, workspace, auth, db, teams: createTeams(db), identityKey: process.env.AUTH_SECRET, apps, gate, notices, ready: () => ['claude'], key: process.env.AGENTS_KEY });
 await new Promise((ok) => server.listen(Number(process.env.AGENTS_PORT), '127.0.0.1', ok));
 const stopWatch = box.watch({}, 10_000);
 

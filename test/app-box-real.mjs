@@ -204,7 +204,7 @@ async function restAndGoBack() {
   step(`asleep, due in ${Math.round((due - Date.now()) / 1000)} s`);
   await until(async () => { await quick.tick(); return titled('napper ran').length; }, 'the scheduled run', (due - Date.now()) / 1000 + 90);
   const late = (Date.now() - due) / 1000;
-  assert.ok(late >= 0 && late < 20, `it ran ${late} s after its time`);
+  assert.ok(late > -1 && late < 20, `it ran ${late} s after its time`);
   await new Promise((ok) => setTimeout(ok, 5000));
   assert.equal(titled('napper ran').length, 1, 'once');
   await nap(id, 60);

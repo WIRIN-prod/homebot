@@ -105,7 +105,7 @@ await check('a failed run shows the error and a button that asks Claude to fix i
   assert.equal((await page.locator('.app-status-title').innerText()).trim(), 'Last run failed');
   await page.getByRole('button', { name: 'Ask Claude to fix it' }).click();
   await page.waitForURL(/new=/);
-  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => /failed .* with: RuntimeError: boom/.test(t.value)), null, { timeout: 8000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => /failed on[\s\S]*<app-output>\nRuntimeError: boom[\s\S]*<\/app-output>/.test(t.value)), null, { timeout: 8000 });
 });
 await check('Change with agent opens a chat that already names the app', async () => {
   await page.locator('.app-row', { hasText: 'Morning weather' }).click();

@@ -7,6 +7,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { isLong } from '../../lib/said';
 
 export function ProjectSelect({ id, value, onChange, projects }) {
   const items = [{ value: 'none', label: 'No project' }, ...projects.map((p) => ({ value: p.id, label: p.label }))];
@@ -24,7 +25,6 @@ export function useLast(value) {
 }
 
 // A short message shows as is; a long or multi-line one (a stack, a server dump) folds under a friendly line. onRetry adds a Retry button.
-export const isLong = (m) => typeof m === 'string' && (m.length > 120 || m.includes('\n'));
 export const Problem = ({ children, onRetry }) => {
   if (!children) return null;
   const long = isLong(children);

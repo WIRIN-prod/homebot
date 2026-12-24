@@ -88,7 +88,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
     await panel.getByRole('alert').filter({ hasText: '“limit” of “list_books” must be a number' }).waitFor();
     await field.fill(size === 'phone' ? '4' : '3');
     await panel.getByRole('button', { name: 'Save settings' }).click();
-    await page.waitForFunction(async (n) => (await (await fetch('/agents/api/apps/reading')).json()).settings.list_books.limit === n, size === 'phone' ? 4 : 3);
+    await page.waitForFunction(async (n) => (await (await fetch('/agents/api/apps/reading')).json()).settings?.list_books?.limit === n, size === 'phone' ? 4 : 3);
     assert.equal((await api('apps/reading')).version, before);
     await page.screenshot({ path: `${SHOTS}/panel-settings-${size}.png` });
   });

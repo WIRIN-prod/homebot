@@ -402,7 +402,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         : <div className="w-44"><Pick label="Move to" value={t.column} onChange={(column) => act('move', { column })} items={board.columns.map((c) => [c.id, c.id === t.column ? `In ${c.name}` : `Move to ${c.name}`])}/></div>}
       {t.state !== 'running' && <Button size="sm" variant="ghost" onClick={() => { if (t.children && !sure) return setSure(true); act('remove').then((ok) => ok && onOpen(parent ? parent.id : '')); }}><Trash2/>{sure ? `Forget it and the ${t.inside.length} inside?` : 'Forget'}</Button>}
     </div>
-    <OwnCost tickets={[t.id, ...(t.inside || []).map((k) => k.id)]} round={t.updated}/>
+    <OwnCost quiet tickets={[t.id, ...(t.inside || []).map((k) => k.id)]} round={t.updated}/>
     {edit ? <div className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2">
       <Field id="ed-title" label="Title" className="sm:col-span-2"><Input id="ed-title" value={edit.title} maxLength={100} onChange={(e) => set('title')(e.target.value)}/></Field>
       <Field id="ed-text" label="Description (Markdown)" className="sm:col-span-2"><Textarea id="ed-text" rows={8} value={edit.text} onChange={(e) => set('text')(e.target.value)}/></Field>

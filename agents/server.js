@@ -191,7 +191,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const known = (cwd, me, write) => {
     if (!spaces.isolated && !apart(cwd)) return false;
     const at = real(cwd);
-    return at === real(library) || places(me, write).some((x) => within(at, real(x.cwd)));
+    // in workspaces the library's top folder is the person's own home there
+    return at === (spaces.isolated ? SPACE_HOME : real(library)) || places(me, write).some((x) => within(at, real(x.cwd)));
   };
   // a folder in a workspace is the runner's to look for
   const there = (cwd) => { if (spaces.isolated ? typeof cwd !== 'string' || !path.isAbsolute(cwd) : !isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
