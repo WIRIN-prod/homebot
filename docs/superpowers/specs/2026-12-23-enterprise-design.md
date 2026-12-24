@@ -438,3 +438,14 @@ What this note settles beyond the ticket titles, so no part is left between two 
   A terminal's WebSocket already goes through the agent service (`agents/terminal-proxy.js`), which closes it with the
   session; #120 changes where it leads. Still to come: an app's own open WebSocket is not closed at once (Caddy ends it
   within an hour).
+- #109: `agents/access.js` (who sees and writes projects, chats, scheduled messages and notices), `agents/tables.js` and
+  migration 008. The service still works from memory and writes each change to `projects`, `open_chats`, `schedules`,
+  `notices` and `settings` (usage-limit waits); until there is an account it keeps to `workspace.json`, which
+  `mover.js` then takes in once. `chats` got `org_id`, `user_id` and `team_id` (no person: the owner's), `items`
+  follows its chat. Both checks must pass: the rules in the service, and what row-level security lists for the person.
+  The service's own writing is not for anybody: `db.service()`, which the policies let through (this replaces "a
+  background job acts as the record's owner" for these tables). A shared chat is read-only for the team; a ticket's
+  chats are its project team's. **Organisation and team administrators do not yet read others' chats**: #128 adds that
+  with its record. ntfy stays one topic, the owner's; a person's own topic comes with settings (#111). Way back:
+  `agents/move-back.js`. Still to come: tickets, workflows and pipelines themselves (#110), and a project's `cwd` is not
+  held to its people until workspaces (part 6).

@@ -40,6 +40,8 @@ import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { checkBranch } from './branch-check.js';
 import { createNotices } from './notices.js';
+import { createAccess, EVERYTHING, mergeProjects, ownersOnly } from './access.js';
+import { createTables } from './tables.js';
 import { createAppBox } from './app-box.js';
 import { createGate } from './gate.js';
 import { createAuth } from './auth.js';
@@ -81,10 +83,12 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 25_000, terminals = '127.0.0.1:7681',library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 25_000, terminals = '127.0.0.1:7681',library = libraryRoot(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`), tools = digest(`Bearer ${toolKey(key)}`);
   const live = createLive(auth, streamCheck);
+  // with accounts, the database says who may see what: without it nothing owned is served
+  const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
   const providers = opencode &&createProviders({ oc: opencode, config: opencodeConfig, tasks });
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
 
@@ -112,53 +116,59 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
   // apps write their own folders, so nothing of yours runs in them
   const apart = (cwd) => !within(real(cwd), real(webapps));
   // a request may name only the folder of a project, chat or ticket (or one inside it), or the library's top folder itself
-  const known = (cwd) => {
+  // the projects, open chats and tickets this person sees; write: only those they may also change things in
+  const places = (me, write = false) => {
+    const w = workspace.view();
+    return [...w.projects.filter(write ? me.useProject : me.seeProject), ...w.sessions.filter((s) => (write ? me.writeChat : me.seeChat)(s.chat, s)),
+      ...(tasks?.view?.().tasks || []).filter((t) => (write ? me.useWork : me.seeWork)(t.project))].filter((x) => x.cwd);
+  };
+  const known = (cwd, me, write) => {
     if (!apart(cwd)) return false;
-    const at = real(cwd), w = workspace.view();
-    return at === real(library) || [...w.projects, ...w.sessions, ...(tasks?.view?.().tasks || [])].some((x) => x.cwd && within(at, real(x.cwd)));
+    const at = real(cwd);
+    return at === real(library) || places(me, write).some((x) => within(at, real(x.cwd)));
   };
   const there = (cwd) => { if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
-  const folder = (cwd) => { if (!known(there(cwd))) throw fail(404, 'No project or chat uses that folder.'); return cwd; };
+  const folder = (cwd, me, write) => { if (!known(there(cwd), me, write)) throw fail(404, 'No project or chat uses that folder.'); return cwd; };
   const ownFolder = (cwd) => { if (typeof cwd === 'string' && cwd && !apart(cwd)) throw fail(400, 'That folder belongs to an app.'); };
 
   // the folders you work in, for what is set up per project
-  const folders = () => { const w = workspace.view(); return [...new Set([...w.projects, ...w.sessions].map((x) => x.cwd).filter((c) => c && isFolder(c) && apart(c)))]; };
-  async function settings(req, res, url, name) {
+  const folders = (me) => { const w = workspace.view(); return [...new Set([...w.projects.filter(me.useProject), ...w.sessions.filter((s) => me.writeChat(s.chat, s))].map((x) => x.cwd).filter((c) => c && isFolder(c) && apart(c)))]; };
+  async function settings(req, res, url, name, me) {
     if (req.method === 'GET') {
-      if (name === 'opencode') return send(res, 200, { ...opencodeConfig.read(url.searchParams.get('project') || '', folders()), folders: folders(), settings: opencodeConfig.settings });
+      if (name === 'opencode') return send(res, 200, { ...opencodeConfig.read(url.searchParams.get('project') || '', folders(me)), folders: folders(me), settings: opencodeConfig.settings });
       if (name === 'mcp') {
-        const found = await config.mcpList(folders());
-        return send(res, 200, { ...found, servers: [...found.servers, ...opencodeSettings.mcpRows(folders())], folders: folders() });
+        const found = await config.mcpList(folders(me));
+        return send(res, 200, { ...found, servers: [...found.servers, ...opencodeSettings.mcpRows(folders(me))], folders: folders(me) });
       }
-      if (name === 'opencode/settings') return send(res, 200, { ...opencodeSettings.view(url.searchParams.get('project') || '', folders()), folders: folders() });
-      if (name === 'opencode/loaded') return send(res, 200, await opencodeSettings.loaded(url.searchParams.get('project') || '', folders()));
-      if (name === 'skills') return send(res, 200, { skills: config.skills(folders()) });
+      if (name === 'opencode/settings') return send(res, 200, { ...opencodeSettings.view(url.searchParams.get('project') || '', folders(me)), folders: folders(me) });
+      if (name === 'opencode/loaded') return send(res, 200, await opencodeSettings.loaded(url.searchParams.get('project') || '', folders(me)));
+      if (name === 'skills') return send(res, 200, { skills: config.skills(folders(me)) });
       if (name === 'plugins') return send(res, 200, await config.plugins());
       if (name === 'plugins/search') return send(res, 200, { plugins: await config.pluginSearch((url.searchParams.get('q') || '').slice(0, 100)) });
     } else if (req.method === 'POST') {
       const b = await body(req);
-      if (name.startsWith('mcp') && b.cwd && b.agent !== 'opencode' && !b.agents?.includes?.('opencode')) folder(b.cwd); // the CLI is started there
-      if (name === 'opencode') return send(res, 200, opencodeConfig.save(b.project || '', b.text, b.revision, folders()));
-      if (name === 'opencode/check') return send(res, 200, opencodeConfig.check(b.project || '', b.text, folders()));
-      if (name === 'opencode/add') return send(res, 200, opencodeConfig.add(b.project || '', b.text, b.key, folders()));
-      if (name === 'opencode/undo') return send(res, 200, opencodeConfig.undo(b.project || '', b.revision, folders()));
-      if (name === 'opencode/edit') return send(res, 200, opencodeConfig.edit(b.project || '', b.path, b.value, folders()));
-      if (name === 'opencode/settings') { opencodeSettings.save(b, folders()); return send(res, 200, {}); }
+      if (name.startsWith('mcp') && b.cwd && b.agent !== 'opencode' && !b.agents?.includes?.('opencode')) folder(b.cwd, me, true); // the CLI is started there
+      if (name === 'opencode') return send(res, 200, opencodeConfig.save(b.project || '', b.text, b.revision, folders(me)));
+      if (name === 'opencode/check') return send(res, 200, opencodeConfig.check(b.project || '', b.text, folders(me)));
+      if (name === 'opencode/add') return send(res, 200, opencodeConfig.add(b.project || '', b.text, b.key, folders(me)));
+      if (name === 'opencode/undo') return send(res, 200, opencodeConfig.undo(b.project || '', b.revision, folders(me)));
+      if (name === 'opencode/edit') return send(res, 200, opencodeConfig.edit(b.project || '', b.path, b.value, folders(me)));
+      if (name === 'opencode/settings') { opencodeSettings.save(b, folders(me)); return send(res, 200, {}); }
       if (name === 'opencode/trust') { // only from this button: nothing an agent sends trusts a folder
-        if (!folders().includes(b.project)) throw fail(404, 'No project or chat uses that folder.');
+        if (!folders(me).includes(b.project)) throw fail(404, 'No project or chat uses that folder.');
         trust(b.project);
         return send(res, 200, {});
       }
       if (name === 'mcp') {
         if (!Array.isArray(b.agents) || !b.agents.includes('opencode')) { await config.mcpAdd(b); return send(res, 200, {}); }
         const others = b.agents.filter((a) => a !== 'opencode');
-        opencodeSettings.mcpAdd(b, folders(), true); // refused before anything is added anywhere
+        opencodeSettings.mcpAdd(b, folders(me), true); // refused before anything is added anywhere
         if (others.length) await config.mcpAdd({ ...b, agents: others });
-        opencodeSettings.mcpAdd(b, folders());
+        opencodeSettings.mcpAdd(b, folders(me));
         return send(res, 200, {});
       }
       if (name === 'mcp/remove') {
-        if (b.agent === 'opencode') opencodeSettings.save({ section: 'mcp', op: 'remove', name: b.name, project: b.cwd }, folders());
+        if (b.agent === 'opencode') opencodeSettings.save({ section: 'mcp', op: 'remove', name: b.name, project: b.cwd }, folders(me));
         else await config.mcpRemove(b);
         return send(res, 200, {});
       }
@@ -174,12 +184,35 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
   // the board's tickets, and what waits for your OK to deploy: its ticket needs you, or the run itself when it was started by hand
   const boardNews = () => {
     const list = tasks?.news() || [];
-    for (const w of pipelines?.waiting() || []) {
+    const projects = new Map((tasks?.view?.().tasks || []).map((t) => [t.id, t.project]));
+    for (const { project, ...w } of pipelines?.waiting() || []) {
+      projects.set(w.id, projects.get(w.id) ?? project);
       const t = list.find((x) => x.id === w.id);
       if (t) Object.assign(t, { state: 'needs', line: w.line }); else list.push(w);
     }
-    return list;
+    return { list, projects };
   };
+  const boardFor = (me) => { const { list, projects } = boardNews(); return list.filter((t) => me.seeWork(projects.get(t.id))); };
+
+  // an open chat or a chat by its key, as this person may act on it: not theirs to see is the same as not there
+  const myChat = (me, id, write) => {
+    if (!me.seeChat(id)) throw fail(404, 'No such chat.');
+    if (write && !me.writeChat(id)) throw fail(403, 'This is someone else’s chat: you can read it, not write in it.');
+  };
+  const mySession = (me, id) => {
+    const s = workspace.view().sessions.find((x) => x.id === id);
+    if (!s || !me.seeChat(s.chat, s)) throw fail(404, 'That session is closed.');
+    if (!me.writeChat(s.chat, s)) throw fail(403, 'This is someone else’s chat: you can read it, not write in it.');
+    return s;
+  };
+  // what a page is told of an open chat: whether they may write in it, and whether they may share it
+  const shown = (me, s) => {
+    if (!me.user) return s;
+    const project = workspace.view().projects.find((p) => p.id === s.project);
+    const write = me.writeChat(s.chat, s);
+    return { ...s, ...(write ? {} : { readOnly: true, ask: undefined, resume: undefined }), ...(s.team ? { shared: true } : {}), ...(me.mine(s) && project?.team && !boardOnly(s) ? { canShare: true } : {}) };
+  };
+  const chatsFor = (me, chats) => chats.filter((c) => !onBoard(c.id) && me.seeChat(c.id)).map((c) => (me.writeChat(c.id) ? c : { ...c, readOnly: true }));
 
   // signing in: what Caddy lets through without a session, so these check for themselves that Homebot's own page asks
   async function signIn(req, res, action) {
@@ -253,6 +286,8 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
     // the OpenCode plugin's key opens the tool routes and nothing else
     if (!crypto.timingSafeEqual(given, expected) && !(TOOL_ROUTES.test(url.pathname) && crypto.timingSafeEqual(given, tools))) throw fail(401, 'Wrong key.');
     const get = req.method === 'GET', post = req.method === 'POST';
+    let asked;
+    const me = () => (asked ||= access(who));
     if (gate) { // apps' own addresses: Caddy asks /gate about every request, and sends a sign-in by way of /open-app
       const reply = ({ status, headers, body: text }) => { res.writeHead(status, headers); res.end(text); };
       if (url.pathname === '/gate') return reply(await gate.check(req.headers));
@@ -276,7 +311,10 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
     const team = teams && post && url.pathname.match(/^\/api\/teams(?:\/(rename|archive|members|members\/remove))?$/);
     if (team) {
       const change = { rename: teams.rename, archive: teams.archive, members: teams.setMember, 'members/remove': teams.removeMember }[team[1]] || teams.create;
-      return send(res, 200, await change(who, await body(req)) || {});
+      const b = await body(req);
+      const done = await change(who, b);
+      if (team[1]?.startsWith('members')) live.cut((it) => it.user === b.person); // what they may read changed: their streams are checked anew
+      return send(res, 200, done || {});
     }
     if (auth && url.pathname === '/api/people/reset-link' && post) return send(res, 200, await auth.resetLink(who, String((await body(req)).id)));
     if (auth && url.pathname === '/api/people/reset-two-step' && post) { const id = String((await body(req)).id); await auth.resetTwoStep(who, id); live.cut((it) => it.user === id); return send(res, 200, {}); }
@@ -311,58 +349,58 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
         if (what === 'accounts/remove') return send(res, 200, await s.removeAccount(String(b.id || '')));
       }
     }
-    if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length));
-    if (url.pathname === '/api/chats' && get) { const l = await hub.list(); return send(res, 200, { ...l, chats: l.chats.filter((c) => !onBoard(c.id)) }); } // past conversations; a ticket's and a workflow's are on the board
-    if (url.pathname === '/api/chats/search' && get) return send(res, 200, { chats: (await hub.search(url.searchParams.get('q') || '')).filter((c) => !onBoard(c.id)) });
+    if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length), await me());
+    if (url.pathname === '/api/chats' && get) { const l = await hub.list(), mine = await me(); return send(res, 200, { ...l, chats: chatsFor(mine, l.chats) }); } // past conversations; a ticket's and a workflow's are on the board
+    if (url.pathname === '/api/chats/search' && get) { const mine = await me(), found = await hub.search(url.searchParams.get('q') || '', who); return send(res, 200, { chats: chatsFor(mine, found) }); }
     if (url.pathname === '/api/build' && get) {
-      const p = workspace.view().projects.find((x) => x.id === url.searchParams.get('project'));
+      const mine = await me(), p = workspace.view().projects.find((x) => x.id === url.searchParams.get('project') && mine.seeProject(x));
       return send(res, 200, { build: p?.cwd ? latestBuild(p.cwd, p.build) : null });
     }
     if (url.pathname === '/api/workspace' && get) { // the chats of a ticket's run come apart from yours
-      const w = workspace.view();
-      return send(res, 200, { ...w, ready: ready(), sessions: w.sessions.filter((s) => !boardOnly(s)), steps: w.sessions.filter(boardOnly), tickets: boardNews(), notices: notices.list() });
+      const mine = await me(), w = workspace.view();
+      const open = w.sessions.filter((s) => mine.seeChat(s.chat, s)).map((s) => shown(mine, s));
+      return send(res, 200, { ...w, projects: w.projects.filter(mine.seeProject), schedules: w.schedules.filter(mine.seeSchedule), ready: ready(), sessions: open.filter((s) => !boardOnly(s)), steps: open.filter(boardOnly), tickets: boardFor(mine), notices: notices.list().filter(mine.seeNotice) });
     }
     if (url.pathname === '/api/notices' && get) { // the Android app asks by itself while its page is closed or asleep
       const after = url.searchParams.get('after');
-      const agents = [...boardNews(), ...workspace.view().sessions].map((x) => ({ key: x.id, state: x.state === 'needs' ? 'blocked' : x.state }));
-      return send(res, 200, forApp({ after: after === null ? null : Number(after), off: (url.searchParams.get('off') || '').split(',') }, notices.list(), agents));
+      const board = boardFor(await me()), mine = await me(); // the board first: looking at it is what adds its notices
+      const agents = [...board, ...workspace.view().sessions.filter((s) => mine.seeChat(s.chat, s))].map((x) => ({ key: x.id, state: x.state === 'needs' ? 'blocked' : x.state }));
+      return send(res, 200, forApp({ after: after === null ? null : Number(after), off: (url.searchParams.get('off') || '').split(',') }, notices.list().filter(mine.seeNotice), agents));
     }
     if (url.pathname === '/api/uploads' && post) {
       const data = await bytes(req);
       const file = saveUpload(uploads, url.searchParams.get('name') || 'file', data);
       return send(res, 200, { path: file, size: data.length });
     }
-    if (url.pathname === '/api/catalog' && get) return send(res, 200, await hub.catalog(url.searchParams.get('provider'), folder(url.searchParams.get('cwd'))));
+    if (url.pathname === '/api/catalog' && get) return send(res, 200, await hub.catalog(url.searchParams.get('provider'), folder(url.searchParams.get('cwd'), await me())));
     if (url.pathname === '/api/usage' && get) return send(res, 200, { windows: await hub.usage(url.searchParams.get('provider')) });
-    if (url.pathname === '/api/files' && get) return send(res, 200, { files: await findFiles(folder(url.searchParams.get('cwd')), (url.searchParams.get('q') || '').slice(0, 200)) });
-    if (url.pathname === '/api/changes' && get) return send(res, 200, await changes(folder(url.searchParams.get('cwd'))));
+    if (url.pathname === '/api/files' && get) return send(res, 200, { files: await findFiles(folder(url.searchParams.get('cwd'), await me()), (url.searchParams.get('q') || '').slice(0, 200)) });
+    if (url.pathname === '/api/changes' && get) return send(res, 200, await changes(folder(url.searchParams.get('cwd'), await me())));
     if (url.pathname === '/api/git' && get) { // asked for whatever folder is on screen: one that is not yours simply shows no git
       const cwd = there(url.searchParams.get('cwd'));
-      return send(res, 200, known(cwd) ? await repo(cwd) : { repo: false });
+      return send(res, 200, known(cwd, await me()) ? await repo(cwd) : { repo: false });
     }
     if (url.pathname === '/api/memory' && get) { // read-only, and only for folders you work in
       const cwd = path.resolve(url.searchParams.get('cwd') || '/');
-      const w = workspace.view();
-      if (![...w.projects, ...w.sessions].some((x) => x.cwd && path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
+      if (!places(await me()).some((x) => path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
       return send(res, 200, await readMemory(home, cwd));
     }
     if (url.pathname === '/api/memory' && post) { // edit a memory or a rule file, by name from the list above
       const b = await body(req);
       const cwd = path.resolve(String(b.cwd || '/'));
-      const w = workspace.view();
-      if (![...w.projects, ...w.sessions].some((x) => x.cwd && path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
+      if (!places(await me(), true).some((x) => path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
       await writeMemory(home, cwd, { file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, remove: b.remove === true });
       return send(res, 200, await readMemory(home, cwd));
     }
-    if (url.pathname === '/api/diff' && get) return send(res, 200, await diffOf(folder(url.searchParams.get('cwd')), url.searchParams.get('source') || 'uncommitted', url.searchParams.get('sha') || ''));
-    if (url.pathname === '/api/git/message' && post) return send(res, 200, { message: await suggestMessage(folder((await body(req)).cwd), helpers.ask) });
-    if (url.pathname === '/api/git/commit' && post) { const b = await body(req); await commitAll(folder(b.cwd), b.message, String(b.state || '')); return send(res, 200, await repo(b.cwd)); }
-    if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd), String(b.branch || '')) }); }
+    if (url.pathname === '/api/diff' && get) return send(res, 200, await diffOf(folder(url.searchParams.get('cwd'), await me()), url.searchParams.get('source') || 'uncommitted', url.searchParams.get('sha') || ''));
+    if (url.pathname === '/api/git/message' && post) return send(res, 200, { message: await suggestMessage(folder((await body(req)).cwd, await me()), helpers.ask) });
+    if (url.pathname === '/api/git/commit' && post) { const b = await body(req); await commitAll(folder(b.cwd, await me(), true), b.message, String(b.state || '')); return send(res, 200, await repo(b.cwd)); }
+    if (url.pathname === '/api/git/pr/create' && post) { const b = await body(req); return send(res, 200, { url: await createPullRequest(folder(b.cwd, await me(), true), String(b.branch || '')) }); }
     if (url.pathname === '/api/usage/history' && get) return send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode));
-    if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
-    if (url.pathname === '/api/git/prs' && get) return send(res, 200, { pulls: await openPulls(folder(url.searchParams.get('cwd'))) });
+    if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'), await me())) });
+    if (url.pathname === '/api/git/prs' && get) return send(res, 200, { pulls: await openPulls(folder(url.searchParams.get('cwd'), await me())) });
     if (url.pathname === '/api/git/pr/detail' && get) {
-      const cwd = folder(url.searchParams.get('cwd'));
+      const cwd = folder(url.searchParams.get('cwd'), await me());
       const found = await prDetail(cwd, url.searchParams.get('pr') || '');
       // a ticket's pull request into main: merging it starts its project's pipeline
       const project = tasks?.projectOfPr(found.url), starts = project && pipelines?.startsOn(project);
@@ -370,14 +408,14 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
     }
     if (url.pathname === '/api/git/pr/merge' && post) { // on GitHub only: this folder's branch stays as it is
       const b = await body(req);
-      const done = await mergePullRequest(folder(b.cwd), { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || ''), base: String(b.base || '') });
+      const done = await mergePullRequest(folder(b.cwd, await me(), true), { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || ''), base: String(b.base || '') });
       tasks?.merged(done.url, done.base);
       return send(res, 200, done);
     }
     if (url.pathname.startsWith('/api/git/') && post && ['switch', 'push', 'pull'].includes(url.pathname.slice(9))) {
       const action = url.pathname.slice(9);
       const b = await body(req);
-      const found = await repo(folder(b.cwd));
+      const found = await repo(folder(b.cwd, await me(), true));
       const inside = (cwd) => cwd === found.root || cwd?.startsWith(`${found.root}/`);
       // an agent in the middle of editing must not have the files changed under it (a push changes nothing, so it may go)
       if (action !== 'push' && found.repo && workspace.view().sessions.some((s) => (s.state === 'working' || s.state === 'needs') && inside(s.cwd))) throw fail(409, `A chat is working in this folder. ${action === 'switch' ? 'Switch' : 'Pull'} when it has finished.`);
@@ -389,7 +427,7 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
     if (url.pathname === '/api/shell' && post) { // `!command` in a chat box
       const b = await body(req);
       if (typeof b.command !== 'string' || !b.command.trim() || b.command.length > 4000) throw fail(400, 'Write a command after the !.');
-      return send(res, 200, await shell(b.command, folder(b.cwd)));
+      return send(res, 200, await shell(b.command, folder(b.cwd, await me(), true)));
     }
     if ((url.pathname === '/api/terminal/run' || url.pathname === '/api/terminal/read') && post) { // the agent's terminal tools
       const b = await body(req);
@@ -414,13 +452,13 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
       if (post && id === 'tool') { const b = await body(req); return send(res, 200, { text: await drafts.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) }); }
       if (get && action === 'draft') return send(res, 200, drafts.view(id));
       if (post && action === 'draft') { const b = await body(req); return send(res, 200, b.undo ? drafts.undo(id) : b.drop ? drafts.drop(id) : drafts.edit(id, b)); }
-      if (post && action === 'chat') return send(res, 200, { session: drafts.chat(id, { again: (await body(req)).again === true }) });
+      if (post && action === 'chat') { const session = drafts.chat(id, { again: (await body(req)).again === true }); if (who) workspace.own(session.id, who.user); return send(res, 200, { session }); }
     }
     if (url.pathname.startsWith('/api/ticket-draft') && ticketDrafts) { // the New ticket form's draft and the chat beside it
       const action = url.pathname.slice('/api/ticket-draft'.length);
       if (get && !action) return send(res, 200, ticketDrafts.view());
       if (post && !action) { const b = await body(req); return send(res, 200, b.drop ? ticketDrafts.drop() : ticketDrafts.edit(b)); }
-      if (post && action === '/chat') { const b = await body(req); return send(res, 200, { session: ticketDrafts.chat(String(b.project || ''), { again: b.again === true }) }); }
+      if (post && action === '/chat') { const b = await body(req); const session = ticketDrafts.chat(String(b.project || ''), { again: b.again === true }); if (who) workspace.own(session.id, who.user); return send(res, 200, { session }); }
       if (post && action === '/tool') { const b = await body(req); return send(res, 200, { text: await ticketDrafts.tool(hub.chatOf(String(b.term)), String(b.tool), b.args && typeof b.args === 'object' ? b.args : {}) }); }
     }
     if (url.pathname.startsWith('/api/apps') && apps) { // the Apps screen
@@ -488,8 +526,14 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
       }
     }
     if (url.pathname === '/api/schedules' && post) {
-      const b = await body(req);
-      if (b.remove) { workspace.removeSchedule(String(b.remove)); return send(res, 200, {}); }
+      const b = await body(req), mine = await me(), w = workspace.view();
+      if (b.remove) {
+        if (w.schedules.some((x) => x.id === b.remove && !mine.seeSchedule(x))) throw fail(404, 'That is not scheduled any more.');
+        workspace.removeSchedule(String(b.remove));
+        return send(res, 200, {});
+      }
+      if (b.chat) myChat(mine, String(b.chat), true);
+      else if (w.projects.some((p) => p.id === b.project && !mine.useProject(p))) throw fail(400, 'Choose a project that has a folder.');
       const schedule = await workspace.addSchedule({ project: String(b.project || ''), provider: String(b.provider || ''), chat: String(b.chat || ''), text: b.text, at: b.at, repeat: b.repeat, mode: b.mode });
       if (who) workspace.ownSchedule(schedule.id, who.user);
       return send(res, 200, { schedule });
@@ -497,36 +541,53 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
     if (url.pathname === '/api/projects' && post) {
       const { projects } = await body(req);
       if (Array.isArray(projects)) for (const p of projects) ownFolder(p?.cwd);
-      workspace.saveProjects(projects);
+      workspace.saveProjects(mergeProjects(await me(), workspace.view().projects, projects));
       return send(res, 200, {});
     }
+    // a project the person may not start a chat in is, to them, not there
+    const useProject = (mine, id) => { if (id && workspace.view().projects.some((p) => p.id === id && !mine.useProject(p))) throw fail(400, 'No such project.'); };
     if (url.pathname === '/api/sessions' && post) {
       let b = await body(req);
       if (b.chat && !CHAT_RE.test(b.chat)) throw fail(400, 'Bad request.');
-      if (!b.chat) ownFolder(b.cwd);
-      if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd), String(b.worktreeName || '')) }; // its own branch and folder
-      const made = b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null });
-      if (who && !made.by) workspace.own(made.id, who.user);
+      const mine = await me();
+      if (!b.chat) { ownFolder(b.cwd); useProject(mine, b.project); }
+      else myChat(mine, b.chat, true);
+      if (!b.chat && b.worktree === true) b = { ...b, cwd: await addWorktree(folder(b.cwd, mine, true), String(b.worktreeName || '')) }; // its own branch and folder
+      const made = b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null, by: who?.user });
+      if (who) workspace.own(made.id, who.user);
       return send(res, 200, { session: made });
     }
     const session = url.pathname.match(/^\/api\/sessions\/(s_\w{1,40})(?:\/(send|close|fork|resume))?$/);
     if (session && post) {
       const [, id, action] = session;
-      const b = await body(req);
-      if (who && (action === 'send' || (action === 'resume' && b.action === 'now'))) workspace.own(id, who.user);
+      const b = await body(req), mine = await me();
+      mySession(mine, id);
+      if (who) workspace.own(id, who.user);
       if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
       if (action === 'resume') {
         if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.');
         await workspace.resume(id, b.action);
         return send(res, 200, {});
       }
-      if (action === 'fork') return send(res, 200, { session: await workspace.fork(id, { before: b.before && String(b.before), side: !!b.side }) });
+      if (action === 'fork') return send(res, 200, { session: await workspace.fork(id, { before: b.before && String(b.before), side: !!b.side, by: who?.user }) });
       if (action === 'close') { workspace.closeSession(id); return send(res, 200, {}); }
-      return send(res, 200, { session: workspace.updateSession(id, b) });
+      if (b.shared !== undefined) {
+        const s = workspace.view().sessions.find((x) => x.id === id);
+        if (typeof b.shared !== 'boolean' || boardOnly(s)) throw fail(400, 'Bad request.');
+        if (!mine.mine(s)) throw fail(403, 'Only whoever started a chat can share it.');
+      }
+      if (b.project !== undefined) useProject(mine, b.project);
+      const changed = workspace.updateSession(id, b);
+      if (b.shared !== undefined) {
+        workspace.share(id, b.shared);
+        if (!b.shared) live.cut((it) => it.chat === changed.chat && it.user !== who?.user);
+      }
+      return send(res, 200, { session: changed });
     }
     const m = url.pathname.match(new RegExp(`^/api/chats/(${CHAT})/(events|inside|older|last|stop|answer|unqueue|restart|control)$`));
     if (!m) throw fail(404, 'Not found.');
     const [, id, action] = m;
+    myChat(await me(), id, !['events', 'inside', 'older', 'last'].includes(action));
     if (action === 'events' && get) {
       const queued = [];
       let write = (e) => queued.push(e);
@@ -538,7 +599,7 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
       // a stream does not outlive its sign-in: closed at once when that is ended here, and otherwise within a ping
       const ping = () => res.write(': ping\n\n');
       const timer = !who && setInterval(ping, streamCheck);
-      const release = who ? live.hold(who, () => res.end(), ping) : () => clearInterval(timer);
+      const release = who ? live.hold(who, () => res.end(), ping, id) : () => clearInterval(timer);
       res.on('close', () => { release(); stop(); });
       return;
     }
@@ -572,6 +633,18 @@ export function createServer({ hub, workspace, key, auth = null, teams = null, i
   return server;
 }
 
+// the workspace and notices as the tables hold them; without a database, the JSON file as before
+async function stored(db, url, file) {
+  if (!url) return { tables: null, initial: null, notices: [], owners: [] };
+  // nothing may be read from the old file once the tables are in use, so wait for the database
+  for (;;) {
+    try { await db.ready(); break; } catch (e) { console.error(`database: ${e.message}`); await new Promise((r) => setTimeout(r, 3000)); }
+  }
+  const tables = createTables(db, path.dirname(file));
+  const initial = await tables.load(file);
+  return { tables, initial, notices: await tables.notices(), owners: await createStore(db).owners() };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const fake = process.env.AGENTS_FAKE === '1';
   const uploads = process.env.AGENTS_UPLOADS || UPLOADS;
@@ -586,11 +659,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const mail = createMail({ url: setting('SMTP_URL'), from: setting('SMTP_FROM') });
   delete process.env.SMTP_URL; // it carries the mail account's password
   const auth = createAuth(db, { passphrase, mail, site: siteAddress(setting('HOMEBOT_URL') || setting('HOMEBOT_SITES')) });
-  if (DATABASE_URL) db.ready().catch((e) => console.error(`database: ${e.message}`)); // tried again at the next use
+  const stateFile = process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json');
+  const kept = await stored(db, DATABASE_URL, stateFile);
   const store = DATABASE_URL ? createStore(db) : null;
   const port = Number(process.env.AGENTS_PORT) || 7690;
   // how an agent's terminal tools reach this service
-  const notices = createNotices();
+  const notices = createNotices({ initial: kept.notices, keep: kept.tables?.keepNotices });
+  const phone = ownersOnly(notify, { workspace: { chatOwner: (chat) => workspace.chatOwner(chat), view: () => workspace.view() }, owner: async () => kept.tables?.owner() });
   // an app is on the platform, or an old one until ticket 15 has moved it over. The stage sets HOMEBOT_WEBAPPS, so it never reads the live apps.
   const real = createAppBox({ notices });
   const apps = fake ? fakeApps({ demo: true, notices }) : createAppApi({ box: real, old: createApps({ notices }) });
@@ -601,21 +676,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const state = path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'));
   // nothing is downloaded or started until it is asked for
   const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url, key: AGENTS_KEY || '' }) });
-  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : notify });
+  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
   }
-  const workspace = createWorkspace({ hub, notices,
-    file: process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'),
+  const workspace = createWorkspace({ hub, notices, tables: kept.tables, initial: kept.initial, owners: kept.owners, record: store?.own,
+    file: stateFile,
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
   const working = () => hub.active().map(({ chat, title }) => tasks.nameOf(chat) || workspace.view().sessions.find((s) => s.chat === chat)?.name || title);
-  const pipelines = createPipelines({ projects: () => workspace.view().projects, busy: working, apps: apps.old, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(state, 'pipelines.json') });
+  const pipelines = createPipelines({ projects: () => workspace.view().projects, busy: working, apps: apps.old, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(state, 'pipelines.json') });
   setInterval(() => pipelines.sweep(), 60_000).unref();
   setInterval(() => pipelines.quiet().catch((e) => console.error(e.message)), 5000).unref();
-  const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree, pullRequest, merged: pipelines.merged, checkBranch, notices, notify: fake ? null : notify, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
+  const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree, pullRequest, merged: pipelines.merged, checkBranch, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), file: path.join(path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json')), 'tasks.json') });
   setInterval(() => tasks.sweep(), 60_000).unref(); // each ticket's pull request is asked about every few minutes at most
   // stand-ins have Claude, whatever this machine has
   const helpers = fake ? undefined : createHelpers({ opencode });
@@ -633,7 +708,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
   const gate = createGate({ box: doors, key: AGENTS_KEY, auth });
-  createServer({ hub, workspace, auth, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681',opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  createServer({ hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681',opencode, apps, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); process.exit(0); });
 }

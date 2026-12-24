@@ -1,0 +1,101 @@
+// What a person may see and change of what the service holds in memory: projects, chats, scheduled messages and
+// notices. Two checks, and both must pass: the rules here, and row-level security, which says which rows are theirs.
+// #112 moves the rules into permissions.js.
+import { fail } from './check.js';
+
+const BOARD = (s) => !!(s.ticket || s.workflow || s.newTicket); // a chat of the board's: its team's, not one person's
+const yes = () => true;
+// no accounts (stand-ins and tests): there is nobody to keep anything from
+export const EVERYTHING = { user: undefined, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes };
+
+export function createAccess({ db, workspace, stored = () => false, saved = async () => {} }) {
+  return async (who) => {
+    if (!who) return EVERYTHING;
+    await saved(); // so the database holds what memory holds
+    const found = await db.as(who, async (c) => {
+      const ids = async (sql) => new Set((await c.query(sql)).rows.map((r) => r.id));
+      return {
+        admin: (await c.query('select homebot_admin() as ok')).rows[0].ok,
+        owner: (await c.query('select user_id from homebot_first_owner()')).rows[0]?.user_id === who.user,
+        teams: new Map((await c.query('select team_id, role from homebot_teams()')).rows.map((r) => [r.team_id, r.role])),
+        projects: await ids('select id from projects'), sessions: await ids('select id from open_chats'),
+        schedules: await ids('select id from schedules'), notices: await ids('select id from notices'), chats: await ids('select key as id from chats'),
+      };
+    });
+    return person(who.user, found, workspace, stored);
+  };
+}
+
+function person(user, { admin, owner, teams, projects, sessions, schedules, notices, chats }, workspace, stored) {
+  const mine = (x) => (x.by ? x.by === user : owner); // what nobody is named for is the owner's
+  const member = (team) => teams.has(team);
+  const works = (team) => member(team) && teams.get(team) !== 'viewer';
+  const ofProject = (p) => (p.team ? member(p.team) : mine(p));
+  const shared = (x) => !!x.team && (admin || member(x.team));
+  const me = {
+    user, admin, mine,
+    // a table that could not be written yet hides the record rather than shows it
+    seeProject: (p) => projects.has(p.id) && (admin || ofProject(p)),
+    useProject: (p) => me.seeProject(p) && (admin || (p.team ? works(p.team) : mine(p))),
+    leads: (team) => admin || teams.get(team) === 'admin',
+    canJoin: (team) => admin || works(team),
+    // `s`: an open chat; `key`: a chat, open or not
+    seeChat(key, s = workspace.sessionOf(key)) {
+      if (s?.id && !sessions.has(s.id)) return false;
+      if (key && stored(key) && !chats.has(key)) return false;
+      const it = s || workspace.chatOwner(key);
+      return mine(it) || shared(it);
+    },
+    // your own; a ticket's chats also those who work in its team. Nobody writes in another's chat
+    writeChat(key, s = workspace.sessionOf(key)) {
+      if (!me.seeChat(key, s)) return false;
+      const it = s || workspace.chatOwner(key);
+      return mine(it) || (!!s && BOARD(s) && !!s.team && (admin || works(s.team)));
+    },
+    seeSchedule: (sc) => schedules.has(sc.id) && mine(sc),
+    // for the person it is for: an administrator is not sent other people's
+    seeNotice: (n) => notices.has(String(n.id)) && ofProject(n),
+    // a ticket or a run, by its project; without one it is the owner's
+    seeWork(id) {
+      const p = workspace.view().projects.find((x) => x.id === id);
+      return p ? me.seeProject(p) : owner;
+    },
+    useWork(id) {
+      const p = workspace.view().projects.find((x) => x.id === id);
+      return p ? me.useProject(p) : owner;
+    },
+  };
+  return me;
+}
+
+// ntfy is one topic, the owner's: what is another person's is not sent there (their page and Android notices reach them)
+export function ownersOnly(send, { workspace, owner }) {
+  return async (n) => {
+    const by = n.chat ? workspace.chatOwner(n.chat).by : workspace.view().projects.find((p) => p.id === n.project)?.by;
+    return (!by || by === await owner()) && send(n);
+  };
+}
+
+// The page saves its whole list of projects. Its list is only what this person sees: the others stay as they were.
+export function mergeProjects(me, old, list) {
+  if (!Array.isArray(list)) return list; // refused with its own words
+  if (me === EVERYTHING) return list;
+  const plain = (p) => JSON.stringify(['label', 'cwd', 'app', 'build', 'test', 'team'].map((k) => (p[k] || '').trim()));
+  const mayChange = (p) => { if (!me.useProject(p)) throw fail(403, `You may not change the project ${p.label}.`); };
+  const next = list.map((p) => {
+    const was = old.find((o) => o.id === p?.id);
+    if (was && !me.seeProject(was)) throw fail(409, 'That project id is taken. Give it another name.');
+    const team = p?.team === undefined ? was?.team : p.team || undefined;
+    const made = { ...p, by: was ? was.by : me.user, team };
+    if (was && plain(was) !== plain(made)) mayChange(was);
+    if (team !== was?.team) {
+      // who sees a project is for whoever it belongs to, or who leads its team
+      if (was && !(was.team ? me.leads(was.team) || me.mine(was) : me.mine(was))) throw fail(403, `You may not change who sees ${was.label}.`);
+      if (team && !me.canJoin(team)) throw fail(400, 'No such team.');
+    }
+    return made;
+  });
+  const kept = new Set(list.map((p) => p?.id));
+  for (const was of old) if (!kept.has(was.id) && me.seeProject(was)) mayChange(was);
+  return [...next, ...old.filter((p) => !kept.has(p.id) && !me.seeProject(p))];
+}

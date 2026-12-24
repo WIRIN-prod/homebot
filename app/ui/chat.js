@@ -463,14 +463,16 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(splitAnswer(q.text).text).text}</span>
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
-      {!side && cwd && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
-      {session && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setCatalogRound((n) => n + 1)} onCustomize={onCustomize}/>}
-      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider !== 'codex' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
+      {!side && cwd && !session?.readOnly && !past?.readOnly && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
+      {session && !session.readOnly && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setCatalogRound((n) => n + 1)} onCustomize={onCustomize}/>}
+      {session?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">Shared with your team. You can read this chat, not write in it.</p>
+        : session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider !== 'codex' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, model: !!hello, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}
             {running > 0 && <button type="button" className="tasks-running shrink-0 cursor-pointer text-xs text-link hover:underline" onClick={() => showPanel(true)}>{running} {running === 1 ? 'task' : 'tasks'} running</button>}
           </> }}/>
+        : past?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">Shared with your team. You can read this chat, not write in it.</p>
         : past?.archived ? <p className="self-center text-center text-sm text-muted-foreground">The original chat was deleted. This copy can only be read.</p>
         : <Button variant="outline" className="self-center" onClick={onReopen}><RotateCcw data-icon="inline-start"/>Reopen as session</Button>}
     </div>

@@ -148,7 +148,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     });
   }
   // a message to your phone; never allowed to break the chat
-  const tellPhone = (chat, kind, text) => { try { Promise.resolve(notify?.({ kind, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat', text })).catch(() => {}); } catch {} };
+  const tellPhone = (chat, kind, text) => { try { Promise.resolve(notify?.({ kind, chat: chat.key, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat', text })).catch(() => {}); } catch {} };
   const tellPage = (chat, kind) => { for (const fn of tellers) fn(chat.key, kind); };
   const queueList = (chat) => tell(chat.key, { type: 'queue', queue: chat.queue });
   const note = (chat, text) => { const it = { id: `x${Date.now()}-${++queued}`, kind: 'note', text }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); };
@@ -337,8 +337,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const said = items.findLast((i) => i.kind === 'assistant' && i.text && !i.parent);
       return plain(said?.text || '').slice(0, 240);
     },
-    async search(text) {
-      const found = await db('search', text);
+    async search(text, who = null) {
+      const found = await db('search', text, who);
       if (found === null) throw fail(503, 'Searching conversations needs the chat database, which is not answering.');
       return found.map(({ key, ...rest }) => ({ id: key, ...rest }));
     },

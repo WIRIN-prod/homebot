@@ -9,6 +9,9 @@ import pg from 'pg';
 import { createAuth } from '../auth.js';
 import { createDb } from '../db.js';
 import { createServer } from '../server.js';
+import { createStore } from '../store.js';
+import { createTables } from '../tables.js';
+import { createTeams } from '../teams.js';
 import { createWorkspace } from '../workspace.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -63,9 +66,9 @@ async function setup(t, more = {}) {
   const auth = createAuth(db, { passphrase: PASSPHRASE, cost, site: SITE });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'removal-'));
   const hub = standInHub();
-  const workspace = createWorkspace({ hub, file: path.join(dir, 'workspace.json'), every: 0 });
+  const workspace = createWorkspace({ hub, file: path.join(dir, 'workspace.json'), every: 0, tables: createTables(db, dir), record: createStore(db).own });
   const terminals = await terminalServer(t);
-  const server = createServer({ hub, workspace, key: KEY, auth, identityKey: IDENTITY, terminals: terminals.at, ...more });
+  const server = createServer({ hub, workspace, key: KEY, auth, db, teams: createTeams(db), identityKey: IDENTITY, terminals: terminals.at, ...more });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(async () => { server.closeAllConnections(); server.close(); await db.close(); await run(url, `drop database ${name} with (force)`); });
   const port = server.address().port;
@@ -96,8 +99,8 @@ async function setup(t, more = {}) {
     req.on('error', reject);
     req.end();
   });
-  const stream = async (cookie) => {
-    const res = await ask('/api/chats/claude:x/events', { cookie });
+  const stream = async (cookie, id = 'claude:x') => {
+    const res = await ask(`/api/chats/${id}/events`, { cookie });
     const it = { status: res.status, closed: false };
     res.text().then(() => { it.closed = true; }, () => { it.closed = true; });
     return it;
@@ -114,15 +117,18 @@ const sam = 'sam@example.test';
 test('removing a person ends their streams, terminals, agents and schedules, and refuses what follows', { skip: !url }, async (t) => {
   const s = await setup(t);
   const them = await s.join(sam);
-  const stream = await s.stream(them.cookie), mine = await s.stream(s.owner);
+  const theirs = await s.chat(them.cookie), ours = await s.chat(s.owner);
+  assert.equal((await s.stream(them.cookie, ours)).status, 404, 'another’s chat is not there for them');
+  const stream = await s.stream(them.cookie, theirs), mine = await s.stream(s.owner);
   const term = await s.terminal(them.cookie), myTerm = await s.terminal(s.owner);
   assert.deepEqual([stream.status, term.status], [200, 101]);
   assert.equal(s.terminals.seen[0].url, '/ws?s=main');
   assert.equal(s.terminals.seen[0].headers.authorization, 'Bearer tmux-key', 'the key Caddy added is passed on');
   assert.ok(!s.terminals.seen[0].headers.cookie && !s.terminals.seen[0].headers['x-homebot-key'], 'neither the cookie nor the service key goes further');
-  const theirs = await s.chat(them.cookie), ours = await s.chat(s.owner);
-  s.workspace.saveProjects([{ id: 'p1', label: 'P', cwd: s.dir }]);
-  await s.json('/api/schedules', { cookie: them.cookie, body: { project: 'p1', provider: 'claude', text: 'later', at: Date.now() + 100_000, repeat: 'daily' } });
+  s.workspace.saveProjects([{ id: 'p1', label: 'P', cwd: s.dir, team: (await s.json('/api/teams', { cookie: s.owner, body: { name: 'Red' } })).id }]);
+  await s.json('/api/teams/members', { cookie: s.owner, body: { team: s.workspace.view().projects[0].team, person: them.id, role: 'member' } });
+  const made = await s.json('/api/schedules', { cookie: them.cookie, body: { project: 'p1', provider: 'claude', text: 'later', at: Date.now() + 100_000, repeat: 'daily' } });
+  assert.ok(made.schedule, JSON.stringify(made));
 
   assert.equal(await s.status('/api/people/remove', { cookie: s.owner, body: { id: them.id, data: 'keep' } }), 200);
   await until(() => stream.closed && term.closed, 'their stream and terminal end');

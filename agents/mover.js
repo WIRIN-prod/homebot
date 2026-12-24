@@ -7,7 +7,14 @@ import { column, insert } from './owned.js';
 // Each file: { name: 'tasks.json', rows(json) -> { table: [row] }, json({ table: [row] }) -> json }.
 // A row has an id and may have a team_id. `rows` must name every table, empty or not, or writing back misses it.
 // The tables are listed parents first. Tickets 4.2 to 4.4 add theirs here.
-export const FILES = [];
+const ordered = (rows) => rows.sort((a, b) => Number(a.pos) - Number(b.pos)).map((r) => r.body);
+// one record of the service's memory, as its row (tables.js); `user_id` is left out for what has no owner yet
+export const rowOf = (body, pos, id = body.id) => ({ id: String(id), pos, body, ...(body.by ? { user_id: body.by } : {}), ...(body.team ? { team_id: body.team } : {}) });
+export const FILES = [{
+  name: 'workspace.json',
+  rows: ({ projects, sessions, schedules = [], limits }) => ({ projects: projects.map((p, n) => rowOf(p, n)), open_chats: sessions.map((s, n) => rowOf(s, n)), schedules: schedules.map((s, n) => rowOf(s, n)), settings: limits ? [rowOf(limits, 0, 'limits')] : [] }),
+  json: ({ projects, open_chats, schedules, settings }) => ({ projects: ordered(projects), sessions: ordered(open_chats), schedules: ordered(schedules), ...(settings.length ? { limits: ordered(settings)[0] } : {}) }),
+}];
 
 const keep = (file) => {
   if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.${new Date().toISOString().replace(/:/g, '-')}.bak`, fs.constants.COPYFILE_EXCL);
@@ -31,7 +38,7 @@ export async function moveIn(db, dir, files = FILES) {
       keep(at);
       for (const [table, rows] of Object.entries(tables)) {
         for (const row of rows) {
-          const [sql, values] = insert(table, { ...row, org_id: who.org, user_id: who.user });
+          const [sql, values] = insert(table, { user_id: who.user, ...row, org_id: who.org });
           await c.query(`${sql} on conflict do nothing`, values);
         }
       }
@@ -54,6 +61,8 @@ export async function moveBack(db, dir, files = FILES) {
       keep(at);
       fs.writeFileSync(`${at}.tmp`, text, { mode: 0o600 });
       fs.renameSync(`${at}.tmp`, at);
+      // the file holds it now: taking it in again must not find old rows in the way
+      for (const [table, rows] of Object.entries(tables)) await c.query(`delete from ${column(table)} where id = any($1)`, [rows.map((r) => String(r.id))]);
     });
   }
   return true;

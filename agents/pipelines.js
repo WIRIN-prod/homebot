@@ -62,9 +62,9 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   const titled = (run) => (run.n ? `#${run.n} ${run.title}` : run.title);
   const tell = (kind, run, head, text) => {
     const linked = run.ticket || run.id;
-    notices?.add({ kind, title: `${head}: ${titled(run)}`, text, url: `/?s=${linked}`, ...(head === 'Needs you' ? { session: linked } : {}) });
+    notices?.add({ kind, title: `${head}: ${titled(run)}`, text, url: `/?s=${linked}`, ...(head === 'Needs you' ? { session: linked } : {}), project: run.project });
     const sent = head === 'Needs you' ? 'needs' : head === 'Deploy failed' || head === 'Build failed' ? 'broke' : 'done';
-    try { Promise.resolve(notify?.({ kind: sent, title: titled(run), text })).catch(() => {}); } catch {}
+    try { Promise.resolve(notify?.({ kind: sent, title: titled(run), text, project: run.project })).catch(() => {}); } catch {}
   };
 
   function end(run, how, line = '') {
@@ -304,7 +304,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   // a restarting deploy can finish just before the old service goes, and its notices go with it: say it again
   for (const r of state.runs) {
     if (r.state === 'deployed' && now() - r.finished < 120_000 && r.steps.some((s) => s.restarts)) {
-      notices?.add({ kind: 'board', title: `Deployed: ${titled(r)}`, text: r.line, url: `/?s=${r.ticket || r.id}` });
+      notices?.add({ kind: 'board', title: `Deployed: ${titled(r)}`, text: r.line, url: `/?s=${r.ticket || r.id}`, project: r.project });
     }
   }
 
@@ -392,7 +392,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     // what merging a pull request of this project starts, or ''
     startsOn: (projectId) => (state.pipelines[projectId] && homebot && key ? project(projectId)?.label || projectId : ''),
     // runs waiting for your OK, for the board's count
-    waiting: () => state.runs.filter((r) => r.state === 'waiting').map((r) => ({ id: r.ticket || r.id, name: titled(r), line: r.line || 'Waiting for your OK to deploy.', state: 'needs' })),
+    waiting: () => state.runs.filter((r) => r.state === 'waiting').map((r) => ({ id: r.ticket || r.id, name: titled(r), line: r.line || 'Waiting for your OK to deploy.', state: 'needs', project: r.project })),
     // every minute or so: commands that ended while Prefect was not asking
     sweep: () => { for (const r of state.runs) for (const s of r.steps) settle(r, s); },
 

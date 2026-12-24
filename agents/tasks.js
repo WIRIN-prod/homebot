@@ -270,7 +270,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (all.some((s) => s.state === 'failed')) return 'failed';
     return all.every((s) => s.state === 'done') ? 'done' : 'running';
   };
-  const tell = (kind, t, line) => { try { Promise.resolve(notify?.({ kind, title: `#${t.n} ${t.title}`, text: line })).catch(() => {}); } catch {} };
+  const tell = (kind, t, line) => { try { Promise.resolve(notify?.({ kind, title: `#${t.n} ${t.title}`, text: line, project: t.project })).catch(() => {}); } catch {} };
   const isDone = (t) => columnOf(t) === firstOf('done').id;
   // the smallest tickets inside one, in the order they were made; one that ran by itself counts as one
   const leaves = (t) => children(t).flatMap((k) => (!k.steps && children(k).length ? leaves(k) : [k])).sort((a, b) => a.n - b.n);
@@ -325,7 +325,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // what reached Done with this ticket: itself, and whatever it was the last open part of. was: doneFrom before the change.
   // A ticket worked by a running parent stays quiet: you hear of the parent.
   const reached = (t, was = []) => doneFrom(t).filter((x) => !was.includes(x) && (x.steps || !upFrom(x).some((up) => stateOf(up) === 'running')));
-  const tellDone = (list) => list.forEach((x) => notices?.add({ kind: 'board', title: `Ticket done: #${x.n} ${x.title}`, text: x.pr ? 'Pull request ready' : '', url: `/?s=${x.id}` }));
+  const tellDone = (list) => list.forEach((x) => notices?.add({ kind: 'board', title: `Ticket done: #${x.n} ${x.title}`, text: x.pr ? 'Pull request ready' : '', url: `/?s=${x.id}`, project: x.project }));
 
   // Homebot's own look at the branch (branch-check.js), while the step stands still; it can outlast many of Prefect's calls
   const checking = new Map(); // ticket/step: how to stop it
@@ -406,7 +406,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       sub.work = { state: 'failed', session: r.session, started: sub.work?.started, ended: now(), notes };
       const line = `#${sub.n} ${sub.title} could not be built. The others carry on.`;
       tell('needs', t, line);
-      notices?.add({ kind: 'blocked', title: `Needs you: #${t.n} ${t.title}`, text: line, url: `/?s=${t.id}`, session: t.id });
+      notices?.add({ kind: 'blocked', title: `Needs you: #${t.n} ${t.title}`, text: line, url: `/?s=${t.id}`, session: t.id, project: t.project });
     }
     t.updated = now(); save(); letGo(r.chat);
     again(t, id);
@@ -740,7 +740,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
 
   const newSession = (t, id, sub, cwd) => {
     const node = actor(t, id);
-    return workspace.createSession({ provider: node.provider, cwd, project: t.project, name: `#${sub?.n || t.n} ${sub?.title || t.title} · ${node.name}${t.steps[id].fix ? ' (fixes)' : ''}`, mode: node.mode, model: node.model, effort: node.effort, ticket: t.id, setup: setupOf(node) });
+    return workspace.createSession({ provider: node.provider, cwd, project: t.project, name: `#${sub?.n || t.n} ${sub?.title || t.title} · ${node.name}${t.steps[id].fix ? ' (fixes)' : ''}`, mode: node.mode, model: node.model, effort: node.effort, ticket: t.id, setup: setupOf(node), by: t.startedBy });
   };
 
   // the sub-tickets that wait for nothing unfinished inside this run, in number order
@@ -869,7 +869,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     // tickets as the page wants them. One that started needing you since the last call gets its notice here: pages and apps call this every few seconds.
     news() {
       const list = standing();
-      for (const x of list) if (x.state === 'needs' && !x.told && !needing.has(x.id)) notices?.add({ kind: 'blocked', title: `Needs you: ${x.name}`, text: x.line, url: `/?s=${x.id}`, session: x.id });
+      for (const x of list) if (x.state === 'needs' && !x.told && !needing.has(x.id)) notices?.add({ kind: 'blocked', title: `Needs you: ${x.name}`, text: x.line, url: `/?s=${x.id}`, session: x.id, project: find(x.id)?.project });
       needing = needy(list);
       return list.map(({ told, ...x }) => x);
     },

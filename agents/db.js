@@ -88,6 +88,21 @@ export function createDb(url) {
         throw e;
       } finally { client.release(broken); }
     },
+    // for what the service does for nobody in particular (the copy of the chats, saving its memory): every owned row
+    async service(work) {
+      const client = await connect();
+      let broken;
+      try {
+        await client.query('begin');
+        await client.query("select set_config('homebot.service', 'on', true)");
+        const result = await work(client);
+        await client.query('commit');
+        return result;
+      } catch (e) {
+        await client.query('rollback').catch((lost) => { broken = lost; });
+        throw e;
+      } finally { client.release(broken); }
+    },
     close: async () => { await pool?.end(); },
   };
 }

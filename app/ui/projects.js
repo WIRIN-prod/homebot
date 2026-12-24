@@ -13,6 +13,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } from '@/components/ui/sidebar';
 import { same } from '../../lib/same';
 import SessionRow, { WaitingRow } from './session-row';
@@ -61,7 +62,7 @@ export function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
     if (!await onAnswer(s, ask.id, decision)) setSent('');
   };
   return <WaitingRow className="chat-row" name={s.name} title={s.cwd} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} onOpen={() => onOpen(s.id)}
-    onRename={s.ticket ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}
+    onRename={s.ticket || s.readOnly ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}
     says={<><span className="sr-only">needs you: </span>{wants(ask, PROVIDERS[s.provider])}</>}
     command={ask?.kind === 'question' ? s.line : ask?.detail}
     allow={answerable && <Button size="xs" disabled={sent === ask.id} onClick={() => answer('allow')}>{ask.yes || 'Allow'}</Button>}>
@@ -77,7 +78,7 @@ export function ChatRows({ sessions, active, now, onOpen, onEdit, onFlag }) {
   </>;
   return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} title={s.cwd} active={active === s.id} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} pinned={s.pinned} extra={flags(s)}
     state={s.state === 'working' ? 'running' : s.state === 'done' ? 'finished' : ''} says={`${PROVIDERS[s.provider]} ${s.state === 'working' ? 'working' : s.state === 'done' ? 'done' : 'idle'}:`} time={ago(s.updated, now)}
-    onOpen={() => onOpen(s.id)} onRename={s.ticket ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}>
+    onOpen={() => onOpen(s.id)} onRename={s.ticket || s.readOnly ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}>
     {s.line || (s.state === 'working' ? 'Working' : PROVIDERS[s.provider])}
   </SessionRow>);
 }
@@ -275,13 +276,14 @@ export function ChatDialog({ dialog, projects, onDone }) {
   const shown = useLast(dialog);
   const [name, setName] = useState('');
   const [project, setProject] = useState('');
+  const [shared, setShared] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { if (dialog) { setName(dialog.session.name); setProject(dialog.session.project); setError(''); } }, [dialog]);
+  useEffect(() => { if (dialog) { setName(dialog.session.name); setProject(dialog.session.project); setShared(!!dialog.session.shared); setError(''); } }, [dialog]);
   const closing = shown?.type === 'close';
   async function submit(e) {
     e?.preventDefault();
     try {
-      await agentApi(`sessions/${dialog.session.id}${closing ? '/close' : ''}`, closing ? {} : { name, project });
+      await agentApi(`sessions/${dialog.session.id}${closing ? '/close' : ''}`, closing ? {} : { name, project, ...(dialog.session.canShare && project === dialog.session.project ? { shared } : {}) });
       onDone({ closed: closing ? dialog.session.id : '' });
     } catch (err) { setError(err.message); }
   }
@@ -300,6 +302,7 @@ export function ChatDialog({ dialog, projects, onDone }) {
         <FieldGroup>
           <Field><FieldLabel htmlFor="chat-name">Name</FieldLabel><Input id="chat-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required autoFocus/></Field>
           <Field><FieldLabel htmlFor="chat-project">Project</FieldLabel><ProjectSelect id="chat-project" value={project} onChange={setProject} projects={projects}/></Field>
+          {shown?.session.canShare && project === shown.session.project && <Field orientation="horizontal"><FieldLabel htmlFor="chat-shared">Share with the team, to read</FieldLabel><Switch id="chat-shared" checked={shared} onCheckedChange={setShared}/></Field>}
           <Problem>{error}</Problem>
           <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit">Save</Button></DialogFooter>
         </FieldGroup>
@@ -341,6 +344,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   const [app, setApp] = useState('');
   const [build, setBuild] = useState('');
   const [test, setTest] = useState('');
+  const [team, setTeam] = useState('');
+  const [teams, setTeams] = useState([]);
   const [sure, setSure] = useState(false);
   const [error, setError] = useState('');
   const shown = useLast(dialog);
@@ -348,17 +353,19 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   useEffect(() => {
     if (!dialog) return;
     const start = dialog.project?.cwd ?? dialog.cwd ?? hostRoot;
-    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setTest(dialog.project?.test || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTyped(!!dialog.project); setSure(false); setError('');
+    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setTest(dialog.project?.test || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTeam(dialog.project?.team || ''); agentApi('teams').then((d) => setTeams(d.teams.filter((t) => !t.archived)), () => setTeams([])); setTyped(!!dialog.project); setSure(false); setError('');
   }, [dialog, hostRoot]);
   const label = typed ? name : folderName(cwd);
+  const who = [{ value: 'none', label: 'Only me' }, ...teams.map((t) => ({ value: t.id, label: t.name }))];
+  const owner = teams.length ? { team } : {}; // with no team to choose, it stays as it is
   async function save(list, result) {
     try { await agentApi('projects', { projects: list }); onDone(result); } catch (err) { setError(err.message); }
   }
   function submit(e) {
     e.preventDefault();
     const folder = cwd.trim().replace(/(.)\/+$/, '$1');
-    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim(), test: test.trim() } : p)), {});
-    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim(), test: test.trim() };
+    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim(), test: test.trim(), ...owner } : p)), {});
+    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim(), test: test.trim(), ...owner };
     return save([...projects, made], { made });
   }
   const at = editing ? projects.findIndex((p) => p.id === editing.id) : -1;
@@ -374,6 +381,12 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
             {dialog && <FolderBrowser hostRoot={hostRoot} folder={cwd} onPick={setCwd}/>}
           </Field>
           <Field><FieldLabel htmlFor="project-name">Name</FieldLabel><Input id="project-name" value={label} onChange={(e) => { setName(e.target.value); setTyped(true); }} maxLength={40} required/></Field>
+          {teams.length > 0 && <Field><FieldLabel htmlFor="project-team">Who sees it</FieldLabel>
+            <Select value={team || 'none'} onValueChange={(v) => setTeam(v === 'none' ? '' : v)} items={who}>
+              <SelectTrigger id="project-team" className="w-full"><SelectValue/></SelectTrigger>
+              <SelectContent><SelectGroup>{who.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectGroup></SelectContent>
+            </Select>
+          </Field>}
           <Field><FieldLabel htmlFor="project-app">Where the app runs</FieldLabel><Input id="project-app" type="url" value={app} onChange={(e) => setApp(e.target.value)} placeholder="https://" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-build">Where builds are saved</FieldLabel><Input id="project-build" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="dist, or the file itself" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-test">Test command</FieldLabel><Input id="project-test" value={test} onChange={(e) => setTest(e.target.value)} maxLength={500} placeholder="npm test" spellCheck={false} aria-describedby="project-test-hint"/><FieldDescription id="project-test-hint">Homebot runs it on a ticket’s branch before the pull request.</FieldDescription></Field>

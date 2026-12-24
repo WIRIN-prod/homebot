@@ -101,7 +101,7 @@ async function setup(t, more = {}) {
   const db = createDb(at.href);
   const auth = createAuth(db, { passphrase: PASSPHRASE, cost, site: SITE, ...more.accounts });
   const hub = { subscribe: async () => () => {}, list: async () => ({ chats: [] }) };
-  const server = createServer({ hub, workspace: {}, key: KEY, auth, identityKey: IDENTITY, ...more });
+  const server = createServer({ hub, workspace: { sessionOf: () => undefined, chatOwner: () => ({}) }, key: KEY, auth, db, identityKey: IDENTITY, ...more });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(async () => { server.closeAllConnections(); server.close(); await db.close(); await run(url, `drop database ${name} with (force)`); });
   const own = { origin: 'https://home.test', 'x-forwarded-host': 'home.test', 'x-forwarded-for': '10.0.0.1' };

@@ -7,8 +7,8 @@ export function createLive(auth, every = 25_000) {
   const open = new Set();
   return {
     // `end` closes the connection; returns what to call when it has closed
-    hold(who, end, ping) {
-      const it = { user: who.user, session: who.id, end };
+    hold(who, end, ping, chat) {
+      const it = { user: who.user, session: who.id, end, chat };
       open.add(it);
       const timer = setInterval(async () => {
         if (!await auth.alive(it.session).catch(() => false)) return end();

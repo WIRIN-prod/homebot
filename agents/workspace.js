@@ -8,7 +8,7 @@ import { CHAT_RE, EFFORT_RE, fail, isFolder, modeFits, MODEL_RE } from './check.
 const ID_RE = /^[\w.-]{1,64}$/;
 const LABELS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' };
 const title = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
-const project = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.test ? { test: p.test.trim() } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}) });
+const project = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.test ? { test: p.test.trim() } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}), ...(p.by ? { by: p.by } : {}), ...(p.team ? { team: p.team } : {}) });
 // where the app runs is a link you will be sent to, so only a web address
 const webAddress = (s) => { try { return ['http:', 'https:'].includes(new URL(s).protocol) && s.length <= 300; } catch { return false; } };
 // sent when the limit has reset: the conversation is still there, so it carries on rather than starting over
@@ -34,15 +34,34 @@ function read(file, seed) {
   throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
 }
 
-export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000 }) {
-  const state = read(file, seed);
+// tables: where it is kept once there are accounts (tables.js), and `initial` what they hold. owners: whose each chat is,
+// and record(key, owner, chat) to keep that
+export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000, tables = null, initial = null, owners = [], record = null }) {
+  const state = initial || read(file, seed);
   const busy = new Set(); // sessions whose first message is on its way
-  const save = () => {
+  const chats = new Map(owners), recorded = new Set(chats.keys());
+  let recording = Promise.resolve();
+  // a chat stays its person's after it is closed
+  const keepOwner = (s) => {
+    if (!s.chat || (!s.by && !chats.has(s.chat))) return;
+    const owner = { ...(s.by ? { by: s.by } : {}), ...(s.team ? { team: s.team } : {}) };
+    chats.set(s.chat, owner);
+    if (record) recording = recording.then(() => record(s.chat, owner, { provider: s.provider, cwd: s.cwd, title: s.name, created: s.created })).then(() => recorded.add(s.chat), (e) => console.error(`database: ${e.message}`));
+  };
+  const writeFile = () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2), { mode: 0o600 });
     fs.renameSync(`${file}.tmp`, file);
   };
+  const save = () => (tables ? tables.save(state, writeFile) : writeFile());
   save();
+  for (const s of state.sessions) keepOwner(s); // those opened before chats had a lasting owner
+  const projectOf = (id) => state.projects.find((p) => p.id === id);
+  notices?.whose(({ to, project }) => {
+    const p = !to && projectOf(project);
+    const by = to || p?.by;
+    return { ...(by ? { by } : {}), ...(p?.team ? { team: p.team } : {}) };
+  });
 
   const get = (id) => { const s = state.sessions.find((x) => x.id === id); if (!s) throw fail(404, 'That session is closed.'); return s; };
   const projectId = (id) => { if (id && !state.projects.some((p) => p.id === id)) throw fail(400, 'No such project.'); return id || ''; };
@@ -51,6 +70,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     const s = { id: `s_${crypto.randomBytes(6).toString('hex')}`, project: '', mode: 'ask', model: '', effort: '', chat: '', named: false, created: Date.now(), ...fields };
     state.sessions.push(s);
     save();
+    keepOwner(s);
     return s;
   };
   // the hub keeps these conversations running, and knows them even when they drop off the recent list
@@ -59,7 +79,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   // side chats stay quiet, and a ticket's steps are told by the ticket
   hub.onNews((chat, kind) => {
     const s = state.sessions.find((x) => x.chat === chat);
-    if (s && !s.side && !s.ticket && !s.newTicket) notices?.add({ kind, title: `${kind === 'blocked' ? 'Needs you' : 'Done'}: ${s.name}`, text: hub.state(chat).line, url: `/?s=${s.id}`, session: s.id });
+    if (s && !s.side && !s.ticket && !s.newTicket) notices?.add({ kind, title: `${kind === 'blocked' ? 'Needs you' : 'Done'}: ${s.name}`, text: hub.state(chat).line, url: `/?s=${s.id}`, session: s.id, to: s.by });
   });
 
   // ---- carrying on after a usage limit ----
@@ -80,12 +100,14 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   }
   // ---- telling you the usage is back: one wait per provider, kept apart from the chats, so cancelling or closing one changes nothing ----
   const checking = new Set(); // providers being asked right now
-  function awaitReset(provider, resets) {
+  function awaitReset(provider, resets, by = '') {
+    const who = [...new Set([...(state.limits?.[provider]?.who || []), by])];
+    if (state.limits?.[provider]) state.limits[provider].who = who;
     const at = resets > now() ? resets + 60_000 : backoff(0); // no reset time: the first check finds it
     const waiting = state.limits?.[provider];
     // the earliest check is enough: one that finds it still full moves on to the later reset
     if (waiting && waiting.at <= at && !checking.has(provider)) return;
-    (state.limits ||= {})[provider] = { at, tries: 0 };
+    (state.limits ||= {})[provider] = { at, tries: 0, who };
     save();
   }
   async function checkReset(provider) {
@@ -97,17 +119,17 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       const full = windows.filter((w) => w.used >= 100);
       if (!windows.length || full.length) { // still full, or nobody can say
         const until = Math.max(0, ...full.map((w) => w.resets || 0));
-        state.limits[provider] = until > now() ? { at: until + 60_000, tries: 0 } : { at: backoff(waiting.tries), tries: waiting.tries + 1 };
+        state.limits[provider] = { ...(until > now() ? { at: until + 60_000, tries: 0 } : { at: backoff(waiting.tries), tries: waiting.tries + 1 }), who: waiting.who };
         return save();
       }
       delete state.limits[provider];
       save();
-      notices?.add({ kind: 'usage', title: `${LABELS[provider]} usage is back`, text: 'The usage limit has reset.', url: '/' });
+      for (const to of waiting.who || ['']) notices?.add({ kind: 'usage', title: `${LABELS[provider]} usage is back`, text: 'The usage limit has reset.', url: '/', to: to || undefined });
     } finally { checking.delete(provider); }
   }
   hub.onEnd((chat, limit) => {
-    if (limit) awaitReset(chat.split(':')[0], limit.resets);
     const s = state.sessions.find((x) => x.chat === chat);
+    if (limit) awaitReset(chat.split(':')[0], limit.resets, s?.by);
     if (!s) return;
     if (!limit) { if (s.tries) { s.tries = 0; save(); } return; }
     hub.note(chat, 'Usage limit reached. This chat will continue by itself when the limit resets.');
@@ -138,7 +160,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     try {
       let s = sc.chat && state.sessions.find((x) => x.chat === sc.chat);
       if (sc.chat) s ||= await api.reopen(sc.chat);
-      else s = api.createSession({ provider: sc.provider, cwd: sc.cwd, project: sc.project, mode: sc.mode, name: sc.text });
+      else s = api.createSession({ provider: sc.provider, cwd: sc.cwd, project: sc.project, mode: sc.mode, name: sc.text, by: sc.by });
       if (sc.by) api.own(s.id, sc.by);
       if (['working', 'needs'].includes(hub.state(s.chat).state)) { sc.at = now() + 600_000; save(); return; } // it is in the middle of something
       await api.send(s.id, { text: sc.text });
@@ -192,8 +214,19 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       state.schedules.push(sc); save();
       return sc;
     },
-    // whose an open chat or a scheduled message is: whoever last acted in it (#109 gives chats a lasting owner)
-    own(id, by) { get(id).by = by; save(); },
+    // whose an open chat is: whoever it was started by, or first taken up by
+    own(id, by) { const s = get(id); if (s.by) return; s.by = by; save(); keepOwner(s); },
+    // shared: its team project's members may read it
+    share(id, on) {
+      const s = get(id), team = projectOf(s.project)?.team;
+      if (on && !team) throw fail(400, 'Only a chat in a team’s project can be shared with the team.');
+      if (on) s.team = team; else delete s.team;
+      save(); keepOwner(s);
+    },
+    sessionOf: (chat) => (chat ? state.sessions.find((s) => s.chat === chat) : undefined),
+    chatOwner: (chat) => api.sessionOf(chat) || chats.get(chat) || {},
+    stored: (chat) => recorded.has(chat),
+    saved: async () => { if (tables) save(); await recording; await tables?.saved(); }, // only what changed is written
     ownSchedule(id, by) { const sc = state.schedules.find((x) => x.id === id); if (sc) { sc.by = by; save(); } },
     // a removed or suspended person: their replies and waits end, and their scheduled messages stay but do not run
     stopFor(user) {
@@ -209,13 +242,15 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       for (const sc of state.schedules) if (sc.by === user && sc.off) { delete sc.failed; delete sc.off; delete sc.error; sc.tries = 0; }
       save();
     },
-    owned: (user) => [...state.sessions, ...state.schedules].filter((x) => x.by === user).length,
+    owned: (user) => [...state.sessions, ...state.schedules, ...state.projects.filter((p) => !p.team)].filter((x) => x.by === user).length,
     handOver(user, to) {
       if (to) {
-        for (const x of [...state.sessions, ...state.schedules]) if (x.by === user) x.by = to;
+        for (const x of [...state.sessions, ...state.schedules, ...state.projects]) if (x.by === user) x.by = to;
+        for (const [chat, owner] of chats) if (owner.by === user) keepOwner({ ...owner, by: to, chat, provider: chat.split(':')[0], cwd: '', name: '' });
         api.resumeFor(to);
         return;
       }
+      state.projects = state.projects.filter((p) => p.team || p.by !== user);
       state.schedules = state.schedules.filter((x) => x.by !== user);
       for (const id of state.sessions.filter((x) => x.by === user).map((x) => x.id)) if (state.sessions.some((x) => x.id === id)) api.closeSession(id);
       save();
@@ -237,25 +272,34 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       for (const s of state.sessions) if (!next.some((p) => p.id === s.project)) s.project = '';
       save();
     },
-    createSession({ provider, cwd, project: id, name, mode = 'ask', model = '', effort = '', ticket = '', workflow = '', newTicket = '', setup = null }) {
+    createSession({ provider, cwd, project: id, name, mode = 'ask', model = '', effort = '', ticket = '', workflow = '', newTicket = '', setup = null, by = '' }) {
       if (!hub.providers.includes(provider)) throw fail(400, 'Unknown agent.');
       if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.');
       checkMode(provider, mode); checkModel(model); checkEffort(effort);
-      return add({ provider, cwd, project: projectId(id), mode, model, effort, name: title(name || '') || LABELS[provider], named: !!title(name || ''), ...(ticket ? { ticket } : {}), ...(workflow ? { workflow } : {}), ...(newTicket ? { newTicket } : {}), ...(setup ? { setup } : {}) }); // ticket: a step of that ticket's run; workflow: the chat that sets one up; newTicket: the chat beside the New ticket form (its project). All are reached from the board only
+      const team = (ticket || workflow || newTicket) && projectOf(id)?.team; // the board's chats are the project's team's
+      return add({ ...(by ? { by } : {}), ...(team ? { team } : {}), provider, cwd, project: projectId(id), mode, model, effort, name: title(name || '') || LABELS[provider], named: !!title(name || ''), ...(ticket ? { ticket } : {}), ...(workflow ? { workflow } : {}), ...(newTicket ? { newTicket } : {}), ...(setup ? { setup } : {}) }); // ticket: a step of that ticket's run; workflow: the chat that sets one up; newTicket: the chat beside the New ticket form (its project). All are reached from the board only
     },
-    claim(id, ticket) { const s = state.sessions.find((x) => x.id === id); if (s && s.ticket !== ticket) { s.ticket = ticket; save(); } },
+    claim(id, ticket) {
+      const s = state.sessions.find((x) => x.id === id);
+      if (!s || s.ticket === ticket) return;
+      s.ticket = ticket;
+      const team = projectOf(s.project)?.team;
+      if (team) s.team = team;
+      save(); keepOwner(s);
+    },
     async reopen(chat) {
       const open = state.sessions.find((s) => s.chat === chat);
       if (open) return open;
       const found = await hub.info(chat);
       if (found.archived) throw fail(410, 'The original chat was deleted, so this copy can only be read.');
-      return add({ provider: found.provider, cwd: found.cwd, chat, project: holding(found.cwd), name: title(found.title) || LABELS[found.provider], named: true });
+      return add({ ...chats.get(chat), provider: found.provider, cwd: found.cwd, chat, project: holding(found.cwd), name: title(found.title) || LABELS[found.provider], named: true });
     },
     updateSession(id, { name, project: to, mode, model, effort, pinned, settled, snooze }) {
       const s = get(id);
       for (const [k, v] of Object.entries({ pinned, settled })) if (v !== undefined) { if (typeof v !== 'boolean') throw fail(400, 'Bad request.'); if (v) s[k] = true; else delete s[k]; }
       if (snooze !== undefined) { if (!Number.isFinite(snooze) || snooze < 0) throw fail(400, 'Bad request.'); if (snooze) s.snooze = snooze; else delete s.snooze; }
-      if (to !== undefined) s.project = projectId(to);
+      const moved = to !== undefined && projectId(to) !== s.project;
+      if (moved) { s.project = projectId(to); if (!(s.ticket || s.workflow || s.newTicket)) delete s.team; } // shared with the old project's team, not the new one
       if (name !== undefined) { if (!title(name)) throw fail(400, 'Give it a name.'); s.name = title(name); s.named = true; }
       // check everything before changing anything
       if (mode !== undefined) checkMode(s.provider, mode);
@@ -263,6 +307,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (effort !== undefined) checkEffort(effort);
       for (const [key, value] of Object.entries({ mode, model, effort })) if (value !== undefined) s[key] = value;
       save();
+      if (moved) keepOwner(s);
       if (mode !== undefined && s.chat) hub.setMode?.(s.chat, mode);
       return s;
     },
@@ -284,6 +329,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
         const chat = await hub.create({ provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort, ...kindOf(s), ...(s.setup ? { setup: s.setup } : {}) });
         if (!state.sessions.includes(s)) { hub.release(chat); throw fail(404, 'That session is closed.'); }
         s.chat = chat;
+        keepOwner(s);
         hub.setMode?.(chat, s.mode); // it may have been changed while the chat was starting
         if (!s.named) { s.name = title(text); s.named = true; }
         save();
@@ -291,12 +337,12 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       } finally { busy.delete(id); }
     },
     // a copy of the conversation up to `before` (all of it without), as a new session; the original is untouched
-    async fork(id, { before, side }) {
+    async fork(id, { before, side, by }) {
       const s = get(id);
       if (!s.chat) throw fail(400, 'There is nothing to fork yet.');
       const chat = await hub.fork(s.chat, before);
       if (side) for (const old of state.sessions.filter((x) => x.side === s.id)) this.closeSession(old.id); // a page reload can leave one behind
-      return add({ provider: s.provider, cwd: s.cwd, project: s.project, mode: s.mode, model: s.model, effort: s.effort, chat, ...(s.by ? { by: s.by } : {}),...(s.setup ? { setup: s.setup } : {}), // a step's blocked tools stay blocked
+      return add({ provider: s.provider, cwd: s.cwd, project: s.project, mode: s.mode, model: s.model, effort: s.effort, chat, ...(by || s.by ? { by: by || s.by } : {}),...(s.setup ? { setup: s.setup } : {}), // a step's blocked tools stay blocked
         name: title(`${s.name} (${side ? 'side chat' : 'fork'})`), named: true, ...(side ? { side: s.id } : {}) });
     },
     closeSession(id) {
