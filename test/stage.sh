@@ -5,6 +5,7 @@
 #   | gate (apps at their own addresses, in a browser; needs `up` first) | move (an old app moved over, on a throwaway Prefect)
 #   | whole (one app's whole life with real containers, in a browser; needs `up` first)
 #   | boundaries (every route tried through Caddy signed out, as a viewer and from another site; needs `up` first)
+#   | workspaces (real workspace containers: the image, the fence, the limits, sleep and wake)
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
@@ -16,7 +17,9 @@ export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PO
   DB_NAME=homebot-stage-db DB_PORT=15434 DB_PASSWORD=stage-db-password \
   APK_DIR="${APK_DIR:-$STAGE/apk}" \
   HOMEBOT_WEBAPPS="$STAGE/webapps" HOMEBOT_APP_PREFIX=homebot-stage-app HOMEBOT_APP_NET=10.214 HOMEBOT_APP_IMAGE=homebot-stage-app:latest \
-  HOMEBOT_APP_PORTS=18600-18607
+  HOMEBOT_APP_PORTS=18600-18607 \
+  HOMEBOT_MANAGER_SOCKET="$STAGE/manager.sock" HOMEBOT_WORKSPACE_PREFIX=homebot-stage-ws HOMEBOT_WORKSPACE_NET=10.216 \
+  HOMEBOT_WORKSPACE_IMAGE=homebot-stage-workspace:latest HOMEBOT_WORKSPACE_RUNTIME="${STAGE_WORKSPACE_RUNTIME:-runc}"
 HOMEBOT_APP_SITES="$(node scripts/app-sites.mjs | cut -d= -f2-)"; export HOMEBOT_APP_SITES
 # a compose project per worktree, so "down" only ever removes what this worktree started
 PROJECT="homebot-stage-$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' -)"
@@ -44,9 +47,20 @@ engine_start() {
   (cd "$TMUXLAB_DIR" && TMUXLAB_SOCKET=tlstage TMUXLAB_HOME="$STAGE/conf" TMUXLAB_TOKEN="${STAGE_ENGINE_TOKEN:-stage-token-1234}" PORT=7682 HOST=127.0.0.1 \
     nohup node server.js > "$STAGE/engine.log" 2>&1 & echo $! > "$STAGE/engine.pid")
 }
+# the only part of the stage that talks to Docker; app containers are asked for through it
+manager_stop() { [ -f "$STAGE/manager.pid" ] && kill "$(cat "$STAGE/manager.pid")" 2>/dev/null || true; rm -f "$STAGE/manager.pid"; }
+manager_start() {
+  manager_stop
+  mkdir -p "$STAGE"
+  nohup node agents/workspace-manager.js > "$STAGE/manager.log" 2>&1 &
+  echo $! > "$STAGE/manager.pid"
+  for _ in $(seq 50); do [ -S "$HOMEBOT_MANAGER_SOCKET" ] && return 0; sleep 0.1; done
+  echo "the stage's workspace manager did not start: see $STAGE/manager.log" >&2; return 1
+}
 agents_stop() { [ -f "$STAGE/agents.pid" ] && kill "$(cat "$STAGE/agents.pid")" 2>/dev/null || true; rm -f "$STAGE/agents.pid"; }
 agents_start() { # stand-in agents: no model, no cost
   agents_stop
+  manager_start
   rm -f "$STAGE/workspace.json" "$STAGE/gh.log" "$STAGE/gh-merged" "$STAGE/gh-number"
   stand_in_gh
   PATH="$STAGE/bin:$PATH" AGENTS_FAKE=1 DATABASE_URL="postgres://homebot:$DB_PASSWORD@127.0.0.1:$DB_PORT/homebot" AGENTS_STATE="$STAGE/workspace.json" AGENTS_SEED=/nonexistent AGENTS_UPLOADS="$STAGE/uploads" TMUXLAB_UPSTREAM=127.0.0.1:7682 nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
@@ -87,8 +101,13 @@ apps_down() { # only containers and networks carrying the stage's label
   docker ps -aq --filter "label=homebot.app=$HOMEBOT_APP_PREFIX" | xargs -r docker rm -f
   docker network ls -q --filter "label=homebot.app=$HOMEBOT_APP_PREFIX" | xargs -r docker network rm
 }
+workspaces_down() { # only what carries the stage's label
+  docker ps -aq --filter "label=homebot.workspace=$HOMEBOT_WORKSPACE_PREFIX" | xargs -r docker rm -f
+  docker network ls -q --filter "label=homebot.workspace=$HOMEBOT_WORKSPACE_PREFIX" | xargs -r docker network rm
+  docker volume ls -q --filter "label=homebot.workspace=$HOMEBOT_WORKSPACE_PREFIX" | xargs -r docker volume rm
+}
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
-case "${1:-}" in up|down|apps|gate|move|whole|boundaries|engine-stop|engine-start) not_taken ;; esac
+case "${1:-}" in up|down|apps|gate|move|whole|boundaries|workspaces|engine-stop|engine-start) not_taken ;; esac
 case "${1:-}" in apps|move|whole) no_apps ;; esac
 case "${1:-}" in
   up)
@@ -115,6 +134,8 @@ AGENT
   down)
     compose down -v
     apps_down
+    workspaces_down
+    manager_stop
     engine_stop
     agents_stop
     tmux -L tlstage kill-server 2>/dev/null || true
@@ -124,10 +145,11 @@ AGENT
   engine-stop) engine_stop ;;
   engine-start) engine_start ;;
   apps) node test/app-box-real.mjs ;;
-  gate) node test/gate-e2e.mjs ;;
+  gate) manager_start; node test/gate-e2e.mjs ;;
   boundaries) node test/boundaries-e2e.mjs ;;
   move) node test/move-apps-real.mjs ;;
+  workspaces) node test/workspace-real.mjs ;;
   whole) # its own agent service, on the stage's port, with the real app platform
     agents_stop; node test/whole-real.mjs || { agents_start; exit 1; }; agents_start ;;
-  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate|move|whole|boundaries" >&2; exit 2 ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate|move|whole|boundaries|workspaces" >&2; exit 2 ;;
 esac

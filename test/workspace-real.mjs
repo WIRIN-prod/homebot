@@ -1,0 +1,145 @@
+// Workspaces against real Docker, asked for through a real manager on its socket. Run it with: test/stage.sh workspaces
+// It touches only containers, networks and volumes under its own prefix. Its stand-ins for Homebot's services, the
+// database and a home device are small servers that listen on this machine's own addresses while it runs.
+// With HOMEBOT_WORKSPACE_RUNTIME=runsc (where gVisor is installed) the same checks run under gVisor.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { managerClient } from '../agents/manager-client.js';
+import { createManager, listen } from '../agents/workspace-manager.js';
+import { createWorkspaces } from '../agents/workspaces.js';
+
+const prefix = process.env.HOMEBOT_WORKSPACE_PREFIX || '';
+assert.match(prefix, /stage/, 'run me with test/stage.sh workspaces, never against live workspaces');
+const runtime = process.env.HOMEBOT_WORKSPACE_RUNTIME;
+console.log(`runtime: ${runtime}`);
+
+const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-real-')), socket = path.join(stateDir, 'm.sock');
+const workspaces = createWorkspaces({ stateDir });
+const server = createManager({ workspaces });
+await listen(server, socket);
+const ask = managerClient(socket);
+const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: 'pipe' }).trim();
+// always as the workspace's user: docker exec would otherwise be root with the fence's capabilities
+const inside = (id, command) => {
+  try { return { code: 0, out: docker('exec', '--user', '1000:1000', `${prefix}-${id}`, 'sh', '-c', command) }; }
+  catch (e) { return { code: e.status, out: `${e.stdout}${e.stderr}` }; }
+};
+const reaches = (id, host, port) => inside(id, `timeout 8 bash -c 'exec 3<>/dev/tcp/${host}/${port}'`).code === 0;
+
+const servers = [];
+const standIn = (address) => new Promise((resolve, reject) => {
+  const s = http.createServer((req, res) => res.end('stand-in')).once('error', reject);
+  s.listen(0, address, () => { servers.push(s); resolve({ address, port: s.address().port }); });
+});
+const addressOf = (name) => Object.entries(os.networkInterfaces()).find(([n]) => name.test(n))?.[1].find((a) => a.family === 'IPv4')?.address;
+const home = addressOf(/^(en|eth|wl)/), bridge = addressOf(/^(docker|br-)/), tailnet = addressOf(/^tailscale/);
+assert.ok(home && bridge, 'the fence test needs a home network address and a Docker bridge');
+
+try {
+  const device = await standIn(home), other = await standIn(home);
+  const services = [['a service on the home address', await standIn(home)], ['one on a Docker gateway', await standIn(bridge)], ...(tailnet ? [['one on Tailscale', await standIn(tailnet)]] : [])];
+  console.log('building the image and making two workspaces…');
+  const limits = { memoryMb: 512, processes: 128, cpus: 1, diskGb: 0.05 };
+  for (const id of ['ana', 'bo']) {
+    await ask('workspace.make', { id, limits });
+    assert.equal((await ask('workspace.start', { id })).state, 'running');
+  }
+  // the database as it really is reached: a container with a published port and an address of its own
+  const db = `${prefix}-db-standin`;
+  docker('run', '-d', '--rm', '--name', db, '--label', `homebot.workspace=${prefix}`, '-p', '127.0.0.1::5432', '--entrypoint', 'node', process.env.HOMEBOT_WORKSPACE_IMAGE || 'homebot-workspace:latest',
+    '-e', "require('http').createServer((q,r)=>r.end()).listen(5432)").toString();
+
+  const addressOfContainer = (name) => docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', name);
+  services.push(['the database', { address: addressOfContainer(db), port: 5432 }]);
+  inside('bo', 'echo bo-only-note > ~/note; node -e "require(\'http\').createServer((q,r)=>r.end()).listen(8000)" >/dev/null 2>&1 &');
+
+  const tools = inside('ana', 'claude --version && codex --version && opencode --version && gh --version && git --version && tmux -V && node -v && python3 -V && bash -c "echo shell"');
+  assert.equal(tools.code, 0, tools.out);
+  assert.match(tools.out, /shell$/);
+  console.log('tools: OK');
+
+  const status = inside('ana', 'cat /proc/self/status').out;
+  assert.match(status, /^Uid:\s+1000\s/m);
+  for (const set of ['CapInh', 'CapPrm', 'CapEff', 'CapAmb']) assert.match(status, new RegExp(`^${set}:\\s+0+$`, 'm'), set);
+  assert.match(status, /^NoNewPrivs:\s+1$/m);
+  if (runtime === 'runc') assert.match(status, /^Seccomp:\s+2$/m);
+  assert.match(inside('ana', 'grep -E "^(Uid|CapBnd)" /proc/1/status').out, /Uid:\s+1000[\s\S]*CapBnd:\s+0+$/m, 'what the fence started has no capability to hand on');
+  for (const change of ['iptables -F OUTPUT', 'iptables-legacy -F OUTPUT', 'setpriv --reuid 0 true', 'touch /usr/x', 'touch /opt/homebot/x']) assert.notEqual(inside('ana', change).code, 0, change);
+
+  assert.notEqual(inside('ana', 'ls /var/run/docker.sock /run/docker.sock').code, 0, 'no Docker socket');
+  assert.equal(inside('ana', `test -e ${stateDir} -o -e ${os.homedir()}/.config/homebot -o -e ${process.cwd()}`).code, 1, 'no folder of the host');
+  assert.doesNotMatch(inside('ana', 'grep -rs bo-only-note /home /tmp /run').out, /bo-only/);
+  console.log('user, capabilities, files: OK');
+
+  const fenced = (when) => {
+    for (const [what, to] of [...services, ['a home device', device]]) assert.ok(!reaches('ana', to.address, to.port), `${when}: ${what}`);
+    assert.ok(!reaches('ana', addressOfContainer(`${prefix}-bo`), 8000), `${when}: the other workspace`);
+    assert.ok(!reaches('ana', '169.254.169.254', 80), `${when}: the cloud metadata address`);
+  };
+  fenced('at first');
+  assert.ok(reaches('ana', '1.1.1.1', 443), 'the internet');
+  assert.equal(inside('ana', 'curl -sS -m 20 -o /dev/null https://github.com').code, 0, 'names on the internet');
+  console.log(`fence: ${services.length} stand-ins for Homebot, a home device, the other workspace and metadata shut; the internet open`);
+
+  await ask('workspace.make', { id: 'ana', limits, allow: [device] });
+  assert.ok(reaches('ana', device.address, device.port), 'the allowed home address');
+  assert.ok(!reaches('ana', other.address, other.port), 'only on the allowed port');
+  await ask('workspace.make', { id: 'ana', limits, only: ['1.1.1.1'] });
+  assert.ok(reaches('ana', '1.1.1.1', 443), 'the listed address');
+  assert.ok(!reaches('ana', '8.8.8.8', 443), 'any other');
+  assert.equal(inside('ana', 'getent hosts github.com').code, 0, 'names still resolve');
+  await ask('workspace.make', { id: 'ana', limits });
+  fenced('after the rules changed back');
+  console.log('restricting to a list: OK');
+
+  // limits
+  const eaten = inside('ana', `node -e "const a=[]; for(;;) a.push(Buffer.alloc(16e6, 1))"`);
+  assert.notEqual(eaten.code, 0, 'memory');
+  const forks = inside('ana', `python3 -c 'import os,time
+n=0
+try:
+    while n < 1000:
+        if os.fork()==0:
+            time.sleep(5); os._exit(0)
+        n+=1
+except OSError: pass
+print(n)'`);
+  assert.ok(Number(forks.out.split('\n').at(-1)) < 128, `processes: ${forks.out}`);
+  assert.ok(reaches('bo', '1.1.1.1', 443), 'the other workspace still works');
+  await new Promise((ok) => setTimeout(ok, 6000));
+  assert.equal(inside('ana', 'dd if=/dev/zero of=$HOME/big bs=1M count=80 2>&1').code === 0, !(await ask('workspace.status', { id: 'ana' })).disk.hard, 'a hard quota stops the write; without one it is measured');
+  if (!(await ask('workspace.status', { id: 'ana' })).disk.hard) await assert.rejects(ask('workspace.start', { id: 'ana', work: true }), /over its 0.05 GB limit/);
+  assert.notEqual(inside('ana', 'dd if=/dev/zero of=/tmp/fill bs=1M count=600 2>&1').code, 0, '/tmp is small and counts against memory');
+  console.log(`limits: memory, processes and disk held (disk ${(await ask('workspace.status', { id: 'ana' })).disk.hard ? 'hard' : 'soft'})`);
+
+  // sleep, wake, a manager that starts again, remove
+  assert.equal(inside('ana', 'rm -f ~/big /tmp/fill && echo kept > ~/kept').code, 0);
+  inside('ana', 'sleep 300 >/dev/null 2>&1 & sleep 300 >/dev/null 2>&1 &');
+  assert.equal((await ask('workspace.sleep', { id: 'ana' })).slept, false, 'something runs');
+  await ask('workspace.stop', { id: 'ana' });
+  assert.equal((await ask('workspace.status', { id: 'ana' })).state, 'asleep');
+  await ask('workspace.start', { id: 'ana' });
+  assert.equal(inside('ana', 'cat ~/kept').out, 'kept');
+  fenced('after waking');
+  assert.equal((await ask('workspace.sleep', { id: 'ana' })).slept, true, 'nothing runs');
+  const again = createWorkspaces({ stateDir, idle: 0 });
+  await again.sweep(); // it only knows what Docker knows
+  assert.deepEqual((await again.call('status')).map((w) => [w.id, w.state]).sort(), [['ana', 'asleep'], ['bo', 'running']], 'bo has a server running');
+  console.log('sleep, wake, restart of the manager: OK');
+
+  await ask('workspace.remove', { id: 'ana' });
+  assert.equal(await ask('workspace.status', { id: 'ana' }), null, 'gone, though its volume is still there');
+  for (const id of ['ana', 'bo']) await ask('workspace.remove', { id, data: true });
+  assert.deepEqual(await ask('workspace.status'), []);
+  console.log('remove: OK');
+} finally {
+  for (const { id } of await ask('workspace.status').catch(() => [])) await ask('workspace.remove', { id, data: true }).catch((e) => console.error(e.message));
+  try { docker('rm', '-f', `${prefix}-db-standin`); } catch {}
+  for (const s of servers) s.close();
+  server.close();
+  fs.rmSync(stateDir, { recursive: true, force: true });
+}

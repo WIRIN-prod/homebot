@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAppBox } from '../agents/app-box.js';
 import { createAskServer } from '../agents/ask.js';
+import { testManager } from './manager.mjs';
 
 assert.match(process.env.HOMEBOT_APP_PREFIX || '', /stage/, 'run me with test/stage.sh apps, never against live apps');
 const prefix = process.env.HOMEBOT_APP_PREFIX;
@@ -28,7 +29,8 @@ const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: 
 await new Promise((ok) => askServer.listen(0, bridge, ok));
 servers.push(askServer);
 const asked = { address: bridge, port: askServer.address().port };
-box = createAppBox({ memory: '256m', pids: 128, cpus: '0.5', ask: `http://${asked.address}:${asked.port}`, askKey, notices: { add: (n) => notices.push(n) } });
+await testManager({ memory: '256m', pids: 128, cpus: '0.5', ask: `http://${asked.address}:${asked.port}` });
+box = createAppBox({ ask: `http://${asked.address}:${asked.port}`, askKey, notices: { add: (n) => notices.push(n) } });
 const dir = process.env.HOMEBOT_WEBAPPS;
 
 const read = (sample) => {
@@ -162,7 +164,7 @@ async function flows() {
 
 // versions and sleep: a box of its own with a half minute of no use instead of half an hour
 async function restAndGoBack() {
-  const quick = createAppBox({ memory: '256m', ask: `http://${asked.address}:${asked.port}`, askKey, notices: { add: (n) => notices.push(n) }, idle: 5000 });
+  const quick = createAppBox({ ask: `http://${asked.address}:${asked.port}`, askKey, notices: { add: (n) => notices.push(n) }, idle: 5000 });
   const nap = async (id, seconds = 30) => { await new Promise((ok) => setTimeout(ok, 6000)); await until(async () => { await quick.tick(); return quick.find({ id }).asleep; }, `${id} to sleep`, seconds); };
   const woken = async (id) => { const at = Date.now(); await quick.wake(id); return ((Date.now() - at) / 1000).toFixed(1); };
 

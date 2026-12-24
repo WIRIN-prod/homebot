@@ -1,12 +1,12 @@
 // The old apps: one shared Prefect worker runs them all. New apps are on the platform (app-box.js, app-api.js); these keep
 // running until they are moved there, and the Board's own flow (runTask) stays here.
-import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { askUrl, notifyKey, runKey } from './ask.js';
 import { fail } from './check.js';
+import { managerClient } from './manager-client.js';
 import { readOwn, trashIn, writeOwn } from './safe-fs.js';
 
 export const ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
@@ -59,10 +59,9 @@ export function appNotifier(notices, now = Date.now) {
 export function createApps({
   dir = process.env.HOMEBOT_APPS || path.join(os.homedir(), '.config', 'homebot', 'apps'),
   api = process.env.PREFECT_API || 'http://127.0.0.1:4200/prefect/api',
-  worker = process.env.PREFECT_WORKER || 'homebot-apps-worker',
   homebot = askUrl(), key = process.env.ASK_KEY || '', notices = null, now = Date.now,
   fetcher = globalThis.fetch,
-  exec = (cmd, args, opts) => new Promise((resolve) => execFile(cmd, args, { maxBuffer: 4_000_000, ...opts }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, out: `${stdout}${stderr}` }))),
+  engine = managerClient(), // the workspace manager, which alone talks to Docker
 } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const pf = prefectClient(api, fetcher);
@@ -256,7 +255,7 @@ export function createApps({
         write(id, 'prefect.yaml', JSON.stringify({ name: id, 'prefect-version': '3.0.0', // httpx and prefect are in the image
           pull: [{ 'prefect.deployments.steps.set_working_directory': { directory: `/apps/${id}` } }],
           deployments: [{ name: id, description: 'Runs the steps of a Homebot task', entrypoint: 'main.py:run', work_pool: { name: 'homebot' }, parameters: {}, schedules: [], tags: [id] }] }, null, 2));
-        const r = await exec('docker', ['exec', '-w', `/apps/${id}`, worker, 'prefect', '--no-prompt', 'deploy', '--all'], { timeout: 120_000 });
+        const r = await engine('app.deployOld', { id });
         if (r.code) throw fail(502, `Deploying the task flow failed:\n${clip(r.out, 3000)}`);
         d = await find();
         if (!d) throw fail(502, 'The task flow was deployed but Prefect does not list it.');

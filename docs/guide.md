@@ -48,9 +48,11 @@ printf 'AGENTS_KEY=%s\n' "$(openssl rand -hex 32)" > ~/.config/homebot/agents.en
 chmod 600 ~/.config/homebot/agents.env      # put the same AGENTS_KEY line in .env
 # the database (the `db` service): accounts need it. Add DB_PASSWORD to .env, then:
 echo 'DATABASE_URL=postgres://homebot:THE_SAME_DB_PASSWORD@127.0.0.1:15433/homebot' >> ~/.config/homebot/agents.env
-cp homebot-agents.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
+cp homebot-agents.service homebot-workspaces.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now homebot-workspaces homebot-agents
 ```
+
+`homebot-workspaces` is the workspace manager, the one part of Homebot that talks to Docker: [Apps](#apps) need it running. It takes a fixed set of requests on `~/.config/homebot/manager.sock`, which only your user can open.
 
 - Git details, diffs and `!commands` work in the folders of your projects, chats and tickets. The agent service also accepts the top folder of the library itself: `DOCS_DIR`, which it reads from the repository's `.env`.
 - Sign-in needs this service and its database. Besides `agents.env`, it reads `AUTH_SECRET` and `DOCS_PASSWORD` from the repository's `.env`. Signing in unlocks the agents, which can run commands on this machine.
@@ -174,7 +176,7 @@ Small web apps that the agents write for you: each has its own page, backend, sa
 
 Once, on top of [Chats](#chats) (the agent service must run):
 
-1. **Docker** for the user the agent service runs as (in the `docker` group). The app image is built by itself the first time an app is tried, which takes a few minutes.
+1. **Docker** for the user the services run as (in the `docker` group), and the workspace manager running (`systemctl --user enable --now homebot-workspaces`, see [Chats](#chats)). The app image is built by itself the first time an app is tried, which takes a few minutes.
 2. **The agent service's settings**, `~/.config/homebot/agents.env`: `HOMEBOT_SITES` with every address you use (the same value as in `.env`), and `ASK_BIND` with `ASK_KEY` (16 or more random characters). `ASK_BIND` is where apps report their runs and send notifications: a Docker gateway, the Prefect network's if you use the [Board](#board), else `172.17.0.1`. Restart the service afterwards.
 3. **Caddy** has to be told the apps' addresses (see [App addresses](#app-addresses)).
 4. **DNS**, one wildcard entry, for the addresses by name. The plain links work without it.
@@ -406,6 +408,7 @@ Enter these under **Pipelines** for the project whose folder Homebot runs from (
 |---|---|---|
 | Web app and Caddy | `docker compose up -d --build --remove-orphans` | off |
 | Agent packages | `cd agents && { [ node_modules/.package-lock.json -nt package-lock.json ] \|\| npm ci; }` (installs only when the lock file changed) | off |
+| Workspace manager | `systemctl --user restart homebot-workspaces` | off |
 | Agent service | `systemctl --user restart homebot-agents` | **on**, and always the last step |
 
 Optional, as their own steps before the agent service:
@@ -418,6 +421,14 @@ The Prefect stack (`prefect/docker-compose.yml`) is not in these steps: restarti
 ## Android
 
 An Android app that opens your Homebot and your apps, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See [`android/README.md`](../android/README.md).
+
+## Workspaces
+
+A workspace is a container where one person's (or one team project's) commands run, with files, limits and network rules of its own. The manager and the image are in place; agents and terminals move into them in the next releases, and until then nothing needs setting up.
+
+- **Runtime:** workspaces run under [gVisor](https://gvisor.dev/docs/user_guide/install/). Install `runsc`, add it to Docker (`sudo runsc install`), then reload Docker, not restart it (`sudo systemctl reload docker`). Without it the manager starts none. `HOMEBOT_WORKSPACE_RUNTIME=runc` in `agents.env` allows a plain hardened container instead, which shares the server's kernel; Codex's own sandbox does not work there.
+- **Disk:** 10 GB each. On XFS with project quotas the limit is hard. Elsewhere (ext4 too) it is measured every 5 minutes, and a workspace over it gets no new work.
+- **Other settings**, in `agents.env`: `HOMEBOT_WORKSPACE_NET` (default `10.215`, the first half of a /16 for their networks) and `HOMEBOT_WORKSPACE_DNS` (default: the DNS servers this machine uses).
 
 ## Requirements
 
@@ -476,6 +487,8 @@ node --env-file="$HOME/.config/homebot/agents.env" agents/audit-check.js
 **Inviting people and resetting passwords:** an administrator opens **Customize** → **People** (on a phone, **Settings** → **People**), writes an email address, picks a role and presses **Invite**. The link works once, for 7 days, and can be cancelled. **Forgot your password?** on the sign-in page mails a link that works once, for an hour, and using it ends that person's sessions. Mail needs `SMTP_URL` (and `SMTP_FROM`) in `.env`, then a restart of the agent service; links start with the first address in `HOMEBOT_SITES`, or `HOMEBOT_URL`. Without mail, **Invite** and **Reset link** show a link to copy and pass on.
 
 **Roles:** an **Administrator** can do everything. A **Member** works in their own and their teams' projects: chats, terminals, tickets, apps and files. A **Viewer** only looks: they read what their teams have and their own earlier work, and change nothing, whatever a team makes them. A **Team admin** (set under **Teams**) also manages that team. Only an administrator invites people, makes teams, changes model providers, and changes MCP servers, plugins and settings that apply to everyone. Pick another role beside a person under **People**; it counts from their next action, and what a new viewer had running stops. Agents, terminals and the file library still run as one server user until workspaces arrive, so invite only people you trust with this server.
+
+**Updating to the version with the workspace manager:** before anything else, copy `agents/homebot-workspaces.service` and the new `agents/homebot-agents.service` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now homebot-workspaces`. Apps cannot be changed, woken or stopped until it runs.
 
 **Upgrading from the passphrase:** `AGENTS_KEY`, the database and `DATABASE_URL` in `agents.env` must be set up before you update. Then update all three parts together, and make your account as above:
 

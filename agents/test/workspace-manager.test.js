@@ -1,0 +1,211 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createAppBox } from '../app-box.js';
+import { appOps } from '../app-ops.js';
+import { managerClient } from '../manager-client.js';
+import { VERSION as OPENCODE } from '../opencode-server.js';
+import { createManager, listen } from '../workspace-manager.js';
+import { createWorkspaces } from '../workspaces.js';
+
+const interfaces = () => ({ lo: [{ family: 'IPv4', address: '127.0.0.1', cidr: '127.0.0.1/8' }], wan: [{ family: 'IPv4', address: '203.0.113.7', cidr: '203.0.113.7/24' }] });
+
+// a stand-in docker that keeps containers, networks and volumes
+function fakeDocker() {
+  const d = { containers: new Map(), networks: new Set(), volumes: new Map(), ran: [], quota: false, runtimes: 'runc runsc', processes: 'tini\nsleep\n', kb: 1000, fenceFails: false, addresses: interfaces };
+  const ok = (out = '') => ({ code: 0, out }), no = (out) => ({ code: 1, out });
+  d.exec = async (cmd, args) => {
+    assert.equal(cmd, 'docker');
+    d.ran.push(args);
+    const [verb, sub] = args, last = args.at(-1);
+    const value = (flag) => args[args.indexOf(flag) + 1];
+    if (verb === 'info') return ok(`${d.runtimes}\n`);
+    if (verb === 'network') { if (sub === 'inspect') return d.networks.has(last) ? ok() : no('not found'); if (sub === 'rm') d.networks.delete(last); else d.networks.add(last); return ok(); }
+    if (verb === 'volume') {
+      if (sub === 'inspect') return d.volumes.has(last) ? ok(args.includes('-f') ? `${d.volumes.get(last)}\n` : '') : no('No such volume');
+      if (sub === 'rm') { d.volumes.delete(last); return ok(); }
+      if (args.includes('--opt') && !d.quota) return no('quota size requested but no quota support');
+      d.volumes.set(last, args.includes('homebot.disk=hard') ? 'hard' : 'soft'); return ok();
+    }
+    if (verb === 'image') return ok('sha256:image-1\n');
+    if (verb === 'create') {
+      const labels = Object.fromEntries(args.flatMap((a, i) => (a === '--label' ? [args[i + 1].split(/=(.*)/s).slice(0, 2)] : [])));
+      d.containers.set(value('--name'), { running: false, labels, env: args.flatMap((a, i) => (a === '-e' ? [args[i + 1]] : [])), args });
+      return ok();
+    }
+    if (verb === 'container' || verb === 'inspect') { const c = d.containers.get(last); return c ? ok(`${c.running}\t${JSON.stringify(c.labels)}\t${JSON.stringify(c.env)}\n`) : no('No such object'); }
+    if (verb === 'start') { d.containers.get(last).running = !d.fenceFails; return ok(); }
+    if (verb === 'stop') { d.containers.get(last).running = false; return ok(); }
+    if (verb === 'rm') { for (const n of args.slice(2)) d.containers.delete(n); return ok(); }
+    if (verb === 'exec' && args.includes('/proc/1/comm')) return d.containers.get(args.at(-3)).running ? ok('tini\n') : no('not running');
+    if (verb === 'exec') return ok(d.processes);
+    if (verb === 'run') return ok(`${d.kb}\t/home/homebot\n`);
+    if (verb === 'ps') return ok([...d.containers.values()].map((c) => c.labels['homebot.workspace-id']).join('\n'));
+    if (verb === 'logs') return ok('fence: no rules');
+    return ok();
+  };
+  return d;
+}
+
+function setup(options = {}) {
+  const docker = fakeDocker(), clock = { at: 1_000_000 }, stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-'));
+  const workspaces = createWorkspaces({ exec: docker.exec, stateDir, prefix: 't', dns: ['192.168.1.1'], interfaces: () => docker.addresses(), now: () => clock.at, wait: 0, poll: 1, ...options });
+  return { docker, clock, workspaces, stateDir, call: workspaces.call };
+}
+
+test('a workspace is made held to its limits, with no host folder, no socket and only the fence’s capabilities', async () => {
+  const { docker, call, stateDir } = setup();
+  const made = await call('make', { id: 'ana' });
+  assert.equal(made.state, 'asleep');
+  assert.deepEqual(made.disk, { used: null, limit: 10 * 2 ** 30, hard: false, over: false });
+  const { args, env } = docker.containers.get('t-ana');
+  const line = args.join(' ');
+  for (const flag of ['--runtime runsc', '--read-only', '--cap-drop ALL', '--security-opt no-new-privileges', '--memory 4096m', '--memory-swap 4096m', '--cpus 2', '--pids-limit 512', '--network t-ana']) assert.ok(line.includes(flag), flag);
+  assert.deepEqual(args.filter((a, i) => args[i - 1] === '-v'), ['t-ana:/home/homebot', `${stateDir}/t-resolv.conf:/etc/resolv.conf:ro`]);
+  assert.deepEqual(args.filter((a, i) => args[i - 1] === '--cap-add'), ['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP']);
+  assert.ok(!line.includes('docker.sock') && !line.includes('unconfined') && !line.includes('--privileged') && !line.includes('--publish'));
+  assert.ok(env.includes('HOMEBOT_UID=1000') && env.includes('HOMEBOT_OPEN=192.168.1.1:53') && env.includes('HOMEBOT_LEGACY=1'));
+  assert.ok(env.includes('HOMEBOT_SHUT=203.0.113.7 168.63.129.16'));
+  assert.ok(!env.some((e) => e.startsWith('HOMEBOT_ONLY=')));
+  assert.equal(fs.readFileSync(path.join(stateDir, 't-resolv.conf'), 'utf8'), 'nameserver 192.168.1.1\n');
+});
+
+test('make is idempotent; a change replaces the container and keeps the files', async () => {
+  const { docker, call } = setup();
+  await call('make', { id: 'ana' });
+  await call('start', { id: 'ana' });
+  const creates = () => docker.ran.filter((a) => a[0] === 'create').length;
+  await call('make', { id: 'ana' });
+  assert.equal(creates(), 1);
+  const changed = await call('make', { id: 'ana', only: ['1.1.1.1', '140.82.112.0/20'], allow: [{ address: '192.168.1.20', port: 8123 }], limits: { memoryMb: 512 } });
+  assert.equal(creates(), 2);
+  assert.equal(changed.state, 'running', 'what was running runs again, behind the new rules');
+  const { env } = docker.containers.get('t-ana');
+  assert.ok(env.includes('HOMEBOT_ONLY=1.1.1.1 140.82.112.0/20') && env.includes('HOMEBOT_OPEN=192.168.1.1:53 192.168.1.20:8123'));
+  assert.equal(docker.volumes.size, 1);
+  assert.ok(!docker.ran.some((a) => a[0] === 'volume' && a[1] === 'rm'));
+  await call('make', { id: 'ana', only: [] });
+  assert.ok(docker.containers.get('t-ana').env.includes('HOMEBOT_ONLY='), 'an empty list shuts the internet');
+});
+
+test('a new public address of the machine stops a workspace, and the next start makes its fence again', async () => {
+  const { docker, call, workspaces } = setup();
+  await call('make', { id: 'ana' });
+  await call('start', { id: 'ana' });
+  docker.addresses = () => ({ wan: [{ family: 'IPv4', address: '198.51.100.9', cidr: '198.51.100.9/24' }] });
+  await workspaces.sweep();
+  assert.equal(docker.containers.get('t-ana').running, false);
+  await call('start', { id: 'ana' });
+  assert.ok(docker.containers.get('t-ana').env.includes('HOMEBOT_SHUT=198.51.100.9 168.63.129.16'));
+});
+
+test('sleeps when unused and nothing runs; wakes on use; a restarted manager counts anew', async () => {
+  const { docker, clock, call, workspaces, stateDir } = setup();
+  await call('make', { id: 'ana' });
+  await call('start', { id: 'ana' });
+  docker.processes = 'tini\nsleep\nnode\n';
+  clock.at += 31 * 60_000;
+  await workspaces.sweep();
+  assert.equal(docker.containers.get('t-ana').running, true, 'something runs in it');
+  assert.equal((await call('sleep', { id: 'ana' })).slept, false);
+  docker.processes = 'tini\nsleep\n';
+  const restarted = createWorkspaces({ exec: docker.exec, stateDir, prefix: 't', dns: ['192.168.1.1'], interfaces, now: () => clock.at });
+  await restarted.sweep();
+  assert.equal(docker.containers.get('t-ana').running, true, 'the half hour counts from the restart');
+  clock.at += 31 * 60_000;
+  await restarted.sweep();
+  assert.equal(docker.containers.get('t-ana').running, false);
+  assert.equal((await restarted.call('start', { id: 'ana' })).state, 'running');
+});
+
+test('a soft disk limit refuses new work when over; a hard one is asked for first', async () => {
+  const { docker, call } = setup();
+  await call('make', { id: 'ana', limits: { diskGb: 1 } });
+  docker.kb = 2 * 1024 * 1024;
+  await assert.rejects(call('start', { id: 'ana', work: true }), (e) => e.status === 507);
+  assert.equal((await call('start', { id: 'ana' })).disk.over, true, 'it still starts, to be cleared out');
+  docker.quota = true;
+  assert.equal((await call('make', { id: 'bo' })).disk.hard, true);
+  assert.ok(docker.ran.some((a) => a.includes('size=10240m')));
+});
+
+test('remove keeps the files unless told otherwise', async () => {
+  const { docker, call } = setup();
+  await call('make', { id: 'ana' });
+  await call('remove', { id: 'ana' });
+  assert.deepEqual([docker.containers.size, docker.networks.size, docker.volumes.size], [0, 0, 1]);
+  assert.equal(await call('status', { id: 'ana' }), null);
+  await call('remove', { id: 'ana', data: true });
+  assert.equal(docker.volumes.size, 0);
+});
+
+test('no workspace starts without its runtime, or before its fence is up', async () => {
+  const none = setup();
+  none.docker.runtimes = 'runc';
+  await assert.rejects(none.call('make', { id: 'ana' }), (e) => e.status === 503 && /runsc/.test(e.message));
+  assert.equal(none.docker.containers.size, 0);
+  const broken = setup();
+  await broken.call('make', { id: 'ana' });
+  broken.docker.fenceFails = true;
+  await assert.rejects(broken.call('start', { id: 'ana' }), (e) => e.status === 502 && /fence: no rules/.test(e.message));
+});
+
+test('the manager refuses anything outside its set', async () => {
+  const { docker, call, workspaces } = setup();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apps-'));
+  const apps = appOps({ dir, prefix: 't', exec: docker.exec, interfaces, ask: '' });
+  const refused = [
+    call('exec', { id: 'ana' }), call('__proto__', {}), call('constructor', {}),
+    ...['../x', 'A', '-a', 'a b', '', undefined, ['a']].map((id) => call('make', { id })),
+    call('make', { id: 'ana', image: 'alpine' }), call('make', { id: 'ana', mounts: ['/:/h'] }), call('start', { id: 'ana', args: ['--privileged'] }),
+    call('make', { id: 'ana', limits: { memoryMb: 1e9 } }), call('make', { id: 'ana', limits: { cpus: '2' } }), call('make', { id: 'ana', limits: { runtime: 1 } }),
+    call('make', { id: 'ana', only: ['github.com'] }), call('make', { id: 'ana', only: ['1.2.3.4 -j ACCEPT'] }), call('make', { id: 'ana', only: ['1.2.3.0/33'] }),
+    ...['127.0.0.1', '10.215.0.2', '10.213.0.2'].map((address) => call('make', { id: 'ana', allow: [{ address, port: 80 }] })),
+    apps('shell', {}), apps('run', { id: 'todo', slot: 'live', image: 'alpine' }), apps('run', { id: 'todo', slot: 'other' }), apps('run', { id: '../..', slot: 'live' }),
+    apps('run', { id: 'todo', slot: 'test', hash: '../../..' }), apps('install', { id: 'todo', hash: '0'.repeat(16), tool: 'sh' }),
+    apps('signal', { id: 'todo', action: 'exec' }), apps('remove', { id: 'todo', slots: ['../x'] }), apps('logs', { id: 'todo', slot: 'constructor' }),
+  ];
+  for (const [i, asked] of refused.entries()) await assert.rejects(asked, (e) => e.status === 400, `request ${i}`);
+  assert.ok(!docker.ran.some((a) => ['create', 'run', 'exec', 'start'].includes(a[0])), 'Docker was asked for nothing');
+  // a link in an app's folder would mount whatever it points to
+  fs.mkdirSync(path.join(dir, 'todo', 'versions'), { recursive: true });
+  fs.symlinkSync('/etc', path.join(dir, 'todo', 'versions', '1'));
+  await assert.rejects(apps('run', { id: 'todo', slot: 'live', version: 1 }), (e) => /is a link/.test(e.message));
+  assert.ok(!docker.ran.some((a) => a[0] === 'run'));
+  await workspaces.sweep();
+});
+
+test('over the socket: its own user only, the same answers, the same refusals', async (t) => {
+  const { docker, workspaces, stateDir } = setup();
+  const socket = path.join(stateDir, 'm.sock');
+  const server = createManager({ apps: appOps({ dir: stateDir, prefix: 't', exec: docker.exec, ask: '' }), workspaces });
+  await listen(server, socket);
+  t.after(() => server.close());
+  assert.equal(fs.statSync(socket).mode & 0o777, 0o600);
+  await assert.rejects(listen(createManager({ workspaces, apps: null }), socket), /already answers/);
+  const ask = managerClient(socket);
+  assert.equal((await ask('workspace.make', { id: 'ana' })).state, 'asleep');
+  assert.equal((await ask('app.state', { id: 'todo', slot: 'live' })).code, 1);
+  for (const op of ['workspace.exec', 'docker.run', 'workspace', 'app.run.x']) await assert.rejects(ask(op, {}), (e) => e.status === 400, op);
+  await assert.rejects(ask('workspace.make', { id: 'ana', image: 'x' }), (e) => e.status === 400);
+  // the app platform, given no stand-in docker, asks the manager
+  const before = process.env.HOMEBOT_MANAGER_SOCKET;
+  process.env.HOMEBOT_MANAGER_SOCKET = socket;
+  t.after(() => { if (before === undefined) delete process.env.HOMEBOT_MANAGER_SOCKET; else process.env.HOMEBOT_MANAGER_SOCKET = before; });
+  const box = createAppBox({ dir: path.join(stateDir, 'webapps'), prefix: 't' });
+  docker.ran.length = 0;
+  await box.test({ id: 'todo', files: { 'main.py': 'x = 1\n' } }).catch(() => {});
+  assert.ok(docker.ran.some((a) => a[0] === 'build'), 'the app image is built by the manager');
+  await assert.rejects(managerClient(path.join(stateDir, 'none'))('workspace.status'), (e) => e.status === 503 && /homebot-workspaces/.test(e.message));
+});
+
+test('the workspace image carries the versions Homebot pins', () => {
+  const file = fs.readFileSync(new URL('../../workspaces/Dockerfile', import.meta.url), 'utf8');
+  assert.match(file, new RegExp(`^ARG OPENCODE=${OPENCODE.replaceAll('.', '\\.')}$`, 'm'));
+  const sdk = JSON.parse(fs.readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8')).packages['node_modules/@anthropic-ai/claude-agent-sdk'];
+  assert.ok(sdk, 'the chats’ SDK');
+  assert.match(file, /^ARG CLAUDE_CODE=\d+\.\d+\.\d+$/m);
+  assert.match(file, /^ARG CODEX=\d+\.\d+\.\d+$/m);
+});

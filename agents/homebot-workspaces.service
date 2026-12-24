@@ -1,0 +1,17 @@
+# Copy to ~/.config/systemd/user/, then: systemctl --user daemon-reload && systemctl --user enable --now homebot-workspaces
+# The workspace manager: the one part of Homebot that talks to Docker (apps, and workspaces). The agent service asks it
+# over ~/.config/homebot/manager.sock, so start it first. Assumes the repo at ~/homebot-library.
+[Unit]
+Description=Homebot workspace manager (the containers of apps and workspaces)
+Before=homebot-agents.service
+
+[Service]
+WorkingDirectory=%h/homebot-library/agents
+# the same settings as the agent service: HOMEBOT_*, ASK_BIND and ASK_KEY say what app containers may reach
+EnvironmentFile=%h/.config/homebot/agents.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node workspace-manager.js
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

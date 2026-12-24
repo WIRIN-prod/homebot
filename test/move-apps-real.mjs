@@ -7,6 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { createAppBox } from '../agents/app-box.js';
 import { createApps } from '../agents/apps.js';
+import { testManager } from './manager.mjs';
 import { createAskServer, notifyKey } from '../agents/ask.js';
 
 assert.match(process.env.HOMEBOT_APP_PREFIX || '', /stage/, 'run me with test/stage.sh move, never against live apps');
@@ -50,14 +51,15 @@ try {
   let box, old, asked = 0;
   const notices = [];
   askServer = createAskServer({ key: askKey, run: async () => { asked++; return 'four'; },
-    tasks: { order: async () => ({ steps: [{ id: 's1', name: 'Step', after: [] }] }), start: async () => ({ state: 'done' }), status: async () => ({ state: 'done' }) },
+    tasks: { runId: () => 'r1', order: async () => ({ steps: [{ id: 's1', name: 'Step', after: [] }] }), start: async () => ({ state: 'done' }), status: async () => ({ state: 'done' }) },
     apps: { notify: (id, m) => (box?.find({ id }) ? box : old).notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } }); // notify goes where app-api.js sends it
   await new Promise((ok) => askServer.listen(0, `${subnet}.1`, ok));
   const askPort = askServer.address().port, ask = `http://${subnet}.1:${askPort}`;
 
+  await testManager({ ask, worker }); // the old apps' worker here is this test's own
   old = createApps({ dir: apps, api, worker, homebot: ask, key: askKey, notices: { add: (n) => notices.push(n) } });
   const boardFlow = async (when) => {
-    const { run: id } = await old.runTask({ task: 't1', homebot: ask }, askKey);
+    const { run: id } = await old.runTask({ task: 't1', homebot: ask }, askKey, 'r1');
     const end = await until(`the Board's flow ${when}`, async () => { const r = await pf(`/flow_runs/${id}`); return ['COMPLETED', 'FAILED', 'CRASHED'].includes(r.state_type) && r; });
     assert.equal(end.state_type, 'COMPLETED', `the Board's flow ${when}`);
     console.log(`ok  homebot-task runs ${when} the move`);

@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 import { createAppApi } from '../agents/app-api.js';
 import { createAppBox } from '../agents/app-box.js';
 import { createApps } from '../agents/apps.js';
+import { testManager } from './manager.mjs';
 import { createAskServer } from '../agents/ask.js';
 import { board, fakeProvider } from '../agents/fake.js';
 import { createGate } from '../agents/gate.js';
@@ -30,6 +31,7 @@ let box;
 const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } });
 await new Promise((ok) => askServer.listen(0, bridge, ok));
 const ask = `http://${bridge}:${askServer.address().port}`;
+await testManager({ ask });
 box = createAppBox({ notices, ask, askKey });
 // the old apps' side gets an empty folder and no Prefect: nothing here may reach the live one
 const apps = createAppApi({ box, old: createApps({ dir: path.join(STAGE, 'old-apps'), api: 'http://127.0.0.1:9', notices }) });

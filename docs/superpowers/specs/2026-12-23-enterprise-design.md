@@ -264,11 +264,17 @@ work and about 14 MB a workspace.
 - Read-only root, `--cap-drop ALL`, `no-new-privileges`, an unprivileged user, a named volume for home and projects.
   The fence adds `NET_ADMIN` only while it sets the rules, as apps do.
 - Defaults: 2 CPUs, 4 GB memory, 512 processes, 10 GB disk. Set per organisation.
-- **Disk is a soft limit**: ext4 volumes have no quota, so the manager measures them every 5 minutes, warns, and
-  refuses new work when over. A hard limit needs Docker's data on XFS with project quotas.
-- Network: its own `/28` under `10.215.0.0/16`; the fence (`iptables-legacy`, which gVisor's network supports:
-  measured) drops private, link-local, host and other workspaces' addresses. Public internet is open. An organisation
-  admin can allow single home-network addresses and ports.
+- **Disk**: the manager first asks Docker for a volume with a quota (`--opt size=`), which holds where Docker's data is
+  on XFS with project quotas. Elsewhere (ext4 refuses it) the limit is **soft**: the manager measures running
+  workspaces every 5 minutes, warns, and refuses new work (`start` with `work`) in one that is over. It still starts,
+  so it can be cleared. A soft limit does not stop a running process from filling the disk. `status` says which it is.
+- Network: its own `/28` under `10.215.0.0/16`; the fence (`iptables-legacy`, which gVisor's network takes; it has no
+  connection tracking, so under gVisor the fence has no rule for answers to inbound connections, and nothing can dial
+  into a workspace over TCP) drops private, link-local, host and other workspaces' addresses. Public internet is open. An organisation
+  admin can allow single home-network addresses and ports. A team admin can restrict a workspace to a list of IPv4
+  addresses and ranges (names would need a proxy); DNS stays open.
+- DNS: a `resolv.conf` the manager writes, naming the host's own servers (`HOMEBOT_WORKSPACE_DNS`), mounted
+  read-only, since gVisor cannot reach Docker's resolver at 127.0.0.11. Port 53 is opened to those servers only.
 - Never mounted: the Docker socket, any host folder, another workspace's volume.
 - Sleeps after 30 minutes with nothing running; wakes on use. A limit on workspaces awake at once queues the rest.
 
@@ -534,3 +540,17 @@ What this note settles beyond the ticket titles, so no part is left between two 
   and project files, the shared agent settings and sign-ins, whole-server figures, Prefect; `SERVER_WIDE` in
   `permissions.js`) is the first organisation's only, until workspaces divide it. Still open until part 6: whoever may
   chat or use a terminal reaches any folder on the server, and a project may name any folder.
+- #117: `agents/workspace-manager.js`, a service of its own (`homebot-workspaces`) on `manager.sock` (mode 600), with
+  `agents/workspaces.js` (make, start, stop, sleep, remove, status) and `agents/app-ops.js` (what apps need). The agent
+  service no longer runs `docker`; it is still the same server user, so this is a wall in the code and not one the
+  operating system holds until workspaces replace that user's commands (and never for the host workspace). Image:
+  `workspaces/Dockerfile`; workspaces use the apps' fence (`apps-runtime/fence.sh`). Docker is the only record of
+  workspaces: the `workspaces` table comes with the ticket that first gives one to a person. Whoever has something
+  running in one calls `start` now and then; unused for 30 minutes with only its idle processes, it is stopped.
+  Anything run in one must use `docker exec --user 1000:1000` (#118's runner is a child of the entrypoint instead,
+  and counts as idle: the manager's count has to take it in). The fence's rules were loaded under gVisor's own
+  network (`runsc do --network=none` in a throwaway container, release 20261224); a workspace under `runsc` as a
+  Docker runtime has not been run, as it is not installed on the build machine. **For #118:** under gVisor the service
+  cannot reach a runner over TCP: connect through the manager (`docker exec`'s stdin and stdout) or open the runner's
+  source port in the fence. Still to come: the runner and tmuxlab in the image (#118, #120), the limit on
+  workspaces awake at once (#131), per-organisation defaults and the screens for limits and lists (#136).
