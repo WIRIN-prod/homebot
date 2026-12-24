@@ -356,7 +356,9 @@ So:
   new work at 100%; a running turn finishes, but the key proxy refuses further calls above 110%.
 - **Tracing**: OpenTelemetry over OTLP, off until an endpoint is set. One trace from Caddy's request through the service
   and runner to the model proxy, database and app. No message text, secrets or file contents. Metrics for requests,
-  errors, queue, workspaces and agents; `/healthz` per service; admins get a notice on the alerts.
+  errors, queue, workspaces and agents, on `127.0.0.1:9464/metrics`; `/healthz` and `/readyz` per service; admins get a notice
+  and an ntfy message on the alerts, and the workspace manager watches the agent service. A backup job says how it went in
+  `~/.config/homebot/backup-status.json` (`{"at": ms, "ok": true}`).
 - **Fairness**: one queue, taking teams in turn; limits on running agents per person, team and server. `ponytail`: in
   the agent service's memory and Postgres, no queue product.
 - **Backups**: nightly `pg_dump`, workspace volumes and app folders, 14 kept. A restore command, tried into a separate

@@ -460,6 +460,13 @@ Open `http://127.0.0.1:16686` on the server (or through `ssh -L 16686:127.0.0.1:
 
 The browser itself sends no spans. A runner and an app cannot reach the collector, so the agent service records their part from how long they took.
 
+## Health, metrics and alerts
+
+- **Health:** `/healthz` says the agent service answers. `/readyz` says whether what it needs does too: the database, the workspace manager, Prefect and disk space (200 `{"ok":true}`, else 503). Anyone may ask, and is told nothing more. Both pass through Caddy. The manager has the same two on its socket, and the web app's `/api/health` is both of its own.
+- **Status:** administrators see each check, with what to do, under **Customize → Status** (on a phone, **Settings → Status**).
+- **Alerts:** administrators get one notice, and the phone one ntfy message, when something fails, and one more when it is over: the database, manager, Prefect, web app or terminal server is down, the disk is nearly full, a backup failed or is late, the audit log does not add up, many requests fail, or many sign-ins are refused. The workspace manager watches the agent service, which cannot report that itself. For that, copy `agents/homebot-workspaces.service` again, then `systemctl --user daemon-reload && systemctl --user restart homebot-workspaces`. If the whole server is down, nothing on it can say so: point an outside monitor at `/readyz`.
+- **Metrics:** Prometheus form at `http://127.0.0.1:9464/metrics`, from this server only (`HOMEBOT_METRICS_PORT` in `agents.env` changes the port; 0 turns it off). With `OTEL_EXPORTER_OTLP_ENDPOINT` set they are also sent there every minute (Jaeger, below, takes traces only). Requests are labelled by route pattern; nothing is labelled by person, chat or path.
+
 ## Android
 
 An Android app that opens your Homebot and your apps, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See [`android/README.md`](../android/README.md).

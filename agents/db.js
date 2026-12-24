@@ -68,6 +68,7 @@ export function createDb(url) {
   return {
     ready,
     connect,
+    stats: () => pool && { total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount },
     async query(sql, values) { await ready(); return measured(/^\s*([a-z]+)/i.exec(sql)?.[1].toUpperCase() || 'QUERY', async () => (await pool.query(sql, values)).rows); },
     // One transaction for one person: row-level security shows it only what they may see.
     // With no database it refuses, so nothing that asks who someone is can let them in.

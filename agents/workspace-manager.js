@@ -5,9 +5,12 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import { newTrace, parse, span, startTracing, structure, within } from '../lib/trace.js';
-import { appOps } from './app-ops.js';
+import { appOps, run } from './app-ops.js';
+import { createMonitor, responds } from './health.js';
 import { hide } from './hide.js';
+import { notify } from './notify.js';
 import { managerSocket } from './manager-client.js';
 import { createWorkspaces } from './workspaces.js';
 
@@ -31,10 +34,14 @@ async function attach(workspaces, req, socket, head) {
   }
 }
 
-export function createManager({ apps = appOps(), workspaces = createWorkspaces() } = {}) {
+export function createManager({ apps = appOps(), workspaces = createWorkspaces(), docker = () => run('docker', ['version', '-f', '{{.Server.Version}}'], { timeout: 4000 }) } = {}) {
+  const ready = async () => ({ ok: !(await docker()).code });
+  const health = async (name) => { if (name !== 'ready') throw fail(400, 'Not a request the manager takes: the operation.'); return ready(); };
   const server = http.createServer(async (req, res) => {
     const reply = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     try {
+      if (req.method === 'GET' && req.url === '/healthz') return reply(200, { ok: true });
+      if (req.method === 'GET' && req.url === '/readyz') { const found = await ready(); return reply(found.ok ? 200 : 503, found); }
       if (req.method !== 'POST' || req.url !== '/') return reply(404, { error: 'Not found.' });
       let raw = '';
       for await (const part of req.setEncoding('utf8')) if ((raw += part).length > BODY) return reply(413, { error: 'Too large.' });
@@ -43,7 +50,7 @@ export function createManager({ apps = appOps(), workspaces = createWorkspaces()
       if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.op !== 'string') return reply(400, { error: 'A request is {"op": …}.' });
       const { op, ...params } = body;
       const [kind, name, ...more] = op.split('.');
-      const call = !more.length && { app: apps, workspace: workspaces.call }[kind];
+      const call = !more.length && { app: apps, workspace: workspaces.call, health }[kind];
       if (!call) return reply(400, { error: 'Not a request the manager takes: the operation.' });
       // the socket is the service's own user's alone, so its trace id is ours
       reply(200, { result: await within(parse(req.headers.traceparent) || newTrace(), () => span(op, { 'homebot.operation': op }, () => call(name, params), { kind: 'server', service: 'homebot-workspaces' })) });
@@ -76,6 +83,14 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(proces
   const server = createManager({ workspaces });
   await listen(server, managerSocket());
   console.log(`workspace manager on ${managerSocket()}`);
+  // the agent service cannot say that it is down itself: this one does, to the phone. Set in the systemd unit only,
+  // so that a stage or a test never sends
+  if (process.env.HOMEBOT_WATCH === 'on') {
+    const monitor = createMonitor({ send: notify, file: path.join(os.homedir(), '.config', 'homebot', 'alerts-manager.json'),
+      checks: { agents: { title: 'The agent service is down', todo: 'Start it with: systemctl --user restart homebot-agents', strikes: 3,
+        run: responds(`http://127.0.0.1:${Number(process.env.AGENTS_PORT) || 7690}/healthz`, { any: true }) } } });
+    setInterval(() => monitor.tick(), 30_000);
+  }
   let sweeping = false; // one that outlasts the minute is not joined by another
   setInterval(() => {
     if (sweeping) return;

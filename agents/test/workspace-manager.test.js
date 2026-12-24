@@ -268,3 +268,13 @@ test('what counts as something running in a workspace', () => {
   }
   assert.equal(running(''), true, 'what cannot be read counts as busy');
 });
+
+test('usage adds every workspace up, and says nothing about whose', async () => {
+  const { docker, workspaces } = setup();
+  await workspaces.call('make', { id: 'a' });
+  await workspaces.call('start', { id: 'a', work: true });
+  await workspaces.call('make', { id: 'b' });
+  const exec = docker.exec;
+  const stats = createWorkspaces({ prefix: 't', interfaces, exec: async (cmd, args) => (args[0] === 'stats' ? { code: 0, out: 't-a\t1.5MiB / 4GiB\nsomething-else\t9GiB / 16GiB\n' } : exec(cmd, args)) });
+  assert.deepEqual(await stats.call('usage'), { running: 1, asleep: 1, memoryBytes: 1.5 * 1024 ** 2, diskBytes: 0 });
+});

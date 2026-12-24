@@ -10,6 +10,8 @@ WorkingDirectory=%h/homebot-library/agents
 # the same settings as the agent service: HOMEBOT_*, ASK_BIND and ASK_KEY say what app containers may reach
 EnvironmentFile=%h/.config/homebot/agents.env
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# tells your phone when the agent service does not answer
+Environment=HOMEBOT_WATCH=on
 ExecStart=/usr/bin/node workspace-manager.js
 Restart=on-failure
 

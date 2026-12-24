@@ -15,7 +15,7 @@ TMUXLAB_DIR="${TMUXLAB_DIR:-/home/w1/tmuxlab}"
 export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PORT=13001 \
   HOMEBOT_SITES='https://localhost:18444, https://127.0.0.1:18444' TMUXLAB_UPSTREAM=127.0.0.1:7682 TMUXLAB_KEY=stage-token-1234 \
   DOCS_PASSWORD=stage-passphrase-0123 AUTH_SECRET=stage-secret-0123456789 DOCS_DIR="${STAGE_DOCS:-$STAGE/docs}" \
-  AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123 \
+  HOMEBOT_METRICS_PORT=9465 AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123 \
   DB_NAME=homebot-stage-db DB_PORT=15434 DB_PASSWORD=stage-db-password \
   APK_DIR="${APK_DIR:-$STAGE/apk}" \
   HOMEBOT_WEBAPPS="$STAGE/webapps" HOMEBOT_APP_PREFIX=homebot-stage-app HOMEBOT_APP_NET=10.214 HOMEBOT_APP_IMAGE=homebot-stage-app:latest \

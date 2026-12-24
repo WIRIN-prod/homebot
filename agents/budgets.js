@@ -4,6 +4,7 @@
 // A budget can still be passed by what the running turns use above their estimates. Requests with a shared key are
 // refused above 110% (100% where running work is to stop); a subscription or own key has no such stop.
 // Design: docs/superpowers/specs/2026-12-23-enterprise-design.md ("Accounts, audit, cost, tracing, reliability")
+import { count } from './metrics.js';
 import { fail } from './check.js';
 
 // what a turn is taken to use when nothing says more: at least this
@@ -26,7 +27,7 @@ const amount = (kind, v) => (kind === 'money' ? `$${Number(v).toFixed(2)}` : `${
 const whose = (b) => ({ org: 'the organisation’s', team: 'the team’s', project: `the project ${b.project}’s`, person: 'your' })[b.scope];
 const daily = (b) => (b.period === 'day' ? 'daily' : 'monthly');
 const share = (b, used) => Math.max(b.money ? used.money / Number(b.money) : 0, b.tokens ? used.tokens / Number(b.tokens) : 0);
-const refused = (message) => Object.assign(fail(402, message), { budget: true });
+const refused = (message) => { count('homebot_budget_stops_total'); return Object.assign(fail(402, message), { budget: true }); };
 
 // why `b` has no room for more, or ''. `held`: what running turns hold; `room`: how far past the limit is still let by
 function full(b, used, held = { money: 0, tokens: 0 }, room = 1) {
@@ -116,7 +117,7 @@ export function createBudgets({ db, spend, projects = () => [], notices = null, 
         if (stop.length) for (const chat of running()) { const at = await resolve(c, chat.who), hit = at && stop.find(([b]) => applies(b, at)); if (hit) all.push([chat.key, hit[1]]); }
         return all;
       });
-      for (const [key, why] of stops) halt(key, why);
+      for (const [key, why] of stops) { count('homebot_budget_stops_total'); halt(key, why); }
     },
 
     // the budgets `who` may see, with what is used of each in its current period

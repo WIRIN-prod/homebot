@@ -47,6 +47,10 @@ import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { checkBranch } from './branch-check.js';
 import { createNotices } from './notices.js';
+import { count, exportMetrics, gauge, observe, serveMetrics } from './metrics.js';
+import { auditWhole, createMonitor, diskRoom, errorRate, lastBackup, problem, responds, signInFailures } from './health.js';
+import { checkAudit } from './audit-check.js';
+import { managerClient } from './manager-client.js';
 import { actingAs, createAccess, EVERYTHING, mayWork, mergeProjects, ownersOnly } from './access.js';
 import { createTables } from './tables.js';
 import { createAppBox } from './app-box.js';
@@ -101,7 +105,7 @@ export const SPACE_HOME = '/home/homebot', SPACE_UPLOADS = `${SPACE_HOME}/${UPLO
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, spaced = null, webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, spaced = null, monitor = null, webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const live = createLive(auth, streamCheck);
@@ -367,6 +371,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     } catch (e) {
       // a try that the limit turned away is not written, or anyone could fill the log
       if (e.status !== 429) await record({ ...entry, result: 'failed' }).catch(() => {});
+      if (['login', 'two-step'].includes(action) && [401, 403, 429].includes(e.status)) count('homebot_signin_failures_total');
       throw e;
     }
   }
@@ -431,6 +436,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   const mayAttach = async (files, mine, who) => (who && appOwners ? appOwners.ownUploads(who, files, mine.owner) : files);
 
+  const load = () => ({ ...hub.load(), connections: db?.stats?.()?.total ?? 0 });
+
   // every path this service answers, each with the permission it takes. permissions.js says which roles have it.
   const routes = [];
   const on = (method, at, permission, handler) => {
@@ -441,6 +448,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const get = (at, permission, handler) => on('GET', at, permission, handler);
   const post = (at, permission, handler) => on('POST', at, permission, handler);
   const args = (b) => (b.args && typeof b.args === 'object' ? b.args : {});
+
+  // alive: it answers. Ready: what it needs does too. Anyone may ask, and is told no more than that
+  get('/healthz', 'public', ({ res }) => send(res, 200, { ok: true }));
+  get('/readyz', 'public', async ({ res }) => { const ok = monitor ? await monitor.ready() : true; send(res, ok ? 200 : 503, { ok }); });
+  get('/api/status', 'server', async ({ res }) => {
+    const ready = monitor ? await monitor.ready() : true; // first: it checks what has not been looked at lately
+    send(res, 200, { ready, checks: monitor?.status() || [], now: load() });
+  });
 
   // apps' own addresses: Caddy asks /gate about every request, and sends a sign-in by way of /open-app
   const reply = (res, { status, headers, body: text }) => { res.writeHead(status, headers); res.end(text); };
@@ -1092,7 +1107,12 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const server = http.createServer((req, res) => {
     // a trace id a caller sends is never taken as ours: every request starts its own
     const made = res.traced = begin(req.method, { 'http.request.method': req.method }, { parent: null, kind: 'server' });
+    const from = performance.now();
     res.on('close', () => {
+      // the pattern, never the address asked for
+      const at = made.attrs['http.route'] || (req.url.startsWith('/terminal/') ? '/terminal' : 'unknown'), method = ['GET', 'POST', 'HEAD'].includes(req.method) ? req.method : 'other';
+      count('homebot_requests_total', { route: at, method, status: `${Math.floor(res.statusCode / 100)}xx` });
+      observe('homebot_request_duration_seconds', { route: at, method }, (performance.now() - from) / 1000);
       Object.assign(made.attrs, { 'http.response.status_code': res.statusCode, 'homebot.request_id': uuidOf(made.ctx.trace) });
       made.end(res.statusCode >= 500 ? { error: { status: res.statusCode } } : {});
     });
@@ -1132,6 +1152,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const fake = process.env.AGENTS_FAKE === '1';
     const { DATABASE_URL } = process.env;
   startTracing({ service: 'homebot-agents' });
+  exportMetrics('homebot-agents');
   structure('homebot-agents', { hide });
   // no agent's own telemetry follows Homebot's to the collector
   for (const name of Object.keys(process.env)) if (name.startsWith('OTEL_')) delete process.env[name];
@@ -1215,7 +1236,53 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
   const gate = createGate({ box: doors, key: AGENTS_KEY, auth, may: owners?.mayOpen });
-  const server = createServer({ spaced, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
+  // health, metrics and alerts (health.js)
+  const manager = managerClient();
+  const prefect = process.env.PREFECT_API || 'http://127.0.0.1:4200/prefect/api';
+  const config = path.join(os.homedir(), '.config', 'homebot');
+  let admins = [];
+  // to each administrator of the organisation the server is for; as last known while the database does not answer
+  const tellAdmins = async (n) => {
+    if (DATABASE_URL) {
+      try {
+        const [first] = await db.query('select org_id, user_id from homebot_first_owner()');
+        if (first) admins = await db.as({ org: first.org_id, user: first.user_id }, async (c) => (await c.query("select m.user_id from memberships m join users u on u.id = m.user_id where m.role = 'admin' and u.removed is null")).rows.map((r) => r.user_id));
+      } catch (e) { console.error(`alerts: ${e.message}`); }
+    }
+    for (const to of admins.length ? admins : [undefined]) notices.add({ ...n, url: '/', to });
+    if (!fake) await notify(n);
+  };
+  const needs = (label, title, todo, run) => ({ label, title, todo, run, ready: true, strikes: 2 });
+  const monitor = createMonitor({ send: tellAdmins, file: path.join(state, 'alerts.json'),
+    checks: {
+      ...(DATABASE_URL ? { database: needs('Database', 'The database is down', 'Start it with: docker compose up -d db', async () => { await db.query('select 1'); }) } : {}),
+      manager: needs('Workspace manager', 'The workspace manager is down', 'Start it with: systemctl --user start homebot-workspaces, and check that Docker runs.', async () => { if (!(await manager('health.ready')).ok) throw problem('Docker does not answer it.'); }),
+      ...(fake ? {} : { prefect: needs('Prefect', 'Prefect is down', 'Start it with: docker compose -f prefect/docker-compose.yml up -d', responds(`${prefect}/health`)) }),
+      disk: { ...needs('Disk space', 'The disk is nearly full', 'Remove what is not needed, such as old files in /tmp or unused Docker images.', diskRoom([os.homedir(), os.tmpdir()])), strikes: 1 },
+      // told, but the service itself works without them
+      ...(fake ? {} : {
+        web: { label: 'Web app', title: 'The web app is down', todo: 'Start it with: docker compose up -d reader', strikes: 2, run: responds(`http://127.0.0.1:${setting('READER_PORT') || 13000}/api/health`) },
+        ...(process.env.HOMEBOT_WORKSPACES === 'on' ? {} : { terminals: { label: 'Terminal server', title: 'The terminal server is down', todo: 'Start tmuxlab again on the server.', strikes: 2, run: responds(`http://${setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681'}/`, { any: true }) } }),
+      }),
+      backup: { label: 'Backups', title: 'Backup missed or failed', todo: 'Look at the backup’s log, then run a backup by hand.', run: lastBackup(path.join(config, 'backup-status.json')) },
+      ...(DATABASE_URL ? { audit: { label: 'Audit log', title: 'The audit log check failed', todo: 'Keep the database as it is and run agents/audit-check.js to see which rows.', run: auditWhole(() => checkAudit(DATABASE_URL)) } } : {}),
+      errors: { label: 'Requests', title: 'Many requests are failing', todo: 'Look at the log: journalctl --user -u homebot-agents', run: errorRate() },
+      signins: { label: 'Sign-ins', title: 'Many failed sign-ins', todo: 'Look at the audit log for the addresses, and reset the password of any account being tried.', run: signInFailures() },
+    },
+    async numbers() {
+      const { running, waiting, queued } = hub.load();
+      gauge('homebot_agents', { state: 'running' }, running);
+      gauge('homebot_agents', { state: 'waiting' }, waiting);
+      gauge('homebot_queue_length', {}, queued);
+      for (const [name, value] of Object.entries(db.stats() || {})) gauge('homebot_db_connections', { state: name }, value);
+      const used = await manager('workspace.usage').catch(() => null); // the manager's own check says why not
+      if (!used) return;
+      for (const name of ['running', 'asleep']) gauge('homebot_workspaces', { state: name }, used[name]);
+      gauge('homebot_workspace_memory_bytes', {}, used.memoryBytes);
+      gauge('homebot_workspace_disk_bytes', {}, used.diskBytes);
+    },
+  });
+  const server = createServer({ monitor, spaced, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
   // the days before turns were counted, once
   if (!fake) server.spend?.bringIn(() => usageHistory(3650, os.homedir(), opencode));
   if (DATABASE_URL && server.secrets) {
@@ -1230,6 +1297,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     appSecrets = keeping;
   }
   watch(); // only now: a container made again mounts the file where the store put it
+  const metricsPort = Number(process.env.HOMEBOT_METRICS_PORT ?? 9464); // 0: off
+  if (metricsPort) serveMetrics(metricsPort);
+  setTimeout(() => monitor.tick(), 10_000).unref();
+  setInterval(() => monitor.tick(), 30_000).unref();
   server.listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   // whose account an app's question uses: its owner's, or its team's (never anyone's own); the shared key is the owner's
   const accountFor = async (app) => {

@@ -9,6 +9,7 @@ const APP_TOOL_LOOKS = ['guide', 'list', 'get', 'logs', 'secrets'];
 // that returns one. A route missing from this list cannot be registered (server.js).
 const NOT = false;
 export const ROUTES = {
+  'GET /healthz': NOT, 'GET /readyz': NOT, 'GET /api/status': NOT,
   // apps' own addresses, webhooks, Caddy's question (whoIs records terminals itself)
   '* /gate': NOT, 'GET /open-app': NOT, 'POST /hook/:app/:token': NOT, 'GET /auth': NOT,
   // signing in records itself: who is asking is known only part of the way through

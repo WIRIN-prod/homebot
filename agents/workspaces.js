@@ -42,6 +42,12 @@ export function running(ps) {
   return !init || busy(init); // unreadable counts as busy
 }
 
+// "12.5MiB / 4GiB", as `docker stats` writes what is used
+const sizeOf = (text) => {
+  const [, n, unit = ''] = /^([\d.]+)\s*([KMGT]?)i?B/i.exec(text || '') || [];
+  return Math.round((Number(n) || 0) * 1024 ** ' KMGT'.indexOf(unit.toUpperCase() || ' '));
+};
+
 // the DNS servers this machine really asks (not a resolver on its loopback, which a container cannot reach)
 function hostDns() {
   for (const file of ['/run/systemd/resolve/resolv.conf', '/etc/resolv.conf']) {
@@ -254,6 +260,14 @@ export function createWorkspaces({
       used.delete(id); disk.delete(id);
       return {};
     })],
+    // all of them added up, for the metrics: nothing says whose
+    usage: [[], async () => {
+      const all = (await Promise.all((await ids()).map(status))).filter(Boolean);
+      const stats = await docker(['stats', '--no-stream', '--format', '{{.Name}}\t{{.MemUsage}}']);
+      const memoryBytes = stats.code ? 0 : stats.out.split('\n').filter((l) => l.startsWith(`${prefix}-`)).reduce((sum, l) => sum + sizeOf(l.split('\t')[1]), 0);
+      const running = all.filter((w) => w.state === 'running').length;
+      return { running, asleep: all.length - running, memoryBytes, diskBytes: all.reduce((sum, w) => sum + (w.disk.used || 0), 0) };
+    }],
     status: [['id'], async ({ id }) => (id === undefined ? Promise.all((await ids()).map(status)) : status(id))],
   };
 

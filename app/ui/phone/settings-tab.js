@@ -2,7 +2,7 @@
 
 // The phone's fourth tab: a list whose rows push ?set= screens, and Lock. SettingsScreen is the screen each row pushes.
 import dynamic from 'next/dynamic';
-import { Bell, Blocks, ChevronRight, History, Info, LogOut, Plug, SunMoon, Cpu, SlidersHorizontal, Users, UsersRound, ShieldCheck, Share2, KeyRound } from 'lucide-react';
+import { Activity, Bell, Blocks, ChevronRight, History, Info, LogOut, Plug, SunMoon, Cpu, SlidersHorizontal, Users, UsersRound, ShieldCheck, Share2, KeyRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SidebarMenu } from '@/components/ui/sidebar';
 import { Switch } from '@/components/ui/switch';
@@ -16,9 +16,9 @@ const CustomizeTabs = dynamic(() => import('../customize').then((m) => m.Customi
 
 export const SETTINGS = [
   ['connectors', 'Connectors', Plug], ['plugins', 'Plugins & skills', Blocks], ['providers', 'OpenCode providers', Cpu], ['opencode', 'OpenCode settings', SlidersHorizontal], ['history', 'History', History],
-  ['shared', 'Shared with agents', Share2], ['people', 'People', Users], ['teams', 'Teams', UsersRound], ['secrets', 'Secrets', KeyRound], ['security', 'Account', ShieldCheck], ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
+  ['shared', 'Shared with agents', Share2], ['people', 'People', Users], ['teams', 'Teams', UsersRound], ['secrets', 'Secrets', KeyRound], ['status', 'Status', Activity], ['security', 'Account', ShieldCheck], ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
 ];
-const GROUPS = [['Agents', 0, 6], ['This app', 6, 13]];
+const GROUPS = [['Agents', 0, 6], ['This app', 6, 14]];
 const Label = ({ children }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{children}</h2>;
 const rowClass = 'flex h-11 w-full items-center gap-3 px-4 text-left text-sm transition-colors hover:bg-accent active:bg-accent [&>svg]:size-4 [&>svg]:shrink-0';
 
@@ -47,6 +47,7 @@ export function SettingsScreen({ id, onBack, history, notify, theme, onTheme }) 
     people: <CustomizeTabs only={['people']}/>,
     teams: <CustomizeTabs only={['teams']}/>,
     secrets: <CustomizeTabs only={['secrets']}/>,
+    status: <CustomizeTabs only={['status']}/>,
     security: <CustomizeTabs only={['security']}/>,
     notifications: <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs">
       <label className="flex items-center gap-3 text-sm"><span className="flex-1">Notifications</span>

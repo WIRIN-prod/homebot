@@ -42,6 +42,15 @@
 			}
 		}
 
+		# alive and ready, for a monitor without a session: they say ok or not, and nothing else
+		@health path /healthz /readyz
+		handle @health {
+			route {
+				request_header Authorization "Bearer {$AGENTS_KEY}"
+				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
+			}
+		}
+
 		# an app sends a browser without its cookie here: signed in, it goes back with a one-use token. Signed out,
 		# the sign-in page is shown at this address, and it reloads itself once you are in.
 		handle /open-app {
