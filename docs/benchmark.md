@@ -3,6 +3,10 @@
 Measured on 2026-12-24 with `test/bench.sh` (full run) and `node test/bench/memory.mjs`, against the targets in the
 [design note](superpowers/specs/2026-12-23-enterprise-design.md#targets).
 
+The full run was made before the audit screen, backups and data deletion (#128, #132) were merged in. A quick run of
+the merged code missed the same three targets and met the rest, with slower reads: p95 788 ms, p99 2.6 s, write p95
+1.3 s. One short run cannot tell how much of that is the added permission query and how much is noise.
+
 **Read and write times miss their targets. Every other target measured is met, with stand-in agents.**
 
 ## Machine and limits
