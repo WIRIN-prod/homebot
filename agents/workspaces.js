@@ -134,7 +134,7 @@ export function createWorkspaces({
   // starts a container and waits until its fence is up (PID 1 has become tini), so nothing runs inside before that
   async function launch(id) {
     const name = nameOf(id);
-    await must(['start', name], 'Starting the workspace failed');
+    await must(['start', name], 'Starting the workspace failed', 600_000); // as slow as the create, the first time
     for (const until = Date.now() + wait; ;) {
       const r = await docker(['exec', '--user', `${UID}:${UID}`, name, 'cat', '/proc/1/comm']);
       if (!r.code && r.out.trim() === 'tini') break;
