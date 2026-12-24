@@ -12,6 +12,13 @@ export function createMail({ url, from } = {}) {
   return ({ to, subject, text }) => transport.sendMail({ from: sender, to: { name: '', address: to }, subject, text });
 }
 
+// the organisation's secret SMTP_URL, when .env has none
+export async function storedMail(db, secrets, from) {
+  const [org] = await db.query('select org_id from homebot_first_owner()');
+  if (!org) return null;
+  return createMail({ url: await secrets.get(org.org_id, { kind: 'org', owner: org.org_id, name: 'SMTP_URL' }), from });
+}
+
 // where links point: the configured address (the first of HOMEBOT_SITES), never anything a request says
 export function siteAddress(value) {
   const first = String(value || 'https://homebot.local:18443').split(',')[0].trim();

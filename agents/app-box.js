@@ -12,6 +12,7 @@ import { fail } from './check.js';
 import { hider } from './hide.js';
 import { managerClient } from './manager-client.js';
 import { trashIn } from './safe-fs.js';
+import { memoryFile, secretsFileOf } from './secrets-file.js';
 
 const PORT = 8000; // inside the container; each app has an address of its own, so nothing is published on the host
 const FLOWS = 8001; // beside it, for Homebot only: the app's flows (homebot_flows.py)
@@ -115,6 +116,7 @@ export function createAppBox({
   // tests give a stand-in docker; the service asks the workspace manager, which alone has the real one
   exec = null, engine = exec ? appOps({ exec, dir, prefix, net, image, memory, flowMemory, cpus, pids, ask, interfaces }) : managedApps(),
   fetcher = globalThis.fetch,
+  changed = null, // told when an app's secrets file was written (app-secrets.js)
 } = {}) {
   dir = path.resolve(dir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -123,13 +125,14 @@ export function createAppBox({
   const manifest = (id) => readJson(path.join(appDir(id), 'app.json'));
   const mustHave = (id) => { const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`); return m; };
   const appFile = (id, name) => path.join(appDir(id), name);
+  const secretsFile = (id) => { appDir(id); return secretsFileOf(dir, id); };
   const graphFile = (id, version) => path.join(appDir(id), 'graphs', `${Number(version)}.json`);
   // where the app reaches Homebot, and the key that opens only its own notifications and questions
   const writeAsk = (id) => {
     writeJson(appFile(id, 'ask.json'), ask && askKey ? { url: ask, app: id, key: notifyKey(askKey, id) } : {});
     // an app moved from the old ones asks with that key under a secret's name (move-apps.js), so a new ASK_KEY reaches it too
-    const name = readJson(appFile(id, 'app.json'))?.askSecret, secrets = name && askKey && readJson(appFile(id, 'secrets.json'));
-    if (secrets) writeJson(appFile(id, 'secrets.json'), { ...secrets, [name]: notifyKey(askKey, id) });
+    const name = readJson(appFile(id, 'app.json'))?.askSecret, secrets = name && askKey && readJson(secretsFile(id));
+    if (secrets) writeJson(secretsFile(id), { ...secrets, [name]: notifyKey(askKey, id) });
   };
   const known = new Map(); // app id: its container's address, kept briefly since every request for a page asks
 
@@ -183,7 +186,7 @@ export function createAppBox({
     }
   }
   // the container's own log is not filtered, so secrets are hidden here, before anyone (an agent too) reads it
-  const logs = async (id, slot = 'live') => clip(hider(Object.values(readJson(appFile(id, 'secrets.json')) || {}))((await docker('logs', { id, slot })).out));
+  const logs = async (id, slot = 'live') => clip(hider(Object.values(readJson(secretsFile(id)) || {}))((await docker('logs', { id, slot })).out));
 
   function check({ files, calls = [], schedules = {}, webhook }) {
     const list = files && typeof files === 'object' && !Array.isArray(files) ? Object.entries(files) : [];
@@ -256,7 +259,7 @@ export function createAppBox({
       for (const old of fs.readdirSync(tests)) if (Date.now() - fs.statSync(path.join(tests, old)).mtimeMs > 86_400_000) fs.rmSync(path.join(tests, old), { recursive: true, force: true });
       fs.rmSync(box, { recursive: true, force: true });
       const code = path.join(box, 'app'), data = path.join(box, 'data');
-      const old = manifest(id), secrets = readJson(path.join(appDir(id), 'secrets.json')) || {};
+      const old = manifest(id), secrets = readJson(secretsFile(id)) || {};
       const hide = (text) => Object.values(secrets).reduce((t, v) => (typeof v === 'string' && v.length >= 4 ? t.replaceAll(v, '•••') : t), text);
       let passed = false;
       try {
@@ -518,7 +521,10 @@ export function createAppBox({
       // beside the versions, not in them: the graph belongs to the code and the app cannot write it
       fs.mkdirSync(path.join(target, 'graphs'), { recursive: true });
       if (fs.existsSync(path.join(box, 'graph.json'))) fs.copyFileSync(path.join(box, 'graph.json'), graphFile(id, version));
-      if (!fs.existsSync(path.join(target, 'secrets.json'))) writeJson(path.join(target, 'secrets.json'), seed.values || {});
+      if (!fs.existsSync(secretsFile(id))) {
+        writeJson(secretsFile(id), seed.values || {});
+        await changed?.(id); // before the container is made, which mounts the file where it ends up
+      }
       // no await between reading the other apps' ports and writing this one's, so no two apps get the same
       const taken = new Set(ids().filter((other) => other !== id).map((other) => manifest(other).port));
       // a browser keeps a removed app's service worker and storage with its port, so a port never used is given out first,
@@ -535,7 +541,7 @@ export function createAppBox({
       try { await swap(id, version); }
       catch (e) {
         if (old) { writeJson(path.join(target, 'app.json'), old); fs.renameSync(path.join(versions, String(version)), path.join(box, 'app')); fs.rmSync(graphFile(id, version), { force: true }); }
-        else { await docker('netremove', { id }).catch(() => {}); fs.rmSync(target, { recursive: true, force: true }); }
+        else { await docker('netremove', { id }).catch(() => {}); fs.rmSync(path.dirname(memoryFile(dir, id)), { recursive: true, force: true }); fs.rmSync(target, { recursive: true, force: true }); }
         throw e;
       }
       fs.rmSync(box, { recursive: true, force: true });
@@ -705,7 +711,7 @@ export function createAppBox({
     minute.count += 1;
     minute.size += JSON.stringify(report ?? null).length;
     if (minute.count > REPORTS || minute.size > REPORTED) throw fail(429, 'This app reports too much. Its runner sends it again later.');
-    const saved = runs.save(appFile(id, 'runs'), report, Object.values(readJson(appFile(id, 'secrets.json')) || {}));
+    const saved = runs.save(appFile(id, 'runs'), report, Object.values(readJson(secretsFile(id)) || {}));
     if (!saved) return;
     // a run the graph does not account for is said on the canvas, not hidden
     const file = graphFile(id, saved.version), graph = readJson(file);
@@ -790,6 +796,7 @@ export function createAppBox({
       await docker('netremove', { id });
       await docker('netremove', { id, testing: true }).catch(() => {});
       used.delete(id); failed.delete(id);
+      fs.rmSync(path.dirname(memoryFile(dir, id)), { recursive: true, force: true });
       fs.renameSync(appDir(id), path.join(trashIn(dir), `${id}-${Date.now()}`));
     }),
     // for an app that was never in use (half made by a move): nothing of it is kept, its copy of the secrets least of all
@@ -799,6 +806,7 @@ export function createAppBox({
       await docker('netremove', { id });
       await docker('netremove', { id, testing: true }).catch(() => {});
       used.delete(id); failed.delete(id);
+      fs.rmSync(path.dirname(memoryFile(dir, id)), { recursive: true, force: true });
       fs.rmSync(appDir(id), { recursive: true, force: true });
     }),
     // opens without signing in to whoever reaches the address; the gate reads it at every request
@@ -824,16 +832,20 @@ export function createAppBox({
       mustHave(id);
       if (!SECRET_RE.test(name || '')) throw fail(400, 'A secret’s name is lowercase letters, digits and dashes.');
       if (typeof value !== 'string' || value.length > 20_000) throw fail(400, 'Give the secret’s value.');
-      const file = path.join(appDir(id), 'secrets.json');
+      const file = secretsFile(id);
       const all = readJson(file) || {};
       if (value) all[name] = value; else delete all[name];
       writeJson(file, all);
+      return changed?.(id);
     },
+    // a new container, for when the secrets file it mounts was made again
+    remount: (id) => locked(id, async () => { const m = manifest(id); if (m && !m.asleep && !m.stopped) await relaunch(id); }),
     async get(id) {
       const m = mustHave(id);
       const s = await state(id);
       return { ...m, running: s.serving, address: s.ip ? `http://${s.ip}:${PORT}` : '' };
     },
+    dir,
     list: () => ids().sort().map(manifest),
     waking: (id) => waking.has(id),
     // for the gate: which app a port or a name belongs to, and where its container answers ('' while it does not run)
@@ -867,7 +879,7 @@ export function createAppBox({
       return out;
     },
     hasPage: (id) => fs.existsSync(appFile(id, path.join('versions', String(mustHave(id).version), 'ui', 'index.html'))),
-    secretNames: (id) => { mustHave(id); return Object.keys(readJson(appFile(id, 'secrets.json')) || {}).sort(); },
+    secretNames: (id) => { mustHave(id); return Object.keys(readJson(secretsFile(id)) || {}).sort(); },
     // read by the app on every use, so they count from its next run or click
     setSettings: (id, settings) => { checkSettings(settings); return edit(id, (m) => {
       const code = readJson(graphFile(id, m.version));

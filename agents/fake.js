@@ -28,6 +28,11 @@ export function fakeRun(home) {
     if (cmd === 'codex') {
       if (action === 'list') return JSON.stringify(codex);
       if (action === 'add' && codex.some((s) => s.name === rest[0])) codex.splice(codex.findIndex((s) => s.name === rest[0]), 1);
+      if (action === 'add') { // as Codex keeps it: the stand-ins are written over there (config.js)
+        const file = path.join(home, '.codex/config.toml');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.appendFileSync(file, rest.filter((a) => a.includes('hb-')).map((a) => `value = ${JSON.stringify(a.replace(/^[A-Za-z0-9_-]+=(?=hb-)/, ''))}\n`).join(''));
+      }
       if (action === 'add') codex.push({ name: rest[0], transport: rest.includes('--url') ? { type: 'streamable_http', url: rest.at(-1) } : { type: 'stdio', command: rest[rest.indexOf('--') + 1], args: [] } });
       if (action === 'remove') codex.splice(codex.findIndex((s) => s.name === rest[0]), 1);
       return '';

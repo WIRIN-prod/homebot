@@ -23,7 +23,17 @@ function servers(mcp = {}) {
   }));
 }
 
-export function createDefaults(db) {
+// The values of the servers' variables and headers are secrets (secrets.js): the table keeps their names, with nothing in them
+const HELD = 'mcp-defaults';
+const heldAt = (team) => (team ? { kind: 'team', owner: team, name: HELD } : { kind: 'org', name: HELD });
+const blank = (o) => Object.fromEntries(Object.keys(o).map((k) => [k, '']));
+const each = (mcp, fn) => Object.fromEntries(Object.entries(mcp).map(([name, s]) => [name, { ...s, ...(s.env && { env: fn(name, 'env', s.env) }), ...(s.headers && { headers: fn(name, 'headers', s.headers) }) }]));
+const parsed = (text) => { try { return JSON.parse(text) || {}; } catch { return {}; } };
+const filled = (mcp, held) => each(mcp, (name, part, o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v || held[name]?.[part]?.[k] || ''])));
+
+export function createDefaults(db, secrets = null) {
+  // nothing held, or not for them to use
+  const held = async (who, team) => (secrets && await secrets.has(who, heldAt(team)) ? parsed(await secrets.read(who, heldAt(team), { actor: 'run' })) : {});
   const all = (who) => db.as(who, async (c) => {
     const { rows } = await c.query('select team_id, rules, mcp from shared_defaults');
     const admin = (await c.query('select homebot_admin() as is')).rows[0].is;
@@ -50,13 +60,24 @@ export function createDefaults(db) {
       const set = servers(mcp);
       const { admin, mine } = await all(who);
       if (team ? !mine.some((t) => t.id === team && t.leads) : !admin) throw fail(403, team ? 'Only a team administrator can do that.' : 'Only an administrator can do that.');
+      let kept = set;
+      if (secrets) {
+        // a value left empty stays as it was
+        const all = filled(set, await held(who, team));
+        const values = Object.fromEntries(Object.entries(all).map(([name, { env, headers }]) => [name, { env, headers }]).filter(([, v]) => Object.values(v.env || v.headers || {}).some(Boolean)));
+        if (Object.keys(values).length) await secrets.set(who, { ...heldAt(team), value: JSON.stringify(values) });
+        else await secrets.remove(who, heldAt(team)).catch((e) => { if (e.status !== 404) throw e; });
+        kept = each(set, (name, part, o) => blank(o));
+      }
       await db.as(who, (c) => c.query(`insert into shared_defaults (org_id, team_id, rules, mcp) values ($1, $2, $3, $4)
-        on conflict (org_id, team_id) do update set rules = excluded.rules, mcp = excluded.mcp`, [who.org, team || null, rules, JSON.stringify(set)]));
+        on conflict (org_id, team_id) do update set rules = excluded.rules, mcp = excluded.mcp`, [who.org, team || null, rules, JSON.stringify(kept)]));
     },
     // what an agent started for `who` in `team`'s work is given: the organisation's, then the team's on top
     async of(who, team = '') {
       const rows = await db.as(who, async (c) => (await c.query('select team_id, rules, mcp from shared_defaults where team_id is null or team_id = $1 order by team_id nulls first', [UUID.test(team) ? team : null])).rows);
-      return { rules: rows.map((r) => r.rules.trim()).filter(Boolean).join('\n\n'), mcp: Object.assign({}, ...rows.map((r) => r.mcp)) };
+      const mcp = [];
+      for (const r of rows) mcp.push(filled(r.mcp, await held(who, r.team_id)));
+      return { rules: rows.map((r) => r.rules.trim()).filter(Boolean).join('\n\n'), mcp: Object.assign({}, ...mcp) };
     },
   };
 }

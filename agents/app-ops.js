@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { ID_RE } from './apps.js';
 import { askUrl } from './ask.js';
 import { fail } from './check.js';
+import { diskFile, memoryDir, memoryFile } from './secrets-file.js';
 
 const DEVICES = 20;
 export const run = (cmd, args, opts) => new Promise((resolve) => execFile(cmd, args, { maxBuffer: 4_000_000, ...opts }, (error, stdout, stderr) =>
@@ -94,6 +95,16 @@ export function appOps({
     need(real === path.join(fs.realpathSync(dir), ...parts), `${parts.join('/')} is a link`);
     return file;
   };
+  // the running app's secrets are on memory-backed storage (secrets-file.js). --mount, so that a restart of the machine
+  // leaves the app stopped until the file is written again, instead of Docker making a folder in its place
+  function secretsMount(id) {
+    if (fs.existsSync(diskFile(dir, id))) return ['-v', `${inside(id, 'secrets.json')}:/homebot/secrets.json:ro`];
+    const file = memoryFile(dir, id);
+    let real;
+    try { real = fs.realpathSync(file); } catch { throw fail(400, `There is no ${id}/secrets.json to mount.`); }
+    need(real === path.join(fs.realpathSync(memoryDir(dir)), id, 'secrets.json'), `${id}/secrets.json is a link`);
+    return ['--mount', `type=bind,source=${file},destination=/homebot/secrets.json,readonly`];
+  }
   const tested = (hash) => { need(/^[0-9a-f]{16}$/.test(hash), 'the test'); return ['.tests', hash]; };
 
   // read by apps-runtime/fence.sh, which starts as root with just enough to set the rules and then drop it all
@@ -127,7 +138,7 @@ export function appOps({
       await docker(['rm', '-f', name]);
       return docker(['run', '-d', '--name', name, ...await held(id, flows ? flowMemory : memory, testing),
         ...(testing ? ['-e', 'HOMEBOT_TEST=1'] : ['--restart', 'unless-stopped', '-e', `HOMEBOT_VERSION=${version}`]),
-        '-v', `${inside(...code)}:/app:ro`, '-v', `${inside(...config, 'app.json')}:/homebot/app.json:ro`, '-v', `${inside(...config, 'secrets.json')}:/homebot/secrets.json:ro`,
+        '-v', `${inside(...code)}:/app:ro`, '-v', `${inside(...config, 'app.json')}:/homebot/app.json:ro`, ...(testing ? ['-v', `${inside(...config, 'secrets.json')}:/homebot/secrets.json:ro`] : secretsMount(id)),
         '-v', `${inside(...config, 'control.json')}:/homebot/control.json:ro`, '-v', `${inside(...config, 'data')}:/data`,
         ...(testing ? [] : ['-v', `${inside(id, 'ask.json')}:/homebot/ask.json:ro`]), image]);
     }],

@@ -28,13 +28,29 @@ test('listing servers never carries a secret to the screen', async () => {
   assert.equal(shownUrl('http://localhost:3000/'), 'http://localhost:3000');
 });
 
-test('adding and removing go through each agent’s own command', async () => {
-  const folder = temp(), home = temp();
-  const { calls, run } = recorder();
+test('adding and removing go through each agent’s own command, with no value among its arguments', async () => {
+  const folder = temp(), home = temp(), claude = path.join(home, '.claude.json'), codex = path.join(home, '.codex/config.toml');
+  const { calls, run: record } = recorder();
+  // as the CLIs do: what they are given goes into their own file
+  const run = (cmd, args, opts) => {
+    if (args[1] === 'add-json') write(claude, JSON.stringify({ mcpServers: { [args[2]]: JSON.parse(args[3]) } }));
+    if (cmd === 'codex' && args[1] === 'add') write(codex, args.includes('--url') ? `url = "${args.at(-1)}"\n` : `[mcp_servers.notes.env]\nA = ${JSON.stringify(args[4].slice(2))}\n`);
+    return record(cmd, args, opts);
+  };
   const config = createConfig({ home, run });
-  await config.mcpAdd({ name: 'notes', command: 'npx', args: ['-y', 'pkg'], env: { A: '1' }, agents: ['claude', 'codex'], scope: 'local', cwd: folder });
-  assert.deepEqual(calls[0], ['claude', ['mcp', 'add-json', 'notes', '{"type":"stdio","command":"npx","args":["-y","pkg"],"env":{"A":"1"}}', '-s', 'local'], folder]);
-  assert.deepEqual(calls[1].slice(0, 2), ['codex', ['mcp', 'add', 'notes', '--env', 'A=1', '--', 'npx', '-y', 'pkg']]);
+  const value = 'MARKED "quoted" \\ value';
+  await config.mcpAdd({ name: 'notes', command: 'npx', args: ['-y', 'pkg'], env: { A: value }, agents: ['claude', 'codex'], scope: 'local', cwd: folder });
+  assert.deepEqual(calls[0].slice(0, 2), ['claude', ['mcp', 'add-json', 'notes', calls[0][1][3], '-s', 'local']]);
+  assert.deepEqual(calls[1][1].slice(0, 4), ['mcp', 'add', 'notes', '--env']);
+  assert.ok(!JSON.stringify(calls).includes('MARKED'), 'not on a command line');
+  assert.equal(JSON.parse(fs.readFileSync(claude, 'utf8')).mcpServers.notes.env.A, value);
+  assert.equal(fs.readFileSync(codex, 'utf8'), `[mcp_servers.notes.env]\nA = ${JSON.stringify(value)}\n`);
+  calls.length = 2;
+  await config.mcpAdd({ name: 'web', type: 'http', url: 'https://x.y/mcp?key=MARKED', agents: ['claude', 'codex'] });
+  assert.ok(!JSON.stringify(calls).includes('MARKED'), 'nor an address');
+  assert.equal(JSON.parse(fs.readFileSync(claude, 'utf8')).mcpServers.web.url, 'https://x.y/mcp?key=MARKED');
+  assert.equal(fs.readFileSync(codex, 'utf8'), 'url = "https://x.y/mcp?key=MARKED"\n');
+  calls.length = 2;
   await config.mcpRemove({ agent: 'claude', name: 'notes', scope: 'user' });
   assert.deepEqual(calls[2], ['claude', ['mcp', 'remove', 'notes', '-s', 'user'], home]);
   for (const bad of [{ name: '-s' }, { name: 'a', command: '--help' }, { name: 'a', type: 'http', url: 'file:///x' }, { name: 'a', command: 'x', env: { 'A B': '1' } }, { name: 'a', command: 'x', agents: [] }, { name: 'a', type: 'http', url: 'https://x.y', headers: { H: 'v' }, agents: ['claude', 'codex'] }]) {

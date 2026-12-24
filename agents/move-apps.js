@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { secretsFileOf } from './secrets-file.js';
 import { fileURLToPath } from 'node:url';
 import { createAppBox } from './app-box.js';
 import { ID_RE, prefectClient, SECRET_RE } from './apps.js';
@@ -195,7 +196,7 @@ export async function moveApp(id, {
     }
     fs.rmSync(stateFile);
 
-    const names = Object.keys(readJson(path.join(webapps, id, 'secrets.json')) || {}).filter((n) => !KEPT(n));
+    const names = Object.keys(readJson(secretsFileOf(webapps, id)) || {}).filter((n) => !KEPT(n));
     const shared = (name) => fs.readdirSync(apps).filter((other) => ID_RE.test(other) && (readJson(path.join(apps, other, 'app.json'))?.secrets || []).includes(name));
     say([`${id} is moved${state.active ? '' : ', and stays paused'}. Open it on the Apps screen.`,
       ...(names.length ? ['Its old secrets are still in the shared Prefect. Once you are sure you will not go back, remove them:',

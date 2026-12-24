@@ -12,6 +12,8 @@ import { remember } from './hide.js';
 export const KINDS = ['person', 'team', 'project', 'app', 'org'];
 const NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,99}$/;
 const VALUE_MAX = 64_000;
+const APP_NAME = /^[a-z0-9-]{1,60}$/; // what an app's code can ask for (apps.js)
+const OWN = 'two-step.'; // names Homebot keeps for itself: not listed, and nobody sets or removes them
 
 // ---- encryption ----
 
@@ -93,7 +95,8 @@ export function createSecrets({ db, access, record = async () => {}, env = '', f
     if (kind === 'person') owner ||= who.user;
     if (kind === 'org') owner ||= who.org;
     if (typeof owner !== 'string' || !owner || owner.length > 200) throw fail(400, 'Say whose secret it is.');
-    if (typeof name !== 'string' || !NAME.test(name)) throw fail(400, 'A name starts with a letter and has letters, numbers, dots, dashes and underscores.');
+    if (typeof name !== 'string' || !NAME.test(name) || name.startsWith(OWN)) throw fail(400, 'A name starts with a letter and has letters, numbers, dots, dashes and underscores.');
+    if (kind === 'app' && name !== 'x' && !APP_NAME.test(name)) throw fail(400, 'An app’s secret has lowercase letters, digits and dashes.');
     return { kind, owner, name };
   }
   // the first check; row-level security (homebot_secret) is the second
@@ -108,7 +111,56 @@ export function createSecrets({ db, access, record = async () => {}, env = '', f
   const AT = 'org_id = $1 and kind = $2 and owner = $3 and name = $4';
   const at = (who, s) => [who.org, s.kind, s.owner, s.name];
 
+  // the write itself, once it has been decided that it may happen
+  async function save(c, org, s, value, by) {
+    await c.query('lock table secrets in row exclusive mode'); // the key is read after this, so never one being retired
+    let keys = keysFor(await stored(c));
+    if (!keys.length) {
+      if (!file) throw fail(503, 'There is no master key.');
+      makeKey(file);
+      keys = ring();
+    }
+    const old = (await c.query(`select id from secrets where ${AT}`, [org, s.kind, s.owner, s.name])).rows[0];
+    const row = { id: old?.id || crypto.randomUUID(), org_id: org, ...s };
+    const sealed = encrypt(keys[0], row, value);
+    await c.query(`insert into secrets (id, org_id, kind, owner, name, value, data_key, master, updated_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      on conflict (org_id, kind, owner, name) do update set value = $6, data_key = $7, master = $8, updated_by = $9, updated = now()`,
+    [row.id, org, s.kind, s.owner, s.name, sealed.value, sealed.data_key, sealed.master, by]);
+  }
+  function opened(row) {
+    const keys = ring(), key = keys.find((k) => keyId(k) === row.master);
+    if (!key) throw fail(503, keys.length ? WRONG_KEY : NO_KEY);
+    try { return decrypt(key, row); } catch { throw fail(500, `The secret ${row.name} does not open: its stored row was changed.`); }
+  }
+  const entryFor = (org, s, more) => ({ action: 'secret.use', org, target: `kind=${s.kind} owner=${s.owner} name=${s.name}`, ...more });
+  const listeners = [];
+  const changed = async (org, s) => { for (const fn of listeners) await fn(org, s); };
+
+  // For the service's own work, where no person asks (apps, mail, sign-in codes): whoever calls has decided it may
+  // happen. `org` is whose. Each value handed out is in the audit log, like `read`.
+  const own = {
+    async get(org, s) {
+      const [row] = await db.service(async (c) => (await c.query(`select * from secrets where ${AT}`, [org, s.kind, s.owner, s.name])).rows);
+      if (!row) return undefined;
+      const value = opened(row);
+      await record(entryFor(org, s, { actor: 'server' }));
+      await db.service((c) => c.query('update secrets set used = now() where id = $1', [row.id]));
+      remember(value);
+      return value;
+    },
+    async put(org, s, value) {
+      if (!value || value.length > VALUE_MAX) throw fail(400, `Give a value, up to ${VALUE_MAX / 1000},000 characters.`);
+      await db.service((c) => save(c, org, s, value, null));
+      remember(value);
+    },
+    drop: (org, s) => db.service((c) => c.query(`delete from secrets where ${AT}`, [org, s.kind, s.owner, s.name])),
+    names: async (org, kind, owner) => (await db.service((c) => c.query('select name from secrets where org_id = $1 and kind = $2 and owner = $3', [org, kind, owner]))).rows.map((r) => r.name),
+  };
+
   return {
+    own,
+    // told after someone set or removed one: (org, { kind, owner, name })
+    onChange: (fn) => { listeners.push(fn); },
     // what is wrong with the master key, or null
     async check() {
       try { keysFor(await db.service(stored)); return null; } catch (e) { return e.message; }
@@ -118,7 +170,7 @@ export function createSecrets({ db, access, record = async () => {}, env = '', f
       const me = await access(who);
       const rows = (await db.as(who, (c) => c.query(`select s.kind, s.owner, s.name, s.updated, s.used, u.email as by
         from secrets s left join users u on u.id = s.updated_by order by s.kind, s.owner, s.name`))).rows;
-      return rows.filter((s) => allowed(me, who, s, true));
+      return rows.filter((s) => !s.name.startsWith(OWN) && allowed(me, who, s, true));
     },
     // makes or replaces
     async set(who, body) {
@@ -126,33 +178,20 @@ export function createSecrets({ db, access, record = async () => {}, env = '', f
       if (typeof value !== 'string' || !value || value.length > VALUE_MAX) throw fail(400, `Give a value, up to ${VALUE_MAX / 1000},000 characters.`);
       if (!allowed(await access(who), who, s, true)) throw fail(403, 'You may not set secrets there.');
       try {
-        await db.as(who, async (c) => {
-          await c.query('lock table secrets in row exclusive mode'); // the key is read after this, so never one being retired
-          const masters = await stored(c);
-          let keys = keysFor(masters);
-          if (!keys.length) {
-            if (!file) throw fail(503, 'There is no master key.');
-            makeKey(file);
-            keys = ring();
-          }
-          const old = (await c.query(`select id from secrets where ${AT}`, at(who, s))).rows[0];
-          const row = { id: old?.id || crypto.randomUUID(), org_id: who.org, ...s };
-          const sealed = encrypt(keys[0], row, value);
-          await c.query(`insert into secrets (id, org_id, kind, owner, name, value, data_key, master, updated_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            on conflict (org_id, kind, owner, name) do update set value = $6, data_key = $7, master = $8, updated_by = $9, updated = now()`,
-          [row.id, row.org_id, s.kind, s.owner, s.name, sealed.value, sealed.data_key, sealed.master, who.user]);
-        });
+        await db.as(who, (c) => save(c, who.org, s, value, who.user));
       } catch (e) {
         if (e.code === '42501') throw fail(403, 'You may not set secrets there.');
         if (e.code === '23505') throw fail(409, 'Someone else just saved it. Try again.');
         throw e;
       }
+      await changed(who.org, s);
     },
     async remove(who, body) {
       const s = which(who, body);
       if (!allowed(await access(who), who, s, true)) throw fail(403, 'You may not remove secrets there.');
       const { rowCount } = await db.as(who, (c) => c.query(`delete from secrets where ${AT}`, at(who, s)));
       if (!rowCount) throw fail(404, 'No such secret.');
+      await changed(who.org, s);
     },
     // whether there is one they may use, without using it
     async has(who, body) {
@@ -193,6 +232,6 @@ export function createSecrets({ db, access, record = async () => {}, env = '', f
       return value;
     },
     // a removed person's own, when what they owned is deleted
-    forget: (user) => db.service((c) => c.query("delete from secrets where kind = 'person' and owner = $1", [user])),
+    forget: (user) => db.service((c) => c.query("delete from secrets where (kind = 'person' and owner = $1) or name = $2", [user, OWN + user])),
   };
 }

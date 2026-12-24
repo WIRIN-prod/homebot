@@ -31,7 +31,7 @@ function Editor({ item, onSaved }) {
     <FieldGroup className="gap-3">
       <Field><FieldLabel htmlFor={`${id}-rules`}>Rules</FieldLabel><Textarea id={`${id}-rules`} value={rules} onChange={(e) => setRules(e.target.value)} placeholder="What every agent should follow"/></Field>
       <Field><FieldLabel htmlFor={`${id}-mcp`}>MCP servers</FieldLabel><Textarea id={`${id}-mcp`} className="font-mono" value={mcp} onChange={(e) => setMcp(e.target.value)} spellCheck={false} autoComplete="off" placeholder={'{ "wiki": { "url": "https://…" }, "tool": { "command": "npx", "args": ["…"] } }'}/>
-        <FieldDescription>Everyone these apply to can read their values from a workspace, so put no personal key here.</FieldDescription></Field>
+        <FieldDescription>Values of env and headers are stored as secrets and not shown again: leave one empty to keep it. Everyone these apply to can read them from a workspace, so put no personal key here.</FieldDescription></Field>
     </FieldGroup>
     <Problem>{error}</Problem>
     <Button type="submit" size="sm" className="mt-2" disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}Save</Button>

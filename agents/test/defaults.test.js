@@ -6,7 +6,7 @@ import { setup, url } from './two-orgs.js';
 
 test('shared defaults are seen by whom they apply to and changed only by who administers them', { skip: !url }, async (t) => {
   const s = await setup(t);
-  const defaults = createDefaults(s.db);
+  const defaults = createDefaults(s.db, s.server.secrets);
   await s.teams.setMember(s.admin.who, { team: s.red, person: s.dave.id, role: 'admin' });
   const server = { command: 'npx', args: ['server'], env: { TOKEN: 'zqtoken' } };
   await defaults.save(s.admin.who, { rules: 'Org rule.', mcp: { wiki: { url: 'https://wiki.test/mcp', headers: { authorization: 'zqhead' } }, tool: server } });
@@ -14,6 +14,12 @@ test('shared defaults are seen by whom they apply to and changed only by who adm
 
   assert.deepEqual(await defaults.of(s.ann.who, s.red), { rules: 'Org rule.\n\nRed rule.', mcp: { wiki: { url: 'https://wiki.test/mcp', headers: { authorization: 'zqhead' } }, tool: { command: 'red-tool', args: [], env: {} } } });
   assert.equal((await defaults.of(s.ann.who)).rules, 'Org rule.');
+  // the values are in the secret store: the table and the screen have their names only, and an empty one stays
+  assert.ok(!JSON.stringify(await s.sql('select mcp from shared_defaults')).includes('zqhead'));
+  const [everyone] = await defaults.list(s.admin.who);
+  assert.equal(everyone.mcp.wiki.headers.authorization, '');
+  await defaults.save(s.admin.who, { rules: 'Org rule.', mcp: everyone.mcp });
+  assert.equal((await defaults.of(s.ann.who)).mcp.wiki.headers.authorization, 'zqhead');
   assert.equal((await defaults.of(s.bob.who, s.red)).rules, 'Org rule.', 'not your team');
   assert.equal((await defaults.of(s.eve.who)).rules, '', 'not your organisation');
 

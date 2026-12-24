@@ -70,6 +70,20 @@ export function claudeMcpNames(home) {
   return [...new Set([own.mcpServers, ...Object.values(own.projects || {}).map((p) => p?.mcpServers)].flatMap((m) => Object.keys(m || {})))].filter((n) => n !== 'homebot').sort();
 }
 
+// puts each value where its stand-in is, in one step; false, and nothing changed, when one is not there
+function fill(file, held) {
+  let out = text(file);
+  for (const [id, value] of held) {
+    const found = new RegExp(`(["'])${id.replace(/[./]/g, '\\$&')}\\1`, 'g'); // as a whole string, in JSON or TOML
+    if (!found.test(out)) return false;
+    // a JSON string is a TOML basic string too, but for DEL
+    out = out.replace(found, () => JSON.stringify(value).replaceAll('\x7f', '\\u007f'));
+  }
+  fs.writeFileSync(`${file}.hb-tmp`, out, { mode: fs.statSync(file).mode & 0o777 });
+  fs.renameSync(`${file}.hb-tmp`, file);
+  return true;
+}
+
 export function createConfig({ home = os.homedir(), run = shell(home) } = {}) {
   const row = (agent, name, scope, cwd, s) => ({ agent, name, scope, cwd,
     type: s.type || (s.url ? 'http' : 'stdio'),
@@ -115,14 +129,26 @@ export function createConfig({ home = os.homedir(), run = shell(home) } = {}) {
       if (!['user', 'local'].includes(scope)) throw fail(400, 'Unknown scope.');
       if (agents.includes('claude') && scope === 'local' && !isFolder(cwd)) throw fail(400, 'Choose the folder it is for.');
       if (agents.includes('codex') && (type === 'sse' || (type === 'http' && Object.keys(headers).length))) throw fail(400, 'Codex’s command takes a plain http address only: no SSE and no headers. Add it for Claude alone.');
+      // Values never travel as command arguments, which other users of this machine can read: the CLI is given stand-ins,
+      // and the values are then written over them in its own file.
       const secrets = [...Object.values(env), ...Object.values(headers), url];
-      // shortcut: values travel as command arguments, as the CLIs' own flags do; other users of this machine could see them in `ps` for a moment
+      const held = new Map(), mark = crypto.randomBytes(8).toString('hex');
+      const stand = (value, as = (id) => id) => { if (!value) return value; const id = as(`hb-${mark}-${held.size}z`); held.set(id, value); return id; };
+      const marked = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, stand(v)]));
+      const given = { env: marked(env), headers: marked(headers), url: type === 'stdio' ? url : stand(url, (id) => `https://${id}.invalid/`) };
       for (const agent of agents) {
         await quietly(secrets, () => agent === 'claude'
-          ? run('claude', ['mcp', 'add-json', name, JSON.stringify(type === 'stdio' ? { type, command, args, env } : { type, url, headers }), '-s', scope], { cwd: scope === 'local' ? cwd : home })
+          ? run('claude', ['mcp', 'add-json', name, JSON.stringify(type === 'stdio' ? { type, command, args, env: given.env } : { type, url: given.url, headers: given.headers }), '-s', scope], { cwd: scope === 'local' ? cwd : home })
           : run('codex', type === 'stdio'
-            ? ['mcp', 'add', name, ...Object.entries(env).flatMap(([k, v]) => ['--env', `${k}=${v}`]), '--', command, ...args]
-            : ['mcp', 'add', name, '--url', url]));
+            ? ['mcp', 'add', name, ...Object.entries(given.env).flatMap(([k, v]) => ['--env', `${k}=${v}`]), '--', command, ...args]
+            : ['mcp', 'add', name, '--url', given.url]));
+        const used = [...held].filter(([id]) => JSON.stringify(type === 'stdio' ? given.env : agent === 'claude' ? [given.url, given.headers] : [given.url]).includes(id));
+        if (!used.length) continue;
+        const file = agent === 'claude' ? path.join(home, '.claude.json') : path.join(process.env.CODEX_HOME || path.join(home, '.codex'), 'config.toml');
+        if (!fill(file, used)) {
+          await this.mcpRemove({ agent, name, scope, cwd }).catch(() => {});
+          throw fail(502, `${agent === 'claude' ? 'Claude' : 'Codex'} did not keep the server where it was expected, so it was not added. Try again.`);
+        }
       }
     },
     async mcpRemove({ agent, name, scope = 'user', cwd = '' }) {

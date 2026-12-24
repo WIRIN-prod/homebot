@@ -612,3 +612,15 @@ What this note settles beyond the ticket titles, so no part is left between two 
   adds nothing twice; where the two cannot be told apart the turn is counted low. Nothing is `exact` yet: no provider
   here says what it charged. `createSpend().totals()` is what budgets (#126) and screens (#127) read. Still to come:
   removing rows after 24 months (#134), long-request prices for whole turns, and fast or regional rates.
+- #124: apps' secrets are secrets of kind `app`. `agents/app-secrets.js` moves `secrets.json` into the store (at the
+  agent service's start, and whenever the box writes one), checks it comes back the same and removes the plain file;
+  the file an app mounts is on memory-backed storage (`agents/secrets-file.js`), mounted with `--mount` so that a
+  restart of the machine leaves the app stopped until the service has written it again. `move-back.js` puts the files
+  back. Values of shared MCP servers' `env` and `headers` are one secret, `mcp-defaults`, for the organisation and for
+  each team; `shared_defaults` keeps their names. Two-step keys are organisation secrets `two-step.<person>`, reserved
+  names that nobody lists, sets or removes, so `rotate-key.js` covers them. `SMTP_URL` may be an organisation secret.
+  `mcpAdd` gives the CLIs stand-ins and writes the values into their files. `/api/secrets` also says where the person
+  may add one and who can use each; the screen is `app/ui/secrets.js`. GitHub access and pipeline secrets were already
+  secrets (`GH_TOKEN`, a project's own). **An agent or program that is given a secret can read it and send it to any
+  public address, or print it changed so that it is not hidden;** only shared model keys stay out of its reach. Left in
+  their own files: the agent programs' sign-ins, MCP and OpenCode provider settings, and old apps' Prefect secrets.

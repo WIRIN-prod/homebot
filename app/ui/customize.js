@@ -19,6 +19,7 @@ import { Muted, Problem, Row, Rows, useLast } from './forms';
 import OpencodeSettings from './opencode-settings';
 import People from './people';
 import Teams from './teams';
+import Secrets from './secrets';
 import Account from './account';
 import SharedDefaults from './shared-defaults';
 import SpaceSwitch, { useSpace } from './space-switch';
@@ -244,7 +245,7 @@ function Plugins({ onAsk }) {
 }
 
 // each tab's name, screen, and the permission it takes to show it
-const PANES = { mcp: ['MCP servers', Servers, 'tools'], skills: ['Skills', Skills, 'tools'], plugins: ['Plugins', Plugins, 'tools'], providers: ['Providers', Providers, 'providers'], opencode: ['OpenCode', OpencodeSettings, 'tools'], people: ['People', People, 'people'], teams: ['Teams', Teams, 'see'], shared: ['Shared', SharedDefaults, 'tools'], security: ['Account', Account, 'account'] };
+const PANES = { mcp: ['MCP servers', Servers, 'tools'], skills: ['Skills', Skills, 'tools'], plugins: ['Plugins', Plugins, 'tools'], providers: ['Providers', Providers, 'providers'], opencode: ['OpenCode', OpencodeSettings, 'tools'], people: ['People', People, 'people'], teams: ['Teams', Teams, 'see'], shared: ['Shared', SharedDefaults, 'tools'], secrets: ['Secrets', Secrets, 'secrets'], security: ['Account', Account, 'account'] };
 // the tabs that show one workspace's own set-up
 const PER_SPACE = ['mcp', 'skills', 'plugins', 'providers', 'opencode'];
 

@@ -10,8 +10,8 @@ const taken = (id) => fail(409, `The name “${id}” is taken. Pick another nam
 
 export function createAppOwners(db, ids) { // ids: the apps there are on disk
   let known = null; // id -> { user, team, shared }, as the table holds it
-  const load = async () => new Map((await db.service((c) => c.query('select id, user_id, team_id, shared from apps'))).rows
-    .map((r) => [r.id, { user: r.user_id, team: r.team_id || undefined, shared: r.shared }]));
+  const load = async () => new Map((await db.service((c) => c.query('select id, org_id, user_id, team_id, shared from apps'))).rows
+    .map((r) => [r.id, { org: r.org_id, user: r.user_id, team: r.team_id || undefined, shared: r.shared }]));
   // an app with no owner was made before there were owners: it is the first administrator's
   // shortcut: reads every app's manifest each time someone's rights are asked; remember the ids once there are hundreds
   async function adopt() {

@@ -140,13 +140,19 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     return found ? { id: found.id, org: found.org_id, user: found.user_id, expires: Number(found.expires) } : null;
   }
 
+  // The app's key (TOTP) is in the secret store once the service has one (keepIn); the column is then empty.
+  // Read and written outside any transaction of ours: the store takes a connection of its own, from a small pool.
+  let vault = null;
+  const keyAt = (session) => ({ kind: 'org', owner: session.org, name: `two-step.${session.user}` });
+  const heldKey = async (session) => vault?.get(session.org, keyAt(session));
+
   // one code from the app, or one recovery code; each works once
-  async function useCode(c, user, given) {
+  async function useCode(c, user, given, held) {
     const text = String(given ?? '').replace(/\s/g, '').slice(0, 40);
     const { rows: [mine] } = await c.query('select secret from two_step where user_id = $1 and confirmed is not null', [user]);
     if (!mine) return false;
     if (!/^\d{6}$/.test(text)) return !!(await c.query('delete from recovery_codes where user_id = $1 and code_hash = $2', [user, recovery(text)])).rowCount;
-    const step = stepOf(mine.secret, text);
+    const step = stepOf(mine.secret || held || '', text);
     return step !== null && !!(await c.query('update two_step set used_step = $2 where user_id = $1 and used_step < $2', [user, step])).rowCount;
   }
   // wrong codes are limited like wrong passwords
@@ -173,12 +179,14 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     const secret = await db.as(session, async (c) => (await c.query("select secret from identities where user_id = $1 and provider = 'password'", [session.user])).rows[0]?.secret);
     // 403, not 401: these are asked by someone signed in, and the page takes a 401 for signed out
     if (!await passwordMethod.verify(body, secret)) throw fail(403, 'That password did not match.');
-    await db.as(session, async (c) => { if (!await useCode(c, session.user, body.code)) throw fail(403, wrongCode().message); });
+    const held = await heldKey(session);
+    await db.as(session, async (c) => { if (!await useCode(c, session.user, body.code, held)) throw fail(403, wrongCode().message); });
     await clear();
   }
 
   return {
     who,
+    keepIn: (store) => { vault = store; },
     async alive(id) {
       return /^[0-9a-f-]{36}$/.test(id) && (await query('select homebot_session_alive($1) as ok', [id]))[0].ok;
     },
@@ -215,8 +223,9 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       const session = await state(headers);
       if (session?.step !== 'code') throw fail(401, 'Sign in again.');
       const clear = await codeLimit(session.user, from.address);
+      const held = await heldKey(session);
       await db.as(session, async (c) => {
-        if (!await useCode(c, session.user, body.code)) throw wrongCode();
+        if (!await useCode(c, session.user, body.code, held)) throw wrongCode();
         await before?.(session, c);
         await c.query('update auth_sessions set pending = false, created = now(), expires = now() + make_interval(secs => $2) where id = $1', [session.id, SESSION_SECONDS]);
       });
@@ -225,11 +234,14 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     },
     async startTwoStep(headers) {
       const session = await settingUp(headers);
+      const secret = base32(crypto.randomBytes(20));
+      // before the row: a key that is in neither place could never be confirmed
+      const free = await db.as(session, async (c) => { await fresh(c, session); return !await hasTwoStep(c, session.user); });
+      if (!free) throw fail(409, 'Two-step sign-in is already on.');
+      await vault?.put(session.org, keyAt(session), secret);
       return db.as(session, async (c) => {
-        await fresh(c, session);
         if (await hasTwoStep(c, session.user)) throw fail(409, 'Two-step sign-in is already on.');
-        const secret = base32(crypto.randomBytes(20));
-        await c.query('insert into two_step (org_id, user_id, secret) values ($1, $2, $3) on conflict (user_id) do update set secret = $3, used_step = 0', [session.org, session.user, secret]);
+        await c.query('insert into two_step (org_id, user_id, secret) values ($1, $2, $3) on conflict (user_id) do update set secret = $3, used_step = 0', [session.org, session.user, vault ? '' : secret]);
         const { rows: [user] } = await c.query('select email from users where id = $1', [session.user]);
         return { secret, uri: otpauth(secret, user.email) };
       });
@@ -238,10 +250,11 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     async confirmTwoStep(body, headers, from, before) {
       const session = await settingUp(headers);
       const clear = await codeLimit(session.user, from.address);
+      const held = await heldKey(session);
       const codes = await db.as(session, async (c) => {
         const { rows: [mine] } = await c.query('select secret from two_step where user_id = $1 and confirmed is null', [session.user]);
         if (!mine) throw fail(409, 'Start setting it up again.');
-        const step = stepOf(mine.secret, String(body.code ?? '').replace(/\s/g, ''));
+        const step = stepOf(mine.secret || held || '', String(body.code ?? '').replace(/\s/g, ''));
         if (step === null) throw wrongCode();
         await before?.(session, c);
         await c.query('update two_step set confirmed = now(), used_step = $2 where user_id = $1', [session.user, step]);

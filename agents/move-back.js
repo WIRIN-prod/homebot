@@ -5,10 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { appSecretsBack } from './app-secrets.js';
 import { createDb } from './db.js';
 import { moveBack } from './mover.js';
+import { keyFile, keyRing } from './secrets.js';
 
-export async function goBack(url, dir) {
+export async function goBack(url, dir, { env = process.env, webapps = env.HOMEBOT_WEBAPPS || path.join(dir, 'webapps') } = {}) {
+  // first: if the master key is missing, nothing else is turned back either
+  const apps = await appSecretsBack(url, webapps, keyRing({ env: env.HOMEBOT_MASTER_KEY || '', file: keyFile(env) }));
+  if (apps) console.log(`The secrets of ${apps} apps are in their folders again. Restart those apps once the older version runs.`);
   const db = createDb(url);
   try { if (!await moveBack(db, dir)) return false; } finally { await db.close(); }
   const client = new pg.Client({ connectionString: url }); // as the database's owner

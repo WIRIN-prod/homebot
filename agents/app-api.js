@@ -200,7 +200,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
       const set = box.secretNames(m.id);
       return [m.id, { set, missing: (m.secrets || []).filter((s) => !set.includes(s)) }];
     })),
-    setSecret: async (id, name, value) => { need(id); box.setSecret(id, name, value); },
+    setSecret: async (id, name, value) => { need(id); await box.setSecret(id, name, value); },
     pause: async (id, paused) => (isOld(id) ? old.pause(id, paused) : (need(id), box.pause(id, paused))),
     mute: async (id, muted) => (isOld(id) ? old.mute(id, muted) : (need(id), box.mute(id, muted))),
     hook: async (id, on) => { need(id); await box.setHook(id, on); },

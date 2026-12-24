@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { secretsFileOf } from './secrets-file.js';
 import { fileURLToPath } from 'node:url';
 import { createAppApi } from './app-api.js';
 import { appPorts, createAppBox } from './app-box.js';
@@ -97,7 +98,7 @@ function fakeFlows(docker, box) {
       const version = box().find({ id: c.id }).version, trigger = url.pathname === '/hook' ? 'webhook' : 'hand';
       const report = (steps, more) => box().record(c.id, { run, seq: Date.now() * 1000 + ++runs % 1000, trigger, name: flow, version, steps, ...more });
       // what a step got: the saved settings, and the secrets, as a careless app would pass them on
-      const given = { ...box().find({ id: c.id }).settings?.[flow], ...JSON.parse(fs.readFileSync(path.join(c.code, '../../secrets.json'), 'utf8')) };
+      const given = { ...box().find({ id: c.id }).settings?.[flow], ...JSON.parse(fs.readFileSync(secretsFileOf(path.join(c.code, '../../..'), c.id), 'utf8')) };
       const done = () => {
         report(names.map((name, i) => ({ name, input: given, output: `${name} done`, status: error && i === names.length - 1 ? 'failed' : 'ok', started: at - 1000, ended: at, ...(error && i === names.length - 1 ? { error } : {}) })),
           { status: error ? 'failed' : 'ok', started: at - 2000, ended: at, error, log: 'forecast sent to you' });
@@ -177,12 +178,12 @@ export function fakeOldApps(options = {}) {
   return apps;
 }
 
-export function fakeApps({ demo = false, notices = null, now = Date.now, ...options } = {}) {
+export function fakeApps({ changed = null, demo = false, notices = null, now = Date.now, ...options } = {}) {
   const old = fakeOldApps({ notices, now, ...options });
   const docker = fakeDocker();
   let box;
   // the stand-in's ports come from near the end of the range: never the gate test's real apps, nor the last port, which it expects to be free
-  box = createAppBox({ dir: path.join(old.dir, '.webapps'), prefix: 'hb-fake', exec: docker.exec, fetcher: fakeFlows(docker, () => box), notices, now, wait: 0, poll: 1, ask: '', askKey: '',
+  box = createAppBox({ changed, dir: path.join(old.dir, '.webapps'), prefix: 'hb-fake', exec: docker.exec, fetcher: fakeFlows(docker, () => box), notices, now, wait: 0, poll: 1, ask: '', askKey: '',
     ports: appPorts().reverse().slice(1) });
   const api = createAppApi({ box, old, now });
   api.box = box;

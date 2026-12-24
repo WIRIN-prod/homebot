@@ -25,6 +25,8 @@ import { createStore } from './store.js';
 import { createDb } from './db.js';
 import { hide, hideKnown } from './hide.js';
 import { createSecrets, keyFile } from './secrets.js';
+import { createAppSecrets } from './app-secrets.js';
+import { secretPlaces, secretsView } from './secret-places.js';
 import { readHistory } from './history-worker.js';
 import { CHAT, CHAT_RE, denied, fail, isFolder, MODES } from './check.js';
 import { saveUpload, uploaded } from './folder.js';
@@ -56,7 +58,7 @@ import { allowed, may, OPEN, PERMISSIONS, reason, roleFor, SERVER_WIDE } from '.
 import { createAudit, ROUTES, targetOf } from './audit.js';
 import { createLive, handOver, owned, stopPerson } from './removal.js';
 import { terminalProxy } from './terminal-proxy.js';
-import { createMail, siteAddress } from './mail.js';
+import { createMail, siteAddress, storedMail } from './mail.js';
 import { COOKIE_NAME, IDENTITY_HEADER, signIdentity } from '../lib/auth.js';
 import { sameOrigin, terminalAccess } from '../lib/guard.js';
 import { forApp } from '../lib/notify.js';
@@ -106,6 +108,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // with accounts, the database says who may see what: without it nothing owned is served
   const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
   const secrets = auth && db ? createSecrets({ db, access, record, file: keyFile, env: masterKey }) : null;
+  if (keyFile || masterKey) auth?.keepIn?.(secrets?.own); // without a master key to make or use, two-step keys stay in their column
   // where commands, files and git are: this server (the host workspace) until HOMEBOT_WORKSPACES=on
   // shortcut: an environment switch for everyone, not for use before agents and files move too; #123 keeps the host for its owner
   const spaces = given || createPlaces({ isolated: !!auth && process.env.HOMEBOT_WORKSPACES === 'on', secret: identityKey, envFor: envOf({ secrets, db }) });
@@ -244,7 +247,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // whose a chat that runs in a workspace is: kept with it, so it is known after it is closed
   const orgOf = async (user) => (await db.query('select homebot_org_of($1) as id', [user]))[0]?.id;
   if (spaced) spaced.connect({
-    spaces, orgOf, projectTeam, denied, spent: (use, counts) => billing?.request(use, counts), question: (...a) => billing?.question(...a), accounts: createAccounts({ db, secrets }), defaults: createDefaults(db).of,
+    spaces, orgOf, projectTeam, denied, spent: (use, counts) => billing?.request(use, counts), question: (...a) => billing?.question(...a), accounts: createAccounts({ db, secrets }), defaults: createDefaults(db, secrets).of,
     placeOf: (key) => workspace.chatOwner(key), listed: (agent) => hub.kept(agent),
     self: () => `http://127.0.0.1:${server.address().port}`,
     // a chat's key opens the tools only from the workspace that chat is in
@@ -438,7 +441,15 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     get('/api/auth/state', 'public', ({ req, res }) => signIn(req, res, 'state'));
     for (const action of ['login', 'setup', 'logout', 'invitation', 'join', 'forgot', 'reset', 'two-step', 'two-step/start', 'two-step/confirm']) post(`/api/auth/${action}`, 'public', ({ req, res }) => signIn(req, res, action));
 
-    get('/api/secrets', 'secrets', async ({ res, who }) => send(res, 200, { secrets: await secrets.list(who) }));
+    // the secrets this person may set and remove, and the places they may add one: names, who can use each and when it was last used
+    get('/api/secrets', 'secrets', async ({ res, who, me }) => {
+      const mine = await me(), rows = await secrets.list(who);
+      const places = secretPlaces(mine, who, {
+        teams: teams ? (await teams.list(who)).teams : [], projects: workspace.view().projects,
+        apps: apps ? (await apps.list()).filter((a) => !a.notMoved) : [],
+      });
+      send(res, 200, secretsView(rows, places));
+    });
     post('/api/secrets', 'secrets', async ({ res, who, input }) => { await secrets.set(who, await input()); send(res, 200, {}); });
     post('/api/secrets/remove', 'secrets', async ({ res, who, input }) => { await secrets.remove(who, await input()); send(res, 200, {}); });
 
@@ -593,7 +604,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   // what the organisation and teams share with everyone's agents (defaults.js says who may change which)
   if (db && auth) {
-    const shared = createDefaults(db);
+    const shared = createDefaults(db, secrets);
     get('/api/defaults', 'tools', async ({ res, who }) => send(res, 200, { on: spaces.isolated, defaults: await shared.list(who) }));
     post('/api/defaults', 'tools', async ({ res, who, input }) => { await shared.save(who, await input()); send(res, 200, {}); });
   }
@@ -1085,17 +1096,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   delete process.env.SMTP_URL; // it carries the mail account's password
   const masterKey = process.env.HOMEBOT_MASTER_KEY || '', masterKeyFile = keyFile();
   delete process.env.HOMEBOT_MASTER_KEY;
-  const auth = createAuth(db, { passphrase, mail, site: siteAddress(setting('HOMEBOT_URL') || setting('HOMEBOT_SITES')) });
   const stateFile = process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json');
   const kept = await stored(db, DATABASE_URL, stateFile);
+  // without SMTP_URL in .env, the organisation's secret of that name is the mail account
+  const mailed = mail || (DATABASE_URL && await storedMail(db, createSecrets({ db, record: createAudit(db), file: masterKeyFile, env: masterKey }).own, setting('SMTP_FROM'))
+    .catch((e) => { console.error(`mail: ${e.message}`); return null; }));
+  const auth = createAuth(db, { passphrase, mail: mailed || null, site: siteAddress(setting('HOMEBOT_URL') || setting('HOMEBOT_SITES')) });
   const store = DATABASE_URL ? createStore(db) : null;
   const port = Number(process.env.AGENTS_PORT) || 7690;
   // how an agent's terminal tools reach this service
   const notices = createNotices({ initial: kept.notices, keep: kept.tables?.keepNotices });
   const phone = ownersOnly(notify, { workspace: { chatOwner: (chat) => workspace.chatOwner(chat), view: () => workspace.view() }, owner: async () => kept.tables?.owner(), appOwner: (id) => owners?.of(id) });
   // an app is on the platform, or an old one until ticket 15 has moved it over. The stage sets HOMEBOT_WEBAPPS, so it never reads the live apps.
-  const real = createAppBox({ notices });
-  const apps = fake ? fakeApps({ demo: true, notices }) : createAppApi({ box: real, old: createApps({ notices }) });
+  let appSecrets = null; // set once there is a database; told of every secrets file an app's box writes
+  const changed = (id) => appSecrets?.persist(id);
+  const real = createAppBox({ notices, changed });
+  const apps = fake ? fakeApps({ demo: true, notices, changed }) : createAppApi({ box: real, old: createApps({ notices }) });
   // whose each app and upload is: in the database, so there is nobody to keep them from without one
   // (the stage's gate test makes real containers beside the stand-ins: they need an owner too)
   const owners = DATABASE_URL ? createAppOwners(db, fake ? () => [...apps.ids(), ...real.list().map((m) => m.id)] : apps.ids) : null;
@@ -1144,7 +1160,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   apps.old.watch(({ app, run }) => appFailed(app, run.message), fake ? 1000 : undefined);
   const box = fake ? apps.box : real;
-  box.watch({ onFailed: ({ app, message }) => appFailed(app, message), onStopped: ({ app, why }) => appFailed(app, why) }, fake ? 1000 : undefined);
+  const watch = () => box.watch({ onFailed: ({ app, message }) => appFailed(app, message), onStopped: ({ app, why }) => appFailed(app, why) }, fake ? 1000 : undefined);
   // the gate: who may open which app. The stage's also knows the real containers that its gate test makes.
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
@@ -1152,7 +1168,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const server = createServer({ spaced, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
   // the days before turns were counted, once
   if (!fake) server.spend?.bringIn(() => usageHistory(3650, os.homedir(), opencode));
-  if (DATABASE_URL) server.secrets.check().then((wrong) => wrong && console.error(`secrets: ${wrong}`)).catch((e) => console.error(`secrets: ${e.message}`));
+  if (DATABASE_URL && server.secrets) {
+    server.secrets.check().then((wrong) => wrong && console.error(`secrets: ${wrong}`)).catch((e) => console.error(`secrets: ${e.message}`));
+    const keeping = createAppSecrets({ store: server.secrets.own, dir: box.dir, orgOf: (id) => owners.of(id)?.org });
+    server.secrets.onChange((org, s) => s.kind === 'app' && keeping.apply(s.owner));
+    // every app's secrets go into the store and onto memory-backed storage, before anything looks after the apps
+    for (const { id } of box.list()) {
+      try { if (await keeping.start(id)) box.remount(id).catch((e) => console.error(`apps: ${id}: ${e.message}`)); }
+      catch (e) { console.error(`secrets: ${id}: ${e.message}`); }
+    }
+    appSecrets = keeping;
+  }
+  watch(); // only now: a container made again mounts the file where the store put it
   server.listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   // whose account an app's question uses: its owner's, or its team's (never anyone's own); the shared key is the owner's
   const accountFor = async (app) => {
