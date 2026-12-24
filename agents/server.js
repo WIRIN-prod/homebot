@@ -9,6 +9,7 @@ import { parseEnv } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createHub } from './hub.js';
 import { createConfig } from './config.js';
+import { createDefaults } from './defaults.js';
 import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
 import { createOpencode } from './opencode-server.js';
@@ -169,7 +170,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const ownFolder = (cwd) => { if (typeof cwd === 'string' && cwd && !apart(cwd)) throw fail(400, 'That folder belongs to an app.'); };
 
   // the folders you work in, for what is set up per project
-  const folders = (me) => { const w = workspace.view(); return [...new Set([...w.projects.filter(me.useProject), ...w.sessions.filter((s) => me.writeChat(s.chat, s))].map((x) => x.cwd).filter((c) => c && isFolder(c) && apart(c)))]; };
+  const folders = (me) => { const w = workspace.view(); return [...new Set([...w.projects.filter(me.useProject), ...w.sessions.filter((s) => me.writeChat(s.chat, s))].map((x) => x.cwd).filter((c) => c && (spaces.isolated || (isFolder(c) && apart(c)))))]; };
   const acting = db && actingAs(db, access);
   // Auto mode and the project are checked where work starts, whatever started it: a message, a schedule, a board step
   const permit = async ({ by, project, mode }) => {
@@ -218,7 +219,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // whose a chat that runs in a workspace is: kept with it, so it is known after it is closed
   const orgOf = async (user) => (await db.query('select homebot_org_of($1) as id', [user]))[0]?.id;
   if (spaced) spaced.connect({
-    spaces, orgOf, projectTeam, denied, accounts: createAccounts({ db, secrets }),
+    spaces, orgOf, projectTeam, denied, accounts: createAccounts({ db, secrets }), defaults: createDefaults(db).of,
     placeOf: (key) => workspace.chatOwner(key), listed: (agent) => hub.kept(agent),
     self: () => `http://127.0.0.1:${server.address().port}`,
     // a chat's key opens the tools only from the workspace that chat is in
@@ -460,72 +461,117 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     change('/api/teams/members/remove', 'team.members', 'removeMember', true);
   }
 
-  if (opencode) {
-    get('/api/opencode/status', 'see', ({ res }) => send(res, 200, opencode.status()));
-    post('/api/opencode/install', 'providers', ({ res }) => { opencode.install().catch((e) => console.error(e.message)); send(res, 200, opencode.status()); }); // a long download: the page watches the status
-    post('/api/opencode/restart', 'providers', async ({ res }) => { await opencode.restart(); send(res, 200, opencode.status()); });
-    get('/api/opencode/providers', 'providers', async ({ res }) => send(res, 200, await providers.list()));
-    get('/api/opencode/providers/known', 'providers', async ({ res }) => send(res, 200, await providers.known()));
-    get('/api/opencode/providers/uses', 'providers', async ({ res, url }) => send(res, 200, await providers.uses(url.searchParams.get('id') || '')));
-    for (const [what, call] of Object.entries({ save: (b) => providers.save(b), test: (b) => providers.test(b), models: (b) => providers.readModels(b), remove: (b) => providers.remove(String(b.id || '')), default: (b) => providers.setDefault(b.model) })) {
-      post(`/api/opencode/providers/${what}`, 'providers', async ({ res, input }) => send(res, 200, await call(await input())));
+  // The workspace a set-up screen chose (`space`), and OpenCode's providers there; this server's own without workspaces
+  const chosen = async ({ url, me, who }, write = false) => spaceNamed(who, await me(), url.searchParams.get('space') || '', write);
+  const providersFor = async (c, write) => {
+    const space = await chosen(c, write);
+    if (!space) return { providers, folders: folders(await c.me()), guard };
+    if (!spaced) throw fail(503, 'Agents in workspaces are not running.');
+    const at = spaced.manage(space);
+    at.providers ||= createProviders({ oc: at.oc, config: remote(space, 'opencodeConfig', ['values', 'editMany']), tasks });
+    return { providers: at.providers, folders: folders(await c.me()), guard: (directory) => at.oc.guard(directory) };
+  };
+
+  if (opencode || spaced) {
+    get('/api/opencode/status', 'see', async (c) => send(c.res, 200, await chosen(c) ? { state: 'stopped', message: 'OpenCode runs in your workspace, and starts when a chat needs it.' } : opencode.status()));
+    post('/api/opencode/install', 'providers', async (c) => {
+      if (await chosen(c, true)) return send(c.res, 200, { state: 'stopped', message: 'OpenCode is in the workspace already.' });
+      opencode.install().catch((e) => console.error(e.message)); send(c.res, 200, opencode.status()); // a long download: the page watches the status
+    });
+    post('/api/opencode/restart', 'providers', async (c) => {
+      const space = await chosen(c, true);
+      if (space) { spaced?.unmanage(space); return send(c.res, 200, { state: 'stopped', message: 'OpenCode starts again when it is needed.' }); }
+      await opencode.restart(); send(c.res, 200, opencode.status());
+    });
+    get('/api/opencode/providers', 'providers', async (c) => send(c.res, 200, await (await providersFor(c)).providers.list()));
+    get('/api/opencode/providers/known', 'providers', async (c) => send(c.res, 200, await (await providersFor(c)).providers.known()));
+    get('/api/opencode/providers/uses', 'providers', async (c) => send(c.res, 200, await (await providersFor(c)).providers.uses(c.url.searchParams.get('id') || '')));
+    for (const [what, call] of Object.entries({ save: (p, b) => p.save(b), test: (p, b) => p.test(b), models: (p, b) => p.readModels(b), remove: (p, b) => p.remove(String(b.id || '')), default: (p, b) => p.setDefault(b.model) })) {
+      post(`/api/opencode/providers/${what}`, 'providers', async (c) => { const b = await c.input(); send(c.res, 200, await call((await providersFor(c, true)).providers, b)); });
     }
     // a pasted code is in b: it goes nowhere but to these
     for (const [what, call] of Object.entries({ 'signin/start': (s, b) => s.start(b), 'signin/status': (s, b) => s.status(b), 'signin/complete': (s, b) => s.complete(b), 'signin/cancel': (s, b) => s.cancel(b),
       'accounts/activate': (s, b) => s.activate(String(b.id || '')), 'accounts/remove': (s, b) => s.removeAccount(String(b.id || '')) })) {
-      post(`/api/opencode/providers/${what}`, 'providers', async ({ res, input }) => {
-        const b = await input();
-        if (b.directory && !folders().includes(b.directory)) throw fail(404, 'No project or chat uses that folder.');
-        if (b.directory) guard(b.directory);
-        send(res, 200, await call(providers.signins, b));
+      post(`/api/opencode/providers/${what}`, 'providers', async (c) => {
+        const b = await c.input(), at = await providersFor(c, true);
+        if (b.directory && !at.folders.includes(b.directory)) throw fail(404, 'No project or chat uses that folder.');
+        if (b.directory) await at.guard(b.directory);
+        send(c.res, 200, await call(at.providers.signins, b));
       });
     }
   }
 
-  // what the agents are set up with: still one set of files for everyone (part 6 gives each their own), so a change
-  // that is not held to one project is a change for everyone, and takes `providers`
+  // What the agents are set up with. Without workspaces, one set of files for everyone, so a change that is not held to
+  // one project is a change for everyone and takes `providers`. With them, each workspace's own.
+  const remote = (space, what, methods) => Object.fromEntries(methods.map((m) => [m, (...a) => space.setup(what, m, ...a)]));
+  const setupFor = async (c, write) => {
+    const space = await chosen(c, write);
+    if (!space) return { config, opencodeConfig, opencodeSettings, trust: (folder) => trust(folder) };
+    const files = remote(space, 'opencodeConfig', ['read', 'save', 'add', 'undo', 'check', 'edit', 'values']);
+    return {
+      config: remote(space, 'config', ['mcpList', 'mcpAdd', 'mcpRemove', 'mcpCheck', 'skills', 'plugins', 'pluginSearch', 'pluginDo']),
+      opencodeConfig: { ...files, settings: opencodeConfig.settings },
+      opencodeSettings: { ...remote(space, 'opencodeSettings', ['view', 'save', 'mcpAdd', 'mcpRows']),
+        loaded: (scope, mine) => createSettings({ config: files, oc: spaced?.manage(space).oc }).loaded(scope, mine) },
+      trust: (folder) => space.openCodeTrust(folder),
+    };
+  };
   const project = (url) => url.searchParams.get('project') || '';
-  const reads = (name, read) => get(`/api/config/${name}`, 'tools', async ({ res, url, me }) => send(res, 200, await read(url, folders(await me()))));
-  const writes = (name, permission, write) => post(`/api/config/${name}`, permission, async ({ res, input, me, need, who }) => send(res, 200, await write(await input(), await me(), need, who) ?? {}));
-  reads('opencode', (url, mine) => ({ ...opencodeConfig.read(project(url), mine), folders: mine, settings: opencodeConfig.settings }));
-  reads('mcp', async (url, mine) => { const found = await config.mcpList(mine); return { ...found, servers: [...found.servers, ...opencodeSettings.mcpRows(mine)], folders: mine }; });
-  reads('opencode/settings', (url, mine) => ({ ...opencodeSettings.view(project(url), mine), folders: mine }));
-  reads('opencode/loaded', (url, mine) => opencodeSettings.loaded(project(url), mine));
-  reads('skills', (url, mine) => ({ skills: config.skills(mine) }));
-  reads('plugins', () => config.plugins());
-  reads('plugins/search', async (url) => ({ plugins: await config.pluginSearch((url.searchParams.get('q') || '').slice(0, 100)) }));
-  const file = (name, change) => writes(name, 'tools', async (b, me, need) => { if (!b.project) await need('providers'); return change(b, folders(me)); });
-  file('opencode', (b, mine) => opencodeConfig.save(b.project || '', b.text, b.revision, mine));
-  file('opencode/add', (b, mine) => opencodeConfig.add(b.project || '', b.text, b.key, mine));
-  file('opencode/undo', (b, mine) => opencodeConfig.undo(b.project || '', b.revision, mine));
-  file('opencode/edit', (b, mine) => opencodeConfig.edit(b.project || '', b.path, b.value, mine));
-  file('opencode/settings', (b, mine) => { opencodeSettings.save(b, mine); });
-  writes('opencode/check', 'tools', (b, me) => opencodeConfig.check(b.project || '', b.text, folders(me)));
-  writes('opencode/trust', 'tools', async (b, me, need, who) => { // only from this button: nothing an agent sends trusts a folder
+  const reads = (name, read) => get(`/api/config/${name}`, 'tools', async (c) => {
+    const at = await setupFor(c);
+    send(c.res, 200, await read(c.url, folders(await c.me()), at));
+  });
+  const writes = (name, permission, write) => post(`/api/config/${name}`, permission, async (c) => {
+    const b = await c.input(), at = await setupFor(c, true);
+    // your own workspace's set-up is yours alone; without workspaces "all projects" is everyone's
+    const everyone = spaces.isolated ? async () => {} : () => c.need('providers');
+    send(c.res, 200, await write(b, await c.me(), everyone, at) ?? {});
+  });
+  reads('opencode', async (url, mine, at) => ({ ...await at.opencodeConfig.read(project(url), mine), folders: mine, settings: at.opencodeConfig.settings }));
+  reads('mcp', async (url, mine, at) => { const found = await at.config.mcpList(mine); return { ...found, servers: [...found.servers, ...await at.opencodeSettings.mcpRows(mine)], folders: mine }; });
+  reads('opencode/settings', async (url, mine, at) => ({ ...await at.opencodeSettings.view(project(url), mine), folders: mine }));
+  reads('opencode/loaded', (url, mine, at) => at.opencodeSettings.loaded(project(url), mine));
+  reads('skills', async (url, mine, at) => ({ skills: await at.config.skills(mine) }));
+  reads('plugins', (url, mine, at) => at.config.plugins());
+  reads('plugins/search', async (url, mine, at) => ({ plugins: await at.config.pluginSearch((url.searchParams.get('q') || '').slice(0, 100)) }));
+  const file = (name, change) => writes(name, 'tools', async (b, me, everyone, at) => { if (!b.project) await everyone(); return change(at, b, folders(me)); });
+  file('opencode', (at, b, mine) => at.opencodeConfig.save(b.project || '', b.text, b.revision, mine));
+  file('opencode/add', (at, b, mine) => at.opencodeConfig.add(b.project || '', b.text, b.key, mine));
+  file('opencode/undo', (at, b, mine) => at.opencodeConfig.undo(b.project || '', b.revision, mine));
+  file('opencode/edit', (at, b, mine) => at.opencodeConfig.edit(b.project || '', b.path, b.value, mine));
+  file('opencode/settings', async (at, b, mine) => { await at.opencodeSettings.save(b, mine); });
+  writes('opencode/check', 'tools', (b, me, everyone, at) => at.opencodeConfig.check(b.project || '', b.text, folders(me)));
+  writes('opencode/trust', 'tools', async (b, me, everyone, at) => { // only from this button: nothing an agent sends trusts a folder
     if (!folders(me).includes(b.project)) throw fail(404, 'No project or chat uses that folder.');
-    // in workspaces the list is the workspace's own, of the folders there
-    if (spaced) await placeFor(who, me, b.project).openCodeTrust(b.project); else trust(b.project);
+    await at.trust(b.project);
   });
   // the CLI is started in the folder a server is for
   const started = (b, me) => { if (b.cwd && b.agent !== 'opencode' && !b.agents?.includes?.('opencode')) folder(b.cwd, me, true); };
-  writes('mcp', 'tools', async (b, me, need) => {
-    if (!(b.cwd && b.scope === 'local' && !b.agents?.includes?.('codex'))) await need('providers'); // Codex has no other place
+  writes('mcp', 'tools', async (b, me, everyone, at) => {
+    if (!(b.cwd && b.scope === 'local' && !b.agents?.includes?.('codex'))) await everyone(); // Codex has no other place
     started(b, me);
-    if (!Array.isArray(b.agents) || !b.agents.includes('opencode')) return void await config.mcpAdd(b);
+    if (!Array.isArray(b.agents) || !b.agents.includes('opencode')) return void await at.config.mcpAdd(b);
     const others = b.agents.filter((a) => a !== 'opencode');
-    opencodeSettings.mcpAdd(b, folders(me), true); // refused before anything is added anywhere
-    if (others.length) await config.mcpAdd({ ...b, agents: others });
-    opencodeSettings.mcpAdd(b, folders(me));
+    await at.opencodeSettings.mcpAdd(b, folders(me), true); // refused before anything is added anywhere
+    if (others.length) await at.config.mcpAdd({ ...b, agents: others });
+    await at.opencodeSettings.mcpAdd(b, folders(me));
   });
-  writes('mcp/remove', 'tools', async (b, me, need) => {
-    if (!(b.cwd && (b.agent === 'opencode' || (b.agent === 'claude' && ['local', 'project'].includes(b.scope))))) await need('providers');
+  writes('mcp/remove', 'tools', async (b, me, everyone, at) => {
+    if (!(b.cwd && (b.agent === 'opencode' || (b.agent === 'claude' && ['local', 'project'].includes(b.scope))))) await everyone();
     started(b, me);
-    if (b.agent === 'opencode') opencodeSettings.save({ section: 'mcp', op: 'remove', name: b.name, project: b.cwd }, folders(me));
-    else await config.mcpRemove(b);
+    if (b.agent === 'opencode') await at.opencodeSettings.save({ section: 'mcp', op: 'remove', name: b.name, project: b.cwd }, folders(me));
+    else await at.config.mcpRemove(b);
   });
-  writes('mcp/check', 'tools', async (b, me) => { started(b, me); return { servers: await config.mcpCheck(String(b.cwd || '')) }; });
-  writes('plugins', 'providers', async (b) => { await config.pluginDo(b); await hub.reload(); });
+  writes('mcp/check', 'tools', async (b, me, everyone, at) => { started(b, me); return { servers: await at.config.mcpCheck(String(b.cwd || '')) }; });
+  writes('plugins', spaces.isolated ? 'tools' : 'providers', async (b, me, everyone, at) => { await at.config.pluginDo(b); await hub.reload(); });
   writes('reload', 'providers', async () => ({ chats: await hub.reload() }));
+
+  // what the organisation and teams share with everyone's agents (defaults.js says who may change which)
+  if (db && auth) {
+    const shared = createDefaults(db);
+    get('/api/defaults', 'tools', async ({ res, who }) => send(res, 200, { on: spaces.isolated, defaults: await shared.list(who) }));
+    post('/api/defaults', 'tools', async ({ res, who, input }) => { await shared.save(who, await input()); send(res, 200, {}); });
+  }
 
   // past conversations; a ticket's and a workflow's are on the board
   get('/api/chats', 'see', async ({ res, me }) => { const l = await hub.list(), mine = await me(); send(res, 200, { ...l, chats: chatsFor(mine, l.chats) }); });
@@ -543,7 +589,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const open = w.sessions.filter((s) => mine.seeChat(s.chat, s)).map((s) => shown(mine, s));
     send(res, 200, { ...w, projects: w.projects.filter(mine.seeProject), schedules: w.schedules.filter(mine.seeSchedule), ready: ready(), sessions: open.filter((s) => !boardOnly(s)), steps: open.filter(boardOnly), tickets: boardFor(mine), notices: notices.list().filter(mine.seeNotice),
       // what the screens disable, and the words they say why with
-      ...(mine.user ? { me: { role: mine.role, why: Object.fromEntries(PERMISSIONS.filter((p) => !mine.can(p)).map((p) => [p, reason(p)])) } } : {}) });
+      // with workspaces: where the files are, and which workspaces you can look into
+      ...(spaces.isolated ? { library: SPACE_HOME } : {}),
+      ...(mine.user ? { me: { role: mine.role, ...(spaces.isolated ? { spaces: [{ id: '', label: 'My workspace' }, ...w.projects.filter((p) => p.team && mine.useProject(p)).map((p) => ({ id: p.id, label: `${p.label} (team)` }))] } : {}), why: Object.fromEntries(PERMISSIONS.filter((p) => !mine.can(p)).map((p) => [p, reason(p)])) } } : {}) });
   });
   get('/api/notices', 'see', async ({ res, url, me }) => { // the Android app asks by itself while its page is closed or asleep
     const after = url.searchParams.get('after');
@@ -611,17 +659,21 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const cwd = there(url.searchParams.get('cwd')), mine = await me();
     send(res, 200, known(cwd, mine) ? await placeFor(who, mine, cwd).repo(cwd) : { repo: false });
   });
-  get('/api/memory', 'tools', async ({ res, url, me }) => { // read-only, and only for folders you work in
-    const cwd = path.resolve(url.searchParams.get('cwd') || '/');
-    if (!places(await me()).some((x) => path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
-    send(res, 200, await readMemory(home, cwd));
+  // memory and rules are where the folder is: this server's home, or that workspace's
+  const memoryOf = async (who, mine, cwd, write) => {
+    if (!places(mine, write).some((x) => path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
+    const space = spaces.isolated ? placeFor(who, mine, cwd) : null;
+    if (write && space?.team && !mine.leads(space.team.team)) throw fail(403, 'Only a team administrator can change a team project’s workspace.');
+    return space ? { read: () => space.setup('memory', 'read', cwd), write: (change) => space.setup('memory', 'write', cwd, change) }
+      : { read: () => readMemory(home, cwd), write: async (change) => { await writeMemory(home, cwd, change); return readMemory(home, cwd); } };
+  };
+  get('/api/memory', 'tools', async ({ res, url, me, who }) => { // read-only, and only for folders you work in
+    send(res, 200, await (await memoryOf(who, await me(), path.resolve(url.searchParams.get('cwd') || '/'))).read());
   });
-  post('/api/memory', 'tools', async ({ res, input, me }) => { // edit a memory or a rule file, by name from the list above
+  post('/api/memory', 'tools', async ({ res, input, me, who }) => { // edit a memory or a rule file, by name from the list above
     const b = await input();
-    const cwd = path.resolve(String(b.cwd || '/'));
-    if (!places(await me(), true).some((x) => path.resolve(x.cwd) === cwd)) throw fail(404, 'No project or chat uses that folder.');
-    await writeMemory(home, cwd, { file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, remove: b.remove === true });
-    send(res, 200, await readMemory(home, cwd));
+    const at = await memoryOf(who, await me(), path.resolve(String(b.cwd || '/')), true);
+    send(res, 200, await at.write({ file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, remove: b.remove === true }));
   });
 
   get('/api/diff', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, await ws.diffOf(cwd, c.url.searchParams.get('source') || 'uncommitted', c.url.searchParams.get('sha') || '')); });

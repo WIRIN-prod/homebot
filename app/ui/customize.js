@@ -20,11 +20,13 @@ import OpencodeSettings from './opencode-settings';
 import People from './people';
 import Teams from './teams';
 import Account from './account';
+import SharedDefaults from './shared-defaults';
+import SpaceSwitch, { useSpace } from './space-switch';
 import { mayLeave } from '../../lib/unsaved';
 import Providers from './providers';
 import SignIn from './signin';
 import { agentApi, pairs, PROVIDERS, shortened, splitCommand } from '../../lib/chat';
-import { Refused, useWhy } from './me';
+import { Refused, useSpaces, useWhy } from './me';
 
 // loads when shown, and again after a change; one thing at a time
 function useSettings(path) {
@@ -199,7 +201,7 @@ function Plugins({ onAsk }) {
   const [source, setSource] = useState('');
   const [searching, setSearching] = useState(false);
   const [trouble, setTrouble] = useState('');
-  const why = useWhy('providers'), off = !!busy || !!why;
+  const everyone = useWhy('providers'), tools = useWhy('tools'), why = useSpaces() ? tools : everyone, off = !!busy || !!why;
   const run = (body) => act(`${body.action}:${body.id || ''}`, 'config/plugins', body);
   async function search(e) {
     e.preventDefault();
@@ -242,14 +244,17 @@ function Plugins({ onAsk }) {
 }
 
 // each tab's name, screen, and the permission it takes to show it
-const PANES = { mcp: ['MCP servers', Servers, 'tools'], skills: ['Skills', Skills, 'tools'], plugins: ['Plugins', Plugins, 'tools'], providers: ['Providers', Providers, 'providers'], opencode: ['OpenCode', OpencodeSettings, 'tools'], people: ['People', People, 'people'], teams: ['Teams', Teams, 'see'], security: ['Account', Account, 'account'] };
+const PANES = { mcp: ['MCP servers', Servers, 'tools'], skills: ['Skills', Skills, 'tools'], plugins: ['Plugins', Plugins, 'tools'], providers: ['Providers', Providers, 'providers'], opencode: ['OpenCode', OpencodeSettings, 'tools'], people: ['People', People, 'people'], teams: ['Teams', Teams, 'see'], shared: ['Shared', SharedDefaults, 'tools'], security: ['Account', Account, 'account'] };
+// the tabs that show one workspace's own set-up
+const PER_SPACE = ['mcp', 'skills', 'plugins', 'providers', 'opencode'];
 
-// what is set up is still everyone's: MCP servers and OpenCode settings change for all only by an administrator
+// without workspaces what is set up is everyone's: MCP servers and OpenCode settings change for all only by an administrator
 function Pane({ tab, onAsk }) {
   const [, Screen, permission] = PANES[tab];
-  const why = useWhy(permission), shared = useWhy('providers');
+  const own = !!useSpaces(), space = useSpace();
+  const why = useWhy(permission === 'providers' && tab === 'plugins' && own ? 'tools' : permission), shared = useWhy('providers');
   if (why) return <Refused>{why}</Refused>;
-  return <>{(tab === 'mcp' || tab === 'opencode') && shared && <Muted>What is set up for all projects can be changed by an administrator only.</Muted>}<Screen onAsk={onAsk}/></>;
+  return <>{(tab === 'mcp' || tab === 'opencode') && shared && !own && <Muted>What is set up for all projects can be changed by an administrator only.</Muted>}<Screen key={space} onAsk={onAsk}/></>;
 }
 
 // the tabs without the dialog, for a phone's Settings screens; one tab shows without the tab list
@@ -257,6 +262,7 @@ export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
   const [ask, setAsk] = useState(null);
   const [open, setOpen] = useState(only.includes(tab) ? tab : only[0]);
   return <>
+    {PER_SPACE.includes(open) && <SpaceSwitch className="self-start" onChange={() => mayLeave()}/>}
     <Tabs value={open} onValueChange={(next) => mayLeave() && setOpen(next)} className="min-h-0 flex-1">
       {only.length > 1 && <TabsList className="max-w-full justify-start overflow-x-auto">{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
       {only.map((key) => <TabsContent key={key} value={key} className="min-h-0 overflow-auto"><Pane tab={key} onAsk={setAsk}/></TabsContent>)}

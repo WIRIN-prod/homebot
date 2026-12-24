@@ -99,3 +99,24 @@ test('an upload lands in the workspace’s upload folder', async (t) => {
   assert.ok(fs.readFileSync(file).equals(data));
   assert.equal(fs.statSync(await space.upload('empty', Buffer.alloc(0))).size, 0);
 });
+
+test('memory, rules, skills and OpenCode’s settings are the workspace’s own', async (t) => {
+  const { space, root } = await ways(t);
+  const cwd = path.join(root, 'docs');
+  const after = await space.setup('memory', 'write', cwd, { file: null, rule: 'global', body: 'zqrule', remove: false });
+  assert.equal(fs.readFileSync(path.join(root, '.claude/CLAUDE.md'), 'utf8'), 'zqrule');
+  assert.equal(after.instructions.find((r) => r.id === 'global').body, 'zqrule');
+  assert.equal((await space.setup('memory', 'read', cwd)).instructions[0].body, 'zqrule');
+  fs.mkdirSync(path.join(root, '.claude/skills/mine'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.claude/skills/mine/SKILL.md'), '---\nname: mine\ndescription: Mine\n---\n');
+  assert.deepEqual((await space.setup('config', 'skills', [])).map((s) => s.name), ['mine']);
+  const shown = await space.setup('opencodeConfig', 'read', '', []);
+  assert.ok(shown.file.startsWith(root), shown.file);
+  await space.setup('opencodeConfig', 'save', '', '{"model":"a/b"}', shown.revision, []);
+  assert.deepEqual(await space.setup('opencodeConfig', 'values', ''), { model: 'a/b' });
+  assert.equal((await space.setup('opencodeSettings', 'view', '', [])).file, shown.file);
+  await assert.rejects(space.setup('opencodeConfig', 'read', '/etc', []), { status: 404 });
+  for (const [what, method] of [['config', 'constructor'], ['memory', 'memoryFolder'], ['fs', 'readFileSync'], ['__proto__', 'x']]) {
+    await assert.rejects(space.setup(what, method), { status: 400 }, `${what}.${method}`);
+  }
+});

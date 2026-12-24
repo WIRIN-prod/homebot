@@ -334,7 +334,7 @@ export function createSettings({ config, oc = null }) {
     },
     // what the running OpenCode has: plugins with their ids, and how each MCP server is doing
     async loaded(scope, folders = []) {
-      config.read(scope, folders);
+      await config.read(scope, folders); // refuses a folder that is not one of yours
       if (!oc?.installed()) return { plugins: [], mcp: [] };
       const c = await oc.client(), location = { directory: scope || oc.home };
       await loaded(c, location);

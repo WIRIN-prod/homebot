@@ -549,6 +549,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
           await apply();
           await waiting();
         }
+        if (oc.rules) await c.experimental.session.instructions.entry.put({ sessionID, key: 'homebot-shared', value: oc.rules });
         const extra = CHAT_PROMPTS[kind] || setup?.system;
         if (extra) await c.experimental.session.instructions.entry.put({ sessionID, key: 'homebot', value: extra });
       } catch (e) { unsubscribe(); throw e; }

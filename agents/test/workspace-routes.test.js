@@ -10,6 +10,11 @@ function stand(asked) {
     return {
       id, team,
       library: async (ask) => { asked.push([id, ask]); return { status: 200, data: { in: id, path: ask.path } }; },
+      setup: async (what, method, ...args) => {
+        asked.push([id, `${what}.${method}`, ...args]);
+        if (method === 'mcpList') return { servers: [], error: '' };
+        return what === 'memory' ? { memories: [], instructions: [] } : method === 'mcpRows' ? [] : { in: id };
+      },
       upload: async (name) => { asked.push([id, name]); return `/home/homebot/homebot-uploads/0a0a0a0a-${name}`; },
     };
   };
@@ -44,4 +49,38 @@ test('a person reaches their own workspace and their teams’, and no other', { 
   // bob cannot attach ann’s, though the name is one a workspace would take
   const his = await s.json(s.bob, '/api/sessions', { provider: 'claude', cwd: s.folder('his'), project: '' });
   assert.equal(await s.status(s.bob, `/api/sessions/${his.session.id}/send`, { text: 'hi', files: [file] }), 400);
+});
+
+test('set-up and memory are those of the workspace chosen, changed by its person or its team’s administrator', { skip: !url }, async (t) => {
+  const asked = [];
+  const s = await setup(t, { server: { spaces: stand(asked) } });
+  await s.teams.setMember(s.admin.who, { team: s.red, person: s.dave.id, role: 'admin' });
+  await s.json(s.admin, '/api/projects', { projects: [project('red-app', s.folder('red'), s.red)] });
+  const last = () => asked.at(-1)[0];
+  const mcp = { name: 'x', type: 'stdio', command: 'x', agents: ['claude'], scope: 'user' };
+
+  // your own is yours to change, all projects included, though you administer nothing
+  assert.equal(await s.status(s.ann, '/api/config/mcp', mcp), 200);
+  assert.deepEqual([last(), asked.at(-1)[1]], [`u:${s.ann.id}`, 'config.mcpAdd']);
+  assert.equal(await s.status(s.ann, '/api/config/plugins', { action: 'install', id: 'a@b' }), 200);
+  // a team project's: read by members, changed by who leads the team
+  assert.equal(await s.status(s.ann, '/api/config/skills?space=red-app'), 200);
+  assert.equal(last(), 'p:red-app');
+  assert.equal(await s.status(s.ann, '/api/config/mcp?space=red-app', mcp), 403);
+  assert.equal(await s.status(s.dave, '/api/config/mcp?space=red-app', mcp), 200);
+  assert.equal(last(), 'p:red-app');
+  const before = asked.length;
+  for (const who of [s.bob, s.vic, s.eve]) {
+    assert.ok([403, 404].includes(await s.status(who, '/api/config/skills?space=red-app')), who.email);
+    assert.ok([403, 404].includes(await s.status(who, '/api/config/mcp?space=red-app', mcp)), who.email);
+  }
+  assert.equal(asked.length, before);
+  // memory is where its folder is
+  const cwd = s.folder('mine');
+  await s.json(s.ann, '/api/sessions', { provider: 'claude', cwd, project: '' });
+  assert.equal(await s.status(s.ann, `/api/memory?cwd=${encodeURIComponent(cwd)}`), 200);
+  assert.deepEqual(asked.at(-1), [`u:${s.ann.id}`, 'memory.read', cwd]);
+  assert.equal(await s.status(s.ann, '/api/memory', { cwd, rule: 'global', body: 'x' }), 200);
+  assert.deepEqual([last(), asked.at(-1)[1]], [`u:${s.ann.id}`, 'memory.write']);
+  assert.equal(await s.status(s.bob, `/api/memory?cwd=${encodeURIComponent(cwd)}`), 404);
 });

@@ -27,7 +27,7 @@ COPY --from=apps fence.sh /opt/homebot/fence.sh
 # the runner (agents/runner.js) and what it runs, with what it needs to read Claude's own files and OpenCode's plugin
 COPY --from=agents package.json package-lock.json /opt/homebot/agents/
 RUN cd /opt/homebot/agents && npm ci --omit=dev --omit=optional --no-audit --no-fund && npm cache clean --force
-COPY --from=agents runner.js git.js folder.js build.js terminal.js check.js claude.js config.js ui-tools.js homebot-tools.js terminal-mcp.js opencode-trust.js library.js page.js /opt/homebot/agents/
+COPY --from=agents runner.js git.js folder.js build.js terminal.js check.js claude.js config.js ui-tools.js homebot-tools.js terminal-mcp.js opencode-trust.js library.js page.js memory.js opencode.js setup-text.js opencode-config.js opencode-config.schema.json opencode-settings.js opencode-signin.js /opt/homebot/agents/
 COPY --from=agents opencode-plugin /opt/homebot/agents/opencode-plugin
 # the terminal server, started by the runner when a terminal is first asked for
 COPY --from=tmuxlab package.json package-lock.json server.js /opt/homebot/tmuxlab/

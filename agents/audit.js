@@ -40,6 +40,8 @@ export const ROUTES = {
   'POST /api/config/opencode/trust': 'folder.trust', 'POST /api/config/mcp': 'mcp.add', 'POST /api/config/mcp/remove': 'mcp.remove', 'POST /api/config/mcp/check': 'mcp.check',
   'POST /api/config/plugins': 'plugin.change', 'POST /api/config/reload': NOT,
 
+  'GET /api/defaults': NOT, 'POST /api/defaults': 'defaults.change',
+
   // reading someone else's chat is recorded where it happens (server.js, `seen`)
   'GET /api/chats': NOT, 'GET /api/chats/search': NOT, 'GET /api/chats/:id/events': NOT, 'GET /api/chats/:id/last': NOT, 'GET /api/chats/:id/older': NOT, 'GET /api/chats/:id/inside': NOT,
   'POST /api/chats/:id/stop': NOT, 'POST /api/chats/:id/unqueue': NOT, 'POST /api/chats/:id/restart': NOT, 'POST /api/chats/:id/control': NOT, 'POST /api/chats/:id/answer': 'approval.answer',

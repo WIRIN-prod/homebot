@@ -136,7 +136,7 @@ export function codexProvider(server = rpc()) {
       // then only what was read-only can be trusted to run without asking
       const policy = server.sandbox === false ? { approvalPolicy: mode === 'read' ? 'untrusted' : POLICY[mode]?.approvalPolicy, sandbox: 'danger-full-access' } : POLICY[mode];
       const tools = terminal && (server.tools ? await server.tools(terminal) : homebotServer(terminal));
-      const params = { ...policy, ...(model ? { model } : {}), ...(setup?.system ? { developerInstructions: setup.system } : {}),
+      const params = { ...policy, ...(model ? { model } : {}), ...(server.rules || setup?.system ? { developerInstructions: [server.rules, setup?.system].filter(Boolean).join('\n\n') } : {}),
         ...(tools ? { config: { mcp_servers: { homebot: tools } } } : {}) };
       const opened = await (id ? server.call('thread/resume', { threadId: id, ...params, excludeTurns: true }) : server.call('thread/start', { cwd, ...params }))
         .catch((e) => { throw /active writer/.test(e.message) ? new Error('This conversation is open somewhere else, such as a terminal. Close it there first.') : e; });

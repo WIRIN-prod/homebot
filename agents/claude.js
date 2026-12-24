@@ -228,6 +228,9 @@ export function memorySettings(home) {
 // commands that say they do not work through the SDK, were removed or renamed, are for server-launched sessions only, or change what only the terminal shows
 const HIDDEN_COMMANDS = new Set(['focus', 'fast', 'agents', 'extra-usage', '__remote-workflow', 'workflow-launch-exec', 'color', 'heapdump']);
 
+// shared defaults as the Agent SDK takes MCP servers
+const claudeServers = (mcp) => Object.fromEntries(Object.entries(mcp).map(([name, s]) => [name, s.url ? { type: 'http', url: s.url, headers: s.headers } : { type: 'stdio', ...s }]));
+
 // what a chat started in `cwd` takes from files: the Bash deny rules, the MCP servers to pick from, memory and commands
 export const claudeSetup = (home, cwd, setup) => ({ denies: bashDenies(home, cwd, setup), mcp: setup && Array.isArray(setup.mcp) ? claudeMcp(home, cwd) : {}, memory: memorySettings(home), commands: projectCommands(home, cwd) });
 
@@ -358,8 +361,12 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
       const own = stepOptions(setup, at.mcp);
-      const q = query({ prompt: input(), options: { ...base(cwd, at), ...own, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-        ...(terminal ? { mcpServers: { ...own.mcpServers, homebot: at.tools(terminal, kind) }, allowedTools: [...(own.allowedTools || []), ...allowed(['terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES])] } : {}),
+      const options = { ...base(cwd, at), ...own };
+      const shared = at.given || { rules: '', mcp: {} }; // the organisation's and the team's, in a workspace
+      const q = query({ prompt: input(), options: { ...options, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+        ...(Object.keys(shared.mcp).length ? { mcpServers: { ...own.mcpServers, ...claudeServers(shared.mcp) } } : {}),
+        ...(shared.rules ? { systemPrompt: { ...options.systemPrompt, append: [options.systemPrompt.append, shared.rules].filter(Boolean).join('\n\n') } } : {}),
+        ...(terminal ? { mcpServers: { ...own.mcpServers, ...claudeServers(shared.mcp), homebot: at.tools(terminal, kind) }, allowedTools: [...(own.allowedTools || []), ...allowed(['terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES])] } : {}),
         permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
         extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}), ...(kind === 'workflow' ? WORKFLOW_CHAT : kind === 'ticket' ? TICKET_CHAT : {}) } });
       const read = claudeReader(emit);

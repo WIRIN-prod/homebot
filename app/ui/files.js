@@ -19,6 +19,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Toggle } from '@/components/ui/toggle';
 import { OUTSIDE, svgOutside } from '../../lib/diagram';
+import { inSpace } from '../../lib/space';
+import SpaceSwitch from './space-switch';
 
 hljs.registerLanguage('dockerfile', dockerfile);
 hljs.registerLanguage('powershell', powershell);
@@ -43,7 +45,8 @@ function changed(value) {
 }
 function ext(name) { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i).toLowerCase() : name.toLowerCase(); }
 export function parentOf(value) { const i=value.lastIndexOf('/'); return i<0?'':value.slice(0,i); }
-function fileUrl(path) { return `/api/read?path=${encodeURIComponent(path)}`; }
+// `space`: whose workspace the file is in (lib/space.js); '' is your own
+function fileUrl(path, space) { return inSpace(`/api/read?path=${encodeURIComponent(path)}`, space); }
 
 function CodeViewer({ content, filename }) {
   const highlighted = useMemo(() => {
@@ -113,13 +116,13 @@ function Page({ file }) {
       <span>{online ? 'This page can now reach the internet.' : 'Fonts or styles from the internet are not loaded.'}</span>
       <Button variant="outline" size="xs" onClick={() => setOnline(!online)} aria-pressed={online}>{online ? 'Block the internet' : 'Load from the internet'}</Button>
     </div>
-    <iframe key={String(online)} className="page-frame h-[75dvh] w-full rounded-lg border bg-white" src={`/api/page?path=${encodeURIComponent(file.path)}${online ? '&online=1' : ''}`} title={file.name} sandbox="allow-scripts"/>
+    <iframe key={String(online)} className="page-frame h-[75dvh] w-full rounded-lg border bg-white" src={inSpace(`/api/page?path=${encodeURIComponent(file.path)}${online ? '&online=1' : ''}`, file.space || '')} title={file.name} sandbox="allow-scripts"/>
   </div>;
 }
 
 function UniversalViewer({ file }) {
   const extension=ext(file.name);
-  const raw=`/api/raw?path=${encodeURIComponent(file.path)}`;
+  const raw=inSpace(`/api/raw?path=${encodeURIComponent(file.path)}`,file.space||'');
   if(extension==='.pdf') return <iframe className={FRAME} src={raw} title={file.name}/>
   if(['.mp4','.m4v','.webm','.mov','.ogv'].includes(extension)) return <video className="max-h-[70dvh] w-full rounded-lg" src={raw} controls preload="metadata"/>;
   if(['.mp3','.m4a','.wav','.ogg','.oga','.flac','.aac','.opus'].includes(extension)) return <audio className="w-full" src={raw} controls preload="metadata"/>;
@@ -155,7 +158,7 @@ export const Preview = memo(function Preview({ file, onOpenFile, theme }) {
     img({ src = '', alt = '', ...props }) {
       if (/^(https?:|data:)/i.test(src)) return <img src={src} alt={alt} loading="lazy" {...props}/>;
       const target = toRootPath(src);
-      return <img src={`/api/asset?path=${encodeURIComponent(target)}`} alt={alt} loading="lazy" {...props}/>;
+      return <img src={inSpace(`/api/asset?path=${encodeURIComponent(target)}`, file.space || '')} alt={alt} loading="lazy" {...props}/>;
     },
     table({children,...props}){return <div className="table-wrap"><table {...props}>{children}</table></div>},
     pre({children,...props}){const child=Array.isArray(children)?children[0]:children;const classes=child?.props?.className||'';if(/language-mermaid/.test(classes)){const source=String(child.props.children||'').replace(/\n$/,'');return <MermaidBlock source={source} theme={theme}/>};return <pre {...props}>{children}</pre>},
@@ -165,15 +168,15 @@ export const Preview = memo(function Preview({ file, onOpenFile, theme }) {
 const CELL = 'px-2 py-2 whitespace-nowrap text-muted-foreground @max-lg:hidden';
 const BROWSER_VIEWED = ['.pdf','.mp4','.m4v','.webm','.mov','.ogv','.mp3','.m4a','.wav','.ogg','.oga','.flac','.aac','.opus','.html','.htm','.docx','.xlsx','.pptx'];
 
-async function list(path, hidden) {
-  const response = await fetch(`/api/files?path=${encodeURIComponent(path)}&hidden=${hidden}`, { cache: 'no-store' });
+async function list(path, hidden, space) {
+  const response = await fetch(inSpace(`/api/files?path=${encodeURIComponent(path)}&hidden=${hidden}`, space), { cache: 'no-store' });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || 'Could not open this folder.');
   return body.entries || [];
 }
 
 // path = the folder to browse; filePath = the file to read, if any
-export default function Files({ path: folderPath, filePath, hidden, theme, onNavigate, onToggleHidden, onSearch, onOpened, toast, actions, nav, onClose }) {
+export default function Files({ path: folderPath, filePath, hidden, theme, onNavigate, onToggleHidden, onSearch, onOpened, toast, actions, nav, onClose, space = '', switcher = false }) {
   const [view, setView] = useState({ loading: true, entries: [], file: null, error: '' });
   const [sourceMode, setSourceMode] = useState(false);
   const [filter, setFilter] = useState('');
@@ -184,7 +187,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
     let stale = false;
     setView((old) => ({ ...old, loading: true, error: '', file: null })); setSourceMode(false); setFilter('');
     (async () => {
-      const entries = await list(path, hidden);
+      const entries = await list(path, hidden, space);
       if (!filePath) return { entries, file: null };
       const wanted = filePath.replace(/\/$/, '');
       const meta = entries.find((entry) => entry.path === wanted);
@@ -192,22 +195,23 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
       if (!meta) throw new Error('Could not find this file.');
       let file = { ...meta, content: '' };
       if (meta.kind !== 'image' && !BROWSER_VIEWED.includes(ext(filePath)) && ['markdown','code'].includes(meta.kind)) {
-        const response = await fetch(fileUrl(filePath), { cache: 'no-store' });
+        const response = await fetch(fileUrl(filePath, space), { cache: 'no-store' });
         file = await response.json();
         if (!response.ok) throw new Error(file.error || 'Could not open this file.');
       }
+      file.space = space; // what the viewers build their addresses with
       return { entries, file };
     })().then(({ entries, file }) => { if (stale) return; setView({ loading: false, entries, file, error: '' }); if (file) onOpened(filePath); },
       (e) => { if (!stale) setView({ loading: false, entries: [], file: null, error: e.message }); });
     return () => { stale = true; };
-  }, [path, filePath, hidden, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [path, filePath, hidden, space, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { loading, entries, file, error } = view;
   const filteredEntries = useMemo(() => entries.filter((item) => item.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase())), [entries, filter]);
   const crumbs = path ? path.split('/').filter(Boolean) : [];
   const copy = async (value, message = 'Copied to clipboard') => { try { await navigator.clipboard.writeText(value); toast(message); } catch { toast('Clipboard unavailable'); } };
   const openLinked = (target, folder = false) => onNavigate(folder ? { path: target } : { file: target });
-  function downloadCurrent() { if(!file)return;const a=document.createElement('a');a.href=`/api/raw?path=${encodeURIComponent(file.path)}&download=1`;a.download=file.name;a.click(); }
+  function downloadCurrent() { if(!file)return;const a=document.createElement('a');a.href=inSpace(`/api/raw?path=${encodeURIComponent(file.path)}&download=1`,file.space);a.download=file.name;a.click(); }
 
   return <div className="flex size-full min-h-0 min-w-0 flex-col bg-background">
     <header className="@container flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1.5">
@@ -221,6 +225,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
       </Breadcrumb>
       {!file && <InputGroup className="order-last w-full @3xl:order-none @3xl:w-56"><InputGroupInput placeholder="Filter this folder" aria-label="Filter this folder" value={filter} onChange={e=>setFilter(e.target.value)}/><InputGroupAddon><Search/></InputGroupAddon></InputGroup>}
       <div className="flex items-center gap-1">
+        {switcher && <SpaceSwitch onChange={() => { onNavigate({ path: '' }); }}/>}
         {actions?.(path)}
         <Toggle size="sm" pressed={hidden} onPressedChange={onToggleHidden} aria-label="Hidden files" title="Show hidden files">{hidden ? <Eye/> : <EyeOff/>}</Toggle>
         {onClose && <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close files" title="Close files"><X/></Button>}
@@ -258,7 +263,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
             </CardAction>
           </CardHeader>
           <CardContent className="min-w-0">
-            {loading?<div className="flex flex-col gap-3"><Skeleton className="h-4 w-full"/><Skeleton className="h-4 w-5/6"/><Skeleton className="h-4 w-2/3"/></div>:file.kind==='image'?<img className="mx-auto max-w-full rounded-lg" src={`/api/asset?path=${encodeURIComponent(file.path)}`} alt={file.name}/>:file.kind==='markdown'?(sourceMode?<CodeViewer content={file.content} filename={file.name}/>:<Preview file={file} onOpenFile={openLinked} theme={theme}/>):file.kind==='code'&&!['.html','.htm','.csv','.tsv'].includes(ext(file.name))?<CodeViewer content={file.content} filename={file.name}/>:<UniversalViewer file={file}/>}
+            {loading?<div className="flex flex-col gap-3"><Skeleton className="h-4 w-full"/><Skeleton className="h-4 w-5/6"/><Skeleton className="h-4 w-2/3"/></div>:file.kind==='image'?<img className="mx-auto max-w-full rounded-lg" src={inSpace(`/api/asset?path=${encodeURIComponent(file.path)}`, file.space)} alt={file.name}/>:file.kind==='markdown'?(sourceMode?<CodeViewer content={file.content} filename={file.name}/>:<Preview file={file} onOpenFile={openLinked} theme={theme}/>):file.kind==='code'&&!['.html','.htm','.csv','.tsv'].includes(ext(file.name))?<CodeViewer content={file.content} filename={file.name}/>:<UniversalViewer file={file}/>}
           </CardContent>
         </Card>
       </section>}

@@ -60,13 +60,15 @@ function answers(root) {
       ext: str(1000).optional(), name: str(1000).optional(), size: int.nonnegative().optional(), start: int.nonnegative().optional(), end: int.optional() }),
     upload: inRoot.refine((p) => path.dirname(p) === path.join(root, UPLOADS)),
     terminals: z.null(), receive: z.null(),
+    // settings and memory, shown to whoever's workspace it is; nothing here acts on them but their own OpenCode
+    setup: z.union([z.null(), z.boolean(), z.array(z.unknown()), z.record(z.string(), z.unknown())]),
   };
 }
 
 // these may be asked again when the connection is lost; a change may not, since it might have happened
 const READS = ['repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'screen', 'claudeHistory', 'claudeSetup', 'signedIn', 'openCodeGuard'];
 // a long chat is bigger than anything else a workspace answers with
-const BIG = { claudeHistory: { line: 64_000_000, total: 64_000_000 }, library: { line: 32_000_000, total: 32_000_000 } };
+const BIG = { claudeHistory: { line: 64_000_000, total: 64_000_000 }, library: { line: 32_000_000, total: 32_000_000 }, setup: { line: 32_000_000, total: 32_000_000 } };
 // these reach GitHub or make commits, so they get the owner's token and name
 const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell'];
 

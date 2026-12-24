@@ -41,6 +41,8 @@ import ProjectScreen from './phone/project-screen';
 import { markSeen } from '../../lib/seen';
 import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from '../../lib/chat';
 import { mayLeave, unsavedAt } from '../../lib/unsaved';
+import { useSpace } from './space-switch';
+import { inSpace } from '../../lib/space';
 
 // fetched when first opened: most visits need neither the terminal nor Customize
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
@@ -89,7 +91,7 @@ function useNarrow() {
   return narrow;
 }
 
-export default function Shell({ hostRoot, home }) {
+export default function Shell({ hostRoot: serverRoot, home }) {
   const router = useRouter();
   const [route, setRoute] = useState(null);
   const [rootEntries, setRootEntries] = useState(null);
@@ -114,6 +116,8 @@ export default function Shell({ hostRoot, home }) {
   const seen = useRef(new Set());
   const { sessions, loaded, error, refresh } = useSessions();
   const workspace = useWorkspace();
+  const hostRoot = workspace.library || serverRoot; // with workspaces, the files are under your workspace's home
+  const space = useSpace();
   const appsData = useApps(true);
   const [projectDialog, setProjectDialog] = useState(null);
   const [chatDialog, setChatDialog] = useState(null);
@@ -188,13 +192,13 @@ export default function Shell({ hostRoot, home }) {
   useEffect(()=>{if(!theme)return;document.documentElement.classList.toggle('dark',theme==='dark');try{localStorage.setItem('homebot-theme',theme)}catch{}},[theme]);
   useEffect(()=>{
     setNavChildren({}); setNavExpanded({});
-    fetch(`/api/files?path=&hidden=${hidden}`,{cache:'no-store'}).then(r=>r.json()).then(data=>setRootEntries(data.entries||[])).catch(()=>setRootEntries([]));
-  },[hidden]);
+    fetch(inSpace(`/api/files?path=&hidden=${hidden}`,space),{cache:'no-store'}).then(r=>r.json()).then(data=>setRootEntries(data.entries||[])).catch(()=>setRootEntries([]));
+  },[hidden,space]);
   useEffect(()=>{
     if(search.trim().length<2){setResults([]);setSearching(false);return}
-    const controller=new AbortController();const timer=setTimeout(async()=>{setSearching(true);try{const r=await fetch(`/api/search?q=${encodeURIComponent(search.trim())}`,{signal:controller.signal});const data=await r.json();setResults(data.results||[])}catch(e){if(e.name!=='AbortError')setResults([])}finally{setSearching(false)}},220);
+    const controller=new AbortController();const timer=setTimeout(async()=>{setSearching(true);try{const r=await fetch(inSpace(`/api/search?q=${encodeURIComponent(search.trim())}`,space),{signal:controller.signal});const data=await r.json();setResults(data.results||[])}catch(e){if(e.name!=='AbortError')setResults([])}finally{setSearching(false)}},220);
     return()=>{clearTimeout(timer);controller.abort()}
-  },[search]);
+  },[search,space]);
 
   // jump to a chat or project, or start a chat in one, from the same box
   const words = search.trim().toLowerCase();
@@ -235,7 +239,7 @@ export default function Shell({ hostRoot, home }) {
   async function toggleNavFolder(folderPath) {
     if(navExpanded[folderPath]){setNavExpanded(old=>({...old,[folderPath]:false}));return}
     if(!navChildren[folderPath]){
-      try{const response=await fetch(`/api/files?path=${encodeURIComponent(folderPath)}&hidden=${hidden}`,{cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.error);setNavChildren(old=>({...old,[folderPath]:data.entries||[]}))}catch(e){showToast(e.message||'Could not expand folder');return}
+      try{const response=await fetch(inSpace(`/api/files?path=${encodeURIComponent(folderPath)}&hidden=${hidden}`,space),{cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.error);setNavChildren(old=>({...old,[folderPath]:data.entries||[]}))}catch(e){showToast(e.message||'Could not expand folder');return}
     }
     setNavExpanded(old=>({...old,[folderPath]:true}));
   }
@@ -421,7 +425,7 @@ export default function Shell({ hostRoot, home }) {
   const pastChats = <PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>;
   // on a phone every pushed screen starts with Back; on the workbench the leftmost pane has the navigation button
   const paneNav = narrow ? <BackButton onBack={() => history.back()}/> : filesShown ? null : navFor;
-  const filesPane = <Files path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
+  const filesPane = <Files space={space} switcher path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
             nav={narrow ? paneNav : navFor} actions={here} onClose={side ? () => navigate({ path: null, file: '' }) : null}/>;
   const sideKey = fresh ? 'new' : term ? `term:${term}` : sid || past ? `chat:${sid || past}` : appId ? `app:${appId}` : `memory:${route?.memory}`;
   const boardProps = { newTicket, onNewTicket: () => setNewTicket(false), projects, onSession: openChat, onAnswer: answer, ticket: route.ticket, onTicket: (id) => navigate({ ticket: id }), refresh: workspace.refresh,

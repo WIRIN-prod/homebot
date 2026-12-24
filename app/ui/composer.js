@@ -105,7 +105,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     for (const file of list) {
       const key = `u${++count.current}`;
       setFiles((old) => [...old, { key, name: file.name || 'pasted.png', path: '' }]);
-      uploadFile(file).then(
+      uploadFile(file, session.id).then(
         (path) => setFiles((old) => old.map((f) => (f.key === key ? { ...f, path } : f))),
         (e) => { setError(e.message); setFiles((old) => old.filter((f) => f.key !== key)); });
     }

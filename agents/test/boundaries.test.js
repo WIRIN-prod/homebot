@@ -28,7 +28,7 @@ const PUBLIC = ['* /gate', 'GET /open-app', 'POST /hook/:app/:token', 'GET /auth
 const OWN = [
   // lists, cut to what the person sees
   'GET /api/workspace', 'GET /api/chats', 'GET /api/chats/search', 'GET /api/notices', 'GET /api/tasks', 'GET /api/apps', 'GET /api/apps/overview',
-  'GET /api/teams', 'GET /api/pipelines', 'GET /api/build', 'GET /api/git', 'GET /api/secrets',
+  'GET /api/teams', 'GET /api/defaults', 'GET /api/pipelines', 'GET /api/build', 'GET /api/git', 'GET /api/secrets',
   // your own account, and your own organisation's people and teams
   'GET /api/account', 'GET /api/two-step', 'GET /api/account/agents', 'POST /api/account/name', 'POST /api/account/sessions/end-others', 'GET /api/people', 'POST /api/two-step/require', 'POST /api/teams', 'POST /api/invitations',
   // your own project list, upload, and the drafts beside a form

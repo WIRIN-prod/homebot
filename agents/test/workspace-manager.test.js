@@ -246,6 +246,20 @@ test('the workspace image carries the versions Homebot pins', () => {
   assert.match(file, /^ARG CODEX=\d+\.\d+\.\d+$/m);
 });
 
+test('the workspace image has every module of Homebot’s that the runner reaches', () => {
+  const copied = fs.readFileSync(new URL('../../workspaces/Dockerfile', import.meta.url), 'utf8').match(/^COPY --from=agents runner\.js .*$/m)[0].split(' ').slice(2, -1);
+  const seen = new Set(), queue = ['runner.js'];
+  while (queue.length) {
+    const file = queue.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    assert.ok(copied.includes(file), `${file} is not in the workspace image`);
+    const source = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    for (const [, name] of source.matchAll(/(?:^import [^'\n]*?from |^import |await import\()'\.\/([\w.-]+)'/gm)) queue.push(name);
+    for (const [, name] of source.matchAll(/new URL\('\.\/([\w.-]+\.json)', import\.meta\.url\)/g)) assert.ok(copied.includes(name), name);
+  }
+});
+
 test('what counts as something running in a workspace', () => {
   assert.equal(running(IDLE_PS), false, 'an idle terminal, one being watched and a list being asked for do not');
   for (const [what, line] of [['a program in a terminal', '40 30 S+ claude'], ['one in place of the shell', '40 28 S+ vim notes'], ['a script of shell builtins', '40 28 S+ bash loop.sh'],

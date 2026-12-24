@@ -226,6 +226,28 @@ async function session({ send, end, under, root, programs }) {
   };
 }
 
+// ---- what the agents are set up with: the same functions the service calls for this server's own files ----
+
+const SETUP = {
+  config: ['mcpList', 'mcpAdd', 'mcpRemove', 'mcpCheck', 'skills', 'plugins', 'pluginSearch', 'pluginDo'],
+  opencodeConfig: ['read', 'save', 'add', 'undo', 'check', 'edit', 'editMany', 'values'],
+  opencodeSettings: ['view', 'save', 'mcpAdd', 'mcpRows'],
+  memory: ['read', 'write'],
+};
+
+async function setup(home, what, method, ...args) {
+  if (!Object.hasOwn(SETUP, what) || !SETUP[what].includes(method)) throw fail(400, 'Not something a workspace does.');
+  if (what === 'memory') {
+    const memory = await import('./memory.js');
+    if (method === 'write') await memory.writeMemory(home, ...args);
+    return memory.readMemory(home, args[0]);
+  }
+  if (what === 'config') return (await import('./config.js')).createConfig({ home })[method](...args);
+  const config = (await import('./opencode-config.js')).createOpencodeConfig({ home });
+  if (what === 'opencodeConfig') return config[method](...args);
+  return (await import('./opencode-settings.js')).createSettings({ config })[method](...args);
+}
+
 // ---- what can be asked. `cwd` is which argument names a folder ----
 
 const OPS = {
@@ -266,6 +288,7 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
     }
     const given = args.map((a) => (a === null ? undefined : a));
     if (op === 'shell') return shell(jobs, { ...given[0], cwd: inside(given[0]?.cwd) }, out, gone);
+    if (op === 'setup') return setup(root, ...given);
     if (!Object.hasOwn(OPS, op)) throw fail(400, 'Not something a workspace does.');
     const { fn, cwd } = OPS[op];
     if (cwd !== undefined) inside(given[cwd]);
