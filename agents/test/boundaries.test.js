@@ -21,7 +21,7 @@ const CANARY = /zq[a-z]+/g;
 const KEY = 'k'.repeat(16), HOME = { origin: 'https://home.test', 'x-forwarded-host': 'home.test' };
 
 // routes no session is asked for. A new one fails here until someone has said why anyone may call it.
-const PUBLIC = ['* /gate', 'GET /open-app', 'POST /hook/:app/:token', 'GET /auth', 'GET /api/auth/state', 'GET /healthz', 'GET /readyz',
+const PUBLIC = ['* /gate', 'GET /api/busy', 'GET /open-app', 'POST /hook/:app/:token', 'GET /auth', 'GET /api/auth/state', 'GET /healthz', 'GET /readyz',
   ...['login', 'setup', 'logout', 'invitation', 'join', 'forgot', 'reset', 'two-step', 'two-step/start', 'two-step/confirm'].map((a) => `POST /api/auth/${a}`)];
 
 // routes that answer anyone, each with their own things. Everything else must refuse a request naming someone else's.

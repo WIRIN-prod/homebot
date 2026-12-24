@@ -35,6 +35,7 @@ import { library as browse, LIBRARY, reply as libraryReply } from './library.js'
 import { UPLOADS as UPLOAD_DIR } from './runner.js';
 import { readMemory, writeMemory } from './memory.js';
 import { createPlaces, envOf, host } from './places.js';
+import { HOST_KEPT, hostWorkspace } from './host-workspace.js';
 import { createAccounts, createSpaceAgents } from './space-agents.js';
 import { createApps, HOOK_BODY } from './apps.js';
 import { createAppApi } from './app-api.js';
@@ -106,7 +107,7 @@ export const SPACE_HOME = '/home/homebot', SPACE_UPLOADS = `${SPACE_HOME}/${UPLO
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, spaced = null, monitor = null, queue = createQueue(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, spaced = null, isolated = process.env.HOMEBOT_WORKSPACES === 'on', hostKept = false, monitor = null, queue = createQueue(), webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const live = createLive(auth, streamCheck);
@@ -117,9 +118,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
   const secrets = auth && db ? createSecrets({ db, access, record, file: keyFile, env: masterKey }) : null;
   if (keyFile || masterKey) auth?.keepIn?.(secrets?.own); // without a master key to make or use, two-step keys stay in their column
-  // where commands, files and git are: this server (the host workspace) until HOMEBOT_WORKSPACES=on
-  // shortcut: an environment switch for everyone, not for use before agents and files move too; #123 keeps the host for its owner
-  const spaces = given || createPlaces({ isolated: !!auth && process.env.HOMEBOT_WORKSPACES === 'on', secret: identityKey, envFor: envOf({ secrets, db }) });
+  // where commands, files and git are: each one's workspace, or this server (the host workspace, host-workspace.js)
+  const spaces = given || createPlaces({ isolated: !!auth && isolated, secret: identityKey, envFor: envOf({ secrets, db }) });
   // where a ticket's and a pipeline's git, tests and commands run, and the secrets its pipeline is given
   if (spaces.isolated) {
     const workFor = async (project, user) => {
@@ -368,6 +368,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     // Caddy replaces any client-sent X-Forwarded-For, so the first entry is the real peer
     const from = { address: addressOf(req), agent: req.headers['user-agent'] || '' };
     const b = await body(req, 4096, fail(413, 'That request is too large.')) || {};
+    if (action === 'join' && hostKept) throw fail(409, HOST_KEPT);
     if (action === 'invitation') return send(res, 200, await auth.invitation(b));
     if (action === 'two-step/start') return send(res, 200, await auth.startTwoStep(req.headers));
     // written once the password, code or link has proved good, and before anything is changed
@@ -435,7 +436,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   async function person(req, res, action, who) {
     const b = await body(req), id = String(b.id), parts = { live, workspace, tasks, pipelines, queue, apps, signin: spaced?.signin, stop: (user) => spaces.stop?.({ org: who.org, user }), owners: appOwners };
     await appOwners?.adopt();
-    if (action === 'restore') { await auth.restore(who, id); workspace.resumeFor?.(id); return send(res, 200, {}); }
+    if (action === 'restore') { if (hostKept) throw fail(409, HOST_KEPT); await auth.restore(who, id); workspace.resumeFor?.(id); return send(res, 200, {}); }
     const data = action === 'suspend' ? 'keep' : b.data;
     if (!['keep', 'hand', 'delete'].includes(data) || (action === 'data' && data === 'keep')) throw fail(400, 'Say what happens to what they owned.');
     // everything is checked before anything is done
@@ -481,6 +482,11 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     });
     get('/open-app', 'public', async ({ req, res, url }) => reply(res, await gate.open(url.searchParams, req.headers)));
   }
+  // for upgrade.js on this server, which must not move things under a working chat. Never by way of Caddy, which says who it is for.
+  get('/api/busy', 'public', ({ req, res }) => {
+    if (req.headers['x-forwarded-for']) throw fail(404, 'Not found.');
+    send(res, 200, { working: hub.active().map((c) => c.title) });
+  });
   // Caddy's /hooks/*, the one way in without signing in
   if (apps) post('/hook/:app/:token', 'public', async ({ req, res, params }) => send(res, 202, await apps.hooked(params.app, params.token, (await bytes(req, HOOK_BODY, 'A webhook call can carry up to 200 kB.')).toString('utf8'))));
   if (auth) {
@@ -519,14 +525,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     get('/api/people', 'people', async ({ res, who }) => {
       const { removed, ...found } = await auth.people(who);
       await appOwners?.adopt();
-      send(res, 200, { ...found, left: removed.map((p) => ({ ...p, owns: owned(p.id, { workspace, tasks, owners: appOwners }) })).filter((p) => p.owns) });
+      send(res, 200, { ...found, ...(hostKept ? { hostWorkspace: HOST_KEPT } : {}), left: removed.map((p) => ({ ...p, owns: owned(p.id, { workspace, tasks, owners: appOwners }) })).filter((p) => p.owns) });
     });
     for (const action of ['remove', 'suspend', 'restore', 'data']) post(`/api/people/${action}`, 'people', ({ req, res, who }) => person(req, res, action, who));
     post('/api/people/role', 'people', async ({ req, res, who }) => { const b = await body(req); await setRole(who, String(b.id), b.role); send(res, 200, {}); });
     post('/api/people/reset-link', 'people', async ({ req, res, who }) => send(res, 200, await auth.resetLink(who, String((await body(req)).id))));
     post('/api/people/reset-two-step', 'people', async ({ req, res, who }) => { const id = String((await body(req)).id); await auth.resetTwoStep(who, id); live.cut((it) => it.user === id); send(res, 200, {}); });
     post('/api/two-step/require', 'people', async ({ req, res, who }) => { await auth.requireTwoStep(who, (await body(req)).on); send(res, 200, {}); });
-    post('/api/invitations', 'people', async ({ req, res, who }) => send(res, 200, await auth.invite(who, await body(req))));
+    post('/api/invitations', 'people', async ({ req, res, who }) => { if (hostKept) throw fail(409, HOST_KEPT); send(res, 200, await auth.invite(who, await body(req))); });
     post('/api/invitations/cancel', 'people', async ({ req, res, who }) => { await auth.cancelInvitation(who, String((await body(req)).id)); send(res, 200, {}); });
   }
   if (teams) {
@@ -1187,6 +1193,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const masterKey = process.env.HOMEBOT_MASTER_KEY || '', masterKeyFile = keyFile();
   delete process.env.HOMEBOT_MASTER_KEY;
   const stateFile = process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json');
+  const had = fs.existsSync(stateFile); // asked before anything writes it
   const kept = await stored(db, DATABASE_URL, stateFile);
   // without SMTP_URL in .env, the organisation's secret of that name is the mail account
   const mailed = mail || (DATABASE_URL && await storedMail(db, createSecrets({ db, record: createAudit(db), file: masterKeyFile, env: masterKey }).own, setting('SMTP_FROM'))
@@ -1219,8 +1226,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const held = (name) => ({ file: path.join(state, name), initial: kept.board[name], keep: kept.tables?.keeper(name) });
   // nothing is downloaded or started until it is asked for
   const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url }) });
-  // agents run in workspaces once they are on; until then on this server
-  const spaced = !fake && DATABASE_URL && process.env.HOMEBOT_WORKSPACES === 'on' ? createSpaceAgents() : null;
+  // agents run in workspaces, except where the owner of an upgraded one-person install keeps the host's (and the stand-ins)
+  const hostKept = !fake && !!DATABASE_URL && await hostWorkspace(db, { had, env: process.env.HOMEBOT_WORKSPACES, record: createAudit(db) });
+  const isolated = !fake && !!DATABASE_URL && !hostKept;
+  const spaced = isolated ? createSpaceAgents() : null;
   const uploads = spaced ? SPACE_UPLOADS : process.env.AGENTS_UPLOADS || UPLOADS;
   const hub = createHub(spaced ? spaced.providers : fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone });
   if (store) { // new and changed chats are copied shortly after they go quiet
@@ -1285,7 +1294,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       // told, but the service itself works without them
       ...(fake ? {} : {
         web: { label: 'Web app', title: 'The web app is down', todo: 'Start it with: docker compose up -d reader', strikes: 2, run: responds(`http://127.0.0.1:${setting('READER_PORT') || 13000}/api/health`) },
-        ...(process.env.HOMEBOT_WORKSPACES === 'on' ? {} : { terminals: { label: 'Terminal server', title: 'The terminal server is down', todo: 'Start tmuxlab again on the server.', strikes: 2, run: responds(`http://${setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681'}/`, { any: true }) } }),
+        ...(isolated ? {} : { terminals: { label: 'Terminal server', title: 'The terminal server is down', todo: 'Start tmuxlab again on the server.', strikes: 2, run: responds(`http://${setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681'}/`, { any: true }) } }),
       }),
       backup: { label: 'Backups', title: 'Backup missed or failed', todo: 'Look at the backup’s log, then run a backup by hand.', run: lastBackup(path.join(config, 'backup-status.json')) },
       ...(DATABASE_URL ? { audit: { label: 'Audit log', title: 'The audit log check failed', todo: 'Keep the database as it is and run agents/audit-check.js to see which rows.', run: auditWhole(() => checkAudit(DATABASE_URL)) } } : {}),
@@ -1305,7 +1314,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       gauge('homebot_workspace_disk_bytes', {}, used.diskBytes);
     },
   });
-  const server = createServer({ queue, monitor, spaced, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
+  const server = createServer({ queue, monitor, spaced, isolated, hostKept, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
   // the days before turns were counted, once
   if (!fake) server.spend?.bringIn(() => usageHistory(3650, os.homedir(), opencode));
   if (DATABASE_URL && server.secrets) {

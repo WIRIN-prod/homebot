@@ -83,7 +83,7 @@ test('an empty database gets every table and one organisation, once, even when t
   const again = createDb(at);
   await again.ready();
   assert.equal((await owner(at, 'select 1 from orgs')).length, 1);
-  assert.deepEqual((await owner(at, 'select id from schema_migrations order by id')).map((r) => r.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+  assert.deepEqual((await owner(at, 'select id from schema_migrations order by id')).map((r) => r.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
   await again.close();
 });
 

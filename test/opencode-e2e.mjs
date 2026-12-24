@@ -125,6 +125,9 @@ async function stopService() {
 }
 
 fs.mkdirSync(CWD, { recursive: true });
+// a Homebot that was in use before keeps the host workspace, which this test works in
+fs.mkdirSync(path.join(HOME, '.config/homebot'), { recursive: true });
+fs.writeFileSync(path.join(HOME, '.config/homebot/workspace.json'), '{"projects":[],"sessions":[]}');
 fs.writeFileSync(path.join(HOME, '.gitconfig'), '[user]\n\tname = Test\n\temail = test@example.invalid\n');
 fs.writeFileSync(path.join(CWD, 'README.md'), '# Project\n');
 for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'start']]) execFileSync('git', args, { cwd: CWD });

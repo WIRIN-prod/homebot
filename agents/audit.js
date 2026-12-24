@@ -11,7 +11,7 @@ const NOT = false;
 export const ROUTES = {
   'GET /healthz': NOT, 'GET /readyz': NOT, 'GET /api/status': NOT,
   // apps' own addresses, webhooks, Caddy's question (whoIs records terminals itself)
-  '* /gate': NOT, 'GET /open-app': NOT, 'POST /hook/:app/:token': NOT, 'GET /auth': NOT,
+  '* /gate': NOT, 'GET /api/busy': NOT, 'GET /open-app': NOT, 'POST /hook/:app/:token': NOT, 'GET /auth': NOT,
   // signing in records itself: who is asking is known only part of the way through
   'GET /api/auth/state': NOT, 'POST /api/auth/login': 'auth.login', 'POST /api/auth/setup': 'auth.setup', 'POST /api/auth/logout': 'auth.logout',
   'POST /api/auth/invitation': NOT, 'POST /api/auth/join': 'invitation.join', 'POST /api/auth/forgot': 'password.forgot', 'POST /api/auth/reset': 'password.reset',

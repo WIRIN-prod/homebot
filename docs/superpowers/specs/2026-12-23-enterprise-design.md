@@ -659,3 +659,14 @@ What this note settles beyond the ticket titles, so no part is left between two 
   `HOMEBOT_WORKSPACES_AWAKE` (and `_AWAKE_TEAM` of one team's projects), and `HOMEBOT_WORKSPACE_ROOM_MB` of free memory
   to wake one; idle ones are put to sleep first, and a wait is given up after 2 minutes. Requests a minute per person:
   search 30, history 120, files 600, CSV exports 10, then 429 with `Retry-After`.
+- #123: `agents/host-workspace.js`, `agents/upgrade.js`, migration 019. Which side a Homebot is on is `orgs.host_workspace`,
+  said once at the first start: kept where `workspace.json` was already there and at most one person has an account,
+  else off (`HOMEBOT_WORKSPACES=on` still forces workspaces). While it is on, invitations, joining and restoring are
+  refused. **This changes step 1 to 5 of "Upgrade and way back":** the move is one command, `upgrade.js run`, with the
+  agent service stopped, and `upgrade.js back` returns to the host workspace (a version before accounts is still
+  `move-back.js` and the backup). It copies with `docker exec` as the server's owner, not through the manager, which
+  takes no host folders from anyone. Folders keep their place under the workspace's home (others under `outside/`);
+  settings files, git's worktree pointers, Claude's per-folder names and the database's folders follow. `GET /api/busy`
+  (the service's key, never by way of Caddy) says what is working. Escape tries: `test/escapes.mjs`, run by the
+  `workspaces` and `agents-real` stages. Not tried: a real OpenCode or Codex chat continued after the move (their
+  history is copied as it is, with the old folder names inside).

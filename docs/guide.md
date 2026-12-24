@@ -55,6 +55,8 @@ cp homebot-agents.service homebot-workspaces.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now homebot-workspaces homebot-agents
 ```
 
+A new install runs agents in [workspaces](#workspaces): install gVisor first.
+
 `homebot-workspaces` is the workspace manager, the one part of Homebot that talks to Docker: [Apps](#apps) need it running. It takes a fixed set of requests on `~/.config/homebot/manager.sock`, which only your user can open.
 
 - Git details, diffs and `!commands` work in the folders of your projects, chats and tickets. The agent service also accepts the top folder of the library itself: `DOCS_DIR`, which it reads from the repository's `.env`.
@@ -423,7 +425,7 @@ Optional, as their own steps before the agent service:
 
 The Prefect stack (`prefect/docker-compose.yml`) is not in these steps: restarting it would end the run that is deploying. After a change to it, restart it yourself.
 
-**These steps need the server itself** (Docker and `systemctl`), so they work with workspaces off, which is the default. With `HOMEBOT_WORKSPACES=on` they cannot run in a workspace, and the Pipelines screen says so under each. Keep workspaces off to keep this pipeline, or remove its deploy steps and run those commands on the server yourself after a merge, from the project's folder:
+**These steps need the server itself** (Docker and `systemctl`), so they work in the [host workspace](#the-host-workspace). They cannot run in a workspace, and the Pipelines screen says so under each. Keep the host workspace to keep this pipeline, or remove its deploy steps and run those commands on the server yourself after a merge, from the project's folder:
 
 ```bash
 git pull --ff-only && docker compose up -d --build --remove-orphans && (cd agents && npm ci) && systemctl --user restart homebot-workspaces homebot-agents
@@ -431,13 +433,13 @@ git pull --ff-only && docker compose up -d --build --remove-orphans && (cd agent
 
 ### With workspaces
 
-With [workspaces](#workspaces) on, the board and pipelines run in one too: a team project's in that project's own workspace, any other in the workspace of the project's owner (a ticket: of whoever started it, and only they can continue it).
+In [workspaces](#workspaces), the board and pipelines run in one too: a team project's in that project's own workspace, any other in the workspace of the project's owner (a ticket: of whoever started it, and only they can continue it).
 
 - **The project's folder must be in that workspace.** Clone it there, under `/home/homebot`, with a terminal; for a team project a team administrator does it at `/tmux/p/<project id>/`. The folder's path on the project must be the one in the workspace.
 - A ticket's worktrees, its steps, Homebot's own branch check, and a pipeline's clean copy, commands and logs are all there.
 - **A pipeline's commands get the project's stored secrets as environment variables**, by name, and their values are hidden in the logs. Model keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) are never given. Git uses the project's or the team's `GH_TOKEN`.
 - A workspace has no Docker, systemd or sudo and cannot reach this server. To deploy, have a step send the work to a machine that does the rest, with a deploy secret, for example over SSH to a public address or through your host's deploy command.
-- A ticket started before workspaces were turned on (or off) cannot be continued: add it again.
+- A ticket made on one side of [the move](#moving-into-a-workspace) is carried over by it; one begun in a workspace cannot be continued on the server.
 
 ## Tracing
 
@@ -477,9 +479,9 @@ Only so many agents, check runs and app builds run at once, for the server, each
 
 ## Workspaces
 
-A workspace is a container where one person's (or one team project's) commands run, with files, limits and network rules of its own. They are still being built: until then everything runs on the server as before and nothing needs setting up. (`HOMEBOT_WORKSPACES=on` sends agents, `!` commands, git, builds, terminals, files and settings to workspaces; it is for testing.)
+A workspace is a container where one person's (or one team project's) commands run, with files, limits and network rules of its own. Agents, terminals, `!` commands, git, builds, pipelines, files and settings all run in them. A new Homebot uses them from the start, so install gVisor first (see **Runtime** below). A Homebot that was in use before there were accounts keeps the [host workspace](#the-host-workspace) until you move out of it.
 
-- **Agent accounts in a workspace:** connect your own Claude or Codex account under **Account → Agent accounts**. The sign-in stays in your workspace and is used only for your chats; where there is more than one person it is off until an administrator allows it. Otherwise chats use an API key: a secret called `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, your own, your team's or the organisation's. Team and organisation keys never enter a workspace. OpenCode takes a key, not a sign-in. The chat says which account it uses. Chats from before workspaces can be read, not continued.
+- **Agent accounts in a workspace:** connect your own Claude or Codex account under **Account → Agent accounts**. The sign-in stays in your workspace and is used only for your chats; where there is more than one person it is off until an administrator allows it. Otherwise chats use an API key: a secret called `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, your own, your team's or the organisation's. Team and organisation keys never enter a workspace. OpenCode takes a key, not a sign-in. The chat says which account it uses. Chats from before accounts can be continued only after [moving into a workspace](#moving-into-a-workspace).
 - **Files and uploads:** the file browser and search show your workspace’s home, and a chat’s uploads land in `homebot-uploads` there. If you lead a team with projects, a list at the top of the file browser and of the settings screens switches between your workspace and each project’s.
 - **Set-up:** memory, rules, skills, MCP servers, plugins and OpenCode’s settings are each workspace’s own. An administrator (for everyone) or a team admin (for a team) can give shared rules and MCP servers under **Shared** (on a phone, **Shared with agents**). People see them and cannot change them; they reach agents in workspaces, and chats already open after a restart. Put no personal key in them: everyone they apply to can read the values.
 - **GitHub in a workspace:** its owner's own: `gh auth login` there, or a secret called `GH_TOKEN` (a person's; for a team project's board, the project's, else the team's). The server's own `gh` sign-in is never used.
@@ -488,6 +490,27 @@ A workspace is a container where one person's (or one team project's) commands r
 - **Checking real chats:** `test/stage.sh agents-real` runs all three agents in throwaway workspaces against a stand-in model.
 - **Disk:** 10 GB each. On XFS with project quotas the limit is hard. Elsewhere (ext4 too) it is measured every 5 minutes, and a workspace over it gets no new work.
 - **Other settings**, in `agents.env`: `HOMEBOT_WORKSPACE_NET` (default `10.215`, the first half of a /16 for their networks) and `HOMEBOT_WORKSPACE_DNS` (default: the DNS servers this machine uses).
+- **Checking the walls:** `test/stage.sh workspaces` and `test/stage.sh agents-real` also try to get out, from a terminal and from an agent in Auto: other workspaces' files, processes, keys and ports, the server, Docker, the database, the manager and Homebot's ports. Run them with `STAGE_WORKSPACE_RUNTIME=runsc` where gVisor is installed.
+
+### The host workspace
+
+If your Homebot was in use before accounts, the update keeps the **host workspace** on: agents, terminals and pipelines run on the server as before, with its folders, sign-ins and Docker. **Whatever runs there can read everything on the server**, so it is for one person only: nobody can be invited, restored or join while it is on. The update says so in the agent service's log, under **People**, and in the audit log.
+
+### Moving into a workspace
+
+To invite people, move your own work into a workspace. Do it when no chat, ticket or pipeline is running, with the workspace manager running and the agent service stopped:
+
+```sh
+cd ~/homebot-library
+node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js      # what it would do, and the space it needs
+systemctl --user stop homebot-agents
+node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js run
+systemctl --user start homebot-agents
+```
+
+`run` backs up the database, `~/.config/homebot`, `.env` and the version in use to `~/.config/homebot/backups/`, copies your project folders, Claude, Codex and OpenCode sign-ins, chats, memory, skills, settings and uploads into your workspace, checks that every file arrived, and switches the host workspace off. Nothing on the server is changed or removed. If it is interrupted, run it again. It does not copy `node_modules`, SSH keys, the GitHub CLI's sign-in or programs installed on the server, and pipeline steps that use Docker or `systemctl` cannot run afterwards; the command lists what it leaves.
+
+**Back:** stop the agent service, run `agents/upgrade.js back` the same way, and start it. It only works while you are the only person. What you did in the workspace meanwhile stays in the workspace. Running `run` again copies the server's files over once more; project folders the workspace already had are set aside under `before-upgrade-…` there, and the whole workspace is in the backup.
 
 ## Requirements
 
@@ -537,7 +560,7 @@ node --env-file="$HOME/.config/homebot/agents.env" agents/audit-check.js
 
 **Teams:** **Customize** → **Teams** (on a phone, **Settings** → **Teams**). An organisation administrator creates, renames and archives teams; they and each team's own **Team admin** add and remove its members and set their role (team admin, member or viewer). An archived team's members still read what it has but cannot change it. Removing a person takes them out of their teams.
 
-**Who sees what:** a project is your own, or a team’s (**Edit project** → **Who sees it**). A chat is private to whoever started it, also inside a team’s project, until they switch on **Share with the team, to read** (in its rename dialog); teammates can then read it, not write in it. Lists, search, notices and the Android app’s notices show only what you may see. An administrator sees every project but not other people’s chats. Chats started outside Homebot, known only from the agents’ own files, are the first administrator’s. The phone topic (ntfy) is the first administrator’s too; other people get their notices in the page and the Android app. Each team has its own [board](#board), and so has each person for their own projects: columns, types, limits, workflows and ticket numbers. A board's tickets and pipelines are seen by who sees their project; drafts in the workflow editor and the New ticket form are one person's. A run acts as whoever started or last set it going, and stops when they can no longer work in its project; only whose project it is, or who leads its team, edits its pipeline or gives the OK to deploy. An app is its maker’s, or the team’s when a chat in a team’s project made it; its runs, logs, versions, secrets and notices follow it (see [Access](#access)). A chat can be given only files the person sending uploaded. Without [workspaces](#workspaces), settings, memory, model providers, the terminal and the files on the server are not separated, and agents run on the server as one user, so this does not keep apart people who do not trust each other.
+**Who sees what:** a project is your own, or a team’s (**Edit project** → **Who sees it**). A chat is private to whoever started it, also inside a team’s project, until they switch on **Share with the team, to read** (in its rename dialog); teammates can then read it, not write in it. Lists, search, notices and the Android app’s notices show only what you may see. An administrator sees every project but not other people’s chats. Chats started outside Homebot, known only from the agents’ own files, are the first administrator’s. The phone topic (ntfy) is the first administrator’s too; other people get their notices in the page and the Android app. Each team has its own [board](#board), and so has each person for their own projects: columns, types, limits, workflows and ticket numbers. A board's tickets and pipelines are seen by who sees their project; drafts in the workflow editor and the New ticket form are one person's. A run acts as whoever started or last set it going, and stops when they can no longer work in its project; only whose project it is, or who leads its team, edits its pipeline or gives the OK to deploy. An app is its maker’s, or the team’s when a chat in a team’s project made it; its runs, logs, versions, secrets and notices follow it (see [Access](#access)). A chat can be given only files the person sending uploaded. With the [host workspace](#the-host-workspace) on there is only its owner.
 
 **Secrets:** **Customize** → **Secrets** (on a phone, **Settings** → **Secrets**) lists yours, and those of the teams, projects, apps and organisation you look after: who can use each and when it was last used. A value can be replaced or removed, never shown. A replaced one reaches a running app at its next use, and chats, runs and commands started after it. Values are encrypted in the database with `master.key` (in `~/.config/homebot`, or `HOMEBOT_MASTER_KEY` / `HOMEBOT_MASTER_KEY_FILE`). **Keep a copy of that key somewhere else: without it the stored secrets are lost.** An organisation secret called `SMTP_URL` is the mail account when `.env` has none (restart the agent service after adding it).
 
@@ -551,7 +574,7 @@ node --env-file="$HOME/.config/homebot/agents.env" agents/audit-check.js
 
 **Inviting people and resetting passwords:** an administrator opens **Customize** → **People** (on a phone, **Settings** → **People**), writes an email address, picks a role and presses **Invite**. The link works once, for 7 days, and can be cancelled. **Forgot your password?** on the sign-in page mails a link that works once, for an hour, and using it ends that person's sessions. Mail needs `SMTP_URL` (and `SMTP_FROM`) in `.env`, then a restart of the agent service; links start with the first address in `HOMEBOT_SITES`, or `HOMEBOT_URL`. Without mail, **Invite** and **Reset link** show a link to copy and pass on.
 
-**Roles:** an **Administrator** can do everything. A **Member** works in their own and their teams' projects: chats, terminals, tickets, apps and files. A **Viewer** only looks: they read what their teams have and their own earlier work, and change nothing, whatever a team makes them. A **Team admin** (set under **Teams**) also manages that team. Only an administrator invites people, makes teams, changes model providers, and changes MCP servers, plugins and settings that apply to everyone. Pick another role beside a person under **People**; it counts from their next action, and what a new viewer had running stops. Without [workspaces](#workspaces), agents, terminals and the file library run as one server user, so invite only people you trust with this server.
+**Roles:** an **Administrator** can do everything. A **Member** works in their own and their teams' projects: chats, terminals, tickets, apps and files. A **Viewer** only looks: they read what their teams have and their own earlier work, and change nothing, whatever a team makes them. A **Team admin** (set under **Teams**) also manages that team. Only an administrator invites people, makes teams, changes model providers, and changes MCP servers, plugins and settings that apply to everyone. Pick another role beside a person under **People**; it counts from their next action, and what a new viewer had running stops. With the [host workspace](#the-host-workspace) on, nobody can be invited.
 
 **Updating to the version with the workspace manager:** before anything else, copy `agents/homebot-workspaces.service` and the new `agents/homebot-agents.service` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now homebot-workspaces`. Apps cannot be changed, woken or stopped until it runs.
 

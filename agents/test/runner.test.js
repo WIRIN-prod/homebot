@@ -124,7 +124,7 @@ test('nothing else in the agent service runs a user’s command or git', () => {
   const INSIDE = ['runner.js', 'places.js', 'git.js', 'folder.js', 'build.js', 'terminal.js', 'branch-check.js', 'pipeline-run.js', 'pipeline-git.js'];
   const LEFT = {
     'codex.js': '#119', 'opencode-server.js': '#119', 'helpers.js': '#119', 'config.js': '#121',
-    'app-ops.js': 'the manager’s own', 'workspaces.js': 'the manager’s own', 'fake.js': 'stand-ins', 'fake-apps.js': 'stand-ins',
+    'app-ops.js': 'the manager’s own', 'workspaces.js': 'the manager’s own', 'fake.js': 'stand-ins', 'fake-apps.js': 'stand-ins', 'upgrade.js': 'the server owner’s own command, never for a request',
   };
   // what may still be imported: none of these runs anything
   const ALLOWED = [/^import \{ saveUpload, uploaded \} from '\.\/folder\.js';/];

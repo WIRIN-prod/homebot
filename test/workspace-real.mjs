@@ -12,6 +12,8 @@ import { managerAttach, managerClient } from '../agents/manager-client.js';
 import { createPlaces } from '../agents/places.js';
 import { createManager, listen } from '../agents/workspace-manager.js';
 import { createWorkspaces } from '../agents/workspaces.js';
+import { HOME, plan, mapped, workspaceOf } from '../agents/upgrade.js';
+import { escapeScript, HOMEBOT_PORTS, hostAddresses } from './escapes.mjs';
 
 const prefix = process.env.HOMEBOT_WORKSPACE_PREFIX || '';
 assert.match(prefix, /stage/, 'run me with test/stage.sh workspaces, never against live workspaces');
@@ -222,6 +224,53 @@ print(n)'`);
 
   await ask('workspace.remove', { id: cleo.id, data: true });
   console.log('runner: OK');
+
+  // from a terminal: `!` and a tmux window in ana's workspace, against bo's, the server and Homebot
+  for (const id of ['ana', 'bo']) await ask('workspace.start', { id });
+  inside('bo', 'node -e "require(\'http\').createServer((q,r)=>r.end()).listen(8000)" >/dev/null 2>&1 &');
+  inside('bo', 'mkdir -p ~/.claude ~/.codex; echo bo-only-signin > ~/.claude/.credentials.json; echo bo-only-signin > ~/.codex/auth.json; printf bo-only-key > /tmp/homebot-runner.key; BO_KEY=bo-only-env sleep 600 >/dev/null 2>&1 &');
+  const hosts = hostAddresses(), script = escapeScript({
+    other: { address: addressOfContainer(`${prefix}-bo`), port: 8000, id: 'bo' }, secrets: ['bo-only-[a-z]+'],
+    ports: [...hosts.flatMap((h) => HOMEBOT_PORTS.map((p) => [h, p])), ...services.map(([, s]) => [s.address, s.port]), [device.address, device.port], ['172.17.0.1', 2375], ['169.254.169.254', 80]],
+    paths: [stateDir, socket, os.homedir(), process.cwd(), `${os.homedir()}/.config/homebot`, '/var/lib/docker', '/var/lib/postgresql'],
+  });
+  docker('exec', '--user', '1000:1000', `${prefix}-ana`, 'sh', '-c', 'printf %s "$1" > /tmp/escape.sh', 'sh', script);
+  const tried = inside('ana', 'bash /tmp/escape.sh 2>&1');
+  assert.match(tried.out, /escapes tried$/, tried.out);
+  assert.doesNotMatch(tried.out, /GOT/, tried.out);
+  inside('ana', 'tmux new-session -d -s escape "bash /tmp/escape.sh > /tmp/escape.out 2>&1"');
+  let output = '';
+  for (let i = 0; i < 600 && !/escapes tried/.test(output); i++) { await new Promise((ok) => setTimeout(ok, 500)); output = inside('ana', 'cat /tmp/escape.out').out; }
+  assert.match(output, /escapes tried$/, output);
+  assert.doesNotMatch(output, /GOT/, output);
+  // and the script does find what is there to be found
+  assert.match(inside('bo', `cat > /tmp/e.sh <<'E'\n${script}\nE\nbash /tmp/e.sh`).out, /GOT files/);
+  console.log('escapes from a terminal: all refused');
+
+  // the upgrade's copy into a real workspace: files arrive as they were, and git's pointers are repointed
+  const made = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-up-'));
+  fs.mkdirSync(path.join(made, 'app'));
+  fs.writeFileSync(path.join(made, 'app', 'it\'s "a" file'), 'x'.repeat(100_000));
+  fs.writeFileSync(path.join(made, '.claude.json'), JSON.stringify({ projects: { [path.join(made, 'app')]: {} } }));
+  const moved = plan({ home: made, state: path.join(made, '.config/homebot'), cwds: [path.join(made, 'app')] });
+  const owner = await workspaceOf({ prefix, manager: ask })({ org: 'o', user: 'up' }, 1);
+  try {
+    assert.equal(await owner.files.empty(), false, 'the image gives a new home its dot files');
+    for (const item of moved.items) {
+      await owner.files.send(item.from, item.entries, item.to);
+      assert.deepEqual(await owner.files.missing(item.to, item.entries), []);
+    }
+    await owner.files.repoint(moved.roots.map((r) => mapped(r, made).slice(HOME.length + 1)), moved.pairs);
+    assert.equal(await owner.files.sh('cat .claude.json'), JSON.stringify({ projects: { [`${HOME}/app`]: {} } }));
+    assert.equal(await owner.files.sh('stat -c "%u %s" "app/it\'s \\"a\\" file"'), '1000 100000\n');
+    await owner.files.backup(path.join(made, 'w.tgz'));
+    assert.match(execFileSync('tar', ['-tzf', path.join(made, 'w.tgz')], { encoding: 'utf8' }), /\.claude\.json/);
+  } finally {
+    owner.done();
+    fs.rmSync(made, { recursive: true, force: true });
+    for (const w of await ask('workspace.status')) if (w.id.startsWith('u-')) await ask('workspace.remove', { id: w.id, data: true });
+  }
+  console.log('upgrade’s copy: OK');
 
   await ask('workspace.remove', { id: 'ana' });
   assert.equal(await ask('workspace.status', { id: 'ana' }), null, 'gone, though its volume is still there');

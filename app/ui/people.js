@@ -2,8 +2,9 @@
 
 // Who has an account, and who is invited. For an organisation administrator; anyone else is told so.
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { Copy, Trash2 } from 'lucide-react';
+import { CircleAlert, Copy, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -83,14 +84,14 @@ export default function People({ onAsk }) {
 
   if (!data) return error ? <Problem>{error}</Problem> : <Rows/>;
   return <div className="flex flex-col gap-2">
-    <form onSubmit={invite} className="rounded-xl border bg-card p-4 shadow-xs">
+    {data.hostWorkspace ? <Alert><CircleAlert/><AlertTitle>Invitations are off</AlertTitle><AlertDescription>{data.hostWorkspace}</AlertDescription></Alert> : <form onSubmit={invite} className="rounded-xl border bg-card p-4 shadow-xs">
       <FieldGroup className="gap-3">
         <Field><FieldLabel htmlFor="invite-email">Invite by email</FieldLabel><Input id="invite-email" type="email" autoComplete="off" required value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}/></Field>
         <Field><FieldLabel htmlFor="invite-role">Role</FieldLabel>
           <Select value={form.role} onValueChange={(role) => setForm((f) => ({ ...f, role }))} items={ROLES}><SelectTrigger id="invite-role" className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}</SelectGroup></SelectContent></Select></Field>
         <Button type="submit" className="self-end" disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}Invite</Button>
       </FieldGroup>
-    </form>
+    </form>}
     <Problem>{error || sent?.problem}</Problem>
     {sent && (sent.mailed ? <Muted>Link mailed to {sent.to}.</Muted> : <div className="flex flex-col gap-2 rounded-xl border bg-card p-4 shadow-xs">
       <Muted>Pass this link to {sent.to}. It works once.</Muted>

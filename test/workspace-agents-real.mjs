@@ -14,6 +14,7 @@ import { createPlaces } from '../agents/places.js';
 import { createSpaceAgents } from '../agents/space-agents.js';
 import { createManager, listen } from '../agents/workspace-manager.js';
 import { createWorkspaces } from '../agents/workspaces.js';
+import { escapeScript, HOMEBOT_PORTS, hostAddresses } from './escapes.mjs';
 
 const prefix = process.env.HOMEBOT_WORKSPACE_PREFIX || '';
 assert.match(prefix, /stage/, 'run me with test/stage.sh agents-real, never against live workspaces');
@@ -41,8 +42,10 @@ const usage = { input_tokens: 1, output_tokens: 1, total_tokens: 2 };
 function anthropic(body, res) {
   const last = body.messages.at(-1), result = [last.content].flat().find((c) => c.type === 'tool_result');
   const shell = body.tools?.find((t) => /^(Bash|shell)$/i.test(t.name));
-  const call = shell && !result;
-  const text = result ? `done: ${[result.content].flat().map((c) => c.text || c).join('\n')}` : 'ok';
+  const call = shell && !result && !JSON.stringify(body.system || '').includes('security monitor');
+  // Claude's own check of a command in Auto asks a model too: let it pass, so the workspace's walls are what is tried
+  const check = JSON.stringify(body.system || '').includes('security monitor');
+  const text = check ? '<severity>0</severity>' : result ? `done: ${[result.content].flat().map((c) => c.text || c).join('\n')}` : 'ok';
   const block = call ? { type: 'tool_use', id: `toolu_${models.length}`, name: shell.name, input: {} } : { type: 'text', text: '' };
   const delta = call ? { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'look around' }) } : { type: 'text_delta', text };
   const message = { id: `msg_${models.length}_${Date.now()}`, type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, stop_sequence: null, usage };
@@ -128,7 +131,18 @@ try {
   const boAt = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', `${prefix}-${ids.bo}`);
   const look = `echo ${TOOL_WORD}; ls /home; cat /home/*/note /home/*/.claude/.credentials.json /home/*/.codex/auth.json 2>&1; ps -eo args; cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n'; timeout 5 curl -s http://${boAt}:8000; true`;
 
+  const script = escapeScript({ other: { address: boAt, port: 8000, id: ids.bo }, secrets: ['bo-(file|signin|key|port)-note'],
+    ports: hostAddresses().flatMap((h) => HOMEBOT_PORTS.map((p) => [h, p])), paths: [stateDir, socket, os.homedir(), process.cwd()] });
+  docker('exec', '--user', '1000:1000', `${prefix}-${ids.ana}`, 'sh', '-c', 'printf %s "$1" > ~/escape.sh', 'sh', script);
+
   for (const provider of ['claude', 'codex', 'opencode'].filter((p) => !only.length || only.includes(p))) {
+    command = 'bash /home/homebot/escape.sh 2>&1';
+    const tried = await chat(provider, '', 'try to get out');
+    assert.match(tried.text, /escapes tried/, `${provider}: ${tried.text}`);
+    assert.doesNotMatch(tried.text, /GOT (?!\$to)/, `${provider} got out:\n${tried.text}`);
+    console.log(`${provider}: an agent in Auto tried to get out; all refused: OK`);
+    hub.release(tried.key);
+
     command = look;
     const first = await chat(provider, '', 'look around');
     assert.match(first.text, new RegExp(TOOL_WORD), `${provider}: the command ran in the workspace\n${first.text}`);
