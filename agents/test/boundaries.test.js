@@ -28,7 +28,7 @@ const PUBLIC = ['* /gate', 'GET /open-app', 'POST /hook/:app/:token', 'GET /auth
 const OWN = [
   // lists, cut to what the person sees
   'GET /api/workspace', 'GET /api/chats', 'GET /api/chats/search', 'GET /api/notices', 'GET /api/tasks', 'GET /api/apps', 'GET /api/apps/overview',
-  'GET /api/teams', 'GET /api/pipelines', 'GET /api/build', 'GET /api/git',
+  'GET /api/teams', 'GET /api/pipelines', 'GET /api/build', 'GET /api/git', 'GET /api/secrets',
   // your own account, and your own organisation's people and teams
   'GET /api/account', 'GET /api/two-step', 'POST /api/account/name', 'POST /api/account/sessions/end-others', 'GET /api/people', 'POST /api/two-step/require', 'POST /api/teams', 'POST /api/invitations',
   // your own project list, upload, and the drafts beside a form
@@ -71,6 +71,8 @@ const SENDS = {
   'POST /api/schedules': (v) => ({ remove: v.schedule }),
   'POST /api/sessions': (v) => ({ chat: v.chat }),
   'POST /api/uploads': () => ({}),
+  'POST /api/secrets': (v) => ({ ...v.secret, value: 'taken' }),
+  'POST /api/secrets/remove': (v) => v.secret,
   // their own list, with the other's project written into it
   'POST /api/projects': (v, mine) => ({ projects: [...mine, project(v.project, v.cwd)] }),
 };
@@ -130,8 +132,9 @@ async function belongings(s) {
   const signIn = (await s.json(s.ann, '/api/account')).sessions[0].id;
   const invitation = (await s.json(s.admin, '/api/people')).invitations[0].id;
   assert.ok(invited && signIn && invitation);
-  const ann = { ...await make(s.ann, 'annp', undefined, 'ann'), signIn, invitation };
-  const red = { ...await make(s.admin, 'redp', s.red, 'red'), signIn, invitation };
+  const ann = { ...await make(s.ann, 'annp', undefined, 'ann'), signIn, invitation, secret: { kind: 'person', owner: s.ann.id, name: 'zqannsecret' } };
+  const red = { ...await make(s.admin, 'redp', s.red, 'red'), signIn, invitation, secret: { kind: 'team', owner: s.red, name: 'zqredsecret' } };
+  for (const [by, { secret }] of [[s.ann, ann], [s.admin, red]]) assert.equal(await s.status(by, '/api/secrets', { ...secret, value: 'kept' }), 200);
   await s.workspace.saved();
   return { ann, red };
 }
@@ -152,6 +155,7 @@ async function held(s, { ann, red }) {
     teams: await s.sql('select t.id, t.name, m.user_id, m.role from teams t left join team_members m on m.team_id = t.id where t.id = $1 order by m.user_id', [s.red]),
     signIns: await s.sql('select count(*)::int as n from auth_sessions where user_id = $1', [s.ann.id]),
     invitations: await s.sql("select id, email, role from invitations where email = 'zqinvited@example.test'"),
+    secrets: await s.sql('select kind, owner, name, updated from secrets order by name'),
     appRows: await s.sql('select id, user_id, team_id, shared from apps where id = any($1) order by id', [[ann.app, red.app]]),
   }));
 }
