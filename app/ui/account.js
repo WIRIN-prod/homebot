@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import AgentAccounts from './agent-accounts';
 import { Problem, Row, Rows } from './forms';
 import TwoStep from './two-step';
 import { agentApi, ago } from '../../lib/chat';
@@ -54,6 +55,7 @@ export default function Account({ onAsk }) {
     </form>
     <Heading>Two-step sign-in</Heading>
     <TwoStep onAsk={onAsk}/>
+    <AgentAccounts heading={Heading}/>
     <Heading>Signed in</Heading>
     {data.sessions.map((s) => <Row key={s.id}>
       <div className="min-w-0 flex-1"><div className="truncate font-medium">{device(s.agent)}</div>

@@ -53,7 +53,7 @@ export function stepOptions(setup, servers = () => ({})) {
 }
 
 // the deny rules for Bash that reach a chat, from your settings, the folder's and a board step's blocked tools
-function bashDenies(home, cwd, setup) {
+export function bashDenies(home, cwd, setup) {
   const files = [...(setup?.ownSettings === false ? [] : [path.join(home, '.claude/settings.json')]),
     path.join(cwd, '.claude/settings.json'), path.join(cwd, '.claude/settings.local.json'), '/etc/claude-code/managed-settings.json'];
   const written = files.flatMap((f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')).permissions?.deny || []; } catch { return []; } });
@@ -228,9 +228,21 @@ export function memorySettings(home) {
 // commands that say they do not work through the SDK, were removed or renamed, are for server-launched sessions only, or change what only the terminal shows
 const HIDDEN_COMMANDS = new Set(['focus', 'fast', 'agents', 'extra-usage', '__remote-workflow', 'workflow-launch-exec', 'color', 'heapdump']);
 
-export function claudeProvider(sdk, { home = os.homedir() } = {}) {
+// what a chat started in `cwd` takes from files: the Bash deny rules, the MCP servers to pick from, memory and commands
+export const claudeSetup = (home, cwd, setup) => ({ denies: bashDenies(home, cwd, setup), mcp: setup && Array.isArray(setup.mcp) ? claudeMcp(home, cwd) : {}, memory: memorySettings(home), commands: projectCommands(home, cwd) });
+
+// `machine(cwd, setup, owner)`: where Claude runs when that is not this server (space-agents.js): the SDK options that
+// start it there, how it starts Homebot's tools, what its files there say, and `done` for when it is closed
+export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}) {
   const load = async () => sdk || (sdk = await import('@anthropic-ai/claude-agent-sdk'));
-  const base = (cwd) => ({ cwd, settingSources: ['user', 'project', 'local'], settings: memorySettings(home), systemPrompt: { type: 'preset', preset: 'claude_code' } });
+  const here = (cwd, setup) => ({
+    options: {}, done() {},
+    tools: (terminal, kind) => ({ type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv({ ...terminal, kind }) }),
+    denies: (command) => denied(bashDenies(home, cwd, setup), command),
+    mcp: () => claudeMcp(home, cwd), memory: memorySettings(home), commands: () => projectCommands(home, cwd),
+  });
+  const on = async (cwd, setup, owner) => (machine ? machine(cwd, setup, owner) : here(cwd, setup));
+  const base = (cwd, at) => ({ cwd, settingSources: ['user', 'project', 'local'], settings: at.memory, systemPrompt: { type: 'preset', preset: 'claude_code' }, ...at.options });
   // the history id of the message before `itemId`'s, '' when there is none
   const uuidOf = (itemId) => String(itemId).split(':')[1] || '';
   return {
@@ -276,23 +288,25 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       return [...items.values()];
     },
     // like the catalog: a process that is never sent a message, so asking costs nothing
-    async usage() {
+    async usage(owner) {
       const { query } = await load();
+      const at = await on(home, null, owner);
       let end;
       async function* silent() { await new Promise((r) => { end = r; }); }
-      const q = query({ prompt: silent(), options: { cwd: os.homedir(), settingSources: [] } });
+      const q = query({ prompt: silent(), options: { cwd: home, settingSources: [], ...at.options } });
       const timer = setTimeout(() => q.close?.(), 30_000);
       // the SDK marks this call experimental: if an update renames it, the bar says it can't read usage
       try { return claudeLimits(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })); }
-      finally { clearTimeout(timer); end?.(); q.close?.(); }
+      finally { clearTimeout(timer); end?.(); q.close?.(); at.done(); }
     },
     // asks a process that is never sent a message what it offers in this folder
-    async catalog(cwd) {
+    async catalog(cwd, owner) {
       const { query } = await load();
+      const at = await on(cwd, null, owner);
       let end;
       async function* silent() { await new Promise((r) => { end = r; }); }
       // your settings only: nothing of the folder runs before a message is sent to it
-      const q = query({ prompt: silent(), options: { ...base(cwd), settingSources: ['user'] } });
+      const q = query({ prompt: silent(), options: { ...base(cwd, at), settingSources: ['user'] } });
       const timer = setTimeout(() => q.close?.(), 60_000);
       try {
         const [models, commands] = await Promise.all([q.supportedModels(), q.supportedCommands()]);
@@ -302,9 +316,9 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
           // "Default" is a real model: name it, so the box says which one is answering
           models: models.map((m) => { const real = m.value === 'default' && models.find((x) => x.value !== 'default' && x.resolvedModel && x.resolvedModel === m.resolvedModel)?.displayName;
             return { value: m.value === 'default' ? '' : m.value, label: real ? `${real} (default)` : m.displayName, short: real || m.displayName, efforts: m.supportedEffortLevels || [] }; }),
-          commands: [...listed, ...projectCommands(home, cwd).filter((p) => !listed.some((c) => c.name === p.name))],
+          commands: [...listed, ...at.commands().filter((p) => !listed.some((c) => c.name === p.name))],
         };
-      } finally { clearTimeout(timer); end?.(); q.close?.(); }
+      } finally { clearTimeout(timer); end?.(); q.close?.(); at.done(); }
     },
     async fork(id, before, cwd) {
       const { forkSession, getSessionMessages } = await load();
@@ -318,8 +332,10 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       }
       return (await forkSession(id, { dir: cwd, ...(upTo ? { upToMessageId: upTo } : {}) })).sessionId;
     },
-    async open({ id, cwd, mode, model, effort, kind, setup, uploads, terminal, emit, ask }) {
+    async open({ id, cwd, mode, model, effort, kind, setup, uploads, terminal, owner, emit, ask }) {
       const { query } = await load();
+      const at = await on(cwd, setup, owner);
+      if (at.account) emit({ type: 'account', label: at.account });
       const queue = []; let wake = null, closed = false;
       async function* input() {
         for (;;) {
@@ -341,11 +357,11 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         if (reply.decision === 'deny') return { behavior: 'deny', message: reply.message ? `The user said no: ${reply.message}` : 'The user said no.' };
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
-      const own = stepOptions(setup, () => claudeMcp(home, cwd));
-      const q = query({ prompt: input(), options: { ...base(cwd), ...own, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-        ...(terminal ? { mcpServers: { ...own.mcpServers, homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv({ ...terminal, kind }) } }, allowedTools: [...(own.allowedTools || []), ...allowed(['terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES])] } : {}),
+      const own = stepOptions(setup, at.mcp);
+      const q = query({ prompt: input(), options: { ...base(cwd, at), ...own, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+        ...(terminal ? { mcpServers: { ...own.mcpServers, homebot: at.tools(terminal, kind) }, allowedTools: [...(own.allowedTools || []), ...allowed(['terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES])] } : {}),
         permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
-        extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}), ...(kind === 'workflow' ? WORKFLOW_CHAT : kind === 'ticket' ? TICKET_CHAT : {}) } });
+        extraArgs: { 'thinking-display': 'summarized' }, ...(uploads && !machine ? { additionalDirectories: [uploads] } : {}), ...(kind === 'workflow' ? WORKFLOW_CHAT : kind === 'ticket' ? TICKET_CHAT : {}) } });
       const read = claudeReader(emit);
       // was this turn refused because the plan's limit is used up?
       let refused = null, limited = false;
@@ -373,7 +389,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         } catch (e) { if (!closed) emit({ type: 'closed', error: e.message }); }
       })();
       return {
-        denies: (command) => denied(bashDenies(home, cwd, setup), command),
+        denies: at.denies,
         send(text, files) {
           const uuid = crypto.randomUUID();
           const images = imageFiles(files).map((f) => ({ type: 'image', source: { type: 'base64', media_type: IMAGES[path.extname(f).toLowerCase()], data: fs.readFileSync(f).toString('base64') } }));
@@ -398,7 +414,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         },
         setMode: (mode) => (kind === 'ticket' ? Promise.resolve() : q.setPermissionMode(PERMISSION[mode])), // the running turn follows it too; the ticket chat stays read-only
         stop: () => q.interrupt().catch(() => {}),
-        close() { closed = true; wake?.(); q.close?.(); },
+        close() { closed = true; wake?.(); q.close?.(); at.done(); },
       };
     },
   };

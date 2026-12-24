@@ -15,7 +15,7 @@ export const taskKey = (key) => crypto.createHmac('sha256', key).update('task-fl
 export const runKey = (key, task, run) => crypto.createHmac('sha256', key).update(`run:${task}:${run}`).digest('hex');
 // where the programs in the Docker network reach this endpoint; empty when it is not set up
 export const askUrl = () => (process.env.ASK_BIND && process.env.ASK_KEY ? `http://${process.env.ASK_BIND}:${Number(process.env.ASK_PORT) || 7692}` : '');
-// run(prompt, model, system): the answer (helpers.js)
+// run(prompt, model, system, app): the answer (helpers.js), with the account of whoever `app` is (none for the shared key)
 // `legacy`: whether an app from before apps had keys of their own is still there to use the shared one
 export function createAskServer({ key, run, tasks = null, pipelines = null, apps = null, legacy = () => true }) {
   if (!key || key.length < 16) throw new Error('ASK_KEY must be at least 16 characters.');
@@ -61,7 +61,7 @@ export function createAskServer({ key, run, tasks = null, pipelines = null, apps
         try { apps.useClaude(asking); }
         catch (e) { return reply(res, e.status || 500, { error: e.message }); }
       }
-      try { reply(res, 200, { text: await run(b.prompt, model, b.system) }); }
+      try { reply(res, 200, { text: await run(b.prompt, model, b.system, asking || undefined) }); }
       catch (e) { reply(res, e.setup ? 409 : 502, { error: e.setup ? e.message : `No answer from the model: ${String(e.message).slice(0, 200)}` }); }
     });
   });

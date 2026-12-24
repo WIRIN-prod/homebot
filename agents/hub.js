@@ -76,7 +76,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const unattended = (chat) => askless.some((f) => f(chat.key));
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
-  const snapshot = (items, chat) => ({ type: 'snapshot', ...page(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
+  const snapshot = (items, chat) => ({ type: 'snapshot', ...page(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask', ...(chat?.account ? { account: chat.account } : {}) });
   const askList = (chat) => tell(chat.key, { type: 'asks', asks: [...chat.asks.values()].map((a) => a.ask) });
 
   async function info(key) {
@@ -107,7 +107,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     const now = await version(key);
     const cached = read.get(key);
     if (cached && now && cached.version === now) return cached.items;
-    const copy = now !== '' && await db('load', key, now ?? undefined);
+    let copy = now !== '' && await db('load', key, now ?? undefined);
+    if (copy && now === undefined && !copy.length) copy = null; // kept before its first reply ended: the agent has it
     if (copy) { remember(key, now, copy); return copy; }
     const [provider, id] = split(key);
     const items = await provider.history(id);
@@ -121,6 +122,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     await info(key);
     return history(key);
   };
+
+  // for agents that do not read their files at every look (workspaces): what was said is kept as each reply ends
+  function keep(chat) {
+    const items = [...chat.items.values()];
+    info(chat.key).then((meta) => db('save', chat.key, { ...meta, cwd: chat.cwd }, 'kept', items)).catch((e) => console.error(`copying ${chat.key}: ${e.message}`));
+  }
 
   function settle(chat) {
     chat.working = false;
@@ -225,6 +232,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           identified?.(chat.key);
           return;
         }
+        if (event.type === 'account') chat.account = event.label; // which account pays, shown with the chat
         if (event.type === 'limit') { chat.limit = { resets: event.resets }; return; }
         if (event.type === 'failed') { chat.failed = event.error; return; } // the turn ended in an error, said in its notes
         if (event.type === 'item') chat.items.set(event.item.id, { ...event.item });
@@ -242,6 +250,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
             if (limit && steered.length) { chat.queue.unshift(...steered); queueList(chat); }
             const step = unattended(chat); // asked first: an ender may finish the step
             for (const fn of enders) fn(chat.key, limit, failed);
+            if (providers[chat.provider].copies) keep(chat);
             // what is queued would only be refused too: it waits and follows the next reply
             if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
             if (!limit) tellPage(chat, 'done'); // also when it is open somewhere: the page knows whether you are looking
@@ -283,7 +292,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     known.catch(() => {});
     chat.opened = wanted(chat);
     const gen = chat.gen;
-    const opened = providers[chat.provider].open({ id, cwd: chat.cwd, mode: chat.mode, model: chat.model, effort: chat.effort, kind: chat.kind, setup: chat.setup, uploads, ...(bridge ? { terminal: { ...bridge, key: chat.pass, term: chat.tid } } : {}), ...handlers(chat, identified) })
+    const opened = providers[chat.provider].open({ id, cwd: chat.cwd, mode: chat.mode, model: chat.model, effort: chat.effort, kind: chat.kind, setup: chat.setup, uploads, ...(chat.owner ? { owner: chat.owner } : {}), ...(bridge ? { terminal: { ...bridge, key: chat.pass, term: chat.tid } } : {}), ...handlers(chat, identified) })
       .then((session) => { if (gen === chat.gen) chat.session = session; else session.close(); }, (e) => { identified(null, e.message); throw fail(502, e.message); });
     return { opened, known };
   }
@@ -317,6 +326,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
 
   return {
     providers: Object.keys(providers),
+    // an agent's chats as the database keeps them
+    kept: async (provider) => (await db('listed', provider)) || [],
     info,
     use(lookup) { known = lookup; },
     onEnd(fn) { enders.push(fn); },
@@ -379,8 +390,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       // newest conversation first, by when it began: rows never move just because you opened one
       return { chats: [...chats.values()].sort((a, b) => b.created - a.created), errors };
     },
-    async create({ provider, cwd, text, files, mode, model, effort, kind, setup }) {
+    async create({ provider, cwd, text, files, mode, model, effort, kind, setup, owner }) {
       const chat = blank(provider, cwd, mode, model, effort, kind, setup);
+      chat.owner = owner; // whose it is, before there is a chat to look that up by
       const { opened, known } = connect(chat);
       await opened;
       chat.session.send(text, files);
@@ -462,12 +474,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       return made ? `${name}:${made}` : '';
     },
     // asked at most once a minute, however many screens are open
-    usage(provider, fresh = false) {
+    usage(provider, fresh = false, owner = undefined) {
       if (!providers[provider]) throw fail(400, 'Unknown agent.');
-      const hit = !fresh && usages.get(provider);
+      const at = `${provider}\n${owner?.by || ''}`, hit = !fresh && usages.get(at);
       if (hit && Date.now() - hit.at < 60_000) return hit.value;
-      const value = providers[provider].usage().catch((e) => { usages.delete(provider); throw fail(502, e.message); });
-      usages.set(provider, { at: Date.now(), value });
+      const value = providers[provider].usage(owner).catch((e) => { usages.delete(at); throw e.status ? e : fail(502, e.message); });
+      usages.set(at, { at: Date.now(), value });
       return value;
     },
     // skills and plugins again in every running agent, without restarting any
@@ -480,12 +492,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       }
       return done;
     },
-    catalog(provider, cwd) {
+    catalog(provider, cwd, owner = undefined) {
       if (!providers[provider]) throw fail(400, 'Unknown agent.');
-      const at = `${provider}\n${cwd}`, hit = catalogs.get(at);
+      const at = `${provider}\n${cwd}\n${owner?.by || ''}`, hit = catalogs.get(at);
       // a provider that reads its own config afresh is asked every time, so a changed config shows
       if (hit && !providers[provider].uncached && Date.now() - hit.at < 300_000) return hit.value;
-      const value = providers[provider].catalog(cwd).catch((e) => { catalogs.delete(at); throw fail(502, e.message); });
+      const value = providers[provider].catalog(cwd, owner).catch((e) => { catalogs.delete(at); throw e.status ? e : fail(502, e.message); });
       catalogs.set(at, { at: Date.now(), value });
       return value;
     },
@@ -532,7 +544,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     keyed(given) {
       const hash = (s) => crypto.createHash('sha256').update(s).digest(), wanted = hash(given || '');
       const chat = [...live.values()].find((c) => crypto.timingSafeEqual(hash(c.pass), wanted));
-      return chat && { key: chat.key, tid: chat.tid, mode: chat.mode };
+      return chat && { key: chat.key, tid: chat.tid, mode: chat.mode, ...(chat.owner ? { owner: chat.owner } : {}) };
     },
     // fn(key) throws when a queued message may no longer go
     before(fn) { gate = fn; },

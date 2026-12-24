@@ -278,6 +278,10 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
         await c.query('update orgs set two_step_required = $1 where id = $2', [on === true, session.org]);
       }, true);
     },
+    // whether people's own subscription sign-ins may drive Homebot's chats (part 6)
+    async allowPersonalSignin(session, on) {
+      await asAdmin(session, async (c) => { await c.query('update orgs set personal_signin = $1 where id = $2', [on === true, session.org]); }, true);
+    },
     // for someone who lost their phone
     async resetTwoStep(session, id) {
       const none = fail(404, 'No such person.');

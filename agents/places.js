@@ -9,6 +9,7 @@ import { fail } from './check.js';
 import { changes, findFiles } from './folder.js';
 import * as git from './git.js';
 import { managerAttach, managerClient } from './manager-client.js';
+import { openPipe } from './pipe.js';
 import { messages, prove, same, within } from './runner.js';
 import { run, screen, shell } from './terminal.js';
 
@@ -47,11 +48,20 @@ function answers(root) {
     shell: z.object({ output: str(), exit: int.nullable(), timedOut: z.boolean() }),
     run: z.object({ status: z.enum(['done', 'waiting', 'running']), exit: int.optional(), screen: str(5000) }),
     screen: str(5000),
+    claudeHistory: z.array(z.looseObject({ id: str(1000), kind: str(50) })).max(100_000),
+    claudeFork: str(200).regex(/^[\w-]*$/),
+    claudeSetup: z.object({ denies: z.array(z.object({ action: str(100), resource: str(300), effect: z.literal('deny') })).max(300), mcp: z.record(str(200), z.looseObject({})),
+      memory: z.object({ autoMemoryEnabled: z.boolean().optional() }), commands: z.array(z.object({ insert: str(500), name: str(500), description: str() })).max(2000) }),
+    signedIn: z.object({ claude: z.boolean(), codex: z.boolean() }),
+    openCodeGuard: str(4096),
+    openCodeTrust: nothing, openCodeKey: nothing,
   };
 }
 
 // these may be asked again when the connection is lost; a change may not, since it might have happened
-const READS = ['repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'screen'];
+const READS = ['repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'screen', 'claudeHistory', 'claudeSetup', 'signedIn', 'openCodeGuard'];
+// a long chat is bigger than anything else a workspace answers with
+const BIG = { claudeHistory: { line: 64_000_000, total: 64_000_000 } };
 // these reach GitHub or make commits, so they get the owner's token and name
 const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell'];
 
@@ -75,7 +85,7 @@ export function remote({ connect, key, root, env = async () => ({}), pause = 500
         clearTimeout(timer);
         reject(failed?.status ? failed : Object.assign(fail(502, 'The connection to the workspace was lost. Check what happened before trying again.'), { lost: true }));
       });
-      messages(socket, {}, (m) => {
+      messages(socket, BIG[op] || {}, (m) => {
         if (typeof m.error === 'string') return end(reject, Object.assign(new Error(m.error.slice(0, 2000)), Number.isInteger(m.status) && m.status >= 400 && m.status < 600 ? { status: m.status } : {}));
         if (step === 0) {
           theirs = String(m.nonce);
@@ -117,6 +127,8 @@ export function remote({ connect, key, root, env = async () => ({}), pause = 500
     return call('shell', [{ job: crypto.randomBytes(16).toString('hex'), command, cwd, ms }], { out, ms: ms + 30_000, until: Date.now() + ms + 30_000 });
   };
   space.suggestMessage = (cwd, ask) => git.suggestMessage(cwd, ask, space);
+  // an agent's process there, with `back` answering what it asks (pipe.js)
+  space.pipe = async (back) => openPipe({ connect, key, back });
   return space;
 }
 
@@ -152,12 +164,14 @@ export function createPlaces({ isolated = false, secret = '', envFor = async () 
   }
   return {
     isolated,
+    // ends whatever runs in a person's own workspace, at once
+    stop: (who) => (isolated ? manager('workspace.stop', { id: idOf('u', who.org, who.user) }).catch((e) => { if (e.status !== 404) console.error(`workspaces: ${e.message}`); }) : undefined),
     // a person's own workspace, or a team project's (`team`: { project, team }); `who`: { org, user } it is for
     of(who, team = null) {
       if (!isolated) return host;
       if (!secret || !who?.org || !who.user) throw fail(503, 'Whose workspace this is cannot be said.');
       const id = team ? idOf('p', who.org, team.project) : idOf('u', who.org, who.user);
-      return { id, team, ...remote({ connect: () => connect(id), key: runnerKey(secret, id), root, env: () => envFor(who, team) }) };
+      return { id, team, runtime: async () => (await manager('workspace.status', { id }))?.runtime, ...remote({ connect: () => connect(id), key: runnerKey(secret, id), root, env: () => envFor(who, team) }) };
     },
   };
 }

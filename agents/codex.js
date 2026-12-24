@@ -27,13 +27,16 @@ export function codexItem(i) {
 }
 
 // one app-server process serves every Codex chat; it is started on first use and again if it dies
-function rpc() {
-  let child = null, ready = null, id = 0;
+// `launch()`: starts it, here or in a workspace. `ended` is told when it stops
+export function rpc(launch = () => spawn('codex', ['app-server'], { stdio: ['pipe', 'pipe', 'inherit'] })) {
+  let child = null, ready = null, id = 0, closed = false;
   const waiting = new Map(), threads = new Map(); // threadId -> { event, request }
   const write = (o) => child?.stdin.write(`${JSON.stringify(o)}\n`);
   const raw = (method, params) => new Promise((ok, no) => { waiting.set(++id, { ok, no }); write({ id, method, params }); });
-  function start() {
-    child = spawn('codex', ['app-server'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  async function start() {
+    const made = await launch();
+    if (closed) { made.kill('SIGTERM'); throw new Error('Codex was stopped.'); }
+    child = made;
     const gone = (why) => {
       ready = null; child = null;
       for (const w of waiting.values()) w.no(new Error(why));
@@ -57,12 +60,14 @@ function rpc() {
         if (m.error) w?.no(new Error(m.error.message)); else w?.ok(m.result);
       }
     });
-    return raw('initialize', { clientInfo: { name: 'homebot', title: 'Homebot', version: '1' }, capabilities: null }).then(() => write({ method: 'initialized' }));
+    await raw('initialize', { clientInfo: { name: 'homebot', title: 'Homebot', version: '1' }, capabilities: null });
+    write({ method: 'initialized' });
   }
   return {
-    async call(method, params) { await (ready ||= start()); return raw(method, params); },
+    start() { return (ready ||= start().catch((e) => { ready = null; throw e; })); },
+    async call(method, params) { await this.start(); return raw(method, params); },
     threads,
-    close() { child?.kill(); },
+    close() { closed = true; child?.kill('SIGTERM'); },
   };
 }
 
@@ -127,8 +132,12 @@ export function codexProvider(server = rpc()) {
     },
     // setup: a board step's extra settings; Codex takes only its extra instructions (tasks.js checkSetup keeps no more for it)
     async open({ id, cwd, mode, model, effort, setup, terminal, emit, ask }) {
-      const params = { ...POLICY[mode], ...(model ? { model } : {}), ...(setup?.system ? { developerInstructions: setup.system } : {}),
-        ...(terminal ? { config: { mcp_servers: { homebot: homebotServer(terminal) } } } : {}) };
+      // where Codex's own sandbox cannot work (a plain hardened container), it is off and the workspace is the wall;
+      // then only what was read-only can be trusted to run without asking
+      const policy = server.sandbox === false ? { approvalPolicy: mode === 'read' ? 'untrusted' : POLICY[mode]?.approvalPolicy, sandbox: 'danger-full-access' } : POLICY[mode];
+      const tools = terminal && (server.tools ? await server.tools(terminal) : homebotServer(terminal));
+      const params = { ...policy, ...(model ? { model } : {}), ...(setup?.system ? { developerInstructions: setup.system } : {}),
+        ...(tools ? { config: { mcp_servers: { homebot: tools } } } : {}) };
       const opened = await (id ? server.call('thread/resume', { threadId: id, ...params, excludeTurns: true }) : server.call('thread/start', { cwd, ...params }))
         .catch((e) => { throw /active writer/.test(e.message) ? new Error('This conversation is open somewhere else, such as a terminal. Close it there first.') : e; });
       const threadId = opened.thread.id;
@@ -176,7 +185,7 @@ export function codexProvider(server = rpc()) {
           const failed = (e) => { emit({ type: 'item', item: { id: `n:${Date.now()}`, kind: 'note', text: e.message } }); emit({ type: 'state', state: 'idle' }); };
           if (text.trim() === '/compact') return void compact().then(() => emit({ type: 'state', state: 'idle' }), failed);
           server.call('turn/start', { threadId, summary: 'auto', ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-            input: [{ type: 'text', text, text_elements: [] }, ...imageFiles(files).map((p) => ({ type: 'localImage', path: p }))] }).catch(failed);
+            input: [{ type: 'text', text, text_elements: [] }, ...imageFiles(files).map((p) => (server.image ? server.image(p) : { type: 'localImage', path: p }))] }).catch(failed);
         },
         async control(action) {
           if (action === 'context') {

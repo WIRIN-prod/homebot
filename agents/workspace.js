@@ -42,9 +42,12 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   const chats = new Map(owners), recorded = new Set(chats.keys());
   let recording = Promise.resolve();
   // a chat stays its person's after it is closed
+  // a board's chat in a team's project runs in that project's workspace
+  const workOf = (s) => ((s.ticket || s.workflow || s.newTicket) && s.team && s.project) || '';
   const keepOwner = (s) => {
     if (!s.chat || (!s.by && !chats.has(s.chat))) return;
-    const owner = { ...(s.by ? { by: s.by } : {}), ...(s.team ? { team: s.team } : {}) };
+    const work = workOf(s) || chats.get(s.chat)?.work;
+    const owner = { ...(s.by ? { by: s.by } : {}), ...(s.team ? { team: s.team } : {}), ...(work ? { work } : {}) };
     chats.set(s.chat, owner);
     if (record) recording = recording.then(() => record(s.chat, owner, { provider: s.provider, cwd: s.cwd, title: s.name, created: s.created })).then(() => recorded.add(s.chat), (e) => console.error(`database: ${e.message}`));
   };
@@ -91,9 +94,9 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   // ---- carrying on after a usage limit ----
   const backoff = (tries) => now() + Math.min(3_600_000, 300_000 * 2 ** tries);
   // when the limits that are used up start again; 0 when none is (or nobody can say)
-  async function fullUntil(provider) {
+  async function fullUntil(provider, by) {
     try {
-      const windows = await hub.usage(provider, true);
+      const windows = await hub.usage(provider, true, by ? { by } : undefined);
       return Math.max(0, ...windows.filter((w) => w.used >= 100 && w.resets > now() && !w.label.includes('·')).map((w) => w.resets));
     } catch { return 0; }
   }
@@ -120,7 +123,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     const waiting = state.limits[provider];
     checking.add(provider);
     try {
-      const windows = (await hub.usage(provider, true).catch(() => [])).filter((w) => !w.label.includes('·'));
+      const by = waiting.who?.find(Boolean) || first;
+      const windows = (await hub.usage(provider, true, by ? { by } : undefined).catch(() => [])).filter((w) => !w.label.includes('·'));
       if (state.limits[provider] !== waiting) return; // refused again meanwhile: that wait counts
       const full = windows.filter((w) => w.used >= 100);
       if (!windows.length || full.length) { // still full, or nobody can say
@@ -141,13 +145,13 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     hub.note(chat, 'Usage limit reached. This chat will continue by itself when the limit resets.');
     const given = limit.resets > now() ? limit.resets + 60_000 : 0; // a minute's grace
     schedule(s, given || backoff(s.tries || 0));
-    if (!given && s.resume) fullUntil(s.provider).then((until) => { if (until && s.resume) schedule(s, until + 60_000); });
+    if (!given && s.resume) fullUntil(s.provider, s.by || first).then((until) => { if (until && s.resume) schedule(s, until + 60_000); });
   });
   async function carryOn(s, forced) {
     delete s.resume;
     busy.add(s.id);
     try {
-      const until = forced ? 0 : await fullUntil(s.provider);
+      const until = forced ? 0 : await fullUntil(s.provider, s.by || first);
       if (!state.sessions.includes(s)) return;
       if (until) return schedule(s, until + 60_000);
       try { await permit?.(s); } catch (e) {
@@ -349,7 +353,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline, answer: !!answers }); return { chat: s.chat, queued, ...more }; }
       busy.add(id);
       try {
-        const chat = await hub.create({ provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort, ...kindOf(s), ...(s.setup ? { setup: s.setup } : {}) });
+        const owner = { by: s.by || first, project: s.project, work: workOf(s) };
+        const chat = await hub.create({ owner, provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort, ...kindOf(s), ...(s.setup ? { setup: s.setup } : {}) });
         if (!state.sessions.includes(s)) { hub.release(chat); throw fail(404, 'That session is closed.'); }
         s.chat = chat;
         keepOwner(s);

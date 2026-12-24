@@ -568,3 +568,13 @@ What this note settles beyond the ticket titles, so no part is left between two 
   the service that still runs a program or git, with the ticket that moves it. Still to come: tickets' worktrees and
   joins, pipelines and branch checks (#122); downloading a build from a workspace (#121); the host workspace kept for
   its owner alone (#123).
+- #119: agents run in the workspace. `agents/space-agents.js` (the three providers), `agents/pipe.js` (one connection
+  per agent process or server: its input and output, its local port, and its calls back to the service) and
+  `agents/agent-accounts.js` (which account a chat uses, the model proxy for shared keys, tool calls checked against
+  the workspace's own chats); migration 014 adds a chat's work and the organisation's personal sign-in switch. Claude
+  is started with the SDK's `spawnClaudeCodeProcess`. Keys are secrets named `ANTHROPIC_API_KEY` and
+  `OPENAI_API_KEY`, added through `/api/secrets` until #124 gives them screens. Claude and Codex are signed in under
+  **Account**; OpenCode's sign-in is a terminal program, so it takes a key there. Under `runc` Codex's sandbox is off.
+  A replaced shared key counts for processes started after it. Not yet: chats begun in a workspace terminal are not
+  listed (#120), uploads other than pictures do not reach the agent (#121), older chats are read only (#123), and
+  project commands and settings changes are not noticed in a chat already open.

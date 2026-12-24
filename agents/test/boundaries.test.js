@@ -30,7 +30,7 @@ const OWN = [
   'GET /api/workspace', 'GET /api/chats', 'GET /api/chats/search', 'GET /api/notices', 'GET /api/tasks', 'GET /api/apps', 'GET /api/apps/overview',
   'GET /api/teams', 'GET /api/pipelines', 'GET /api/build', 'GET /api/git', 'GET /api/secrets',
   // your own account, and your own organisation's people and teams
-  'GET /api/account', 'GET /api/two-step', 'POST /api/account/name', 'POST /api/account/sessions/end-others', 'GET /api/people', 'POST /api/two-step/require', 'POST /api/teams', 'POST /api/invitations',
+  'GET /api/account', 'GET /api/two-step', 'GET /api/account/agents', 'POST /api/account/name', 'POST /api/account/sessions/end-others', 'GET /api/people', 'POST /api/two-step/require', 'POST /api/teams', 'POST /api/invitations',
   // your own project list, upload, and the drafts beside a form
   'POST /api/projects', 'POST /api/uploads', 'GET /api/ticket-draft', 'POST /api/ticket-draft', 'GET /api/workflows/options', 'GET /api/workflows/:id/draft', 'POST /api/workflows/:id/draft', 'POST /api/workflows/:id/chat',
   // the server's own, the same whoever asks in the first organisation; a second one is refused them (below)

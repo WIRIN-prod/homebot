@@ -18,7 +18,8 @@ const CHILD_ENV = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TZ|LANG|LC_\w+|XDG_\w+|
 const SIGN_IN = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport'];
 const only = (vars) => Object.fromEntries(Object.entries(vars || {}).filter(([k]) => CHILD_ENV.test(k)));
 
-export function createHelpers({ opencode = null, env = process.env, home = os.homedir(), platform = process.platform, keychain = inKeychain, now = Date.now } = {}) {
+// `spaced`: the agents in workspaces (space-agents.js); each question then uses the account of whoever it is for
+export function createHelpers({ opencode = null, spaced = null, env = process.env, home = os.homedir(), platform = process.platform, keychain = inKeychain, now = Date.now } = {}) {
   // Installed comes with the Agent SDK, so this is about the sign-in. It never calls Claude: a used-up limit or a refusal
   // is no reason to quietly spend a paid key instead.
   let claude = null, until = 0;
@@ -29,8 +30,8 @@ export function createHelpers({ opencode = null, env = process.env, home = os.ho
     }
     return claude;
   };
-  const ready = () => [...(claudeReady() ? ['claude'] : []), ...readyAgents({ env, home, platform: 'linux', opencode }).filter((a) => a !== 'claude')];
-  const agent = () => (claudeReady() ? 'claude' : opencode?.installed() ? 'opencode' : '');
+  const ready = () => (spaced ? ['claude', 'codex', 'opencode'] : [...(claudeReady() ? ['claude'] : []), ...readyAgents({ env, home, platform: 'linux', opencode }).filter((a) => a !== 'claude')]);
+  const agent = () => (spaced || claudeReady() ? 'claude' : opencode?.installed() ? 'opencode' : '');
 
   // Your settings files are not loaded (they can allow tools and name MCP servers), so the sign-in part of them is handed over.
   const withClaude = (prompt, model, system, timeout) => new Promise((resolve, reject) => {
@@ -47,10 +48,10 @@ export function createHelpers({ opencode = null, env = process.env, home = os.ho
 
   // OpenCode's generate.text does not know the providers in your config files, so the question goes to a session that is
   // made for it, may use nothing, and is removed again. session.generate answers without writing anything into it.
-  async function withOpencode(prompt, model, system, timeout) {
-    const signal = AbortSignal.timeout(timeout), location = { directory: opencode.home };
-    const c = await opencode.client();
-    await loaded(c, location);
+  async function withOpencode(prompt, model, system, timeout, oc = opencode) {
+    const signal = AbortSignal.timeout(timeout), location = { directory: oc.home };
+    const c = await oc.client();
+    await loaded(c, location, oc.guard);
     // "haiku" asks for a quick one: your small model, when you have set one
     const small = model === 'haiku' && (await documents(c, location)).findLast((d) => d.agents?.title?.model)?.agents.title.model;
     const found = (typeof small === 'string' && named(small)) || (await c.model.default({ location })).data;
@@ -69,7 +70,14 @@ export function createHelpers({ opencode = null, env = process.env, home = os.ho
     agent,
     ready,
     // one question, one answer: no tools, no files, no session
-    async ask(prompt, { model = 'sonnet', system = '', timeout }) {
+    async ask(prompt, { model = 'sonnet', system = '', timeout, for: owner } = {}) {
+      if (spaced) {
+        try { return await spaced.askClaude(prompt, { model, system, timeout, owner }); }
+        catch (e) {
+          if (e.status !== 409 && e.status !== 403) throw e; // no Claude account: theirs for OpenCode may do
+          return spaced.withOpencode(owner, (oc) => withOpencode(prompt, model, system, timeout || 120_000, oc)).catch(() => { throw e; });
+        }
+      }
       const who = agent();
       if (!who) throw noModel();
       return (who === 'claude' ? withClaude : withOpencode)(prompt, model, system, timeout);

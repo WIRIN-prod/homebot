@@ -29,11 +29,13 @@ export function createStore(db) { // db.js
       });
     },
     // whose a chat is, said when it starts: copying it later keeps this
-    async own(key, { by, team }, { provider, cwd, title, created }) {
-      await query(`insert into chats (key, provider, cwd, title, created, version, user_id, team_id) values ($1, $2, $3, $4, $5, '', $6, $7)
-        on conflict (key) do update set user_id = $6, team_id = $7`, [key, provider, clean(cwd), clean(title), Math.round(created) || 0, by || null, team || null]);
+    async own(key, { by, team, work }, { provider, cwd, title, created }) {
+      await query(`insert into chats (key, provider, cwd, title, created, version, user_id, team_id, work) values ($1, $2, $3, $4, $5, '', $6, $7, $8)
+        on conflict (key) do update set user_id = $6, team_id = $7, work = coalesce($8, chats.work)`, [key, provider, clean(cwd), clean(title), Math.round(created) || 0, by || null, team || null, work || null]);
     },
-    async owners() { return (await query('select key, user_id, team_id from chats where user_id is not null')).map((r) => [r.key, { by: r.user_id, ...(r.team_id ? { team: r.team_id } : {}) }]); },
+    async owners() { return (await query('select key, user_id, team_id, work from chats where user_id is not null')).map((r) => [r.key, { by: r.user_id, ...(r.team_id ? { team: r.team_id } : {}), ...(r.work ? { work: r.work } : {}) }]); },
+    // an agent's chats as they are kept, for agents whose files are not read for the list (workspaces)
+    async listed(provider) { return (await query('select * from chats where not gone and provider = $1 order by created desc limit 500', [provider])).map((r) => ({ ...meta(r), updated: Number(r.created) })); },
     async chat(key) { const [r] = await query('select * from chats where key = $1', [key]); return r ? meta(r) : null; },
     async kept() { return (await query('select key from chats where not gone')).map((r) => r.key); },
     async gone(key) { await query('update chats set gone = true where key = $1', [key]); },

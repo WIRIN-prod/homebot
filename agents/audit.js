@@ -63,6 +63,8 @@ export const ROUTES = {
   'POST /api/apps/:id/start': NOT, 'POST /api/apps/:id/back': 'app.back', 'POST /api/apps/:id/awake': 'app.awake', 'POST /api/apps/:id/anyone': 'app.access.anyone',
   'POST /api/apps/:id/devices': 'app.access.devices', 'POST /api/apps/:id/claude': 'app.access.claude', 'POST /api/apps/:id/share': 'app.access.share', 'POST /api/apps/:id/delete': 'app.delete',
 
+  'GET /api/account/agents': NOT, 'POST /api/account/agents/signin': 'agent.signin', 'POST /api/account/agents/code': NOT,
+  'POST /api/account/agents/signout': 'agent.signout', 'POST /api/org/personal-signin': 'agent.signin.allow',
   'GET /api/secrets': NOT, 'POST /api/secrets': 'secret.set', 'POST /api/secrets/remove': 'secret.remove',
   'GET /api/pipelines': NOT, 'POST /api/pipelines': 'pipeline.edit', 'POST /api/pipelines/start': 'pipeline.start', 'GET /api/pipelines/:id': NOT,
   'POST /api/pipelines/:id/ok': 'deploy.ok', 'POST /api/pipelines/:id/stop': NOT, 'POST /api/pipelines/:id/again': 'pipeline.start',

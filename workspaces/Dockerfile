@@ -24,8 +24,11 @@ RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE"
   && npm cache clean --force
 
 COPY --from=apps fence.sh /opt/homebot/fence.sh
-# the runner (agents/runner.js) and what it runs
-COPY --from=agents runner.js git.js folder.js build.js terminal.js check.js /opt/homebot/agents/
+# the runner (agents/runner.js) and what it runs, with what it needs to read Claude's own files and OpenCode's plugin
+COPY --from=agents package.json package-lock.json /opt/homebot/agents/
+RUN cd /opt/homebot/agents && npm ci --omit=dev --omit=optional --no-audit --no-fund && npm cache clean --force
+COPY --from=agents runner.js git.js folder.js build.js terminal.js check.js claude.js config.js ui-tools.js homebot-tools.js terminal-mcp.js opencode-trust.js /opt/homebot/agents/
+COPY --from=agents opencode-plugin /opt/homebot/agents/opencode-plugin
 COPY --from=tmuxlab git-safe.js /opt/homebot/tmuxlab/lib/
 RUN echo '{"type":"module"}' > /opt/homebot/package.json \
   && git config --system credential.https://github.com.helper '!gh auth git-credential'

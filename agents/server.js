@@ -25,10 +25,11 @@ import { createDb } from './db.js';
 import { hide, hideKnown } from './hide.js';
 import { createSecrets, keyFile } from './secrets.js';
 import { readHistory } from './history-worker.js';
-import { CHAT, CHAT_RE, fail, isFolder, MODES } from './check.js';
+import { CHAT, CHAT_RE, denied, fail, isFolder, MODES } from './check.js';
 import { saveUpload, uploaded } from './folder.js';
 import { readMemory, writeMemory } from './memory.js';
 import { createPlaces, envOf, host } from './places.js';
+import { createAccounts, createSpaceAgents } from './space-agents.js';
 import { createApps, HOOK_BODY } from './apps.js';
 import { createAppApi } from './app-api.js';
 import { listenAsk } from './ask.js';
@@ -90,7 +91,7 @@ const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
 const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
+export function createServer({ hub, workspace, key, auth = null, db = null, teams = null, identityKey = '', uploads = UPLOADS, config = createConfig(), apps = null, appOwners = null, gate = null, tasks = null, pipelines = null, drafts = null, ticketDrafts = null, notices = createNotices(), opencode = null, opencodeConfig = createOpencodeConfig(), opencodeSettings = createSettings({ config: opencodeConfig, oc: opencode }), ready = () => [], helpers = createHelpers({ opencode }), home = os.homedir(), poll = 60_000, streamCheck = 5000, terminals = '127.0.0.1:7681', keyFile = '', masterKey = '', library = libraryRoot(), spaces: given = null, spaced = null, webapps = process.env.HOMEBOT_WEBAPPS || path.join(home, '.config', 'homebot', 'webapps') }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const live = createLive(auth, streamCheck);
@@ -210,6 +211,22 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   // whose an agent's tool call is, for the audit log
   const chatBy = (key) => { const { by, team } = workspace.chatOwner?.(key) || {}; return { user: by, team }; };
+
+  // whose a chat that runs in a workspace is: kept with it, so it is known after it is closed
+  const orgOf = async (user) => (await db.query('select homebot_org_of($1) as id', [user]))[0]?.id;
+  if (spaced) spaced.connect({
+    spaces, orgOf, projectTeam, denied, accounts: createAccounts({ db, secrets }),
+    placeOf: (key) => workspace.chatOwner(key), listed: (agent) => hub.kept(agent),
+    self: () => `http://127.0.0.1:${server.address().port}`,
+    // a chat's key opens the tools only from the workspace that chat is in
+    async mine(pass, id) {
+      const chat = pass && hub.keyed(pass);
+      const owner = chat && (chat.owner || workspace.chatOwner(chat.key));
+      if (!owner?.by) return false;
+      const org = await orgOf(owner.by), team = owner.work && projectTeam(owner.work);
+      return !!org && spaces.of({ org, user: owner.by }, team ? { project: owner.work, team } : null).id === id;
+    },
+  });
 
   // a project the person may not start a chat or a ticket in is, to them, not there
   const useProject = (mine, id) => { if (id && workspace.view().projects.some((p) => p.id === id && !mine.useProject(p))) throw fail(400, 'No such project.'); };
@@ -351,14 +368,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // what a role change stops or lets go on again, as removing does
   async function setRole(who, id, role) {
     const was = await auth.setRole(who, id, role);
-    const parts = { live, workspace, tasks, apps, owners: appOwners, secrets };
+    const parts = { live, workspace, tasks, apps, signin: spaced?.signin, stop: (user) => spaces.stop?.({ org: who.org, user }), owners: appOwners, secrets };
     await appOwners?.adopt();
     if (role === 'viewer') await stopPerson(id, parts, 'Its owner may now only look.');
     else { live.cut((it) => it.user === id); if (was === 'viewer') workspace.resumeFor?.(id); }
   }
 
   async function person(req, res, action, who) {
-    const b = await body(req), id = String(b.id), parts = { live, workspace, tasks, apps, owners: appOwners };
+    const b = await body(req), id = String(b.id), parts = { live, workspace, tasks, apps, signin: spaced?.signin, stop: (user) => spaces.stop?.({ org: who.org, user }), owners: appOwners };
     await appOwners?.adopt();
     if (action === 'restore') { await auth.restore(who, id); workspace.resumeFor?.(id); return send(res, 200, {}); }
     const data = action === 'suspend' ? 'keep' : b.data;
@@ -404,6 +421,15 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
     get('/api/account', 'account', ({ req, res, who }) => account(req, res, '', who));
     for (const action of ['name', 'password', 'sessions/end', 'sessions/end-others']) post(`/api/account/${action}`, 'account', ({ req, res, who }) => account(req, res, action, who));
+    // your own agent accounts, signed in by the agent's own program in your workspace
+    get('/api/account/agents', 'secrets', async ({ res, who }) => send(res, 200, spaced ? { on: true, ...await spaced.signin.status(who) } : { on: false }));
+    if (spaced) {
+      const signin = (what, run) => post(`/api/account/agents/${what}`, 'secrets', async ({ res, who, input }) => { await run(who, await input()); send(res, 200, {}); });
+      signin('signin', (who, b) => spaced.signin.start(who, String(b.agent)));
+      signin('code', (who, b) => spaced.signin.code(who, String(b.agent), b.code));
+      signin('signout', (who, b) => spaced.signin.out(who, String(b.agent)));
+      post('/api/org/personal-signin', 'providers', async ({ res, who, input }) => { await auth.allowPersonalSignin(who, (await input()).on); send(res, 200, {}); });
+    }
     get('/api/two-step', 'account', async ({ res, who }) => send(res, 200, await auth.twoStep(who)));
     const from = (req) => ({ address: String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim() });
     post('/api/two-step/off', 'account', async ({ req, res, who }) => send(res, 200, await auth.twoStepOff(who, await body(req), from(req)) || {}));
@@ -463,7 +489,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // that is not held to one project is a change for everyone, and takes `providers`
   const project = (url) => url.searchParams.get('project') || '';
   const reads = (name, read) => get(`/api/config/${name}`, 'tools', async ({ res, url, me }) => send(res, 200, await read(url, folders(await me()))));
-  const writes = (name, permission, write) => post(`/api/config/${name}`, permission, async ({ res, input, me, need }) => send(res, 200, await write(await input(), await me(), need) ?? {}));
+  const writes = (name, permission, write) => post(`/api/config/${name}`, permission, async ({ res, input, me, need, who }) => send(res, 200, await write(await input(), await me(), need, who) ?? {}));
   reads('opencode', (url, mine) => ({ ...opencodeConfig.read(project(url), mine), folders: mine, settings: opencodeConfig.settings }));
   reads('mcp', async (url, mine) => { const found = await config.mcpList(mine); return { ...found, servers: [...found.servers, ...opencodeSettings.mcpRows(mine)], folders: mine }; });
   reads('opencode/settings', (url, mine) => ({ ...opencodeSettings.view(project(url), mine), folders: mine }));
@@ -478,9 +504,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   file('opencode/edit', (b, mine) => opencodeConfig.edit(b.project || '', b.path, b.value, mine));
   file('opencode/settings', (b, mine) => { opencodeSettings.save(b, mine); });
   writes('opencode/check', 'tools', (b, me) => opencodeConfig.check(b.project || '', b.text, folders(me)));
-  writes('opencode/trust', 'tools', (b, me) => { // only from this button: nothing an agent sends trusts a folder
+  writes('opencode/trust', 'tools', async (b, me, need, who) => { // only from this button: nothing an agent sends trusts a folder
     if (!folders(me).includes(b.project)) throw fail(404, 'No project or chat uses that folder.');
-    trust(b.project);
+    // in workspaces the list is the workspace's own, of the folders there
+    if (spaced) await placeFor(who, me, b.project).openCodeTrust(b.project); else trust(b.project);
   });
   // the CLI is started in the folder a server is for
   const started = (b, me) => { if (b.cwd && b.agent !== 'opencode' && !b.agents?.includes?.('opencode')) folder(b.cwd, me, true); };
@@ -534,10 +561,17 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     send(res, 200, { path: file, size: data.length });
   });
   const inFolder = async (url, me) => folder(url.searchParams.get('cwd'), await me());
-  get('/api/catalog', 'see', async ({ res, url, me }) => send(res, 200, await hub.catalog(url.searchParams.get('provider'), await inFolder(url, me))));
-  get('/api/usage', 'see', async ({ res, url, me }) => { // what is left of the server's own sign-ins
-    if (!(await me()).home) throw fail(403, 'These figures are for the organisation this server belongs to.');
-    send(res, 200, { windows: await hub.usage(url.searchParams.get('provider')) });
+  // in a workspace, what an agent offers is what it offers there, with that person's account
+  const forMe = (who, cwd) => (spaced && who ? { by: who.user, project: cwd ? workspace.view().projects.find((p) => p.cwd && within(path.resolve(cwd), path.resolve(p.cwd)))?.id : undefined } : undefined);
+  get('/api/catalog', 'see', async ({ res, url, me, who }) => {
+    const cwd = await inFolder(url, me);
+    send(res, 200, await hub.catalog(url.searchParams.get('provider'), cwd, forMe(who, cwd)));
+  });
+  get('/api/usage', 'see', async ({ res, url, me, who }) => { // what is left of the server's own sign-ins, or of your own in a workspace
+    if (!spaced && !(await me()).home) throw fail(403, 'These figures are for the organisation this server belongs to.');
+    // no account yet is not an error here: there is just no limit to show
+    const windows = await hub.usage(url.searchParams.get('provider'), false, forMe(who)).catch((e) => { if (spaced && [403, 409].includes(e.status)) return []; throw e; });
+    send(res, 200, { windows });
   });
   get('/api/usage/history', 'cost.all', async ({ res, url }) => send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode)));
   // the folder a request names, and the workspace it is in
@@ -572,7 +606,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const project = tasks?.projectOfPr(found.url), starts = project && pipelines?.startsOn(project);
     send(c.res, 200, { ...found, pipeline: starts && (await ws.repo(cwd)).main === found.base ? starts : '' });
   });
-  post('/api/git/message', 'chat', async (c) => { const [ws, cwd] = await spotFor(c, (await c.input()).cwd); send(c.res, 200, { message: await ws.suggestMessage(cwd, helpers.ask) }); });
+  post('/api/git/message', 'chat', async (c) => {
+    const [ws, cwd] = await spotFor(c, (await c.input()).cwd);
+    send(c.res, 200, { message: await ws.suggestMessage(cwd, (prompt, o) => helpers.ask(prompt, { ...o, for: forMe(c.who, cwd) })) });
+  });
   post('/api/git/commit', 'chat', async (c) => { const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true); await ws.commitAll(cwd, b.message, String(b.state || '')); send(c.res, 200, await ws.repo(cwd)); });
   post('/api/git/pr/create', 'chat', async (c) => { const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true); send(c.res, 200, { url: await ws.createPullRequest(cwd, String(b.branch || '')) }); });
   post('/api/git/pr/merge', 'deploy', async (c) => { // on GitHub only: this folder's branch stays as it is
@@ -955,7 +992,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const held = (name) => ({ file: path.join(state, name), initial: kept.board[name], keep: kept.tables?.keeper(name) });
   // nothing is downloaded or started until it is asked for
   const opencode = fake ? null : createOpencode({ bridge: writeBridge(path.join(state, 'opencode-bridge'), { url: bridge.url }) });
-  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone });
+  // agents run in workspaces once they are on; until then on this server
+  const spaced = !fake && DATABASE_URL && process.env.HOMEBOT_WORKSPACES === 'on' ? createSpaceAgents() : null;
+  const hub = createHub(spaced ? spaced.providers : fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
@@ -977,7 +1016,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const tasks = createTasks({ workspace, hub, apps: apps.old, addWorktree: host.addWorktree, pullRequest: host.pullRequest, merged: pipelines.merged, checkBranch, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), ...held('tasks.json'), reach: DATABASE_URL ? mayWork(db, workspace) : null });
   setInterval(() => tasks.sweep(), 60_000).unref(); // each ticket's pull request is asked about every few minutes at most
   // stand-ins have Claude, whatever this machine has
-  const helpers = fake ? undefined : createHelpers({ opencode });
+  const helpers = fake ? undefined : createHelpers({ opencode, spaced });
   const drafts = createDrafts({ workspace, hub, tasks, helpers, ...held('workflow-drafts.json') });
   const ticketDrafts = createTicketDrafts({ workspace, hub, tasks, helpers, ...held('ticket-drafts.json') });
   if (fake) { board.tool = tasks.tool; board.workflow = drafts.tool; board.ticket = ticketDrafts.tool; board.apps = apps; board.appTool = (key, tool, args) => hub.appTool(hub.terminalId(key), tool, args); apps.old.runTask = async ({ task }) => { fakeFlow(task.startsWith('p_') ? pipelines : tasks, task).catch(() => {}); return { run: 'stand-in' }; }; } // catch: forgotten while it ran
@@ -992,11 +1031,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const own = (id) => (box.find({ id }) ? box : real);
   const doors = fake ? { find: (q) => box.find(q) || real.find(q), address: (id) => own(id).address(id), wake: (id) => own(id).wake(id) } : box;
   const gate = createGate({ box: doors, key: AGENTS_KEY, auth, may: owners?.mayOpen });
-  const server = createServer({ keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
+  const server = createServer({ spaced, keyFile: masterKeyFile, masterKey, hub, workspace, auth, db, teams: createTeams(db), identityKey, terminals: setting('TMUXLAB_UPSTREAM') || '127.0.0.1:7681', opencode, apps, appOwners: owners, gate, helpers, ready: fake ? () => ['claude', 'codex', 'opencode'] : helpers.ready, tasks, pipelines, drafts, ticketDrafts, notices, uploads, key: AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig(), opencodeConfig: createOpencodeConfig(fake ? { home: pretend, env: {} } : {}) });
   if (DATABASE_URL) server.secrets.check().then((wrong) => wrong && console.error(`secrets: ${wrong}`)).catch((e) => console.error(`secrets: ${e.message}`));
   server.listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
-  const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, legacy: () => apps.ids().some(apps.isOld), apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: (prompt, model, system) => helpers.ask(prompt, { model, system, timeout: 240_000 }) });
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close();
+  // whose account an app's question uses: its owner's, or its team's (never anyone's own); the shared key is the owner's
+  const accountFor = async (app) => {
+    const of = app && owners?.of(app);
+    return of ? { by: of.user, ...(of.team ? { team: of.team, shared: true } : {}) } : { by: kept.first };
+  };
+  const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, legacy: () => apps.ids().some(apps.isOld), apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: async (prompt, model, system, app) => helpers.ask(prompt, { model, system, timeout: 240_000, for: spaced && await accountFor(app) }) });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); spaced?.close();
     // what was last said is written before the service goes, if the database still answers
     Promise.race([kept.tables?.saved(), new Promise((ok) => setTimeout(ok, 5000))]).finally(() => process.exit(0)); });
 }

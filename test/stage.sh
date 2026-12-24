@@ -6,6 +6,7 @@
 #   | whole (one app's whole life with real containers, in a browser; needs `up` first)
 #   | boundaries (every route tried through Caddy signed out, as a viewer and from another site; needs `up` first)
 #   | workspaces (real workspace containers: the image, the fence, the limits, sleep and wake)
+#   | agents-real (Claude, Codex and OpenCode in real workspaces, asked by a stand-in model)
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
@@ -107,7 +108,7 @@ workspaces_down() { # only what carries the stage's label
   docker volume ls -q --filter "label=homebot.workspace=$HOMEBOT_WORKSPACE_PREFIX" | xargs -r docker volume rm
 }
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
-case "${1:-}" in up|down|apps|gate|move|whole|boundaries|workspaces|engine-stop|engine-start) not_taken ;; esac
+case "${1:-}" in up|down|apps|gate|move|whole|boundaries|workspaces|agents-real|engine-stop|engine-start) not_taken ;; esac
 case "${1:-}" in apps|move|whole) no_apps ;; esac
 case "${1:-}" in
   up)
@@ -149,7 +150,8 @@ AGENT
   boundaries) node test/boundaries-e2e.mjs ;;
   move) node test/move-apps-real.mjs ;;
   workspaces) node test/workspace-real.mjs ;;
+  agents-real) node test/workspace-agents-real.mjs ;;
   whole) # its own agent service, on the stage's port, with the real app platform
     agents_stop; node test/whole-real.mjs || { agents_start; exit 1; }; agents_start ;;
-  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate|move|whole|boundaries|workspaces" >&2; exit 2 ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate|move|whole|boundaries|workspaces|agents-real" >&2; exit 2 ;;
 esac
