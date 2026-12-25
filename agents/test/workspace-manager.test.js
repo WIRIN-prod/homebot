@@ -318,7 +318,7 @@ test('what runs as root, or for the manager, is never looked up in the workspace
   const fence = fs.readFileSync(new URL('../../apps-runtime/fence.sh', import.meta.url), 'utf8');
   const fixed = fence.indexOf('\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\n');
   assert.ok(fixed > 0 && fixed < fence.indexOf('"$ipt"'), 'the fence sets its own PATH before it runs anything');
-  assert.match(fence, /^exec \/usr\/bin\/setpriv [\s\S]*-- \/usr\/bin\/env PATH="\$user_path" \/usr\/bin\/tini /m, 'the user’s PATH comes back only once root is gone');
+  assert.match(fence, /^exec setpriv [\s\S]*-- \/usr\/bin\/env PATH="\$user_path" \/usr\/bin\/tini /m, 'the user’s PATH comes back only once root is gone');
   const { docker, call, workspaces } = setup();
   await call('make', { id: 'ana' });
   await call('start', { id: 'ana', work: true });

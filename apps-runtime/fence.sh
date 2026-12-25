@@ -39,5 +39,5 @@ fi
 "$ip6" -w -A OUTPUT -o lo -j ACCEPT
 "$ip6" -w -A OUTPUT -j REJECT
 
-exec /usr/bin/setpriv --reuid "$HOMEBOT_UID" --regid "$HOMEBOT_GID" --clear-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
+exec setpriv --reuid "$HOMEBOT_UID" --regid "$HOMEBOT_GID" --clear-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
   -- /usr/bin/env PATH="$user_path" /usr/bin/tini -g -- "$@"
