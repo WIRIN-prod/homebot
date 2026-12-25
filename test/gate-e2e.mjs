@@ -77,15 +77,20 @@ try {
   context.on('request', (r) => { if (r.url().includes('/_homebot/enter')) entered.push(r.url()); });
 
   await check('signed out, an app shows Homebot’s sign-in, and signing in goes on to the app', async () => {
-    await page.goto(byPort);
-    assert.equal(new URL(page.url()).origin, HOME);
-    await page.waitForLoadState('networkidle'); // typed before the page is alive, it would not be seen
-    await page.getByLabel('Email').fill('stage@example.test');
-    await page.getByLabel('Password', { exact: true }).fill('stage-passphrase-0123');
-    const before = dropped;
-    await page.getByRole('button', { name: 'Sign in' }).click();
-    // only a dropped load is gone to again: a sign-in that does not lead on to the app still fails
-    await page.waitForURL(`${byPort}/`).catch((e) => (dropped > before ? page.goto(byPort) : Promise.reject(e)));
+    for (let tries = 1; ; tries++) {
+      await page.goto(byPort);
+      if (tries > 1 && new URL(page.url()).origin !== HOME) break; // signed in after all
+      assert.equal(new URL(page.url()).origin, HOME);
+      await page.waitForLoadState('networkidle'); // typed before the page is alive, it would not be seen
+      const before = dropped;
+      try {
+        await page.getByLabel('Email').fill('stage@example.test');
+        await page.getByLabel('Password', { exact: true }).fill('stage-passphrase-0123');
+        await page.getByRole('button', { name: 'Sign in' }).click();
+        await page.waitForURL(`${byPort}/`);
+        break;
+      } catch (e) { if (tries === 3 || dropped === before) throw e; } // only a dropped load is tried again
+    }
     assert.equal(await page.title(), 'To-do');
   });
   await check('signed in, it opens by name and by port, and saves data', async () => {
