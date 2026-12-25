@@ -114,6 +114,8 @@ try {
     await said(page, 'You chose Blue.');
   });
   await check('Enter sends, Stop stops', async () => {
+    // the message is slow to arrive: a Stop pressed meanwhile must not get there first and stop nothing
+    await page.route('**/agents/api/sessions/*/send', async (route) => { await new Promise((ok) => setTimeout(ok, 700)); await route.continue(); }, { times: 1 });
     await pane(page).getByRole('textbox', { name: 'Message' }).fill('wait here');
     await page.keyboard.press('Enter');
     await pane(page).getByLabel('Stop', { exact: true }).click();

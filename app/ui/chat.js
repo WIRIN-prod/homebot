@@ -289,8 +289,11 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     }
   };
   const working = !!sending || view?.state === 'working' || !!view?.asks.length || restarting;
+  const posting = useRef(null); // the message on its way
   const stop = async () => {
     if (!id) return;
+    // Stop must not overtake it. Only briefly: one that waits for its agent to start can still be stopped
+    await Promise.race([posting.current, new Promise((ok) => setTimeout(ok, 2000))]);
     const result = await act(`chats/${id}/stop`, {});
     if (result?.queued?.length) setRestore({ messages: backInBox(result.queued) }); // back into the box
   };
@@ -308,7 +311,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     const shown = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
     if (!working) setSending(shown);
     setSent((n) => n + 1);
-    const sent = await act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}), ...(answers ? { answers } : {}) });
+    const sent = await (posting.current = act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}), ...(answers ? { answers } : {}) }));
     if (!sent) { setSending(''); return false; }
     setStarted(sent.chat);
     if (view || sent.waiting) setSending(''); // already listening: the message arrives as an event. Waiting: it shows below
