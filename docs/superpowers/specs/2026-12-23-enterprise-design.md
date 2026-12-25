@@ -276,6 +276,12 @@ work and about 14 MB a workspace.
 - DNS: a `resolv.conf` the manager writes, naming the host's own servers (`HOMEBOT_WORKSPACE_DNS`), mounted
   read-only, since gVisor cannot reach Docker's resolver at 127.0.0.11. Port 53 is opened to those servers only.
 - Never mounted: the Docker socket, any host folder, another workspace's volume.
+- What runs as root, and what the manager runs for itself, is named by full path or found on a system-only `PATH`:
+  the home volume is the user's to write. The user's own `PATH` returns once the fence has dropped to their user.
+- A team project's workspace is shared, so it is stopped (files kept) when someone loses the right to run things in
+  it: removal, suspension, a lower role, leaving a team, or the team being archived.
+- Whatever a workspace sends the service is bounded in size and treated as data: a terminal server's answers reach
+  the browser only as JSON or a download, under a sandbox policy.
 - Sleeps after 30 minutes with nothing running; wakes on use. A limit on workspaces awake at once queues the rest.
 
 ## Secrets

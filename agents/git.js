@@ -4,23 +4,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gitEnv, safeGit } from '../tmuxlab/lib/git-safe.js';
-import { fail } from './check.js';
+import { environ, fail } from './check.js';
 
 const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
-  execFile(command, args, { maxBuffer: 4_000_000, timeout: 15_000, ...options },
+  execFile(command, args, { maxBuffer: 4_000_000, timeout: 15_000, env: environ(), ...options },
     (error, out, err) => (error ? reject(new Error(String(err || error.message).trim())) : resolve(out)));
 });
 // how every git call here reads a repository (git-safe.js keeps it from running what that repository's config names)
 const SAFE = ['-c', 'core.quotePath=false', '-c', 'status.showUntrackedFiles=normal'];
 const run = async (cwd, args, { env, ...options } = {}) => {
-  const safe = await safeGit(cwd, [...SAFE, ...args], env);
+  const safe = await safeGit(cwd, [...SAFE, ...args], env || environ());
   return exec('git', ['-C', cwd, ...safe.args], { ...options, env: safe.env });
 };
 const git = (cwd, ...args) => run(cwd, args);
 // rewriting a branch or a working folder can take a while
 const slow = (cwd, ...args) => run(cwd, args, { timeout: 120_000 });
 // talking to a remote can take a while, and must fail rather than wait for a password nobody can type
-const remote = (cwd, ...args) => run(cwd, args, { timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+const remote = (cwd, ...args) => run(cwd, args, { timeout: 60_000, env: { ...environ(), GIT_TERMINAL_PROMPT: '0' } });
 const maybe = (cwd, ...args) => git(cwd, ...args).catch(() => '');
 const lines = (text) => text.split('\n').filter(Boolean);
 
@@ -76,7 +76,7 @@ export async function switchBranch(cwd, branch) {
 
 // gh with its arguments, never through a shell; it must fail rather than ask anything
 // gh runs git itself, so it gets the same settings
-const ghEnv = (cwd) => gitEnv(cwd, { ...process.env, GH_PROMPT_DISABLED: '1' });
+const ghEnv = (cwd) => gitEnv(cwd, { ...environ(), GH_PROMPT_DISABLED: '1' });
 const ghRun = async (cwd, args, timeout = 30_000) => exec('gh', args, { cwd, timeout, env: await ghEnv(cwd) });
 // which: a pull request's link or number; none means the current branch's
 const PR_RE = /^(?:\d{1,7}|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d{1,7})$/;
@@ -159,7 +159,7 @@ export async function pullBranch(cwd) {
 const MAX_DIFF = 400_000;
 // the output even when git stopped short, and whether it did
 const keep = async (cwd, args) => {
-  const safe = await safeGit(cwd, [...SAFE, ...args]);
+  const safe = await safeGit(cwd, [...SAFE, ...args], environ());
   return new Promise((resolve) => execFile('git', ['-C', cwd, ...safe.args], { env: safe.env, maxBuffer: 8_000_000, timeout: 15_000 }, (error, out) => resolve({ out: out || '', failed: !!error })));
 };
 
@@ -172,7 +172,7 @@ async function snapshot(cwd) {
     const real = await gitPath(cwd, 'index'), index = path.join(dir, 'index');
     // with its own time, or git would take a file written just after it for unchanged
     if (fs.existsSync(real)) { const { atime, mtime } = fs.statSync(real); fs.copyFileSync(real, index); fs.utimesSync(index, atime, mtime); }
-    const env = { ...process.env, GIT_INDEX_FILE: index };
+    const env = { ...environ(), GIT_INDEX_FILE: index };
     await run(cwd, ['add', '-A'], { env, timeout: 120_000 });
     return (await run(cwd, ['write-tree'], { env })).trim();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

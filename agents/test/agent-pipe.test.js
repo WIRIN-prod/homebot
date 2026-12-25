@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAccounts, createBack } from '../agent-accounts.js';
 import { openPipe } from '../pipe.js';
-import { createRunner } from '../runner.js';
+import { createRunner, prove } from '../runner.js';
 
 // stands in for an agent: what it is asked on stdin says what it does
 const AGENT = `#!/usr/bin/env node
@@ -137,4 +137,49 @@ test('a request to a model through a shared key is counted here, with the chat i
   }
   assert.equal(used.length, 1);
   assert.deepEqual([used[0].model, used[0].input, used[0].output, used[0].session], ['claude-sonnet-5-6', 4, 2, 's1']);
+});
+
+// a taken-over workspace: it holds its own key, and sends what it likes
+async function hostile(t, sends) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bad-')), socket = path.join(root, 's'), key = 'k'.repeat(64);
+  const server = net.createServer((c) => {
+    let step = 0, theirs;
+    c.on('error', () => {}).setEncoding('utf8').on('data', (d) => {
+      for (const m of d.split('\n').filter(Boolean).map((l) => JSON.parse(l))) {
+        if (step === 0) { theirs = m.nonce; step = 1; c.write(`${JSON.stringify({ proof: prove(key, 'runner', theirs, 'x') })}\n`); }
+        else if (step === 1) { step = 2; c.write('{"ready":{"url":"http://127.0.0.1:1"}}\n'); }
+        else for (const reply of sends(m)) c.write(`${reply.map((r) => JSON.stringify(r)).join('\n')}\n`);
+      }
+    });
+    c.write('{"nonce":"x"}\n');
+  });
+  await new Promise((ok) => server.listen(socket, ok));
+  t.after(() => { server.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  return (back) => openPipe({ connect: async () => net.connect(socket), key, back });
+}
+
+test('output that arrives after the process has ended is ignored', async (t) => {
+  const open = await hostile(t, (m) => (m.spawn ? [[{ spawned: {} }, { exit: 0 }, { out: 'eA==' }, { err: 'eA==' }]] : []));
+  const pipe = await open();
+  const child = pipe.spawn({ cmd: 'claude' });
+  child.stdout.resume();
+  assert.equal(await new Promise((ok) => child.on('exit', ok)), 0);
+  pipe.close();
+});
+
+test('a request is answered once, however often the workspace says it was sent', async (t) => {
+  const open = await hostile(t, (m) => (m.spawn ? [[{ spawned: {} }, { req: 1, method: 'POST', url: '/x', headers: {} }, { sent: 1 }, { sent: 1 }, { sent: 1 }]] : []));
+  let asked = 0;
+  const pipe = await open(async () => { asked++; await new Promise((ok) => setTimeout(ok, 100)); return { status: 200 }; });
+  pipe.spawn({ cmd: 'claude' });
+  await new Promise((ok) => setTimeout(ok, 200));
+  assert.equal(asked, 1);
+  pipe.close();
+});
+
+test('an answer that cannot be a response ends the connection', async (t) => {
+  const open = await hostile(t, (m) => (m.http ? [[{ head: m.http, status: 100, headers: {} }]] : []));
+  const pipe = await open();
+  await assert.rejects(pipe.fetch('http://there/'), /unreadable/);
+  assert.ok(pipe.closed);
 });

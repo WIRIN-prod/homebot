@@ -1,13 +1,14 @@
 // Codex through `codex app-server` (JSON-RPC over stdio), with the host's own `codex login`.
 import { spawn } from 'node:child_process';
 import os from 'node:os';
-import readline from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import { fingerprint } from './config.js';
 import { clip, imageFiles, terminalEnv } from './claude.js';
 import { tokens } from './spend.js';
 import { appUi, UI_NAMES } from './ui-tools.js';
 
 const POLICY = { ask: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' }, edits: { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, read: { approvalPolicy: 'on-request', sandbox: 'read-only' } };
+const LINE = 64_000_000; // of one message: a long chat's history is one
 const STATUS = { inProgress: 'running', completed: 'ok', failed: 'error', declined: 'error' };
 
 export function codexItem(i) {
@@ -25,6 +26,25 @@ export function codexItem(i) {
   }
   if (i.type === 'webSearch') return tool('Web search', i.query || '');
   return null;
+}
+
+// each line a process writes; one longer than any message may be ends the process, which may be a workspace's
+export function lines(child, each, most = LINE) {
+  const text = new StringDecoder();
+  let held = [], size = 0;
+  const read = (data) => {
+    const [first, ...rest] = text.write(data).split('\n');
+    held.push(first);
+    size += first.length;
+    for (const next of rest) {
+      const line = held.join('');
+      held = [next];
+      size = next.length;
+      each(line);
+    }
+    if (size > most) { child.stdout.off('data', read); held = []; child.stdout.resume(); child.kill('SIGKILL'); }
+  };
+  child.stdout.on('data', read);
 }
 
 // one app-server process serves every Codex chat; it is started on first use and again if it dies
@@ -48,8 +68,9 @@ export function rpc(launch = () => spawn('codex', ['app-server'], { stdio: ['pip
     };
     child.on('error', (e) => gone(e.message));
     child.on('exit', () => gone('Codex stopped.'));
-    readline.createInterface({ input: child.stdout }).on('line', async (line) => {
+    const take = async (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
+      if (!m || typeof m !== 'object') return;
       if (m.method && m.id !== undefined) {
         const handler = threads.get(m.params?.threadId);
         try {
@@ -68,7 +89,8 @@ export function rpc(launch = () => spawn('codex', ['app-server'], { stdio: ['pip
         const w = waiting.get(m.id); waiting.delete(m.id);
         if (m.error) w?.no(new Error(m.error.message)); else w?.ok(m.result);
       }
-    });
+    };
+    lines(child, (line) => take(line).catch((e) => console.error(`codex: ${e.message}`)));
     await raw('initialize', { clientInfo: { name: 'homebot', title: 'Homebot', version: '1' }, capabilities: null });
     write({ method: 'initialized' });
   }

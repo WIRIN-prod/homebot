@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OWN_ENV, isEnv } from './branch-check.js';
+import { environ } from './check.js';
 import { hidePatterns } from './hide.js';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -56,7 +57,7 @@ export function start(dir, name, { command, cwd, ms = RUN_MS, envDirs = [cwd], e
   for (const file of Object.values(files)) fs.rmSync(file, { force: true });
   write(files.spec, JSON.stringify({ command, cwd, ms, envDirs, hide, startedAt: Date.now() }));
   if (!detached && asUnit(files)) return;
-  const child = spawn(process.execPath, [SELF, files.spec], { detached: true, stdio: 'ignore', env: { ...process.env, ...env } });
+  const child = spawn(process.execPath, [SELF, files.spec], { detached: true, stdio: 'ignore', env: { ...environ(), ...env } });
   child.on('error', () => {}); // status() finds no process and calls it failed
   child.unref();
 }

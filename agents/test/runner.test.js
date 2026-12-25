@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { createRunner, prove } from '../runner.js';
+import { PassThrough } from 'node:stream';
+import { createRunner, messages, prove, same } from '../runner.js';
 import { remote, runnerKey } from '../places.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -154,4 +155,25 @@ test('a connection to the terminal server is handed over byte for byte, and only
   assert.equal(dialled, 1);
   // looking without waking goes the other way in
   await assert.rejects(at({ peek: async () => { throw Object.assign(new Error('asleep'), { status: 409 }); } }).terminals({ wake: false }), { status: 409 });
+});
+
+test('a message that cannot be taken ends its own connection, and nothing else', async () => {
+  for (const sent of ['{"nonce":{"toString":1}}\n', 'not json\n', 'null\n']) {
+    const stream = new PassThrough();
+    const closed = new Promise((ok) => stream.on('error', ok));
+    messages(stream, {}, (m) => String(m.nonce));
+    stream.write(sent);
+    assert.equal((await closed).status, 502, sent);
+  }
+  assert.equal(same('é'.repeat(64), 'a'.repeat(64)), false);
+  assert.equal(same('a'.repeat(64), 'a'.repeat(64)), true);
+});
+
+test('each request keeps its own token and name, also while another runs', async (t) => {
+  const { root, at } = await setup(t);
+  const as = (name) => at({ env: async () => ({ GH_TOKEN: name, GIT_AUTHOR_NAME: name }) });
+  const command = 'sleep 0.4; echo "$GH_TOKEN $GIT_AUTHOR_NAME"';
+  const [ana, bo] = await Promise.all([as('ana').shell(command, root), wait(100).then(() => as('bo').shell(command, root))]);
+  assert.deepEqual([ana.output, bo.output], ['ana ana', 'bo bo']);
+  assert.equal(process.env.GH_TOKEN === 'ana' || process.env.GH_TOKEN === 'bo', false);
 });

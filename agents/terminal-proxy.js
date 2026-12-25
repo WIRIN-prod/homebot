@@ -1,6 +1,7 @@
 // Every way to a terminal passes through here: /terminal/api/… and /terminal/ws, or /terminal/p/<project>/… for a team
 // project's workspace. Caddy adds tmuxlab's key; who is asking, and whether they may, is decided here, and which
 // terminal server they reach follows from that alone. A WebSocket is closed when the person's session ends.
+import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import { sameOrigin, terminalAccess } from '../lib/guard.js';
@@ -9,6 +10,28 @@ import { sameOrigin, terminalAccess } from '../lib/guard.js';
 const OFF = /^\/api\/(devices|share|token|proof)(\/|$)/;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const AWAKE = 60_000;
+// A workspace's terminal server is not trusted: anything in it may answer in its place. What it says reaches the browser
+// only as data that cannot run as a page of Homebot's.
+const INERT = { 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" };
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const HEAD = 16_384;
+
+// reads the workspace's answer to an upgrade, and passes on only what follows it; the browser gets headers made here
+function accepted(upstream, socket, key, ready) {
+  let got = Buffer.alloc(0);
+  const read = (data) => {
+    got = Buffer.concat([got, data]);
+    const end = got.indexOf('\r\n\r\n');
+    if (end < 0 && got.length <= HEAD) return;
+    upstream.off('data', read);
+    if (end < 0 || !/^HTTP\/1\.1 101 /.test(got.toString('latin1', 0, 13))) return ready(false);
+    const accept = crypto.createHash('sha1').update(`${key}${WS_GUID}`).digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    socket.write(got.subarray(end + 4));
+    ready(true);
+  };
+  upstream.on('data', read);
+}
 
 // `spaceFor(who, project)`: the workspace whose terminals these are, or null for this server's
 export function terminalProxy({ at, auth, live, trusted, allowed, spaceFor = async () => null, record = async () => {} }) {
@@ -40,7 +63,7 @@ export function terminalProxy({ at, auth, live, trusted, allowed, spaceFor = asy
     if (space && /^\/api\/ports\//.test(path)) throw fail(403, 'A port in a workspace cannot be opened from outside it.');
     // everything that changes something (not scrolling, looking, or the ticket a page takes to open a terminal)
     if (upgrade || (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !/\/(scroll|select|unread|ws-ticket)$/.test(path))) await record({ ...entry, action, target });
-    return { who, space, path, query: url.search };
+    return { who, project, space, path, query: url.search };
   }
 
   // the headers to send on: never the cookie or Homebot's key, and to a workspace its own terminal key
@@ -48,7 +71,8 @@ export function terminalProxy({ at, auth, live, trusted, allowed, spaceFor = asy
     const out = [];
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
       const name = req.rawHeaders[i].toLowerCase();
-      if (['cookie', 'x-homebot-key'].includes(name) || (space && name === 'authorization')) continue;
+      // with no extension asked for, none can be agreed that the browser was not told of
+      if (['cookie', 'x-homebot-key'].includes(name) || (space && ['authorization', 'sec-websocket-extensions'].includes(name))) continue;
       out.push([req.rawHeaders[i], req.rawHeaders[i + 1]]);
     }
     if (space) out.push(['Authorization', `Bearer ${space.terminalKey}`]);
@@ -59,6 +83,7 @@ export function terminalProxy({ at, auth, live, trusted, allowed, spaceFor = asy
     const answer = (status, body) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
       const { space, path, query } = await open(req, false);
+      if (space && req.headers['sec-fetch-dest'] === 'document') return answer(403, { error: 'That is not a page.' });
       // the app's own question: are these terminals a workspace's, which sleeps?
       if (path === '/api/workspace') return answer(200, { workspace: !!space });
       let stream = null;
@@ -74,7 +99,10 @@ export function terminalProxy({ at, auth, live, trusted, allowed, spaceFor = asy
         headers: Object.fromEntries([...headers(req, space), ['Connection', 'close']]) }, (from) => {
         // our key is wrong, not the person signed out: passing a 401 on would reload their page for ever
         if (from.statusCode === 401) { from.resume(); return answer(403, { error: 'The terminal server refused Homebot’s key. Check TMUXLAB_KEY.' }); }
-        res.writeHead(from.statusCode, { 'content-type': from.headers['content-type'] || 'application/json', 'cache-control': 'no-store' });
+        const type = from.headers['content-type'] || 'application/json';
+        res.writeHead(from.statusCode, { 'cache-control': 'no-store', ...(space
+          ? { 'content-type': /^application\/json\s*(;|$)/i.test(type) ? 'application/json' : 'application/octet-stream', ...INERT }
+          : { 'content-type': type }) });
         from.pipe(res);
       });
       up.on('error', (e) => {
@@ -92,9 +120,9 @@ export function terminalProxy({ at, auth, live, trusted, allowed, spaceFor = asy
   async function upgrade(req, socket, head) {
     const refuse = (status) => socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     socket.on('error', () => socket.destroy());
-    let who, space, query, upstream;
+    let who, project, space, query, upstream;
     try {
-      ({ who, space, query } = await open(req, true));
+      ({ who, project, space, query } = await open(req, true));
       upstream = space ? await space.terminals() : here();
     } catch (e) {
       if (!e.status) console.error(`terminal server: ${e.message}`);
@@ -102,18 +130,27 @@ export function terminalProxy({ at, auth, live, trusted, allowed, spaceFor = asy
     }
     if (socket.destroyed) return upstream.destroy(); // gone while the workspace woke
     const end = () => { socket.destroy(); upstream.destroy(); };
-    const release = live.hold(who, end, { still: () => allowed(who) });
+    // the same questions as at the start, the team's lead included
+    const still = async () => !!await allowed(who) && (await spaceFor(who, project), true);
+    const release = live.hold(who, end, { still });
     // an open terminal is in use
     const awake = space && setInterval(() => space.awake().catch((e) => console.error(`terminal server: ${e.message}`)), AWAKE);
     socket.on('close', () => { clearInterval(awake); release(); upstream.destroy(); });
     upstream.on('close', () => socket.destroy());
     upstream.on('error', (e) => { console.error(`terminal server: ${e.message}`); refuse(502); });
+    // what changed while the workspace woke was not there to be cut
+    if (!await still().catch(() => false)) return end();
     const send = () => {
       upstream.write(`GET /ws${query} HTTP/1.1\r\n${headers(req, space).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`);
       upstream.write(head);
-      socket.pipe(upstream).pipe(socket);
+      if (!space) return void socket.pipe(upstream).pipe(socket);
+      accepted(upstream, socket, req.headers['sec-websocket-key'], (ok) => {
+        if (!ok) return refuse(502);
+        socket.pipe(upstream).pipe(socket);
+      });
     };
-    if (space) send(); else upstream.once('connect', send);
+    // this server's own may have connected while that was asked
+    if (!space && upstream.connecting) upstream.once('connect', send); else send();
   }
 
   return { request, upgrade };

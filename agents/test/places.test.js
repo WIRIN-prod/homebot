@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
-import { createPlaces, envOf, host } from '../places.js';
+import { createPlaces, envOf, host, idOf } from '../places.js';
 import { project, setup, url } from './two-orgs.js';
 
 test('off, everything is the host workspace; on, each person and team project has its own, with its own key', () => {
@@ -67,14 +67,16 @@ test('a request is answered by the workspace of whose chat or project it is', { 
 test('terminals are the signed-in person’s own, or a team project’s for who leads the team', { skip: !url }, async (t) => {
   // one stand-in terminal server, told which workspace each connection came through by its key
   const seen = [], sockets = new Set();
-  const tmux = http.createServer((req, res) => { seen.push(`${req.method} ${req.url} ${req.headers.authorization} ${req.headers.cookie || req.headers['x-homebot-key'] || 'no secrets'}`); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify([{ name: req.headers.authorization }])); });
-  tmux.on('upgrade', (req, socket) => { sockets.add(socket); socket.on('error', () => {}); socket.end(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Workspace: ${req.headers.authorization}\r\n\r\n`); });
+  let answers = 'application/json', hold = false;
+  const tmux = http.createServer((req, res) => { seen.push(`${req.method} ${req.url} ${req.headers.authorization} ${req.headers.cookie || req.headers['x-homebot-key'] || 'no secrets'}`); res.writeHead(200, { 'content-type': answers }); res.end(JSON.stringify([{ name: req.headers.authorization }])); });
+  tmux.on('upgrade', (req, socket) => { sockets.add(socket); socket.on('error', () => {}); socket[hold ? 'write' : 'end'](`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Own: header\r\nSet-Cookie: a=b\r\n\r\n${req.headers.authorization}`); });
   await new Promise((ok) => tmux.listen(0, '127.0.0.1', ok));
   t.after(() => { for (const x of sockets) x.destroy(); tmux.closeAllConnections(); tmux.close(); });
-  const asleep = new Set(), woken = [];
+  const asleep = new Set(), woken = [], halted = [];
   const spaces = {
     isolated: true,
     stop: async (who) => { woken.push(`stop ${who.user}`); },
+    halt: async (id) => { halted.push(id); },
     of: (who, team) => {
       const name = team ? `project-${team.project}` : who.user;
       return { team, terminalKey: name, awake: async () => {},
@@ -97,7 +99,11 @@ test('terminals are the signed-in person’s own, or a team project’s for who 
   });
   const open = (p, at) => new Promise((ok, no) => {
     const req = http.request({ port, host: '127.0.0.1', path: at, headers: headers(p, { connection: 'Upgrade', upgrade: 'websocket' }) });
-    req.on('upgrade', (res, socket) => { socket.destroy(); ok(res.headers['x-workspace']); }).on('response', (res) => { res.resume(); ok(res.statusCode); }).on('error', no).end();
+    req.on('upgrade', (res, socket, head) => {
+      assert.deepEqual(Object.keys(res.headers).sort(), ['connection', 'sec-websocket-accept', 'upgrade'], 'the headers are Homebot’s own');
+      let got = String(head);
+      socket.on('data', (d) => { got += d; }).on('end', () => ok(got)).on('error', no);
+    }).on('response', (res) => { res.resume(); ok(res.statusCode); }).on('error', no).end();
   });
 
   // the same name, id and address from two people reach two terminal servers, each with that workspace's own key
@@ -123,6 +129,26 @@ test('terminals are the signed-in person’s own, or a team project’s for who 
   const before = seen.length;
   for (const [method, at] of [['GET', 'devices'], ['POST', 'devices'], ['POST', 'share'], ['POST', 'token/rotate'], ['GET', 'proof?id=x'], ['POST', 'ports/3000/open']]) assert.equal((await ask(s.ann, `/terminal/api/${at}`, method)).status, 403, at);
   assert.equal(seen.length, before, 'none of them reached a terminal server');
+  // what a workspace answers cannot run as a page of Homebot's
+  const raw = (p, at, more) => new Promise((ok, no) => { http.request({ port, host: '127.0.0.1', path: at, headers: headers(p, more) }, (res) => { res.resume(); ok(res); }).on('error', no).end(); });
+  answers = 'text/html';
+  const inert = await raw(s.ann, '/terminal/api/x');
+  assert.equal(inert.headers['content-type'], 'application/octet-stream');
+  assert.equal(inert.headers['x-content-type-options'], 'nosniff');
+  assert.equal(inert.headers['content-security-policy'], "sandbox; default-src 'none'");
+  assert.equal((await raw(s.ann, '/terminal/api/x', { 'sec-fetch-dest': 'document' })).statusCode, 403);
+  answers = 'application/json';
+  // an open one ends when its team is archived
+  const held = await new Promise((ok, no) => {
+    hold = true;
+    const req = http.request({ port, host: '127.0.0.1', path: '/terminal/p/redp/ws?s=main', headers: headers(s.dave, { connection: 'Upgrade', upgrade: 'websocket' }) });
+    req.on('upgrade', (res, socket) => ok(socket)).on('error', no).end();
+  });
+  const ended = new Promise((ok) => held.on('close', ok).on('error', () => {}).resume());
+  assert.equal(await s.status(s.admin, '/api/teams/archive', { id: s.red }), 200);
+  await ended;
+  assert.equal(await s.status(s.admin, '/api/teams/archive', { id: s.red, archived: false }), 200);
+  hold = false;
   // the list being asked for leaves a sleeping workspace asleep; anything else wakes it
   asleep.add(s.ann.id);
   assert.deepEqual((await ask(s.ann, '/terminal/api/sessions')).body, []);
@@ -133,4 +159,18 @@ test('terminals are the signed-in person’s own, or a team project’s for who 
   // removing a person stops their workspace
   assert.equal(await s.status(s.admin, '/api/people/remove', { id: s.bob.id, data: 'keep' }), 200);
   assert.ok(woken.includes(`stop ${s.bob.id}`));
+  // and whoever loses the right to run things in a team project's workspace has it stopped, so nothing of theirs goes on
+  const team = idOf('p', s.admin.who.org, 'redp');
+  const stops = async (work) => { halted.length = 0; await work(); return halted.includes(team); };
+  const member = (role) => () => s.status(s.admin, '/api/teams/members', { team: s.red, person: s.dave.id, role });
+  assert.equal(await stops(member('admin')), false, 'gaining rights stops nothing');
+  assert.equal(await stops(member('member')), true, 'no longer leads');
+  assert.equal(await stops(member('viewer')), true, 'may now only look');
+  await member('member')();
+  assert.equal(await stops(() => s.status(s.admin, '/api/teams/members/remove', { team: s.red, person: s.dave.id })), true);
+  await member('member')();
+  assert.equal(await stops(() => s.status(s.admin, '/api/people/role', { id: s.dave.id, role: 'viewer' })), true);
+  await s.status(s.admin, '/api/people/role', { id: s.dave.id, role: 'member' });
+  assert.equal(await stops(() => s.status(s.admin, '/api/people/remove', { id: s.dave.id, data: 'keep' })), true);
+  assert.equal(await stops(() => s.status(s.admin, '/api/teams/archive', { id: s.red })), true);
 });

@@ -69,14 +69,16 @@ export function check(tool, args) {
 }
 
 // file pictures resolve to their real path, which must sit inside the chat folder or uploads (a symlink out is refused)
-export function imagePaths(data, { cwd, uploads }) {
-  const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+// `away`: the paths are a workspace's, so nothing here looks at this server's files. Only the names are checked; the
+// picture is read by the workspace's runner, which holds it to the workspace.
+export function imagePaths(data, { cwd, uploads, away = false }) {
+  const real = away ? (p) => path.resolve(p) : (p) => { try { return fs.realpathSync(p); } catch { return null; } };
   const roots = [cwd, uploads].filter(Boolean).map(real).filter(Boolean);
   const images = [];
   for (const image of data.images) {
     if (image.src.startsWith('data:')) { images.push(image); continue; }
     const file = real(path.resolve(cwd, image.src));
-    if (!file || !roots.some((r) => file.startsWith(r + path.sep)) || !fs.statSync(file).isFile()) return { error: `Image not found in the chat folder or uploads: ${image.src}` };
+    if (!file || !roots.some((r) => file.startsWith(r + path.sep)) || (!away && !fs.statSync(file).isFile())) return { error: `Image not found in the chat folder or uploads: ${image.src}` };
     images.push({ ...image, src: file });
   }
   return { data: { ...data, images } };

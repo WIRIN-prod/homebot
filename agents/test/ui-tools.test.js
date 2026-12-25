@@ -186,3 +186,10 @@ test('the diagram source check is the same as the page’s', () => {
   const pick = (file, at) => fs.readFileSync(new URL(file, import.meta.url), 'utf8').split('\n').find((l) => l.startsWith(at)).slice(at.length);
   assert.equal(pick('../ui-tools.js', 'const OUTSIDE = '), pick('../../lib/diagram.js', 'export const OUTSIDE = '));
 });
+
+test('a workspace’s picture paths are checked by name only, never on this server', () => {
+  const at = (src) => imagePaths({ images: [{ src }] }, { cwd: '/home/homebot/p', uploads: '/home/homebot/homebot-uploads', away: true });
+  assert.equal(at('a.png').data.images[0].src, '/home/homebot/p/a.png');
+  assert.match(at('../../../etc/hosts').error, /not found/);
+  assert.match(at('/etc/hosts').error, /not found/);
+});

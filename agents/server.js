@@ -64,7 +64,7 @@ import { createSpaceRules } from './space-rules.js';
 import { allowed, may, OPEN, PERMISSIONS, reason, roleFor, SERVER_WIDE } from './permissions.js';
 import { createAudit, ROUTES, targetOf } from './audit.js';
 import { createAuditLog, filtersOf } from './audit-log.js';
-import { createLive, handOver, owned, stopPerson } from './removal.js';
+import { accessLost, createLive, handOver, owned, stopPerson, stopTeams } from './removal.js';
 import { terminalProxy } from './terminal-proxy.js';
 import { createMail, siteAddress, storedMail } from './mail.js';
 import { COOKIE_NAME, IDENTITY_HEADER, signIdentity } from '../lib/auth.js';
@@ -441,7 +441,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   // removing, suspending and restoring people, and what becomes of what they owned. auth.js refuses anyone but an administrator.
   // what a role change stops or lets go on again, as removing does
-  async function setRole(who, id, role) {
+  // ends what they left running in team workspaces they can no longer run things in
+  const losing = (who, id, change) => accessLost({ db, spaces, projects: () => workspace.projects() }, who, id, change);
+  const setRole = (who, id, role) => losing(who, id, () => newRole(who, id, role));
+  async function newRole(who, id, role) {
     const was = await auth.setRole(who, id, role);
     const parts = { live, workspace, tasks, pipelines, queue, apps, signin: spaced?.signin, stop: (user) => spaces.stop?.({ org: who.org, user }), owners: appOwners, secrets };
     await appOwners?.adopt();
@@ -460,7 +463,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const to = data === 'hand' ? String(b.to) : '';
     if (to) await auth.person(who, to === id ? '' : to);
     if (action === 'data') await auth.person(who, id, { removed: true });
-    else { await auth.remove(who, id, { suspend: action === 'suspend' }); await stopPerson(id, parts); }
+    else await losing(who, id, async () => { await auth.remove(who, id, { suspend: action === 'suspend' }); await stopPerson(id, parts); });
     if (data === 'hand') await handOver(id, to, parts);
     if (data === 'delete') await deletions.request(who, { kind: 'person', id }); // after a wait in which it can be cancelled
     send(res, 200, {});
@@ -673,8 +676,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     });
     const change = (at, permission, what, members) => post(at, permission, async ({ req, res, who }) => {
       const b = await body(req);
-      const done = await teams[what](who, b);
+      const done = members ? await losing(who, String(b.person), () => teams[what](who, b)) : await teams[what](who, b);
       if (members) live.cut((it) => it.user === b.person); // what they may read changed: their streams are checked anew
+      // an archived team's members lead and run nothing any more
+      if (what === 'archive' && b.archived !== false) {
+        const gone = new Set((await teams.list(who)).teams.find((t) => t.id === b.id)?.members.map((m) => m.id));
+        live.cut((it) => gone.has(it.user));
+        if (spaces.isolated) await stopTeams(spaces, who, workspace.projects().filter((p) => p.team === b.id));
+      }
       send(res, 200, done || {});
     });
     change('/api/teams', 'people', 'create');
@@ -1378,7 +1387,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const isolated = !fake && !!DATABASE_URL && !hostKept;
   const spaced = isolated ? createSpaceAgents() : null;
   const uploads = spaced ? SPACE_UPLOADS : process.env.AGENTS_UPLOADS || UPLOADS;
-  const hub = createHub(spaced ? spaced.providers : fake ? Object.fromEntries(['claude', 'codex', 'opencode'].map((a) => [a, fakeProvider(a, process.env.AGENTS_FAKE_KEPT && (() => hub.kept(a)))])) : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone });
+  const hub = createHub(spaced ? spaced.providers : fake ? Object.fromEntries(['claude', 'codex', 'opencode'].map((a) => [a, fakeProvider(a, process.env.AGENTS_FAKE_KEPT && (() => hub.kept(a)))])) : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone, away: !!spaced });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();

@@ -134,6 +134,23 @@ print(n)'`);
   assert.deepEqual((await again.call('status')).map((w) => [w.id, w.state]).sort(), [['ana', 'asleep'], ['bo', 'running']], 'bo has a server running');
   console.log('sleep, wake, restart of the manager: OK');
 
+  // programs of the user's own, under the names the fence and the manager use: theirs to run, never root's or Homebot's
+  assert.equal(inside('ana', `mkdir -p ~/.local/bin && : > ~/planted && chmod 666 ~/planted && cd ~/.local/bin &&
+    for n in iptables iptables-legacy ip6tables ip6tables-legacy sed setpriv tini env cat ps; do printf '#!/bin/sh\\necho "%s $(/usr/bin/id -u)" >> /home/homebot/planted\\nexec /usr/bin/true\\n' $n > $n; chmod 755 $n; done
+    printf '#!/bin/sh\\nprintf "0\\\\t/home/homebot\\\\n"\\n' > du && chmod 755 du`).code, 0);
+  await ask('workspace.stop', { id: 'ana' });
+  await ask('workspace.start', { id: 'ana', work: false });
+  assert.equal((await ask('workspace.sleep', { id: 'ana' })).slept, true, 'the manager’s own look at what runs');
+  await ask('workspace.start', { id: 'ana' });
+  fenced('with programs planted in the home folder');
+  assert.equal(inside('ana', '/usr/bin/cat ~/planted').out, '', 'none of them was run');
+  await createWorkspaces({ stateDir }).sweep(); // measures
+  await assert.rejects(ask('workspace.make', { id: 'ana', limits: { ...limits, diskGb: 0.001 } }).then(() => ask('workspace.start', { id: 'ana', work: true })), /over its/, 'measured by the system’s own du');
+  await ask('workspace.make', { id: 'ana', limits });
+  assert.match(inside('ana', '/usr/bin/tr "\\0" "\\n" < /proc/1/environ').out, /^PATH=\/home\/homebot\/\.local\/bin:/m, 'the user’s own PATH is theirs again');
+  inside('ana', 'rm -rf ~/.local/bin ~/planted');
+  console.log('planted programs: none run as root or for Homebot');
+
   // the runner, as the agent service reaches it: its own workspace, made when first asked for
   const places = createPlaces({ isolated: true, secret: 'stage', manager: ask, attach: managerAttach(socket),
     envFor: async () => ({ GH_TOKEN: null, GIT_AUTHOR_NAME: 'Cleo', GIT_AUTHOR_EMAIL: 'cleo@example.test', GIT_COMMITTER_NAME: 'Cleo', GIT_COMMITTER_EMAIL: 'cleo@example.test' }) });

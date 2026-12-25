@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { environ } from './check.js';
 import { safeGit } from '../tmuxlab/lib/git-safe.js';
 
 export const SECRETS = [
@@ -23,7 +24,7 @@ export const OWN_ENV = /^(AGENTS_|ASK_|DATABASE_URL$|PREFECT_API_AUTH)/; // this
 
 // one git command, line by line, so a branch of any size can be read; the repository's own settings run no program
 async function git(cwd, args, onLine = () => {}) {
-  const safe = await safeGit(cwd, ['-c', 'core.quotePath=false', ...args]);
+  const safe = await safeGit(cwd, ['-c', 'core.quotePath=false', ...args], environ());
   return new Promise((resolve, reject) => {
     const child = spawn('git', ['-C', cwd, ...safe.args], { env: safe.env, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
@@ -81,7 +82,7 @@ export async function secretsIn(cwd) {
 // the project's test command, in the branch's folder; the end of what it printed is what tells you why
 export function runTests(command, cwd, { signal, ms = TEST_MS } = {}) {
   return new Promise((resolve) => {
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !OWN_ENV.test(k))), CI: '1' }; // CI: test runners that would watch for changes do one run
+    const env = { ...Object.fromEntries(Object.entries(environ()).filter(([k]) => !OWN_ENV.test(k))), CI: '1' }; // CI: test runners that would watch for changes do one run
     const child = spawn('bash', ['-lc', command], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let output = '', over = false;
     const add = (d) => { output = (output + d).slice(-TAIL * 2); };

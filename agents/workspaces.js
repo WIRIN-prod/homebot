@@ -21,8 +21,10 @@ const IDLE = 30 * 60_000, MEASURE = 5 * 60_000, ONLY = 100;
 const RECENT = 60_000; // one used this lately is not put to sleep to make room: its caller may be about to run something
 const SERVE = 'while :; do node /opt/homebot/agents/runner.js serve; sleep 1; done';
 // the key arrives on the first line of stdin, so it is in no command line, image or `docker inspect`
-const BRIDGE = 'read -r key && (umask 077; printf %s "$key" > /tmp/homebot-runner.key) && exec node /opt/homebot/agents/runner.js bridge';
-const COUNT = 'ps -e -o pid=,ppid=,stat=,args=';
+const BRIDGE = 'read -r key && (umask 077; printf %s "$key" > /tmp/homebot-runner.key) && exec /usr/local/bin/node /opt/homebot/agents/runner.js bridge';
+// By full path, as everything the manager runs for itself: the image's PATH starts in the workspace user's own home
+const COUNT = '/usr/bin/ps -e -o pid=,ppid=,stat=,args=';
+const PROCESSES = 20_000; // more lines than any workspace may run
 const clip = (s) => (s.length > 2000 ? `… (cut)\n${s.slice(-2000)}` : s);
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -30,18 +32,27 @@ const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 // started, which has no parent inside; the runner; the terminal server), tmux, and a shell waiting at its prompt. So
 // an open terminal does not keep a workspace awake, and a program running in one does.
 export function running(ps) {
-  const all = ps.split('\n').map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
+  const rows = ps.split('\n', PROCESSES + 1);
+  if (rows.length > PROCESSES) return true;
+  const all = rows.map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
     .map(([, pid, ppid, stat, args]) => ({ pid: +pid, ppid: +ppid, stat, args, tmux: /^(\S*\/)?tmux( |:|$)/.test(args) }));
-  const under = (p) => all.filter((c) => c.ppid === p.pid);
-  const busy = (p) => {
-    if (/^\S*node \/opt\/homebot\/tmuxlab\/server\.js$/.test(p.args)) return false;
-    const children = under(p);
-    const prompt = /^-?(\S*\/)?(bash|sh|dash|zsh)( -l| -i)?$/.test(p.args) && !p.stat.startsWith('R') && all.some((x) => x.pid === p.ppid && x.tmux);
-    const ours = p.pid === 1 || p.tmux || prompt || /runner\.js serve/.test(p.args) || (p.args === 'sleep 1' && all.some((x) => x.pid === p.ppid && /runner\.js serve/.test(x.args)));
-    return !ours || children.some(busy);
-  };
-  const init = all.find((p) => p.pid === 1);
-  return !init || busy(init); // unreadable counts as busy
+  const byPid = new Map(all.map((p) => [p.pid, p])), under = new Map();
+  for (const p of all) under.set(p.ppid, [...(under.get(p.ppid) || []), p]);
+  const init = byPid.get(1);
+  if (!init) return true; // unreadable counts as busy
+  const next = [init], seen = new Set();
+  while (next.length) {
+    const p = next.pop();
+    if (seen.has(p.pid)) return true; // no real list goes round
+    seen.add(p.pid);
+    if (/^\S*node \/opt\/homebot\/tmuxlab\/server\.js$/.test(p.args)) continue;
+    const parent = byPid.get(p.ppid);
+    const prompt = /^-?(\S*\/)?(bash|sh|dash|zsh)( -l| -i)?$/.test(p.args) && !p.stat.startsWith('R') && parent?.tmux;
+    const ours = p.pid === 1 || p.tmux || prompt || /runner\.js serve/.test(p.args) || (p.args === 'sleep 1' && /runner\.js serve/.test(parent?.args));
+    if (!ours) return true;
+    next.push(...(under.get(p.pid) || []));
+  }
+  return false;
 }
 
 // "12.5MiB / 4GiB", as `docker stats` writes what is used
@@ -172,7 +183,7 @@ export function createWorkspaces({
     const name = nameOf(id);
     await must(['start', name], 'Starting the workspace failed', 600_000); // as slow as the create, the first time
     for (const until = Date.now() + wait; ;) {
-      const r = await docker(['exec', '--user', `${UID}:${UID}`, name, 'cat', '/proc/1/comm']);
+      const r = await docker(['exec', '--user', `${UID}:${UID}`, name, '/bin/cat', '/proc/1/comm']);
       if (!r.code && r.out.trim() === 'tini') break;
       const c = await there(id);
       if (!c?.running || Date.now() >= until) {
@@ -189,8 +200,9 @@ export function createWorkspaces({
   async function measure(id) {
     const name = nameOf(id);
     await docker(['rm', '-f', `${name}.du`]);
-    const r = await docker(['run', '--rm', '--name', `${name}.du`, '--label', label, '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH',
-      '--security-opt', 'no-new-privileges', '--user', '0:0', '-v', `${name}:${HOME}:ro`, '--entrypoint', 'du', image, '-sxk', HOME], 120_000);
+    const r = await docker(['run', '--rm', '--name', `${name}.du`, '--label', label, '--runtime', runtime, '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH',
+      '--security-opt', 'no-new-privileges', '--memory', '512m', '--memory-swap', '512m', '--cpus', '1', '--pids-limit', '32',
+      '--user', '0:0', '-e', 'PATH=/usr/bin:/bin', '-v', `${name}:${HOME}:ro`, '--entrypoint', '/usr/bin/du', image, '-sxk', HOME], 120_000);
     const kb = Number(r.out.match(/^(\d+)\t/m)?.[1]);
     if (!Number.isFinite(kb)) throw fail(502, `Measuring the workspace’s files failed:\n${clip(r.out)}`);
     disk.set(id, { bytes: kb * 1024, at: now() });
@@ -198,7 +210,7 @@ export function createWorkspaces({
   }
 
   const busy = async (id) => {
-    const r = await docker(['exec', '--user', `${UID}:${UID}`, nameOf(id), 'sh', '-c', COUNT]);
+    const r = await docker(['exec', '--user', `${UID}:${UID}`, nameOf(id), '/bin/sh', '-c', COUNT]);
     return !!r.code || running(r.out);
   };
   const halt = (id) => must(['stop', '-t', '5', nameOf(id)], 'Stopping the workspace failed');
@@ -231,8 +243,8 @@ export function createWorkspaces({
     awake = running.split('\n').map((l) => l.split('\t')).filter(([id]) => ID_RE.test(id)).map(([id, group = '']) => jobOf(id, group.trim()));
   }
   // the longest unused one with nothing running is put to sleep; says whether one was
-  async function makeRoom(wanted) {
-    for (const { id } of awake.filter((w) => w.id !== wanted && now() - (used.get(w.id) || 0) >= RECENT).sort((a, b) => (used.get(a.id) || 0) - (used.get(b.id) || 0))) {
+  async function makeRoom(wanted, group = '') {
+    for (const { id } of awake.filter((w) => w.id !== wanted && (!group || w.team === group) && now() - (used.get(w.id) || 0) >= RECENT).sort((a, b) => (used.get(a.id) || 0) - (used.get(b.id) || 0))) {
       const slept = await locked(id, async () => {
         if (!(await there(id))?.running || await busy(id)) return false;
         await halt(id);
@@ -242,9 +254,23 @@ export function createWorkspaces({
     }
     return false;
   }
-  const asking = new Map(); // id: its wait, which everyone who asks to wake it meanwhile shares
+  const asking = new Map(); // id: its place, waited for and then held, which everyone who asks to wake it meanwhile shares
   function room(id, group) {
-    if (!asking.has(id)) asking.set(id, waitForRoom(id, group).finally(() => asking.delete(id)));
+    if (!asking.has(id)) {
+      asking.set(id, waitForRoom(id, group).then((release) => {
+        starting++;
+        let done = false;
+        // what was woken is seen as awake before its place is given back
+        return async () => {
+          if (done) return;
+          done = true;
+          await look().catch((e) => console.error(`workspaces: ${e.message}`));
+          starting--;
+          asking.delete(id);
+          release();
+        };
+      }, (e) => { asking.delete(id); throw e; }));
+    }
     return asking.get(id);
   }
   async function waitForRoom(id, group) {
@@ -252,7 +278,9 @@ export function createWorkspaces({
     const tidy = async () => {
       await look();
       const job = jobOf(id, group);
-      if (awake.length >= awakeMost || !job.fits() || (group && awake.filter((w) => w.team === group).length >= awakeTeam)) await makeRoom(id);
+      // at a team's own limit only one of that team's makes room
+      const full = !!group && awake.filter((w) => w.team === group).length >= awakeTeam;
+      if (full || awake.length >= awakeMost || !job.fits()) await makeRoom(id, full ? group : '');
       await look();
     };
     await tidy();
@@ -284,12 +312,13 @@ export function createWorkspaces({
       const found = await there(id);
       // waited for outside the lock, so it can still be stopped or removed meanwhile
       const release = found && !found.running ? await room(id, found.group) : null;
-      if (release) starting++;
       return locked(id, async () => {
       let c = await there(id);
       if (!c) throw fail(404, `There is no workspace ${id}.`);
       if (work) {
-        const bytes = disk.get(id)?.bytes ?? await measure(id);
+        // one over the limit is looked at again, so that removing files counts at once
+        let bytes = disk.get(id)?.bytes;
+        if (bytes === undefined || bytes > c.asked.limits.diskGb * 2 ** 30) bytes = await measure(id);
         if (bytes > c.asked.limits.diskGb * 2 ** 30) throw fail(507, `This workspace’s files are over its ${c.asked.limits.diskGb} GB limit. Remove some before starting new work.`);
       }
       if (!c.running) {
@@ -301,7 +330,7 @@ export function createWorkspaces({
       }
       used.set(id, now());
       return status(id);
-      }).finally(() => { if (release) { starting--; release(); } });
+      }).finally(() => release?.());
     }],
     // ends whatever runs in it, at once
     stop: [['id'], ({ id }) => locked(nameOf(id) && id, async () => {
@@ -348,8 +377,10 @@ export function createWorkspaces({
         if (!used.has(id)) used.set(id, now()); // the manager has just started: the half hour counts from now
         if (leftOpen(c.shut, interfaces)) return void await halt(id); // its fence misses a new public address; the next start makes it again
         if (!(now() - disk.get(id)?.at < MEASURE)) {
-          await measure(id);
-          if (disk.get(id).bytes > c.asked.limits.diskGb * 2 ** 30) console.warn(`workspaces: ${id} is over its ${c.asked.limits.diskGb} GB disk limit`);
+          // a size that cannot be had is not the old one: new work measures again, and is refused if it still cannot
+          await measure(id).then((bytes) => {
+            if (bytes > c.asked.limits.diskGb * 2 ** 30) console.warn(`workspaces: ${id} is over its ${c.asked.limits.diskGb} GB disk limit`);
+          }, (e) => { disk.delete(id); console.error(`workspaces: ${id}: ${e.message}`); });
         }
         if (await busy(id)) used.set(id, now());
         else if (now() - used.get(id) >= idle) await halt(id);
@@ -361,7 +392,7 @@ export function createWorkspaces({
   async function attach(id, key) {
     if (!/^[0-9a-f]{64}$/.test(key || '')) throw fail(400, 'Not a request the manager takes: the key.');
     if (!(await there(id))?.running) throw fail(409, `The workspace ${id} is not running.`);
-    const child = spawn('docker', ['exec', '-i', '--user', `${UID}:${UID}`, nameOf(id), 'sh', '-c', BRIDGE], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = spawn('docker', ['exec', '-i', '--user', `${UID}:${UID}`, nameOf(id), '/bin/sh', '-c', BRIDGE], { stdio: ['pipe', 'pipe', 'ignore'] });
     child.stdin.on('error', () => {});
     child.stdin.write(`${key}\n`);
     return child;

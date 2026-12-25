@@ -3,11 +3,12 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { environ } from './check.js';
 import { repo } from './git.js';
 import { safeGit } from '../tmuxlab/lib/git-safe.js';
 
 const git = async (cwd, ...args) => {
-  const safe = await safeGit(cwd, args, { ...process.env, GIT_TERMINAL_PROMPT: '0' });
+  const safe = await safeGit(cwd, args, { ...environ(), GIT_TERMINAL_PROMPT: '0' });
   return new Promise((resolve, reject) => {
     execFile('git', ['-C', cwd, ...safe.args], { env: safe.env, timeout: 120_000, maxBuffer: 4_000_000 },
       (error, out, err) => (error ? reject(new Error(String(err || error.message).trim().slice(0, 600))) : resolve(out.trim())));

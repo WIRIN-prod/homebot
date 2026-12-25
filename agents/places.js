@@ -89,16 +89,19 @@ const BIG = { archive: { line: 1_000_000, total: Infinity }, claudeHistory: { li
 // these reach GitHub or make commits, so they get the owner's token and name
 const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell', 'joinWorktree', 'checkBranch', 'pipeCheckout', 'pipeBring', 'pipeStart'];
 
+// these start something that goes on running and writing
+const NEW_WORK = ['shell', 'run', 'checkBranch', 'pipeStart'];
+
 // ---- the service's side of a runner ----
 
 // `connect`: a new stream to the runner. `env`: what SIGNED requests carry, asked for each time
-export function remote({ connect, peek = connect, key, root, env = async () => ({}), pause = 500 }) {
+export function remote({ connect, peek = () => connect(), key, root, env = async () => ({}), pause = 500 }) {
   const schema = answers(root);
 
   // one request on one connection. `raw`: a good answer hands the connection over instead of ending it, with the answer
   const once = (op, ...rest) => span(`workspace ${op}`, { 'homebot.operation': op }, () => onceNow(op, ...rest), { kind: 'client' });
 
-  async function onceNow(op, args, extra, out, ms, { dial = connect, raw = false, signal } = {}) {
+  async function onceNow(op, args, extra, out, ms, { dial = () => connect(NEW_WORK.includes(op)), raw = false, signal } = {}) {
     const socket = await dial();
     // whoever asked no longer wants it: the runner sees the connection go and stops
     signal?.addEventListener('abort', () => socket.destroy(), { once: true });
@@ -194,7 +197,7 @@ export function remote({ connect, peek = connect, key, root, env = async () => (
   space.terminalKey = terminalKey(key);
   space.suggestMessage = (cwd, ask) => git.suggestMessage(cwd, ask, space);
   // an agent's process there, with `back` answering what it asks (pipe.js)
-  space.pipe = async (back) => openPipe({ connect, key, back });
+  space.pipe = async (back) => openPipe({ connect: () => connect(true), key, back });
   return space;
 }
 
@@ -220,11 +223,13 @@ export const idOf = (kind, ...parts) => `${kind}-${crypto.createHash('sha256').u
 
 // `isolated`: off, everything is in the host workspace. `secret`: what each workspace's key is made from
 export function createPlaces({ isolated = false, secret = '', envFor = async () => ({}), choiceFor = async () => ({}), manager = managerClient(), attach = managerAttach(), root = '/home/homebot' } = {}) {
-  async function connect(id, who, team) {
-    try { await manager('workspace.start', { id }); } catch (e) {
+  // `work`: for something new that will run there, which a workspace over its disk limit is refused
+  async function connect(id, who, team, work = false) {
+    const start = () => manager('workspace.start', { id, ...(work ? { work } : {}) });
+    try { await start(); } catch (e) {
       if (e.status !== 404) throw e;
       await manager('workspace.make', { id, ...(team ? { group: team.team } : {}), ...await choiceFor(who, team) });
-      await manager('workspace.start', { id });
+      await start();
     }
     return attach(id, runnerKey(secret, id));
   }
@@ -255,7 +260,7 @@ export function createPlaces({ isolated = false, secret = '', envFor = async () 
           const was = (await manager('workspace.status', { id }))?.state;
           try { return await work(); } finally { if (was === 'asleep') await manager('workspace.sleep', { id }).catch(() => {}); }
         },
-        ...remote({ connect: () => connect(id, who, team), peek: () => attach(id, runnerKey(secret, id)), key: runnerKey(secret, id), root, env: () => envFor(who, team) }),
+        ...remote({ connect: (work) => connect(id, who, team, work), peek: () => attach(id, runnerKey(secret, id)), key: runnerKey(secret, id), root, env: () => envFor(who, team) }),
       };
     },
   };

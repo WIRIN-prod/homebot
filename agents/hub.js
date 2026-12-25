@@ -54,7 +54,7 @@ export const plain = (text) => flat(text.replace(/```[\s\S]*?(```|$)/g, ' ').rep
 const BUILTIN = new Set(['Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'TodoWrite', 'Skill']);
 const toolName = (name = '') => { const n = String(name).replace(/^homebot: /, 'mcp__homebot__'); return BUILTIN.has(n) || /^mcp__homebot__\w+$/.test(n) ? n : n.startsWith('mcp__') ? 'mcp' : 'other'; };
 
-export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = host, bridge = null, notify = null, apps = null } = {}) {
+export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = host, bridge = null, notify = null, apps = null, away = false } = {}) {
   let forChat = null; // guardApps
   let gate = null; // before
   const lists = new Map();
@@ -635,7 +635,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!chat) throw fail(404, 'That chat is not running.');
       if (tool.startsWith('ask_') && unattended(chat)) throw fail(400, 'Nobody answers questions in this chat: it is a step of a task, and the workflow moves on when your turn ends. Do not use the ask tools. If this step may ask the user, use ticket_ask; otherwise make a sensible choice and say so in your notes.');
       let r = check(tool, args);
-      if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads });
+      if (!r.error && tool === 'show_image') r = imagePaths(r.data, { cwd: chat.cwd, uploads, away });
       if (r.error) throw fail(400, r.error);
       // an ask_* element does not wait: the page sends the answer as the user's next message
       return tool.startsWith('ask_') ? ASKED : 'Shown to the user.';

@@ -8,6 +8,8 @@ import { fail } from './check.js';
 import { chunks, messages, prove, same } from './runner.js';
 
 const MOST = 30_000_000; // of one request from a workspace
+const HELD = 90_000_000; // of all the requests one connection has in hand
+const UNREAD = 64_000_000; // of an answer nobody is reading
 
 // `connect`: a new stream to the runner. `back({ method, url, headers, body })` answers { status, headers, body }, the
 // body a Buffer or a stream. A workspace is not trusted: whatever does not fit ends the connection.
@@ -16,7 +18,8 @@ export async function openPipe({ connect, key, back = async () => ({ status: 404
   const send = (m) => { if (!socket.destroyed) socket.write(`${JSON.stringify(m)}\n`); };
   const mine = crypto.randomBytes(16).toString('hex');
   const wanted = new Map(), coming = new Map(); // our requests of its server; its requests of us
-  let theirs, step = 0, failed, url = '', proc = null, spawned = null, last = 0, told = null;
+  let theirs, step = 0, failed, url = '', proc = null, spawned = null, last = 0, told = null, held = 0;
+  const over = () => !proc || proc.exitCode !== null || proc.signalCode !== null;
 
   const lost = () => failed?.status ? failed : fail(502, 'The connection to the workspace was lost.');
   let ready;
@@ -43,7 +46,13 @@ export async function openPipe({ connect, key, back = async () => ({ status: 404
     told?.();
   });
 
-  async function answer(n, request) {
+  // `entry` stays, and counts, until its answer has gone: one that was given up on still holds its body
+  async function answer(n, entry) {
+    try { await handle(n, { ...entry.request, body: Buffer.concat(entry.parts.splice(0)), signal: entry.abort.signal }); } finally { forget(n, entry); }
+  }
+  const forget = (n, entry) => { if (coming.get(n) === entry) { coming.delete(n); held -= entry.size; } };
+
+  async function handle(n, request) {
     let reply;
     try { reply = await within(newTrace(), () => span('runner request', {}, () => back(request), { kind: 'server' })); } catch (e) {
       if (!e.status) console.error(`workspace request: ${e.message}`);
@@ -56,7 +65,6 @@ export async function openPipe({ connect, key, back = async () => ({ status: 404
       for await (const part of Buffer.isBuffer(body) ? [body] : body) chunks(Buffer.from(part), (chunk) => send({ piece: n, chunk }));
     } catch {}
     send({ done: n });
-    coming.delete(n);
   }
 
   messages(socket, { line: 1_000_000, total: Infinity }, (m) => {
@@ -74,28 +82,33 @@ export async function openPipe({ connect, key, back = async () => ({ status: 404
     if (m.ready && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(m.ready.url)) { url = m.ready.url; clearTimeout(timer); return ready.ok(); }
     if (m.spawned) return spawned?.ok();
     if (typeof m.out === 'string') {
-      if (proc && !proc.stdout.write(Buffer.from(m.out, 'base64'))) { socket.pause(); proc.stdout.once('drain', () => socket.resume()); }
+      if (!over() && !proc.stdout.write(Buffer.from(m.out, 'base64'))) { socket.pause(); proc.stdout.once('drain', () => socket.resume()); }
       return;
     }
-    if (typeof m.err === 'string') return void proc?.stderr.write(Buffer.from(m.err, 'base64'));
+    // diagnostics only: what nobody takes up is dropped rather than held
+    if (typeof m.err === 'string') return void (over() || proc.stderr.writableNeedDrain || proc.stderr.write(Buffer.from(m.err, 'base64')));
     if ('exit' in m) {
       spawned?.no(fail(502, `The agent did not start in the workspace: ${String(m.error || '').slice(0, 300)}`));
       return finish(Number.isInteger(m.exit) ? m.exit : 1, typeof m.signal === 'string' ? m.signal : null);
     }
     if (Number.isInteger(m.req)) {
-      if (coming.size >= 100) return socket.destroy(fail(502, 'The workspace asked for too much at once.'));
+      if (coming.size >= 100 || coming.has(m.req)) return socket.destroy(fail(502, 'The workspace asked for too much at once.'));
       const headers = Object.fromEntries(Object.entries(m.headers || {}).filter(([, v]) => typeof v === 'string'));
       return void coming.set(m.req, { request: { method: String(m.method), url: String(m.url), headers }, parts: [], size: 0, abort: new AbortController() });
     }
     const asked = coming.get(m.data ?? m.sent ?? m.gone);
     if (asked) {
-      if (m.gone) { asked.abort.abort(); return void coming.delete(m.gone); }
+      if (m.gone) { asked.abort.abort(); if (!asked.sent) forget(m.gone, asked); return; }
+      if (asked.sent) return;
       if (m.data) {
         const part = Buffer.from(String(m.chunk), 'base64');
-        if ((asked.size += part.length) > MOST) return socket.destroy(fail(502, 'The workspace asked for too much at once.'));
+        asked.size += part.length;
+        held += part.length;
+        if (asked.size > MOST || held > HELD) return socket.destroy(fail(502, 'The workspace asked for too much at once.'));
         return void asked.parts.push(part);
       }
-      return void answer(m.sent, { ...asked.request, body: Buffer.concat(asked.parts), signal: asked.abort.signal });
+      asked.sent = true;
+      return void answer(m.sent, asked);
     }
     const w = wanted.get(m.head ?? m.body ?? m.end);
     if (!w) return;
@@ -122,7 +135,7 @@ export async function openPipe({ connect, key, back = async () => ({ status: 404
         }),
         kill() { proc.killed = true; send({ kill: true }); setTimeout(() => socket.destroy(), 3000).unref(); return true; },
       });
-      proc.on('error', () => {});
+      for (const stream of [proc, proc.stdout, proc.stderr]) stream.on('error', () => {});
       proc.started = new Promise((ok, no) => { spawned = { ok, no }; });
       proc.started.catch(() => {});
       send({ spawn: what });
@@ -138,11 +151,16 @@ export async function openPipe({ connect, key, back = async () => ({ status: 404
         const give = (error) => { if (!answered) { answered = true; reject(error); } else { try { body?.error(error); } catch {} } };
         wanted.set(n, {
           head(m) {
-            answered = true;
-            const stream = [101, 204, 205, 304].includes(m.status) ? null : new ReadableStream({ start(c) { body = c; }, cancel() { send({ abort: n }); wanted.delete(n); } });
+            const stream = [204, 205, 304].includes(m.status) ? null
+              : new ReadableStream({ start(c) { body = c; }, cancel() { send({ abort: n }); wanted.delete(n); } }, new ByteLengthQueuingStrategy({ highWaterMark: UNREAD }));
+            // throws for a status or a header that cannot be, which ends the connection
             resolve(new Response(stream, { status: m.status, headers: Object.entries(m.headers || {}).filter(([, v]) => typeof v === 'string') }));
+            answered = true;
           },
-          body(part) { try { body?.enqueue(part); } catch {} },
+          body(part) {
+            try { body?.enqueue(part); } catch {}
+            if (body?.desiredSize <= 0) { send({ abort: n }); wanted.delete(n); give(new TypeError('The workspace’s server: more than was being read.')); }
+          },
           end(error) { request.signal.removeEventListener('abort', stop); if (error || !answered) return give(new TypeError(`The workspace's server: ${error}`)); try { body?.close(); } catch {} },
           fail: give,
         });

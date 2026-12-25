@@ -1,5 +1,6 @@
 // What ends with a person's access or with one of their sessions. Later parts add what they start here
 // (workspaces, secrets), so that one call ends all of it.
+import { idOf } from './places.js';
 
 // The connections held open for someone: chat streams and terminals. Each is closed at once when it is cut, and
 // otherwise within a check of its session or its right ending some other way (expiry, a password reset, the server command).
@@ -45,3 +46,26 @@ export async function handOver(user, to, { workspace, tasks, owners }) {
   workspace.handOver(user, to);
   await owners?.handOver(user, to); // their own secrets are not handed on
 }
+
+// A team project's workspace is shared, so what someone started there is not theirs to find: when they lose the right to
+// run things in it, it is stopped, which ends every process there and keeps the files. `change` takes the access away;
+// who could run where is asked before it, and the workspaces are stopped after, when nothing new of theirs can start.
+const RANK = { viewer: 0, member: 1, admin: 2 };
+export async function accessLost({ db, spaces, projects }, who, person, change) {
+  if (!spaces.isolated) return change();
+  const rights = () => db.as(who, async (c) => (await c.query(`select (select m.role from memberships m join users u on u.id = m.user_id where m.user_id = $1 and u.removed is null) as org,
+    (select json_object_agg(m.team_id, m.role) from team_members m join teams t on t.id = m.team_id where m.user_id = $1 and t.archived is null) as teams`, [person])).rows[0]);
+  const before = await rights();
+  const done = await change();
+  const after = await rights();
+  // gone or suspended people have no role left to read, and lose what they had
+  const down = (was, is) => (RANK[was] ?? -1) > (RANK[is] ?? -1);
+  const all = down(before.org, after.org) && before.org === 'admin';
+  const teams = new Set(Object.entries(before.teams || {}).filter(([team, role]) => role !== 'viewer'
+    && (down(role, after.teams?.[team]) || down(before.org, after.org))).map(([team]) => team));
+  await stopTeams(spaces, who, projects().filter((p) => p.team && (all || teams.has(p.team))));
+  return done;
+}
+
+export const stopTeams = (spaces, who, projects) => Promise.all(projects.map((p) => spaces.halt(idOf('p', who.org, p.id))
+  .catch((e) => { if (e.status !== 404) console.error(`workspaces: ${e.message}`); })));

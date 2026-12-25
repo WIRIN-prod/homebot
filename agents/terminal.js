@@ -2,10 +2,11 @@
 // and the agent reads the screen. Anything typed by you stays in the terminal; it never passes through the chat.
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { environ } from './check.js';
 
 const exec = promisify(execFile);
 const SOCK = process.env.TMUXLAB_SOCKET ? ['-L', process.env.TMUXLAB_SOCKET] : [];
-const tmux = async (...args) => (await exec('tmux', [...SOCK, ...args], { maxBuffer: 8 << 20 })).stdout;
+const tmux = async (...args) => (await exec('tmux', [...SOCK, ...args], { maxBuffer: 8 << 20, env: environ() })).stdout;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const WAITING = /(password|passphrase)[^\n]*:\s*$/i; // the screen ends in a prompt for a secret
@@ -42,7 +43,7 @@ export async function run(name, cwd, command, ms = 60_000) {
 // `!command`: run once in a folder and hand back what it printed
 export function shell(command, cwd, ms = 60_000) {
   return new Promise((resolve) => {
-    const child = spawn('bash', ['-lc', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('bash', ['-lc', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: environ() });
     let output = '', over = false;
     const add = (d) => { if (output.length < 20_000) output += d; };
     child.stdout.on('data', add); child.stderr.on('data', add);

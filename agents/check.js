@@ -1,4 +1,5 @@
 // What the service accepts from a request.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -33,4 +34,15 @@ export function inside(root, file) {
   };
   const base = real(path.resolve(root)), at = real(path.resolve(file));
   return !!base && (at === base || at.startsWith(base.replace(/\/?$/, path.sep)));
+}
+
+// What one request to a workspace's runner carries (a token, who commits). Never put in process.env, which every other
+// request shares: whatever starts a program on a request's behalf takes its environment from here.
+export const requestEnv = new AsyncLocalStorage();
+export function environ() {
+  const own = requestEnv.getStore();
+  if (!own) return process.env;
+  const env = { ...process.env, ...own };
+  for (const [name, value] of Object.entries(own)) if (value === null) delete env[name];
+  return env;
 }

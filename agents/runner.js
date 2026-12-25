@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { archive } from './archive.js';
 import { checkBranch } from './branch-check.js';
 import { latestBuild } from './build.js';
-import { fail, isFolder } from './check.js';
+import { environ, fail, isFolder, requestEnv } from './check.js';
 import { changes, findFiles, saveUpload } from './folder.js';
 import { forgetFiles } from './forget.js';
 import * as git from './git.js';
@@ -29,10 +29,15 @@ export const ENV = ['GH_TOKEN', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMM
 export const prove = (key, ...parts) => crypto.createHmac('sha256', key).update(parts.join(':')).digest('hex');
 export const UPLOADS = 'homebot-uploads', UPLOAD_LIMIT = 20_000_000; // under home
 export const BRIDGE = '.homebot/opencode/tools.json'; // where OpenCode's plugin reads how to reach Homebot, under home
-export const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+export const same = (a, b) => {
+  if (typeof a !== 'string') return false;
+  const given = Buffer.from(a), held = Buffer.from(b);
+  return given.length === held.length && crypto.timingSafeEqual(given, held);
+};
 export const within = (p, dir) => p === dir || p.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
 
-// one JSON message a line; a line or a connection that grows past its limit ends the connection. Returns what stops
+// one JSON message a line; a line or a connection that grows past its limit, or a message that cannot be taken, ends
+// that connection and nothing else. Returns what stops
 // the reading, for a connection that goes on as something else (the terminal server's)
 export function messages(socket, limits = {}, take) { // `limits` may be changed while it runs
   let held = [], size = 0, all = 0;
@@ -51,7 +56,9 @@ export function messages(socket, limits = {}, take) { // `limits` may be changed
       if (!message || typeof message !== 'object') return bad();
       held = [next];
       size = next.length;
-      take(message);
+      // whatever goes wrong with what a peer sent stays with this connection
+      try { take(message); } catch (e) { return socket.destroy(e?.status ? e : fail(502, 'The workspace sent something unreadable.')); }
+      if (socket.destroyed) return;
     }
     if (size > line) bad();
   };
@@ -101,7 +108,7 @@ async function shell(jobs, { job, command, cwd, ms }, out, gone) {
   let made = false;
   try { fs.mkdirSync(dir); made = true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
   if (made) {
-    spawn('bash', ['-c', JOB, 'job', command, dir, String(ms / 1000), PIPE], { cwd, detached: true, stdio: 'ignore' })
+    spawn('bash', ['-c', JOB, 'job', command, dir, String(ms / 1000), PIPE], { cwd, detached: true, stdio: 'ignore', env: environ() })
       .on('error', (e) => fs.writeFileSync(path.join(dir, 'exit'), `1\n${e.message}`)).unref();
   }
   const began = fs.statSync(dir).birthtimeMs || Date.now();
@@ -309,10 +316,12 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
 
   async function call({ op, args, env }, out, gone, drain) {
     if (!Array.isArray(args)) throw fail(400, 'Bad request.');
-    for (const name of ENV) {
-      if (env?.[name]) process.env[name] = String(env[name]);
-      else if (env && name in env) delete process.env[name];
-    }
+    const own = Object.fromEntries(ENV.filter((name) => env && name in env).map((name) => [name, env[name] ? String(env[name]) : null]));
+    // this request's own, seen by nothing else that runs here meanwhile
+    return requestEnv.run(own, () => perform(op, args, out, gone, drain));
+  }
+
+  async function perform(op, args, out, gone, drain) {
     const given = args.map((a) => (a === null ? undefined : a));
     if (op === 'shell') return shell(jobs, { ...given[0], cwd: inside(given[0]?.cwd) }, out, gone);
     if (op === 'setup') return setup(root, ...given);

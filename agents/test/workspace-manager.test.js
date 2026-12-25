@@ -313,3 +313,66 @@ test('two who wake the same workspace at once both get it', async () => {
   await Promise.all([call('start', { id: 'ana' }), call('start', { id: 'ana' })]);
   assert.equal(docker.containers.get('t-ana').running, true);
 });
+
+test('what runs as root, or for the manager, is never looked up in the workspace user’s folders', async () => {
+  const fence = fs.readFileSync(new URL('../../apps-runtime/fence.sh', import.meta.url), 'utf8');
+  const fixed = fence.indexOf('\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\n');
+  assert.ok(fixed > 0 && fixed < fence.indexOf('"$ipt"'), 'the fence sets its own PATH before it runs anything');
+  assert.match(fence, /^exec \/usr\/bin\/setpriv [\s\S]*-- \/usr\/bin\/env PATH="\$user_path" \/usr\/bin\/tini /m, 'the user’s PATH comes back only once root is gone');
+  const { docker, call, workspaces } = setup();
+  await call('make', { id: 'ana' });
+  await call('start', { id: 'ana', work: true });
+  await workspaces.sweep();
+  for (const args of docker.ran.filter((a) => a[0] === 'exec')) assert.match(args[args.indexOf('t-ana') + 1], /^\/bin\//, args.join(' '));
+  const du = docker.ran.find((a) => a[0] === 'run').join(' ');
+  for (const flag of ['--entrypoint /usr/bin/du', '--runtime runsc', '--memory 512m', '--cpus 1', '--pids-limit 32', '--network none']) assert.ok(du.includes(flag), flag);
+});
+
+test('a process list that cannot be real counts as busy', () => {
+  assert.equal(running(`${IDLE_PS}      1     1 S  sleep 1\n`), true);
+  assert.equal(running('      1     1 Ss /usr/bin/tini\n'), true, 'a process that is its own parent');
+  assert.equal(running(IDLE_PS.repeat(3000)), true, 'more lines than a workspace can have');
+});
+
+test('at a team’s limit only that team’s workspaces make room', async () => {
+  const { docker, clock, call } = setup({ awakeMost: 9, awakeTeam: 1, available: () => 2 ** 33, roomWait: 30, retry: 5 });
+  for (const [id, group] of [['ana', ''], ['red1', 'red'], ['red2', 'red']]) await call('make', { id, ...(group ? { group } : {}) });
+  await call('start', { id: 'ana' });
+  clock.at += 60_000;
+  await call('start', { id: 'red1' });
+  clock.at += 120_000;
+  await call('start', { id: 'red2' });
+  assert.deepEqual(['ana', 'red1', 'red2'].map((id) => docker.containers.get(`t-${id}`).running), [true, false, true]);
+});
+
+test('asked to wake one that is already starting, it waits with it, and the limit counts it', async () => {
+  const { docker, call } = setup({ awakeMost: 1, available: () => 2 ** 33, roomWait: 20, retry: 5 });
+  await call('make', { id: 'ana' });
+  await call('make', { id: 'bo' });
+  const exec = docker.exec;
+  let launched, go;
+  const starting = new Promise((ok) => { launched = ok; }), held = new Promise((ok) => { go = ok; });
+  docker.exec = async (cmd, args) => { if (args[0] === 'start' && args[1] === 't-ana') { launched(); await held; } return exec(cmd, args); };
+  const slow = createWorkspaces({ exec: (...a) => docker.exec(...a), stateDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ws-')), prefix: 't', dns: ['192.168.1.1'], interfaces, awakeMost: 1, available: () => 2 ** 33, roomWait: 20, retry: 5, poll: 1 });
+  const first = slow.call('start', { id: 'ana' });
+  await starting;
+  const second = slow.call('start', { id: 'ana' });
+  await assert.rejects(slow.call('start', { id: 'bo' }), (e) => e.status === 429);
+  go();
+  assert.deepEqual((await Promise.all([first, second])).map((w) => w.state), ['running', 'running']);
+});
+
+test('a size that cannot be measured refuses new work, and does not keep an unused workspace awake', async () => {
+  const { docker, clock, call, workspaces } = setup();
+  await call('make', { id: 'ana' });
+  await call('start', { id: 'ana', work: true });
+  const exec = docker.exec;
+  docker.exec = async (cmd, args) => (args[0] === 'run' ? { code: 1, out: 'timed out' } : exec(cmd, args));
+  const failing = createWorkspaces({ exec: (...a) => docker.exec(...a), stateDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ws-')), prefix: 't', dns: ['192.168.1.1'], interfaces, now: () => clock.at });
+  await failing.sweep();
+  clock.at += 31 * 60_000;
+  await failing.sweep();
+  assert.equal(docker.containers.get('t-ana').running, false);
+  await assert.rejects(failing.call('start', { id: 'ana', work: true }), (e) => e.status === 502);
+  assert.equal((await workspaces.call('status', { id: 'ana' })).state, 'asleep');
+});

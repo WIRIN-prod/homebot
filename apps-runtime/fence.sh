@@ -8,6 +8,9 @@
 #   HOMEBOT_LEGACY            set under gVisor, whose network takes the rules of iptables-legacy only
 # Workspaces use this fence too (workspaces/Dockerfile).
 set -euf
+# what runs as root comes from the system's own folders, never from one the fenced user can write to
+user_path=$PATH
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [ "${HOMEBOT_UID:-0}" -gt 0 ] && [ "${HOMEBOT_GID:-0}" -gt 0 ] || { echo 'fence: no user for the app' >&2; exit 1; }
 ipt="iptables${HOMEBOT_LEGACY:+-legacy}" ip6="ip6tables${HOMEBOT_LEGACY:+-legacy}"
 out() { "$ipt" -w -A OUTPUT "$@"; }
@@ -36,5 +39,5 @@ fi
 "$ip6" -w -A OUTPUT -o lo -j ACCEPT
 "$ip6" -w -A OUTPUT -j REJECT
 
-exec setpriv --reuid "$HOMEBOT_UID" --regid "$HOMEBOT_GID" --clear-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
-  -- /usr/bin/tini -g -- "$@"
+exec /usr/bin/setpriv --reuid "$HOMEBOT_UID" --regid "$HOMEBOT_GID" --clear-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
+  -- /usr/bin/env PATH="$user_path" /usr/bin/tini -g -- "$@"
