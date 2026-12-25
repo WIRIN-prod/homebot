@@ -27,6 +27,7 @@ test('the approval card’s facts and a build in plain words', async () => {
   assert.match(facts.Access, /not your home network · Claude.*The printer/);
   assert.equal(Object.fromEntries(appFacts({})).Secrets, 'None');
   assert.equal(buildWords('running').state, 'running');
+  assert.match(buildWords('running').text, /trying it out/); // the stand-in builds too fast for the browser suite to see it
   assert.equal(buildWords('ok', '{\n "passed": true\n}').state, 'ok');
   assert.match(buildWords('ok', '{"passed": false, "output": "FAILED GET /api"}').text, /checks failed/);
   assert.match(buildWords('ok', 'Failed: no docker').text, /did not finish/);

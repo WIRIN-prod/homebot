@@ -343,9 +343,9 @@ try {
     await bob.page.locator('textarea').first().fill('one more');
     await bob.page.keyboard.press('Enter');
     await bob.page.getByText(/budget/i).first().waitFor();
-    const report = await admin.api('usage/report?days=1');
+    const report = await admin.api('usage/report?days=2'); // two: the run may cross midnight UTC
     assert.ok(report.total.tokens > 0, JSON.stringify(report).slice(0, 300));
-    for (const [by, name] of [['person', 'Ann'], ['team', 'Red'], ['project', 'Shop']]) assert.match((await admin.call(`/agents/api/usage/report?days=1&by=${by}`)).text, new RegExp(name, 'i'), by);
+    for (const [by, name] of [['person', 'Ann'], ['team', 'Red'], ['project', 'Shop']]) assert.match((await admin.call(`/agents/api/usage/report?days=2&by=${by}`)).text, new RegExp(name, 'i'), by);
     await bob.page.screenshot({ path: `${SHOTS}/company-budget-desktop.png` });
   });
 

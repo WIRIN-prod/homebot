@@ -58,7 +58,6 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
   const made = await (await sent.response()).json();
   assert.equal(made.session.provider, 'codex');
   assert.equal(await page.evaluate(() => localStorage.getItem('homebot-new-agent')), 'codex');
-  await page.locator('.app-build', { hasText: 'trying it out' }).waitFor();
   await page.locator('.app-build', { hasText: 'passed its checks' }).waitFor();
   const ask = page.getByRole('group', { name: /Create the app/ });
   assert.match(await ask.locator('.ask-app').innerText(), /What it does\s+A list you add to[\s\S]*Page[\s\S]*Runs\s+When you use its page[\s\S]*shop-key[\s\S]*Access/);

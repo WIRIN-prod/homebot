@@ -55,7 +55,13 @@ async function seen(api, box) {
   const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k]]));
   const chats = {};
   for (const s of ws.sessions) if (s.chat) chats[s.name] = (await api(`chats/${s.chat}/older`)).items.filter((i) => i.text).map((i) => `${i.kind}: ${i.text}`);
+  // settings: what the agents are told and given, read from the person's own files
+  const memory = await api(`memory?cwd=${encodeURIComponent(WORK)}`);
   return {
+    memories: memory.memories.map((m) => pick(m, ['file', 'text'])),
+    rules: memory.instructions.map((r) => pick(r, ['id', 'body', 'exists'])),
+    skills: (await api('config/skills')).skills,
+    mcp: (await api('config/mcp')).servers.filter((s) => s.agent === 'claude'),
     projects: ws.projects.map((p) => pick(p, ['id', 'label', 'cwd', 'build'])),
     sessions: ws.sessions.map((s) => pick(s, ['id', 'name', 'chat', 'project', 'provider', 'cwd', 'mode', 'pinned'])),
     schedules: ws.schedules.map((s) => pick(s, ['id', 'text', 'at', 'repeat', 'project'])),
@@ -83,6 +89,11 @@ try {
     const { session } = await old('sessions', { provider: 'claude', project: 'shop', cwd: WORK, name });
     await old(`sessions/${session.id}/send`, { text: words });
   }
+  await old('memory', { cwd: WORK, rule: 'global', body: 'Answer briefly.\n' });
+  await old('memory', { cwd: WORK, file: 'shop-hours.md', body: 'The shop opens at nine.\n' });
+  fs.mkdirSync(`${STATE}/home/.claude/skills/stock`, { recursive: true });
+  fs.writeFileSync(`${STATE}/home/.claude/skills/stock/SKILL.md`, '---\nname: stock\ndescription: Count the stock.\n---\nCount it.\n');
+  fs.writeFileSync(`${STATE}/home/.claude.json`, JSON.stringify({ mcpServers: { till: { command: 'till-server', env: { TILL: 'made-up' } } } }));
   await old('schedules', { project: 'shop', provider: 'claude', text: 'weekly count', at: Date.now() + 30 * 86_400_000, repeat: 'daily' });
   await old('tasks', { title: 'A price list', text: 'Make a price list.', project: 'shop' });
   await old('tasks', { title: 'Opening hours', text: 'Put the hours on the page.', project: 'shop' });
@@ -101,8 +112,10 @@ try {
   assert.ok(Object.values(before.chats).every((c) => c.length), 'each chat has something in it');
   assert.equal(before.tickets.length, 2);
   assert.equal(before.apps.length, 1);
+  assert.deepEqual([before.memories.length, before.skills.length, before.mcp.length], [1, 1, 1]);
+  assert.ok(before.rules.some((r) => r.body === 'Answer briefly.\n'));
   await stop();
-  console.log(`ok - a one-person Homebot made by ${FROM}: ${before.sessions.length} chats, ${before.tickets.length} tickets, ${before.apps.length} app, a pipeline, a schedule`);
+  console.log(`ok - a one-person Homebot made by ${FROM}: ${before.sessions.length} chats, ${before.tickets.length} tickets, ${before.apps.length} app, a pipeline, a schedule, memory, a rule, a skill and an MCP server`);
 
   // ---- upgraded ----
   await start('.');
