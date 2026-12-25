@@ -253,6 +253,7 @@ export function createPlaces({ isolated = false, secret = '', envFor = async () 
       return {
         id, team,
         runtime: async () => (await manager('workspace.status', { id }))?.runtime,
+        diskLimit: async () => (await manager('workspace.status', { id }))?.disk?.limit,
         // marks it as in use, waking it if need be
         awake: () => manager('workspace.start', { id }),
         // a look Homebot takes by itself leaves a sleeping workspace asleep again

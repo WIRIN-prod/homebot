@@ -9,6 +9,7 @@ import path from 'node:path';
 import { archive } from '../archive.js';
 import { replayDeletions } from '../backup.js';
 import { checkDays, daysOf, readLedger, writeLedger } from '../data-delete.js';
+import { intoFile } from '../data-export.js';
 import { forgetFiles } from '../forget.js';
 import { remote } from '../places.js';
 import { createRunner } from '../runner.js';
@@ -229,4 +230,15 @@ test('nothing is cleared by age until an administrator turns it on, and first it
   assert.deepEqual(await s.sql('select 1 from usage'), []);
   assert.ok(!fs.existsSync(upload));
   assert.ok((await s.sql("select 1 from audit where action = 'data.clear'")).length);
+});
+
+test('what a workspace sends into an export is counted, and stops before the disk fills', (t) => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'exp-')), 'a');
+  const fd = fs.openSync(file, 'w');
+  t.after(() => fs.closeSync(fd));
+  const write = intoFile(fd, 10, () => 2 ** 40);
+  write(Buffer.alloc(8));
+  assert.throws(() => write(Buffer.alloc(3)), { status: 507 });
+  assert.throws(() => intoFile(fd, 10, () => 2 ** 30)(Buffer.alloc(1)), { status: 507 });
+  assert.equal(fs.statSync(file).size, 8);
 });

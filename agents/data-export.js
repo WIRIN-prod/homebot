@@ -9,6 +9,17 @@ import { createAudit, targetOf } from './audit.js';
 import { fail } from './check.js';
 import { daysOf } from './data-delete.js';
 
+// What a workspace may send into an export: no more than its files may hold, with some over, and never into the last of
+// this server's disk. The workspace says how much there is, so it is counted here.
+const SPARE = 2 * 2 ** 30;
+export function intoFile(fd, most, free) {
+  let size = 0;
+  return (part) => {
+    if ((size += part.length) > most) throw fail(507, 'The workspace sent more than its files may hold.');
+    if (free() - part.length < SPARE) throw fail(507, 'This server’s disk is too full for the export.');
+    fs.writeSync(fd, part);
+  };
+}
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const RECORDS = ['projects', 'open_chats', 'schedules', 'notices', 'settings', 'tickets', 'boards', 'workflows', 'workflow_drafts', 'ticket_drafts', 'pipelines', 'pipeline_runs'];
 const SECRET = 'select kind, owner, name, created, updated, used from secrets where org_id = $1'; // never the value or its key
@@ -99,8 +110,9 @@ export function createExports({ db, dir, spaces, uploads, webapps, record = crea
         const file = path.join(into, 'workspaces', `${name}.tar.gz`);
         try {
           if (!await spaces.exists(who, team)) continue;
+          const space = spaces.of(who, team), most = (await space.diskLimit?.() ?? 10 * 2 ** 30) + 2 ** 30;
           const fd = fs.openSync(file, 'w', 0o600);
-          try { await spaces.of(who, team).archive((part) => fs.writeSync(fd, part)); } finally { fs.closeSync(fd); }
+          try { await space.archive(intoFile(fd, most, () => { const s = fs.statfsSync(into); return s.bavail * s.bsize; })); } finally { fs.closeSync(fd); }
         } catch (e) { fs.rmSync(file, { force: true }); console.error(`export: ${e.message}`); missing.push(`the workspace ${name}: ${e.message}`); }
       }
     }
