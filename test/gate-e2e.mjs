@@ -40,10 +40,22 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH 
 const context = await browser.newContext({ ignoreHTTPSErrors: true });
 const page = await context.newPage();
 page.setDefaultTimeout(10_000);
-page.on('requestfailed', (r) => console.log(`request failed: ${r.url()} ${r.failure()?.errorText}`));
-// Chrome gives up a load when a container starting adds a network interface on this machine; that is this test's doing
+// Chrome gives up loads when a container starting adds a network interface on this machine; that is this test's doing.
+// A dropped script leaves a page that never comes alive, so those count too.
+let dropped = 0;
+page.on('requestfailed', (r) => { if (r.failure()?.errorText.includes('ERR_NETWORK_CHANGED')) dropped++; });
 const load = page.goto.bind(page);
-page.goto = (url, options) => load(url, options).catch((e) => (/ERR_NETWORK_CHANGED|chrome-error/.test(e.message) ? new Promise((ok) => setTimeout(ok, 1000)).then(() => page.goto(url, options)) : Promise.reject(e)));
+page.goto = async (url, options) => {
+  for (let tries = 1; ; tries++) {
+    const before = dropped;
+    try {
+      const response = await load(url, options);
+      await page.waitForLoadState('networkidle');
+      if (dropped === before || tries === 5) return response;
+    } catch (e) { if (tries === 5 || !/ERR_NETWORK_CHANGED|chrome-error/.test(e.message)) throw e; }
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+};
 // a failure says which page was showing: a load that fails here looks like many different things
 const check = async (name, fn) => {
   await fn().catch(async (e) => { console.log(`NOT OK - ${name}, at ${page.url()}: ${(await page.locator('body').innerText().catch((x) => x.message)).slice(0, 400)}`); throw e; });
@@ -70,8 +82,10 @@ try {
     await page.waitForLoadState('networkidle'); // typed before the page is alive, it would not be seen
     await page.getByLabel('Email').fill('stage@example.test');
     await page.getByLabel('Password', { exact: true }).fill('stage-passphrase-0123');
+    const before = dropped;
     await page.getByRole('button', { name: 'Sign in' }).click();
-    await page.waitForURL(`${byPort}/`);
+    // only a dropped load is gone to again: a sign-in that does not lead on to the app still fails
+    await page.waitForURL(`${byPort}/`).catch((e) => (dropped > before ? page.goto(byPort) : Promise.reject(e)));
     assert.equal(await page.title(), 'To-do');
   });
   await check('signed in, it opens by name and by port, and saves data', async () => {
