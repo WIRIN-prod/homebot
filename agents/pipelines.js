@@ -369,8 +369,17 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     running: () => state.runs.filter((r) => ['preparing', 'checking'].includes(r.state)).map(jobOf),
     // a removed or suspended person's runs that wait for their turn
     queuedFor: (user) => state.runs.filter((x) => x.user === user && x.state === 'queued').length,
-    stopFor(user) {
-      for (const r of state.runs.filter((x) => x.user === user && x.state === 'queued')) end(r, 'stopped', 'Whoever started it was removed or suspended.');
+    // their runs that have not reached the deploy, and those of their own projects: nothing more of them runs
+    async stopFor(user) {
+      const own = (r) => { const p = project(r.project); return !!p && !p.team && p.by === user; };
+      for (const r of state.runs.filter((x) => (x.user === user || own(x)) && ['queued', 'preparing', 'checking'].includes(x.state))) {
+        const going = r.steps.filter((s) => s.state === 'running');
+        end(r, 'stopped', 'Whoever started it was removed or suspended.');
+        // a team project's workspace is reached as anyone who still may; a person's own is stopped whole (removal.js)
+        try { if (going.length && project(r.project)?.team) { const w = await workAt({ ...r, user: '', okBy: '' }); for (const s of going) await w.pipeStop(r.id, s.id); } }
+        catch (e) { console.error(`pipelines: ${e.message}`); }
+        advance(r.project);
+      }
       save();
     },
     async quiet() {

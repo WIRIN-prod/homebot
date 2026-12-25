@@ -3,11 +3,12 @@
 // permissions.js says what a role may do at all; this says on whose records.
 import { fail } from './check.js';
 import { may, roleOf, SERVER_WIDE } from './permissions.js';
+import { asStored, wellFormed } from './workspace.js';
 
 const BOARD = (s) => !!(s.ticket || s.workflow || s.newTicket); // a chat of the board's: its team's, not one person's
 const yes = () => true;
 // no accounts (stand-ins and tests): there is nobody to keep anything from
-export const EVERYTHING = { user: undefined, can: yes, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, mine: yes, byRank: () => false, readsOthers: () => false, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes, seeApp: yes, useApp: yes, leadsApp: yes, runsServer: true, home: true };
+export const EVERYTHING = { user: undefined, can: yes, admin: true, seeProject: yes, useProject: yes, leads: yes, canJoin: yes, ownProject: yes, mine: yes, byRank: () => false, readsOthers: () => false, seeChat: yes, writeChat: yes, seeSchedule: yes, seeNotice: yes, seeWork: yes, useWork: yes, runsWork: yes, seeBoard: yes, useBoard: yes, seeApp: yes, useApp: yes, leadsApp: yes, runsServer: true, home: true };
 
 // every select here is under row-level security: what is listed is what is theirs
 const EVERYTHING_OF = `select (select role from memberships where user_id = $1) as org,
@@ -63,6 +64,8 @@ function person(user, { org, owner, home, alone, teams, projects, sessions, sche
     useProject: (p) => writes && me.seeProject(p) && (admin || (p.team ? works(p.team) : mine(p))),
     leads: (team) => admin || teams.get(team) === 'admin',
     canJoin: (team) => admin || works(team),
+    // theirs, or a team's they work in: what a chat of theirs may be filed under. Rank alone does not count
+    ownProject: (p) => writes && (p.team ? works(p.team) : mine(p)),
     // `s`: an open chat; `key`: a chat, open or not
     seeChat(key, s = workspace.sessionOf(key)) {
       if (s?.id && !sessions.has(s.id)) return false;
@@ -136,9 +139,9 @@ export function ownersOnly(send, { workspace, owner, appOwner = () => undefined 
 
 // The page saves its whole list of projects. Its list is only what this person sees: the others stay as they were.
 export function mergeProjects(me, old, list) {
-  if (!Array.isArray(list)) return list; // refused with its own words
+  if (!Array.isArray(list) || !list.every(wellFormed)) return list; // refused with its own words
   if (me === EVERYTHING) return list;
-  const plain = (p) => JSON.stringify(['label', 'cwd', 'app', 'build', 'test', 'team'].map((k) => (p[k] || '').trim()));
+  const plain = (p) => JSON.stringify(asStored(p)); // every field, in the form it is kept
   const mayChange = (p) => { if (!me.useProject(p)) throw fail(403, `You may not change the project ${p.label}.`); };
   const next = list.map((p) => {
     const was = old.find((o) => o.id === p?.id);
@@ -148,12 +151,16 @@ export function mergeProjects(me, old, list) {
     if (was && plain(was) !== plain(made)) mayChange(was);
     if (team !== was?.team) {
       // who sees a project is for whoever it belongs to, or who leads its team
-      if (was && !(was.team ? me.leads(was.team) || me.mine(was) : me.mine(was))) throw fail(403, `You may not change who sees ${was.label}.`);
+      if (was && !(was.team ? me.leads(was.team) : me.mine(was))) throw fail(403, `You may not change who sees ${was.label}.`);
       if (team && !me.canJoin(team)) throw fail(400, 'No such team.');
     }
     return made;
   });
   const kept = new Set(list.map((p) => p?.id));
-  for (const was of old) if (!kept.has(was.id) && me.seeProject(was)) mayChange(was);
+  for (const was of old) if (!kept.has(was.id) && me.seeProject(was)) {
+    mayChange(was);
+    // its stored secrets go with it
+    if (was.team && !me.leads(was.team)) throw fail(403, `Only a team administrator can remove ${was.label}.`);
+  }
   return [...next, ...old.filter((p) => !kept.has(p.id) && !me.seeProject(p))];
 }

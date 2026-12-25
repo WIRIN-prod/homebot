@@ -66,6 +66,15 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     }
   };
 
+  // shortcut: a queue per person in this process; a database lock if the service is ever run twice
+  const waiting = new Map();
+  const oneAtATime = (who, work) => {
+    const run = (waiting.get(who) || Promise.resolve()).then(work);
+    const done = run.catch(() => {}).then(() => { if (waiting.get(who) === done) waiting.delete(who); });
+    waiting.set(who, done);
+    return run;
+  };
+
   // counted before the answer is checked, so tries made at once cannot get past the limit
   async function attempt(keys) {
     await query("delete from auth_attempts where at < now() - interval '15 minutes'");
@@ -79,7 +88,13 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
         throw fail(429, 'Too many attempts. Wait 15 minutes and try again.');
       }
     }
-    return () => query('delete from auth_attempts where key = any($1)', [keys.map(([k]) => k)]);
+    // an address's count holds tries at other accounts too, so only this one is taken back from it
+    return async () => {
+      for (const [key, at] of taken) {
+        if (/^(address|[a-z]+-from):/.test(key)) await query('delete from auth_attempts where key = $1 and at = $2::timestamptz', [key, at]);
+        else await query('delete from auth_attempts where key = $1', [key]);
+      }
+    };
   }
 
   // the fragment keeps the token out of server logs and Referer headers
@@ -104,10 +119,16 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     return work(c);
   });
 
-  const addReset = (owner, token) => db.as(owner, async (c) => {
+  // one at a time with removal and demotion, which delete an administrator's links: none is made just after
+  const stillAdmin = async (c) => {
+    await c.query('lock table memberships in share row exclusive mode');
+    if (!(await c.query('select homebot_admin() as ok')).rows[0].ok) throw fail(403, 'Only an administrator can do that.');
+  };
+  const insertReset = async (c, owner, token) => {
     await c.query('delete from resets where user_id = $1 and expires < now()', [owner.user]);
     await c.query("insert into resets (token_hash, org_id, user_id, expires) values ($1, $2, $3, now() + interval '1 hour')", [sha(token), owner.org, owner.user]);
-  });
+  };
+  const addReset = (owner, token) => db.as(owner, (c) => insertReset(c, owner, token));
   const resetMail = (address, token) => [address, 'Set a new Homebot password', 'Open this link to set a new password. It works once, for an hour. If you did not ask for it, ignore this mail.', linkTo('reset', token)];
 
   // any live session of the cookie, finished or not: { id, org, user, done, step }
@@ -235,6 +256,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     },
     async startTwoStep(headers) {
       const session = await settingUp(headers);
+      return oneAtATime(session.user, async () => {
       const secret = base32(crypto.randomBytes(20));
       // before the row: a key that is in neither place could never be confirmed
       const free = await db.as(session, async (c) => { await fresh(c, session); return !await hasTwoStep(c, session.user); });
@@ -246,13 +268,14 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
         const { rows: [user] } = await c.query('select email from users where id = $1', [session.user]);
         return { secret, uri: otpauth(secret, user.email) };
       });
+      });
     },
     // the first code proves the app has the secret; only then is two-step on
     async confirmTwoStep(body, headers, from, before) {
       const session = await settingUp(headers);
       const clear = await codeLimit(session.user, from.address);
-      const held = await heldKey(session);
-      const codes = await db.as(session, async (c) => {
+      // the key checked is the one confirmed: no new one is put meanwhile
+      const codes = await oneAtATime(session.user, async () => { const held = await heldKey(session); return db.as(session, async (c) => {
         const { rows: [mine] } = await c.query('select secret from two_step where user_id = $1 and confirmed is null', [session.user]);
         if (!mine) throw fail(409, 'Start setting it up again.');
         const step = stepOf(mine.secret || held || '', String(body.code ?? '').replace(/\s/g, ''));
@@ -261,7 +284,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
         await c.query('update two_step set confirmed = now(), used_step = $2 where user_id = $1', [session.user, step]);
         await endOthers(c, session);
         return newCodes(c, session);
-      });
+      }); });
       await clear();
       return { codes };
     },
@@ -353,6 +376,7 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       if (!ROLES.includes(body.role)) throw fail(400, 'Choose a role.');
       const token = newToken();
       await asAdmin(session, async (c) => {
+        await stillAdmin(c);
         if ((await c.query('select 1 from users where lower(email) = $1 and (removed is null or suspended)', [address])).rows.length) throw fail(409, 'That address already has an account.');
         await c.query('delete from invitations where lower(email) = $1 and used is null', [address]); // the newest link is the one that works
         await c.query("insert into invitations (token_hash, org_id, email, role, invited_by, expires) values ($1, $2, $3, $4, $5, now() + interval '7 days')",
@@ -370,10 +394,15 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     async resetLink(session, id) {
       const none = fail(404, 'No such person.');
       if (!UUID.test(id)) throw none;
-      const found = await asAdmin(session, async (c) => (await c.query("select i.subject from identities i join users u on u.id = i.user_id where u.id = $1 and u.removed is null and i.provider = 'password'", [id])).rows[0], true);
-      if (!found) throw none;
       const token = newToken();
-      await addReset({ org: session.org, user: id }, token);
+      const found = await asAdmin(session, async (c) => {
+        await stillAdmin(c);
+        const { rows: [it] } = await c.query("select i.subject from identities i join users u on u.id = i.user_id where u.id = $1 and u.removed is null and i.provider = 'password'", [id]);
+        // in this transaction, which holds the lock: as the person it is for, whose reset it is
+        if (it) { await c.query("select set_config('homebot.user', $1, true)", [id]); await insertReset(c, { org: session.org, user: id }, token); }
+        return it;
+      }, true);
+      if (!found) throw none;
       return deliver(...resetMail(found.subject, token));
     },
 

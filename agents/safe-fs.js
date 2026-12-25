@@ -18,10 +18,11 @@ function inFolder(root, file, use) {
   }
 }
 
-export const readOwn = (root, file) => inFolder(root, file, (at) => {
+export const readOwn = (root, file, max = Infinity) => inFolder(root, file, (at) => {
   const fd = fs.openSync(at, O_RDONLY | O_NOFOLLOW | O_NONBLOCK); // non-blocking: a pipe must not hang the service
   try {
-    if (!fs.fstatSync(fd).isFile()) throw refused(file);
+    const found = fs.fstatSync(fd);
+    if (!found.isFile() || found.size > max) throw refused(file);
     return fs.readFileSync(fd, 'utf8');
   } finally {
     fs.closeSync(fd);

@@ -25,7 +25,8 @@ import { createDrafts } from '../workflow-drafts.js';
 import { createWorkspace } from '../workspace.js';
 
 export const url = process.env.TEST_DATABASE_URL;
-const KEY = 'k'.repeat(16), PASSWORD = 'a long enough password', cost = { N: 2 ** 10, r: 8, p: 1 };
+export const PASSWORD = 'a long enough password';
+const KEY = 'k'.repeat(16), cost = { N: 2 ** 10, r: 8, p: 1 };
 export const run = async (at, sql, values) => { const c = new pg.Client({ connectionString: at }); await c.connect(); try { return (await c.query(sql, values)).rows; } finally { await c.end(); } };
 
 export async function fresh(t) {

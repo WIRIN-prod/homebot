@@ -199,7 +199,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const folder = (cwd, me, write) => { if (!known(there(cwd), me, write)) throw fail(404, 'No project or chat uses that folder.'); return cwd; };
   // Whose workspace a folder is in comes from whose chat or project it is, never from the request: a team project's
   // board and pipelines have the project's own, everything else is the person's.
-  const placeFor = (who, me, cwd) => {
+  const placeFor = (who, me, cwd, write = false) => {
     if (!spaces.isolated) return host;
     const w = { projects: workspace.projects(), sessions: workspace.sessions() }, at = path.resolve(cwd), holds = (x) => !!x.cwd && within(at, path.resolve(x.cwd));
     // a project's own folder is each person's copy; only what the board made apart from it is the project's
@@ -207,6 +207,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const own = w.sessions.some((s) => !boardOnly(s) && me.mine(s) && holds(s));
     const work = !own && [...w.sessions.filter(boardOnly), ...(tasks?.all() || [])].find((x) => me.seeWork(x.project) && holds(x) && !shared.has(path.resolve(x.cwd)));
     const team = work && projectTeam(work.project);
+    // whatever let the folder through, changing things in a team project's workspace takes the right to work there
+    if (team && write && !me.useWork(work.project)) throw fail(403, 'You may see this project, not change it.');
     return spaces.of(who, team ? { project: work.project, team } : null);
   };
   const ownFolder = (cwd) => { if (typeof cwd === 'string' && cwd && !apart(cwd)) throw fail(400, 'That folder belongs to an app.'); };
@@ -215,15 +217,16 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const folders = (me) => { const w = { projects: workspace.projects(), sessions: workspace.sessions() }; return [...new Set([...w.projects.filter(me.useProject), ...w.sessions.filter((s) => me.writeChat(s.chat, s))].map((x) => x.cwd).filter((c) => c && (spaces.isolated || (isFolder(c) && apart(c)))))]; };
   const acting = db && actingAs(db, access);
   // Auto mode and the project are checked where work starts, whatever started it: a message, a schedule, a board step
-  const permit = async ({ by, project, mode }) => {
+  const permit = async ({ by, project, mode, into }) => {
     if (!acting) throw fail(503, 'Who may do this cannot be checked without the database.');
     const me = await acting(by);
     const p = project && workspace.projects().find((x) => x.id === project);
-    if (!me?.can('chat') || (mode === 'auto' && !me.can('auto')) || (p && !me.useProject(p))) throw fail(403, 'Whoever this is for may no longer start this.');
+    if (!me?.can('chat') || (mode === 'auto' && !me.can('auto')) || (p && !me.useProject(p)) || (into && !me.writeChat(into))) throw fail(403, 'Whoever this is for may no longer start this.');
     return me;
   };
   if (auth) {
     // work starting by itself: a refusal is recorded, and so is each start in Auto mode
+    workspace.placing?.(async (user) => { const me = acting && await acting(user); return (p) => !!me?.ownProject(p); });
     workspace.guard?.(async (s) => {
       const entry = { action: 'auto.run', actor: s.ticket || s.workflow ? 'run' : 'agent', user: s.by, ref: s.chat || s.ticket || s.id, team: projectTeam(s.project), target: targetOf({ project: s.project }) };
       try { await permit(s); } catch (e) {
@@ -795,7 +798,16 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     else await at.config.mcpRemove(b);
   });
   writes('mcp/check', 'tools', async (b, me, everyone, at) => { started(b, me); return { servers: await at.config.mcpCheck(String(b.cwd || '')) }; });
-  writes('plugins', spaces.isolated ? 'tools' : 'providers', async (b, me, everyone, at) => { await at.config.pluginDo(b); await hub.reload(); });
+  post('/api/config/plugins', spaces.isolated ? 'tools' : 'providers', async (c) => {
+    const b = await c.input(), at = await setupFor(c, true), space = await chosen(c, true);
+    await at.config.pluginDo(b);
+    const here = (key) => {
+      const o = workspace.chatOwner(key), team = o.work && projectTeam(o.work), user = o.by || workspace.firstUser();
+      return !!user && spaces.of({ org: c.who.org, user }, team ? { project: o.work, team } : null).id === space.id;
+    };
+    await hub.reload(space ? here : undefined);
+    send(c.res, 200, {});
+  });
   writes('reload', 'providers', async () => ({ chats: await hub.reload() }));
 
   // what the organisation and teams share with everyone's agents (defaults.js says who may change which)
@@ -883,16 +895,16 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   });
   const inFolder = async (url, me) => folder(url.searchParams.get('cwd'), await me());
   // in a workspace, what an agent offers is what it offers there, with that person's account
-  const askedBy = (who, cwd) => (who ? { by: who.user, project: cwd ? workspace.projects().find((p) => p.cwd && within(path.resolve(cwd), path.resolve(p.cwd)))?.id : undefined } : undefined);
-  const forMe = (who, cwd) => (spaced ? askedBy(who, cwd) : undefined); // whose workspace to ask in
+  const askedBy = (who, mine, cwd) => (who ? { by: who.user, project: cwd ? workspace.projects().find((p) => p.cwd && mine.ownProject(p) && within(path.resolve(cwd), path.resolve(p.cwd)))?.id : undefined } : undefined);
+  const forMe = async (who, me, cwd) => (spaced && who ? askedBy(who, await me(), cwd) : undefined); // whose workspace to ask in
   get('/api/catalog', 'see', async ({ res, url, me, who }) => {
     const cwd = await inFolder(url, me);
-    send(res, 200, await hub.catalog(url.searchParams.get('provider'), cwd, forMe(who, cwd)));
+    send(res, 200, await hub.catalog(url.searchParams.get('provider'), cwd, await forMe(who, me, cwd)));
   });
   get('/api/usage', 'see', async ({ res, url, me, who }) => { // what is left of the server's own sign-ins, or of your own in a workspace
     if (!spaced && !(await me()).home) throw fail(403, 'These figures are for the organisation this server belongs to.');
     // no account yet is not an error here: there is just no limit to show
-    const windows = await hub.usage(url.searchParams.get('provider'), false, forMe(who)).catch((e) => { if (spaced && [403, 409].includes(e.status)) return []; throw e; });
+    const windows = await hub.usage(url.searchParams.get('provider'), false, await forMe(who, me)).catch((e) => { if (spaced && [403, 409].includes(e.status)) return []; throw e; });
     send(res, 200, { windows });
   });
   // the price list turns are costed with; an administrator can correct one
@@ -913,7 +925,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   get('/api/usage/history', 'cost.all', async ({ res, url }) => send(res, 200, await usageHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30)), home, opencode)));
   // the folder a request names, and the workspace it is in
   const spot = async ({ url, me, who }) => { const cwd = await inFolder(url, me); return [placeFor(who, await me(), cwd), cwd]; };
-  const spotFor = async ({ me, who }, cwd, write) => { const mine = await me(); return [placeFor(who, mine, folder(cwd, mine, write)), cwd]; };
+  const spotFor = async ({ me, who }, cwd, write) => { const mine = await me(); return [placeFor(who, mine, folder(cwd, mine, write), write), cwd]; };
   get('/api/files', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, { files: await ws.findFiles(cwd, (c.url.searchParams.get('q') || '').slice(0, 200)) }); });
   get('/api/changes', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, await ws.changes(cwd)); });
   get('/api/git', 'files', async ({ res, url, me, who }) => { // asked for whatever folder is on screen: one that is not yours simply shows no git
@@ -949,7 +961,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   });
   post('/api/git/message', 'chat', async (c) => {
     const [ws, cwd] = await spotFor(c, (await c.input()).cwd);
-    send(c.res, 200, { message: await ws.suggestMessage(cwd, (prompt, o) => helpers.ask(prompt, { ...o, for: askedBy(c.who, cwd) })) });
+    const mine = await c.me();
+    send(c.res, 200, { message: await ws.suggestMessage(cwd, (prompt, o) => helpers.ask(prompt, { ...o, for: askedBy(c.who, mine, cwd) })) });
   });
   post('/api/git/commit', 'chat', async (c) => { const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true); await ws.commitAll(cwd, b.message, String(b.state || '')); send(c.res, 200, await ws.repo(cwd)); });
   post('/api/git/pr/create', 'chat', async (c) => { const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true); send(c.res, 200, { url: await ws.createPullRequest(cwd, String(b.branch || '')) }); });
@@ -1101,7 +1114,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       const b = await input(), mine = await me();
       myWork(mine, tasks.projectOf(params.id), true, 'ticket');
       // what sets a run going makes it theirs, so that removing them stops it
-      if (who && ['move', 'approve', 'answer', 'continue'].includes(action)) tasks.startedBy(params.id, who.user);
+      if (who && ['move', 'approve', 'answer', 'continue'].includes(action)) {
+        tasks.mayDrive(params.id, who.user); // before anything of the ticket changes
+        tasks.startedBy(params.id, who.user);
+      }
       send(res, 200, await change(params.id, b, mine));
     });
     act('edit', (id, b, mine) => { const fields = args({ args: b.fields }); useProject(mine, fields.project); return { task: tasks.edit(id, fields) }; });
@@ -1115,21 +1131,34 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
 
   post('/api/schedules', 'chat', async ({ res, me, who, input }) => {
     const b = await input(), mine = await me(), w = workspace.view();
+    // each id is made a string once: what is checked is what is acted on
     if (b.remove) {
-      if (w.schedules.some((x) => x.id === b.remove && !mine.seeSchedule(x))) throw fail(404, 'That is not scheduled any more.');
-      workspace.removeSchedule(String(b.remove));
+      const id = String(b.remove);
+      if (!w.schedules.some((x) => x.id === id && mine.seeSchedule(x))) throw fail(404, 'That is not scheduled any more.');
+      workspace.removeSchedule(id);
       return send(res, 200, {});
     }
-    if (b.chat) myChat(mine, String(b.chat), true);
-    else if (w.projects.some((p) => p.id === b.project && !mine.useProject(p))) throw fail(400, 'Choose a project that has a folder.');
-    const schedule = await workspace.addSchedule({ project: String(b.project || ''), provider: String(b.provider || ''), chat: String(b.chat || ''), text: b.text, at: b.at, repeat: b.repeat, mode: b.mode });
+    const chat = String(b.chat || ''), project = String(b.project || '');
+    if (chat) myChat(mine, chat, true);
+    else if (!w.projects.some((p) => p.id === project && mine.useProject(p))) throw fail(400, 'Choose a project that has a folder.');
+    const schedule = await workspace.addSchedule({ by: who?.user, project, provider: String(b.provider || ''), chat, text: b.text, at: b.at, repeat: b.repeat, mode: b.mode });
     if (who) workspace.ownSchedule(schedule.id, who.user);
     send(res, 200, { schedule });
   });
-  post('/api/projects', 'chat', async ({ res, me, input }) => {
+  post('/api/projects', 'chat', async ({ res, me, who, input }) => {
     const { projects } = await input();
     if (Array.isArray(projects)) for (const p of projects) ownFolder(p?.cwd);
-    workspace.saveProjects(mergeProjects(await me(), workspace.projects(), projects));
+    const was = new Map(workspace.projects().map((p) => [p.id, p.team]));
+    const next = mergeProjects(await me(), workspace.projects(), projects);
+    const moved = who && Array.isArray(next) ? next.filter((p) => p && was.get(p.id) !== p.team) : [];
+    // secrets stored for a team's project do not follow it elsewhere
+    for (const p of moved) if (was.get(p.id) && db && (await db.service((c) => c.query("select 1 from secrets where org_id = $1 and kind = 'project' and owner = $2 limit 1", [who.org, p.id]))).rows.length) throw fail(409, `Remove the secrets stored for ${p.label} before changing whose it is.`);
+    workspace.saveProjects(next);
+    // a workspace it already has takes its new team's rules
+    for (const p of moved) {
+      const team = p.team && { project: p.id, team: p.team };
+      if (team && spaces.isolated && await spaces.exists?.(who, team)) { await spaces.halt(spaces.of(who, team).id); await spaces.remake(spaces.of(who, team).id, who, team); }
+    }
     send(res, 200, {});
   });
   post('/api/sessions', 'chat', async ({ res, me, who, input }) => {
@@ -1138,7 +1167,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const mine = await me();
     if (!b.chat) { ownFolder(b.cwd); useProject(mine, b.project); }
     else myChat(mine, b.chat, true);
-    if (!b.chat && b.worktree === true) b = { ...b, cwd: await placeFor(who, mine, folder(b.cwd, mine, true)).addWorktree(b.cwd, String(b.worktreeName || '')) }; // its own branch and folder
+    if (!b.chat && b.worktree === true) b = { ...b, cwd: await placeFor(who, mine, folder(b.cwd, mine, true), true).addWorktree(b.cwd, String(b.worktreeName || '')) }; // its own branch and folder
     const made = b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null, by: who?.user });
     if (who) workspace.own(made.id, who.user);
     send(res, 200, { session: made });
@@ -1184,6 +1213,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const queued = [];
     let write = (e) => queued.push(e);
     const stop = await hub.subscribe(id, (e) => write(e), { quiet: !!who && !(await access(who)).writeChat(id) });
+    if (res.destroyed) return void stop(); // closed while we were asking: no 'close' is still to come
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
     res.flushHeaders();
     write = (e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
@@ -1271,7 +1301,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
         if (typeof action === 'function') action = action(b);
         if (found.permission === 'tool' && b.askId) action = false; // the same question, asked again while it waits
         if (action) {
-          const team = b.team || projectTeam(b.project) || (found.path.startsWith('/api/apps/') && appOwners?.of(params.id)?.team) || entry.team;
+          // the server's own record of whose it is; only where the team is what is acted on does the request say
+          const team = projectTeam(b.project) || (found.path.startsWith('/api/apps/') && appOwners?.of(params.id)?.team) || (/^\/api\/(teams|space-rules)\b/.test(found.path) && b.team) || entry.team;
           Object.assign(entry, { team, target: targetOf(b.args, b, params) });
           await record({ ...entry, action }); // before anything is done
         }
@@ -1388,6 +1419,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const spaced = isolated ? createSpaceAgents() : null;
   const uploads = spaced ? SPACE_UPLOADS : process.env.AGENTS_UPLOADS || UPLOADS;
   const hub = createHub(spaced ? spaced.providers : fake ? Object.fromEntries(['claude', 'codex', 'opencode'].map((a) => [a, fakeProvider(a, process.env.AGENTS_FAKE_KEPT && (() => hub.kept(a)))])) : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider(), opencode: opencodeProvider(opencode) }, { uploads, store, bridge, apps, notify: fake ? null : phone, away: !!spaced });
+  // chats copied before anyone was named for them are in use all the same
+  const copied = new Set(await store?.keys().catch((e) => { console.error(`database: ${e.message}`); return []; }));
+  hub.taken((key) => copied.has(key));
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();

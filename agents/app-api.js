@@ -144,7 +144,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const [up, next] = await Promise.all([running(id), box.upcoming(id)]);
     const incomplete = box.graph(id)?.incomplete;
     const { used, limit } = box.claudeUse(id);
-    return { ...rest, claudeUsed: used, claudeLimit: limit, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id), versions: agent ? box.versions(id).map(({ chat, ...v }) => (chat ? { ...v, chat: { title: chat.title } } : v)) : box.versions(id), // a chat's id is not for agents
+    return { ...rest, claudeUsed: used, claudeLimit: limit, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id), versions: agent ? box.versions(id).map(({ chat, ...v }) => v) : box.versions(id), // a version's chat is not for agents
       runs: box.runs(id, { limit: 20 }).map(brief), upcoming: next.map((r) => due(id, r)) };
   }
 

@@ -72,6 +72,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const answered = new Set(); // ask ids that got their answer, so a second one is told so
   const catalogs = new Map(), usages = new Map();
   const read = new Map(); // the last chats shown, newest last
+  const takers = []; // who knows which chat ids are in use
+  const taken = (key) => live.has(key) || takers.some((t) => t(key));
   const remember = (key, version, items) => { read.delete(key); read.set(key, { version, items }); if (read.size > 20) read.delete(read.keys().next().value); };
   let syncing = false;
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
@@ -292,7 +294,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         if (event.type === 'usage') { try { spent?.(chat, event); } catch (e) { console.error(`usage: ${e.message}`); } return; }
         if (gen !== chat.gen) return;
         if (event.type === 'id') {
-          if (!chat.key) { chat.key = `${chat.provider}:${event.id}`; live.set(chat.key, chat); }
+          if (!chat.key) {
+            const key = `${chat.provider}:${event.id}`;
+            // what an agent says its new chat is called is not taken on its word
+            if (taken(key)) { chat.gen++; chat.session?.close(); identified?.(null, 'The agent gave this chat an id another chat has.'); return; }
+            chat.key = key; live.set(key, chat);
+          }
           identified?.(chat.key);
           return;
         }
@@ -398,6 +405,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
 
   return {
     providers: Object.keys(providers),
+    taken(fn) { takers.push(fn); },
     // an agent's chats as the database keeps them
     kept: async (provider) => (await db('listed', provider)) || [],
     info,
@@ -455,7 +463,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     },
     // deleted chats: stopped, and out of the lists at once
     forget(keys) {
-      for (const key of keys) { this.release(key); ended.delete(key); }
+      for (const key of keys) { this.release(key); ended.delete(key); read.delete(key); }
       lists.clear();
     },
     release(key) {
@@ -578,6 +586,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       try { made = await provider.fork(id, before || '', chat.cwd); }
       catch (e) { throw e.status ? e : fail(502, e.message); }
       lists.clear();
+      if (made && (taken(`${name}:${made}`) || await db('chat', `${name}:${made}`))) throw fail(502, 'The agent gave the copy an id another chat has.');
       return made ? `${name}:${made}` : '';
     },
     // asked at most once a minute, however many screens are open
@@ -590,11 +599,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       return value;
     },
     // skills and plugins again in every running agent, without restarting any
-    async reload() {
+    // `of(key)`: only those chats
+    async reload(of = () => true) {
       catalogs.clear();
       let done = 0;
       for (const chat of live.values()) {
-        if (!chat.session?.control) continue;
+        if (!chat.session?.control || !of(chat.key)) continue;
         try { await chat.session.control('reload'); done++; } catch (e) { note(chat, `Skills could not be reloaded: ${e.message}`); }
       }
       return done;

@@ -86,7 +86,7 @@ test('no administrator reads another organisation’s or another team’s chats,
   }
 
   // out of the team, the project's chats are out of its lead's reach
-  assert.equal(await s.status(s.ann, '/api/projects', { projects: [project('red', s.folder('again'), ''), project('own', s.folder('other'))] }), 200);
+  assert.equal(await s.status(s.admin, '/api/projects', { projects: s.workspace.projects().map((p) => (p.id === 'red' ? { ...p, team: '' } : p)) }), 200);
   await s.workspace.saved();
   assert.equal(await s.status(s.dave, `/api/chats/${team.id}/older`), 404);
 });

@@ -130,8 +130,11 @@ test('only its person, or whoever leads its team, says who sees a project', { sk
   await s.status(s.ann, '/api/projects', { projects: [project('red', cwd, s.red)] });
   assert.equal(await s.status(s.dave, '/api/projects', { projects: [project('red', cwd, s.blue)] }), 403);
   assert.equal(await s.status(s.dave, '/api/projects', { projects: [project('red', cwd, '')] }), 403);
-  assert.equal(await s.status(s.ann, '/api/projects', { projects: [project('red', cwd, s.blue)] }), 400, 'not a team she is in');
-  assert.equal(await s.status(s.ann, '/api/projects', { projects: [project('red', cwd, '')] }), 200);
+  assert.equal(await s.status(s.ann, '/api/projects', { projects: [project('red', cwd, '')] }), 403, 'who made it, but not the team’s lead');
+  assert.equal(await s.status(s.ann, '/api/projects', { projects: [] }), 403, 'nor may a member remove it');
+  const viewed = s.workspace.projects().map((p) => ({ ...p, fav: true }));
+  assert.equal(await s.status(s.vic, '/api/projects', { projects: viewed }), 403, 'a viewer marks nothing for everyone');
+  assert.equal(await s.status(s.admin, '/api/projects', { projects: s.workspace.projects().map((p) => ({ ...p, team: '' })) }), 200);
   assert.deepEqual((await seen(s, s.dave)).projects, []);
 });
 

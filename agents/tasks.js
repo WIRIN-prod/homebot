@@ -2,6 +2,7 @@
 // A started ticket is one run of its workflow: one git worktree, one pull request. The tickets inside it are worked by that run, one
 // session each, and stay inside it. Each step is its own chat with its own agent and settings, and moves the card to its column.
 // Prefect walks the workflow (see task-flow.py); it reaches the steps through the gateway endpoint in ask.js.
+import { readOwn, writeOwn } from './safe-fs.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -271,6 +272,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     for (const [id, s] of Object.entries(t.steps || {})) for (const r of records(s)) if (r.chat && r.chat === chat) return [id, r, s];
     return undefined;
   };
+  const dropNotes = (t, id) => { try { if (!fs.lstatSync(path.join(t.cwd, NOTES)).isSymbolicLink()) fs.rmSync(notesFile(t, id), { force: true }); } catch (e) { if (e.code !== 'ENOENT') console.error(`notes: ${e.message}`); } };
   const ticketOfChat = (chat) => state.tasks.find((t) => t.chats?.includes(chat) || (t.steps && stepChat(t, chat)));
   for (const t of state.tasks) {
     for (const step of Object.values(t.steps || {})) {
@@ -466,7 +468,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
 
   const reported = (t, id, s) => {
     if (s.notes) return s.notes;
-    if (t.workflow.worktree !== false && !t.away && !s.sub && !s.fix) try { return fs.readFileSync(notesFile(t, id), 'utf8').slice(0, NOTE_MAX); } catch {}
+    if (t.workflow.worktree !== false && !t.away && !s.sub && !s.fix) try { return readOwn(t.cwd, notesFile(t, id), NOTE_MAX * 4).slice(0, NOTE_MAX); } catch {}
     return '';
   };
   const NUDGE = 'Your turn ended, or Homebot restarted, before you reported on this step. Carry on where you left off, checking what is already done before repeating anything, and finish by calling ticket_report.';
@@ -508,7 +510,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (!failed && (s.fix || (s.changes && roundsNow(s) < MAX_ROUNDS))) {
       if (s.fix) Object.assign(s.rounds.at(-1), { fixed: said, fixedBy: s.session });
       else (s.rounds ||= []).push({ found: said, checked: s.session });
-      if (t.branch && !t.away) fs.rmSync(notesFile(t, id), { force: true }); // or it would be read as the next report
+      if (t.branch && !t.away) dropNotes(t, id); // or it would be read as the next report
       Object.assign(s, { state: 'waiting', fix: !s.fix, notes: '', changes: false, checked: false, questions: [] });
       t.updated = now(); save(); letGo(chat);
       setImmediate(() => api.status(t.id, id).catch(() => {}));
@@ -747,15 +749,18 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         try { cwd = await (await workAt(t)).addWorktree(p.cwd, `${t.n}-${t.title}`); } // the shared sandbox: its own branch and folder
         catch (e) { throw away && /That folder (does not exist|is outside)/.test(e.message) ? fail(400, `The project’s folder (${p.cwd}) is not in its workspace. Clone it there first.`) : e; }
         if (!away) {
-          fs.mkdirSync(path.join(cwd, NOTES), { recursive: true });
-          fs.writeFileSync(path.join(cwd, NOTES, '.gitignore'), '*\n');
+          // a `.task` the branch brought as a link, or as a file, is left alone: the step's report tool still works
+          try {
+            fs.mkdirSync(path.join(cwd, NOTES), { recursive: true });
+            writeOwn(cwd, path.join(cwd, NOTES, '.gitignore'), '*\n');
+          } catch (e) { console.error(`notes: ${e.message}`); }
         }
         Object.assign(t, { cwd, branch: `homebot/${path.basename(cwd)}`, ...(away ? { away, holder: t.startedBy } : {}) });
       }
       if (!t.steps) Object.assign(t, { workflow: structuredClone(wf), steps: Object.fromEntries(wf.nodes.map((n) => [n.id, { state: 'waiting' }])) });
       else for (const [id, s] of Object.entries(t.steps)) if (s.state !== 'done') {
         t.steps[id] = { state: 'waiting', ...(s.notes || s.line ? { last: s.notes || s.line } : {}), ...(s.rounds ? { rounds: s.rounds, since: s.rounds.length } : {}) };
-        if (t.branch && !t.away) fs.rmSync(notesFile(t, id), { force: true }); // or the old failure would be read as the new report
+        if (t.branch && !t.away) dropNotes(t, id); // or the old failure would be read as the new report
       }
       // a key of this run's own for the flow (ask.js)
       Object.assign(t, { stopped: false, error: '', why: '', started: now(), finished: 0, runId: crypto.randomBytes(8).toString('hex') });
@@ -980,8 +985,8 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     },
     // a new ticket; yours starts its workflow at once if it lands in a column that starts work, the AI's always land in the inbox
     async add(f, author = 'you', by = '') {
-      if (state.tasks.length >= 2000) throw fail(400, 'The board holds 2000 tickets. Forget some done ones first.');
       const clean = fieldsOf(f), at = here(clean);
+      if (onBoard(scopeOf(clean)).length >= 2000) throw fail(400, 'The board holds 2000 tickets. Forget some done ones first.');
       const into = author === 'ai' ? inbox(clean) : column(clean, f.column) || inbox(clean);
       // past every number on the board, also those a project brought with it
       const n = Math.max(at.next || 1, 1 + Math.max(0, ...onBoard(scopeOf(clean)).map((x) => x.n)));
@@ -1086,6 +1091,13 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     },
     // whose a ticket is (`by`, who made it) and whose its run is (`startedBy`, who last set it going)
     startedBy(id, user) { get(id).startedBy = user; save(); },
+    // a person's own workspace is theirs alone: nobody else drives what runs there. A team project's is its builders'
+    mayDrive(id, user) {
+      const t = get(id);
+      if (!user || !placeFor || teamOf(t.project)) return;
+      const asking = Object.values(t.steps || {}).flatMap(records).filter((s) => s.state === 'asking').map((s) => workspace.sessions().find((x) => x.id === s.session)?.by);
+      if ([t.holder, ...asking].some((by) => by && by !== user)) throw fail(409, 'This ticket runs in the workspace of whoever started it, so only they can continue it.');
+    },
     stopFor(user, why = 'Whoever started it was removed or suspended.') { for (const t of state.tasks) if (t.startedBy === user && stateOf(t) === 'running') api.stop(t.id, why); },
     owned: (user) => state.tasks.filter((t) => t.by === user).length,
     running: (user) => state.tasks.filter((t) => t.startedBy === user && stateOf(t) === 'running').length,
@@ -1141,7 +1153,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const line = (t) => `#${t.n} ${typeOf(t).name} · ${column(t, columnOf(t))?.name} · ${t.title}${t.points != null ? ` · ${t.points} pts` : ''}${t.parent ? ` · in #${find(t.parent)?.n}` : ''}${t.after?.length ? ` · waits for ${numbers(t.after)}` : ''}`;
       if (name === 'ticket_list') return state.tasks.filter((t) => t.project === project).map(line).join('\n') || 'The board has no tickets for this project yet.';
       if (name === 'ticket_create') {
-        if (state.tasks.filter((t) => t.author === 'ai' && t.created > Date.now() - 3_600_000).length >= 100) throw fail(429, 'That is 100 tickets in an hour. Stop and report.');
+        if (onBoard(scope).filter((t) => t.author === 'ai' && t.created > Date.now() - 3_600_000).length >= 100) throw fail(429, 'That is 100 tickets in an hour. Stop and report.');
         const building = own && find(stepChat(own, chat.key)?.[1].sub);
         const parent = a.parent ? mine(a.parent) : building || own;
         if (own && !within(parent, own)) throw fail(400, `A step adds tickets only inside its own ticket, #${own.n}.`);
@@ -1155,10 +1167,14 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         // anywhere else the person says yes first, unless the chat is in Auto mode; that yes is also their OK to start it
         if (a.workflow !== undefined) f.workflow = a.workflow;
         const start = a.start === true, clean = fieldsOf(f);
+        const parentRuns = () => !!clean.parent && upFrom(find(clean.parent)).some((x) => stateOf(x) === 'running');
+        const parentRan = parentRuns();
         if (chat.mode !== 'auto') {
           if (!chat.ask) throw fail(400, 'Nobody can say yes to a ticket here.');
           const reply = await chat.ask({ kind: 'permission', title: start ? 'Create and start this ticket?' : 'Create this ticket?', detail: spelled(clean, start), yes: 'Create', no: 'No' });
           if (reply.decision === 'deny') return reply.message ? `The user said no: ${reply.message}` : 'The user said no.';
+          // the card said it would wait; a run above it would now build it
+          if (!parentRan && parentRuns()) throw fail(409, 'That ticket started running in a workflow while you were asked. Ask again.');
         }
         const t = await api.add(f, 'ai', by);
         if (!start) return `Created ${line(find(t.id))}`;

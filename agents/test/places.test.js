@@ -2,7 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import { createPlaces, envOf, host, idOf } from '../places.js';
 import { project, setup, url } from './two-orgs.js';
 
@@ -55,6 +57,11 @@ test('a request is answered by the workspace of whose chat or project it is', { 
   s.workspace.own(session.id, s.ann.id);
   await s.workspace.saved();
   assert.equal((await s.json(s.dave, `/api/git?cwd=${encodeURIComponent(tree)}`)).name, 'project redp');
+  // a viewer reads there and changes nothing, also through a project of their own inside that folder
+  const inside = path.join(tree, 'sub');
+  fs.mkdirSync(inside);
+  assert.equal(await s.status(s.vic, '/api/projects', { projects: [...(await s.json(s.vic, '/api/workspace')).projects, project('vics', inside)] }), 200);
+  for (const route of ['commit', 'push', 'pull', 'switch']) assert.equal(await s.status(s.vic, `/api/git/${route}`, { cwd: inside }), 403, route);
   asked.length = 0;
   assert.equal(await s.status(s.dave, '/api/shell', { command: 'pwd', cwd: tree }), 403);
   assert.deepEqual(asked, []);

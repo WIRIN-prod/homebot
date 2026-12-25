@@ -60,12 +60,21 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
     fs.renameSync(`${file}.tmp`, file);
   };
   const save = () => {
-    const old = Object.entries(state.drafts).sort(([, a], [, b]) => b.at - a.at).slice(KEPT);
-    for (const [id, d] of old) { close(d); delete state.drafts[id]; }
+    // the newest are kept for each person on each board, so one's drafts drop nobody else's
+    const seen = new Map();
+    for (const [id, d] of Object.entries(state.drafts).sort(([, a], [, b]) => b.at - a.at)) {
+      const of = partsOf(id).slice(0, 2).join('|'), n = (seen.get(of) || 0) + 1;
+      seen.set(of, n);
+      if (n > KEPT) { close(d); delete state.drafts[id]; }
+    }
     if (keep) keep(state, writeFile); else writeFile();
   };
   const NOBODY = { user: '', scope: '' };
-  const keyOf = (id, { user, scope } = NOBODY) => (user || scope ? `${user}|${scope}|${id}` : id);
+  // the id the caller named, checked before it is made part of a key
+  const keyOf = (id, { user, scope } = NOBODY) => {
+    if (typeof id !== 'string' || !STEP_ID.test(id)) throw fail(400, 'No such workflow.');
+    return user || scope ? `${user}|${scope}|${id}` : id;
+  };
   const partsOf = (key) => (key.includes('|') ? key.split('|') : ['', '', key]);
   const saved = (key) => { const [, scope, id] = partsOf(key); return tasks.boardView(scope).workflows.find((w) => w.id === id); };
   const sessionOf = (d) => workspace.view().sessions.find((s) => s.id === d?.session);

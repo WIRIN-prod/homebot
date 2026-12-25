@@ -29,7 +29,7 @@ export async function stopPerson(user, { live, workspace, tasks, pipelines, queu
   live.cut((it) => it.user === user);
   tasks?.stopFor(user, why); // before the chats, so a ticket does not take a stopped chat for a failure
   workspace.stopFor(user, why);
-  pipelines?.stopFor(user);
+  await pipelines?.stopFor(user);
   queue?.drop((j) => j.person === user);
   signin?.forget(user);
   await stop?.(user); // their workspace, with their terminals and what runs in it

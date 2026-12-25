@@ -29,14 +29,18 @@ export function createStore(db) { // db.js
       });
     },
     // whose a chat is, said when it starts: copying it later keeps this
-    async own(key, { by, team, work, project, lead }, { provider, cwd, title, created }) {
-      await query(`insert into chats (key, provider, cwd, title, created, version, user_id, team_id, work, project, project_team) values ($1, $2, $3, $4, $5, '', $6, $7, $8, $9, $10)
-        on conflict (key) do update set user_id = $6, team_id = $7, work = coalesce($8, chats.work), project = $9, project_team = $10`, [key, provider, clean(cwd), clean(title), Math.round(created) || 0, by || null, team || null, work || null, project || null, lead || null]);
+    // `from`: handing over, who it was. Otherwise a chat that is somebody's stays theirs
+    async own(key, { by, team, work, project, lead }, { provider, cwd, title, created }, from = null) {
+      const rows = await query(`insert into chats (key, provider, cwd, title, created, version, user_id, team_id, work, project, project_team) values ($1, $2, $3, $4, $5, '', $6, $7, $8, $9, $10)
+        on conflict (key) do update set user_id = $6, team_id = $7, work = coalesce($8, chats.work), project = $9, project_team = $10
+        where chats.user_id is null or chats.user_id = $6 or chats.user_id = $11 returning key`, [key, provider, clean(cwd), clean(title), Math.round(created) || 0, by || null, team || null, work || null, project || null, lead || null, from]);
+      if (!rows.length) throw new Error(`${key} is somebody else’s chat: its owner was not changed.`);
     },
     async owners() { return (await query('select key, user_id, team_id, work, project, project_team from chats where user_id is not null')).map((r) => [r.key, { by: r.user_id, ...(r.team_id ? { team: r.team_id } : {}), ...(r.work ? { work: r.work } : {}), ...(r.project ? { project: r.project, lead: r.project_team } : {}) }]); },
     // an agent's chats as they are kept, for agents whose files are not read for the list (workspaces)
     async listed(provider) { return (await query('select * from chats where not gone and provider = $1 order by created desc limit 500', [provider])).map((r) => ({ ...meta(r), updated: Number(r.created) })); },
     async chat(key) { const [r] = await query('select * from chats where key = $1', [key]); return r ? meta(r) : null; },
+    async keys() { return (await query('select key from chats')).map((r) => r.key); },
     async kept() { return (await query('select key from chats where not gone')).map((r) => r.key); },
     async gone(key) { await query('update chats set gone = true where key = $1', [key]); },
     async archived() { return (await query('select * from chats where gone')).map((r) => ({ ...meta(r), key: r.key })); },

@@ -94,19 +94,28 @@ export const ROUTES = {
 const NAMES = ['id', 'model', 'person', 'team', 'role', 'to', 'data', 'project', 'name', 'kind', 'owner', 'app', 'tool', 'agent', 'scope', 'cwd', 'chat', 'sid', 'pr', 'branch', 'action', 'step', 'run', 'decision', 'on', 'archived', 'shared', 'email', 'period', 'money', 'tokens', 'warnAt', 'stopRunning', 'unknown', 'remove', 'days', 'whose', 'via'];
 export function targetOf(...found) {
   const all = Object.assign({}, ...found);
-  return NAMES.filter((n) => ['string', 'number', 'boolean'].includes(typeof all[n]) && all[n] !== '').map((n) => `${n}=${String(all[n]).slice(0, 120)}`).join(' ');
+  const named = NAMES.filter((n) => ['string', 'number', 'boolean'].includes(typeof all[n]) && all[n] !== '');
+  // every field gets its share of what is kept, so a long one cannot push another out; anything but a plain word is quoted
+  const share = Math.min(120, Math.floor(KEPT / (named.length || 1)) - 12); // at least 27, with every name there is
+  return named.map((n) => { const v = String(all[n]); return `${n}=${/^[\w.,:@/+#-]*$/.test(v) && v.length <= share ? v : quoted(v, share)}`; }).join(' ');
 }
+const KEPT = 1500;
+const quoted = (v, max) => {
+  let q = JSON.stringify(v);
+  for (let n = max; q.length > max; n -= 4) q = JSON.stringify(`${v.slice(0, Math.max(0, n))}…`);
+  return q;
+};
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const uuid = (v) => (typeof v === 'string' && UUID.test(v) ? v : null);
-const text = (v) => String(v ?? '').replaceAll('\0', '').slice(0, 500);
+const text = (v, max = 500) => String(v ?? '').replaceAll('\0', '').slice(0, max);
 
 // `client`: to write inside a transaction under way, so that the row and the change stand or fall together.
 // With no database there are no accounts, and nobody to record.
 export const createAudit = (db) => async ({ action, target, result = 'allowed', actor = 'person', user, org, team, ref, address, session, request = requestId() }, client) => {
   if (!db) return;
   const sql = 'insert into audit (org_id, actor, user_id, ref, team_id, action, target, result, address, session, request) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)';
-  const values = [uuid(org), actor, uuid(user), text(ref), uuid(team), action, text(target), result, text(address).slice(0, 100), uuid(session), uuid(request)];
+  const values = [uuid(org), actor, uuid(user), text(ref), uuid(team), action, text(target, KEPT), result, text(address).slice(0, 100), uuid(session), uuid(request)];
   try { await (client ? client.query(sql, values) : db.query(sql, values)); } catch (e) {
     console.error(`audit: ${e.message}`);
     throw fail(503, 'This could not be written to the audit log, so it was not done.');
