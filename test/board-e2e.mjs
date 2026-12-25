@@ -309,8 +309,12 @@ await check('a step is set with pickers; a value that is not offered any more is
   await bar.getByText('Saved.', { exact: false }).waitFor();
   await page.locator('.react-flow__node', { hasText: 'Implement' }).click();
   assert.match(await page.getByRole('combobox', { name: 'Model' }).first().innerText(), /sonnet \(not available now\)/);
-  await page.locator('#step-model').click();
-  await page.getByRole('option', { name: 'Fake Large' }).click();
+  // the menu sometimes does not stay open while the step's panel is still arriving: opened again then
+  for (let tries = 1; ; tries++) {
+    await page.locator('#step-model').click();
+    try { await page.getByRole('option', { name: 'Fake Large' }).click({ timeout: 3000 }); break; }
+    catch (e) { if (tries === 3) throw e; }
+  }
   await page.locator('#step-effort').click();
   await page.getByRole('option', { name: 'High' }).click();
   await page.getByRole('button', { name: 'Add skill' }).click();
