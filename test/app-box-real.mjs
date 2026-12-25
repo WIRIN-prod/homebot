@@ -202,7 +202,11 @@ async function restAndGoBack() {
   assert.ok(Date.now() < due - 60_000, 'asleep well before the run');
   assert.equal(titled('napper ran').length, 0, 'nothing ran before it slept');
   step(`asleep, due in ${Math.round((due - Date.now()) / 1000)} s`);
-  await until(async () => { await quick.tick(); return titled('napper ran').length; }, 'the scheduled run', (due - Date.now()) / 1000 + 90);
+  const wakes = [];
+  await until(async () => { await quick.tick((f) => wakes.push(f.message)); return titled('napper ran').length; }, 'the scheduled run', (due - Date.now()) / 1000 + 90).catch(async (e) => {
+    const { asleep, due: next, wakeFailed } = JSON.parse(fs.readFileSync(path.join(dir, id, 'app.json'), 'utf8'));
+    throw new Error(`${e.message}: ${JSON.stringify({ expected: new Date(due), asleep, next, wakeFailed, wakes, coming: await quick.upcoming(id), notices })}\n${String((await quick.logs(id).catch((x) => x.message)) || '').slice(-3000)}`);
+  });
   const late = (Date.now() - due) / 1000;
   assert.ok(late > -1 && late < 20, `it ran ${late} s after its time`);
   await new Promise((ok) => setTimeout(ok, 5000));

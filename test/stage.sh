@@ -62,6 +62,13 @@ manager_start() {
   for _ in $(seq 50); do [ -S "$HOMEBOT_MANAGER_SOCKET" ] && return 0; sleep 0.1; done
   echo "the stage's workspace manager did not start: see $STAGE/manager.log" >&2; return 1
 }
+# these bring a workspace manager of their own, under the stage's names: the stage's would measure and halt theirs too
+alone() {
+  had=; [ -f "$STAGE/manager.pid" ] && had=1; manager_stop
+  ok=0; node "$1" || ok=1
+  [ -z "$had" ] || manager_start
+  exit $ok
+}
 agents_stop() { [ -f "$STAGE/agents.pid" ] && kill "$(cat "$STAGE/agents.pid")" 2>/dev/null || true; rm -f "$STAGE/agents.pid"; }
 agents_start() { # stand-in agents: no model, no cost
   agents_stop
@@ -175,8 +182,8 @@ AGENT
   gate) manager_start; node test/gate-e2e.mjs ;;
   boundaries) node test/boundaries-e2e.mjs ;;
   move) node test/move-apps-real.mjs ;;
-  workspaces) node test/workspace-real.mjs ;;
-  agents-real) node test/workspace-agents-real.mjs ;;
+  workspaces) alone test/workspace-real.mjs ;;
+  agents-real) alone test/workspace-agents-real.mjs ;;
   whole) # its own agent service, on the stage's port, with the real app platform
     agents_stop; node test/whole-real.mjs || { agents_start; exit 1; }; agents_start ;;
   *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|fresh|company|upgrade|apps|gate|move|whole|boundaries|workspaces|agents-real" >&2; exit 2 ;;
