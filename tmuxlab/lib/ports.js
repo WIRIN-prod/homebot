@@ -32,14 +32,13 @@ export function listeners() {
   return out;
 }
 
-// port -> { port: proxyPort, key, server }
+// port -> promise of { port: proxyPort, key, close }
 const forwards = new Map();
 const COOKIE = (p) => `tlfwd${p}`;
 
 // Each forward gets its own random key: the first visit carries it as ?tl=..., which sets a cookie.
 export function forward(target) {
-  const have = forwards.get(target);
-  if (have) return Promise.resolve(have);
+  if (forwards.has(target)) return forwards.get(target);
   const key = crypto.randomBytes(18).toString('base64url');
   const ok = (req) => (req.headers.cookie || '').split(/;\s*/).includes(`${COOKIE(target)}=${key}`);
   const upstream = (req) => ({ host: '127.0.0.1', port: target, method: req.method, path: req.url,
@@ -70,18 +69,21 @@ export function forward(target) {
     });
     up.on('error', () => sock.destroy()); sock.on('error', () => up.destroy());
   });
-  return new Promise((resolve, reject) => {
-    srv.once('error', reject);
+  // recorded before the listen finishes, so a second request shares it and closing reaches it
+  const made = new Promise((resolve, reject) => {
+    srv.once('error', (e) => { forwards.delete(target); reject(e); });
     srv.listen(0, process.env.HOST || '0.0.0.0', () => {
       const f = { port: srv.address().port, key, close: () => { srv.close(); for (const s of socks) s.destroy(); } };
-      forwards.set(target, f); resolve(f);
+      resolve(f);
     });
   });
+  forwards.set(target, made);
+  return made;
 }
 
 // stop forwarding ports nothing listens on any more
 export function pruneForwards(open) {
-  for (const [p, f] of forwards) if (!open.has(p)) { f.close(); forwards.delete(p); }
+  for (const [p, made] of forwards) if (!open.has(p)) { forwards.delete(p); made.then((f) => f.close(), () => {}); }
 }
 
 // a device was removed or the server token replaced: forward keys are not tied to a device, so all of them go

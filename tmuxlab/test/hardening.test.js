@@ -231,6 +231,25 @@ test('server proof', async () => {
   assert.equal(await proves(base, dev.token), true);
   assert.equal(await proves(base, TOKEN, { port: PORT + 1 }), false);
   assert.equal(await proves(base, 'some-other-token'), false);
+  const nonce = 'n'.repeat(24), id = 'x'.repeat(43);
+  const j = await api(`/api/proof?id=${(await import('../public/js/safe.js')).hmac((await import('../public/js/safe.js')).sha256b64(TOKEN), 'tmuxlab-id')}&nonce=${nonce}`);
+  assert.equal(j.addr, '127.0.0.1');
+  assert.equal((await call(`/api/proof?id=${id}&nonce=${nonce}`)).status, 404);
+});
+
+test('a watch link learns nothing about the machine', async () => {
+  const link = await api('/api/share', 'POST', { session: 'work', hours: 1 });
+  const info = await api('/api/info', 'GET', undefined, link.token);
+  assert.equal(info.session, 'work');
+  for (const k of ['host', 'user', 'tmux', 'addrs', 'port']) assert.equal(info[k], undefined, k);
+});
+
+test('a terminal closed while it is being set up leaves no view behind', async () => {
+  for (let i = 0; i < 8; i++) {
+    const ws = await socket('work');
+    ws.terminate();
+  }
+  await until(() => !T('list-sessions', '-F', '#{session_name}').includes('work~tl'));
 });
 
 test('the command line asks for the server proof first', async () => {
@@ -249,4 +268,7 @@ test('repeated wrong tokens stop further tries of the server token', async () =>
   for (let i = 0; i < 20; i++) await call('/api/info', 'GET', undefined, `wrong-${i}`);
   assert.equal((await call('/api/info')).status, 401);
   assert.equal((await call('/api/info', 'GET', undefined, dev.token)).status, 200);
+  const { proves } = await import('../public/js/safe.js');
+  assert.equal(await proves(base, TOKEN), false, 'nor can the proof be used to test it');
+  assert.equal(await proves(base, dev.token), true);
 });

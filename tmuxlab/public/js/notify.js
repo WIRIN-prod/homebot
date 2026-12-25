@@ -78,7 +78,7 @@ export function allAgents() {
   const out = [];
   S.machines.forEach((m, i) => {
     const sessions = i === S.cur ? S.sessions : remote.get(m.base)?.sessions || [];
-    for (const s of sessions) for (const w of s.windows) for (const p of w.panes || []) if (p.agent) out.push({ m, i, s, w, p, ...p.agent });
+    for (const s of sessions) for (const w of s.windows) for (const p of w.panes || []) if (p.agent) out.push({ ...p.agent, m, i, s, w, p }); // the page's own keys win over the reply's
   });
   return out.sort((a, b) => a.i - b.i || (+!!b.p.pinned) - (+!!a.p.pinned) || a.s.name.localeCompare(b.s.name) || a.w.index - b.w.index || a.p.index - b.p.index);
 }

@@ -1,5 +1,5 @@
 // Shared state, API access (per machine), and small UI helpers.
-import { parseReply, keyMayGoTo, proves } from './safe.js';
+import { parseReply, keyMayGoTo, protectedAddr, proves } from './safe.js';
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -8,7 +8,7 @@ export const store = {
   set(k, v) { try { localStorage.setItem('tl.' + k, JSON.stringify(v)); } catch {} },
 };
 export const isApp = !!window.Capacitor?.isNativePlatform?.();
-export const VERSION = '2.18.0'; // this build; kept equal to package.json by a test
+export const VERSION = '2.19.0'; // this build; kept equal to package.json by a test
 export const touch = matchMedia('(pointer: coarse)').matches;
 
 export const S = {
@@ -25,21 +25,30 @@ export class Unauthorized extends Error {}
 // A machine keeps the address it was added with (its identity: layouts and tabs hang off it) and, in m.url, the address
 // that answered last. Every connection refreshes m.alts with all the machine's addresses (LAN, Tailscale, hostname);
 // when the current one stops answering, they are all tried at once and the first to answer is used.
-export const origin = (m = cfg()) => m.url && keyMayGoTo(m.url, m.base) ? m.url : m.base;
+// A learned plain-http address is only as good as the network: it is used once it has proved itself since the page
+// loaded, the network last changed, or a request to it last failed.
+let proven = new WeakMap();
+addEventListener('online', () => { proven = new WeakMap(); });
+globalThis.navigator?.connection?.addEventListener?.('change', () => { proven = new WeakMap(); });
+export const origin = (m = cfg()) => m.url && keyMayGoTo(m.url, m.base) && (m.url.startsWith('https:') || proven.get(m) === m.url) ? m.url : m.base;
+// the token goes unencrypted only where the user said it may (m.plain)
+export const mayReach = (m) => !!m.plain || protectedAddr(origin(m));
 export function learnAddrs(m, info) {
   const u = new URL(m.base), port = u.protocol === 'http:' && info.port ? info.port : u.port;
   const alts = [...(info.addrs || []), info.host].filter((h) => typeof h === 'string' && /^[\w.:-]+$/.test(h)).map((h) => `${u.protocol}//${h.includes(':') ? `[${h}]` : h}${port ? `:${port}` : ''}`);
-  m.alts = [...new Set([origin(m), ...alts])].filter((a) => a !== m.base); // the address in use stays, even if the server doesn't list it (a proxy, a DNS name)
+  m.alts = [...new Set([origin(m), m.url, ...alts])].filter((a) => a && a !== m.base); // the address in use stays, even if the server doesn't list it (a proxy, a DNS name)
   saveMachines();
 }
 const probing = new Map();
 export function failover(m = cfg()) {
   if (!probing.has(m)) probing.set(m, (async () => {
-    const tried = origin(m), cands = [...new Set([m.base, ...(m.alts || [])])].filter((a) => a !== tried && keyMayGoTo(a, m.base));
+    const tried = origin(m);
+    proven.delete(m);
+    const cands = [...new Set([m.base, ...(m.alts || [])])].filter((a) => a !== tried && keyMayGoTo(a, m.base));
     const ok = await Promise.any(cands.map(async (a) => {
       if (!(await proves(a, m.token))) throw new Error(); return a; // the token is not sent to find out
     })).catch(() => null);
-    if (ok) { m.url = ok === m.base ? undefined : ok; saveMachines(); }
+    if (ok) { m.url = ok === m.base ? undefined : ok; proven.set(m, ok); saveMachines(); }
     return ok;
   })().finally(() => probing.delete(m)));
   return probing.get(m);
@@ -63,6 +72,7 @@ export async function api(path, opts = {}, again = true) {
   }
 }
 async function call(path, { method = 'GET', body, raw, m, timeout = 15000 }) {
+  if (!mayReach(m)) throw new Unauthorized('This address is not encrypted. Open the machine and confirm it first.');
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeout);
   try {
@@ -79,7 +89,7 @@ async function call(path, { method = 'GET', body, raw, m, timeout = 15000 }) {
 }
 // for user actions: show the error, then rethrow so callers stop
 export const act = (p, body, method = 'POST') => api(p, { method, body }).catch((e) => { toast(e.message, true); throw e; });
-export const W = (s, i) => `/api/windows/${encodeURIComponent(s)}/${i}`;
+export const W = (s, i) => `/api/windows/${encodeURIComponent(s)}/${encodeURIComponent(i)}`;
 
 export const icon = (n, cls = 'ico') => `<svg class="${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 

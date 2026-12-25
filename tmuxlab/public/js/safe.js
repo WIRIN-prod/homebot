@@ -71,7 +71,17 @@ export async function proves(base, token, { port, timeout = 4000 } = {}) {
   const key = sha256b64(token), nonce = b64url(crypto.getRandomValues(new Uint8Array(18)));
   const r = await fetch(`${base}/api/proof?id=${hmac(key, 'tmuxlab-id')}&nonce=${nonce}`, { signal: AbortSignal.timeout(timeout) });
   const j = r.ok ? await r.json() : {};
-  return j.mac === hmac(key, `tmuxlab-proof:${j.port}:${nonce}`) && (!port || j.port === port);
+  return j.mac === hmac(key, `tmuxlab-proof:${j.port}:${j.addr}:${nonce}`) && (!port || j.port === port) && reachedAt(base, j.addr);
+}
+// Over https the certificate names the server. Over plain http the address the server was reached on must be the one
+// that was dialled, or something in between is passing the question on.
+export function reachedAt(base, addr) {
+  const u = new URL(base);
+  if (u.protocol === 'https:') return true;
+  const h = u.hostname.replace(/^\[|\]$/g, ''), got = String(addr).includes(':') ? `[${addr}]` : String(addr);
+  if (h === 'localhost') return LOOPBACK.test(got);
+  if (h.endsWith('.ts.net')) return TAILSCALE.test(got);
+  return h === addr;
 }
 
 // ---------- what gets typed into a terminal ----------
@@ -83,4 +93,13 @@ export const shellPath = (p) => /^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/
 export function linkTarget(machines, base, token) {
   const i = machines.findIndex((m) => m.base === base);
   return { i, ask: i >= 0 && machines[i].token !== token };
+}
+
+// What a phone keyboard did to the text box, from what it held to what it holds: DELs for what was removed, then the new
+// text without control characters. `paste` marks text of several lines or with tabs, which goes in as a paste.
+export function keyboardEdit(prev, next) {
+  let k = 0; while (k < next.length && k < prev.length && next[k] === prev[k]) k++;
+  const added = next.slice(k), text = cleanPaste(added);
+  const paste = text.length > 1 && /[\n\t]/.test(text);
+  return { dels: '\x7f'.repeat(prev.length - k), text: paste ? text : text.replace(/\n/g, '\r'), paste };
 }

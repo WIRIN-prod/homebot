@@ -32,7 +32,7 @@ async function api(p, body) {
   const port = process.env.TMUXLAB_URL ? undefined : +new URL(BASE).port;
   let known;
   try { known = await proves(BASE, key, { port }); } catch { die(`the tmuxlab server isn't answering at ${BASE} (set TMUXLAB_URL)`); }
-  if (!known) die(`what answers at ${BASE} did not prove it is your tmuxlab server, so the token was not sent (restart an old server, or set TMUXLAB_URL)`);
+  if (!known) die(`what answers at ${BASE} did not prove it is your tmuxlab server, so the token was not sent (restart an old server, or set TMUXLAB_URL to its IP address, https or ts.net name)`);
   let r;
   try { r = await fetch(BASE + p, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); }
   catch { die(`the tmuxlab server isn't answering at ${BASE} (set TMUXLAB_URL)`); }

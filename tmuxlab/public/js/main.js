@@ -1,5 +1,5 @@
 // Boot: connect to the current machine, then poll.
-import { $, esc, S, findSess, api, act, toast, ask, cfg, saveMachines, hello, origin, show, isApp, Unauthorized, busy, VERSION } from './core.js';
+import { $, esc, S, findSess, api, act, toast, ask, cfg, saveMachines, hello, origin, mayReach, show, isApp, Unauthorized, busy, VERSION } from './core.js';
 import { refresh, refreshPreviews, refreshStats } from './wall.js';
 import { closeTerm, openTerm } from './term.js';
 import './sheets.js';
@@ -9,7 +9,7 @@ import { linkTarget, protectedAddr } from './safe.js';
 (() => {
   const m = location.hash.match(/watch=([\w-]+)/);
   if (!m) return;
-  S.watch = true; S.machines = [{ name: '', base: location.origin, token: m[1] }]; S.cur = 0;
+  S.watch = true; S.machines = [{ name: '', base: location.origin, token: m[1], plain: true }]; // the link itself came this way S.cur = 0;
   history.replaceState(null, '', location.pathname);
 })();
 // a link like http://host:7681/#token=... signs this browser in to that machine
@@ -20,7 +20,7 @@ async function linkSignIn() {
   const base = location.origin, { i, ask: replaces } = linkTarget(S.machines, base, token);
   if (replaces) {
     // a saved sign-in is only replaced by a working, full one, and only if the user says so
-    const info = await api('/api/info', { m: { base, token }, timeout: 6000 }).catch(() => null);
+    const info = await api('/api/info', { m: { base, token, plain: true }, timeout: 6000 }).catch(() => null);
     if (info?.role !== 'full') return toast('That link does not give full access here. Your saved sign-in is unchanged.', true);
     if (!await ask({ title: 'Replace your saved sign-in?', message: 'This link carries a different key for this machine. Only continue if you made the link.', ok: 'Replace', danger: true })) return;
   }
@@ -80,14 +80,14 @@ async function connect() {
     base = u.origin;
   } catch { $('#login-err').textContent = 'That address is not a valid URL.'; return; }
   if (!token) { $('#login-err').textContent = 'Enter the token, or paste the full link that includes it.'; return; }
-  if (!protectedAddr(base) && !S.machines.some((x) => x.base === base) && !await ask({ title: 'Connect without encryption?', ok: 'Connect anyway', danger: true,
-    message: `Anyone on the network between this device and ${new URL(base).host} can read the token. Use it only on a network you trust, or connect over Tailscale or https.` })) return;
-  const mach = { name: '', base, token };
+  const plain = !protectedAddr(base);
+  if (plain && !S.machines.some((x) => x.base === base && x.plain) && !await confirmPlain(base)) return;
+  const mach = { name: '', base, token, ...(plain && { plain }) };
   try {
     const info = await api('/api/info', { m: mach, timeout: 6000 });
     mach.name = info.host;
     const i = S.machines.findIndex((x) => x.base === base);
-    if (i >= 0) S.machines[i] = { ...S.machines[i], token, named: false }; else S.machines.push(mach);
+    if (i >= 0) S.machines[i] = { ...S.machines[i], token, named: false, ...(plain && { plain }) }; else S.machines.push(mach);
     S.cur = i >= 0 ? i : S.machines.length - 1;
     saveMachines();
     $('#login-token').value = '';
@@ -97,6 +97,8 @@ async function connect() {
   }
 }
 
+const confirmPlain = (base) => ask({ title: 'Connect without encryption?', ok: 'Connect anyway', danger: true,
+  message: `Anyone on the network between this device and ${new URL(base).host} can read the token. Use it only on a network you trust, or connect over Tailscale or https.` });
 // the server token only signs a device in: swap it for this device's own revocable token
 const devName = () => {
   if (isApp) return 'Android app';
@@ -153,6 +155,12 @@ export async function start() {
   S.sessions = []; S.previews = {}; S.stats = null;
   $('#grid').replaceChildren();
   const mine = run, m = cfg();
+  // saved before consent was asked for, or through a sign-in link
+  if (!mayReach(m)) {
+    if (!await confirmPlain(m.base)) return showLogin('Not connected: that address is not encrypted.', S.machines.length > 1);
+    if (mine !== run) return;
+    m.plain = true; saveMachines();
+  }
   try {
     const info = await hello(m);
     const get = (p) => info.role === 'view' ? [] : api(p, { m }).catch(() => []); // watch links can't read config; older servers lack projects/snippets

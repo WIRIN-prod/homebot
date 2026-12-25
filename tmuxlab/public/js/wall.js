@@ -46,7 +46,7 @@ export async function refreshPreviews() {
   const list = visible().filter((s) => !S.projects.length || !collapsed.has(projectOf(s))).slice(0, 24);
   await Promise.all(list.map(async (s) => {
     const w = activeWin(s);
-    try { S.previews[s.name] = (await api(`${W(s.name, w.index)}/capture?lines=14`)).text.replace(/\s+$/, ''); } catch {}
+    try { S.previews[s.name] = (await api(`${W(s.name, w.index)}/capture?lines=14`)).text.trimEnd(); } catch {}
   }));
   for (const s of list) {
     const pre = document.querySelector(`.card[data-s="${CSS.escape(s.name)}"] pre`);

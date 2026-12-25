@@ -121,11 +121,13 @@ export function route(method, at, permission, fn, raw = false) {
   return { method, re: r(at), permission, fn, raw };
 }
 export const routes = [
-  route('GET', '/api/proof', 'public', (_, __, q) => {
+  route('GET', '/api/proof', 'public', (_, __, q, ___, ____, req) => {
     const nonce = q.get('nonce') || '';
-    const mac = /^[\w-]{16,64}$/.test(nonce) && auth.prove(q.get('id') || '', `tmuxlab-proof:${PORT}:${nonce}`);
+    // the address the request arrived on is signed too, so an answer is only good for that address
+    const addr = req.socket.localAddress.replace(/^::ffff:/, '').split('%')[0];
+    const mac = /^[\w-]{16,64}$/.test(nonce) && auth.prove(q.get('id') || '', `tmuxlab-proof:${PORT}:${addr}:${nonce}`, req.socket.remoteAddress);
     if (!mac) throw httpErr(404, 'unknown');
-    return { port: PORT, mac };
+    return { port: PORT, addr, mac };
   }),
   // the body is the file itself, not JSON
   route('POST', '/api/upload', 'full', (_, __, q, ___, ____, req) => upload(req, q), true),
@@ -277,8 +279,9 @@ export const routes = [
       .map((d) => d.name).sort((a, b) => a.localeCompare(b)).slice(0, 500);
     return { path: dir, parent: path.dirname(dir), dirs, git: fs.existsSync(path.join(dir, '.git')), home: os.homedir() };
   }),
-  route('GET', '/api/info', 'watch', async (_, __, ___, who) => ({ host: os.hostname(), user: os.userInfo().username, tmux: (await tmux('-V')).trim(), version: 2,
-    addrs: lanAddrs(), port: PORT, apk: apkVersion(), role: who.role, session: who.session, self: who.id, auth: who.master ? 'server' : 'device' })),
+  route('GET', '/api/info', 'watch', async (_, __, ___, who) => ({ version: 2, apk: apkVersion(), role: who.role, session: who.session, self: who.id, auth: who.master ? 'server' : 'device',
+    // a watch link learns nothing about the machine
+    ...(who.role !== 'view' && { host: os.hostname(), user: os.userInfo().username, tmux: (await tmux('-V')).trim(), addrs: lanAddrs(), port: PORT }) })),
   // devices: each gets its own token (the server token only signs devices in); share links are view-only devices
   route('GET', '/api/devices', 'full', (_, __, ___, who) => ({ self: who.id, devices: auth.list() })),
   route('POST', '/api/devices', 'full', (_, b) => auth.issue({ name: b.name })),
@@ -456,10 +459,11 @@ async function attach(ws, s, q, who) {
   }
   const cleanup = () => tmux('kill-session', '-t', `=${view}:`).catch(() => {});
   if (!(await sameSession())) ws.close(4404, 'no such session');
-  if (ws.readyState !== 1) return cleanup();
   // start on the requested window, else wherever the parent session is
   const start = w && /^\d{1,4}$/.test(w) ? w : (await tmux('display-message', '-p', '-t', `=${s}:`, '#{window_index}')).trim();
   await tmux('select-window', '-t', `=${view}:${start}`).catch(() => {});
+  // last check before the pty, with no await up to the close listener below: a socket closed earlier never fires it
+  if (ws.readyState !== 1) return cleanup();
   ws.send('\x00TL' + JSON.stringify({ t: 'view', name: view }));
   const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: process.env.LANG || 'C.UTF-8' };
   delete env.TMUX; // allow attaching even when the server itself runs inside tmux

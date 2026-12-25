@@ -4,7 +4,7 @@ image:
   pullPolicy: IfNotPresent
 
 # The server token signs devices in. Leave both empty to have one generated into the volume (see NOTES).
-token: ""
+token: ""          # when set, every upgrade restarts the pod (which ends its tmux sessions) so a new value is read
 existingSecret: ""   # a Secret with key "token"; after changing it, restart the pod (kubectl rollout restart)
 
 # true gives the shells the namespace's default service account token, for those who use the cluster from them.

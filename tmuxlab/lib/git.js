@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { httpErr, resolveCwd } from './util.js';
-import { gitEnv, safeGit } from './git-safe.js';
+import { gitEnv, ownKeys, safeGit } from './git-safe.js';
 
 const run = promisify(execFile);
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', NO_COLOR: '1' };
@@ -12,8 +12,8 @@ const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1',
 const PROGRAM = /^(filter\..*\.(clean|smudge|process)|core\.(sshcommand|askpass|gitproxy|alternaterefscommand)|credential\.(.*\.)?helper|gpg\.(.*\.)?(program|defaultkeycommand)|remote\..*\.(receivepack|uploadpack|vcs)|protocol\.(.*\.)?allow)$/;
 
 async function ownPrograms(cwd) {
-  const out = (await run('git', ['config', '--list', '--name-only', '--show-scope', '-z'], { cwd, env: ENV }).catch(() => ({ stdout: '' }))).stdout.split('\0');
-  return out.filter((k, i) => i % 2 && /^(local|worktree)$/.test(out[i - 1]) && PROGRAM.test(k));
+  const keys = await ownKeys(cwd, ENV).catch(() => []); // not a repository
+  return [...keys].filter((k) => PROGRAM.test(k));
 }
 
 // reading goes on without a filter the repository requires; writing there is refused, so nothing is stored unfiltered

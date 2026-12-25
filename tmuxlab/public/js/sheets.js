@@ -180,7 +180,7 @@ export async function openFind(target, title) {
   $('#find-q').value = '';
   $('#find-pre').textContent = 'Loading history…';
   dFind.showModal();
-  try { fText = (await api(`${target}/capture?lines=3000`)).text.replace(/\s+$/, ''); } catch (e) { fText = e.message; }
+  try { fText = (await api(`${target}/capture?lines=3000`)).text.trimEnd(); } catch (e) { fText = e.message; }
   renderFind();
   const pre = $('#find-pre'); pre.scrollTop = pre.scrollHeight;
   if (!touch) $('#find-q').focus();
@@ -526,7 +526,7 @@ $('#bc-agents').addEventListener('click', () => bcPick((c) => c.dataset.agent ==
 $('#bc-all').addEventListener('click', () => bcPick(() => true));
 $('#bc-none').addEventListener('click', () => bcPick(() => false));
 $('#bc-form').addEventListener('submit', (e) => { e.preventDefault(); busy($('#bc-go'), async () => {
-  const text = $('#bc-text').value.replace(/\s+$/, '');
+  const text = $('#bc-text').value.trimEnd();
   const to = $$('#bc-list input:checked');
   if (!text) { $('#bc-err').textContent = 'Write a message first.'; return; }
   if (!to.length) { $('#bc-err').textContent = 'Pick at least one session.'; return; }

@@ -3,7 +3,7 @@ import { allAgents as everyAgent, jumpTo } from './notify.js';
 import { $, $$, esc, S, api, act, W, toast, store, touch, home, winState, activeWin, activePane, findSess, menu, presetItems, vibrate, cfg, origin, failover, wsKey, openLink, ask, afterNav, onBack, NAME_RULE, whereHtml, whereText, icon, openPort, ago } from './core.js';
 import { refresh, refreshPreviews } from './wall.js';
 import { openNew, openChanges, openFind, pickWindow, openSettings, openAgent, openPalette } from './sheets.js';
-import { cleanPaste, shellPath } from './safe.js';
+import { cleanPaste, shellPath, keyboardEdit } from './safe.js';
 
 export const THEMES = {
   midnight: { background: '#0b1220', foreground: '#d6e2f5', cursor: '#5eead4', cursorAccent: '#0b1220', selectionBackground: '#3b82f655',
@@ -535,7 +535,7 @@ const wide = matchMedia('(min-width: 1100px)');
 const agentsOpen = () => wide.matches ? store.get('agentsPanel', true) : $('#btn-agents').getAttribute('aria-expanded') === 'true';
 function allAgents() {
   const out = [];
-  for (const s of S.sessions) for (const w of s.windows) for (const p of w.panes || []) if (p.agent) out.push({ s, w, p, ...p.agent });
+  for (const s of S.sessions) for (const w of s.windows) for (const p of w.panes || []) if (p.agent) out.push({ ...p.agent, s, w, p }); // the page's own keys win over the reply's
   // pinned first, then a fixed order (never by activity): rows must not jump under the finger
   return out.sort((a, b) => (+!!b.p.pinned) - (+!!a.p.pinned) || a.s.name.localeCompare(b.s.name) || a.w.index - b.w.index || a.p.index - b.p.index);
 }
@@ -655,7 +655,7 @@ export function renderTermBar() {
   // tmux panes inside this window
   const pr = $('#t-panes');
   pr.hidden = w.panes.length < 2;
-  pr.innerHTML = w.panes.map((x) => `<button class="pchip" data-p="${x.index}" aria-current="${x.active}">
+  pr.innerHTML = w.panes.map((x) => `<button class="pchip" data-p="${x.index}" aria-current="${!!x.active}">
     <span class="dot ${x.prompt ? 'ask-dot' : x.dead ? 'dead' : x.running ? 'run' : ''}"></span>${x.index} ${esc(x.cmd)}</button>`).join('');
   // a question from the agent, answered with one tap
   // an agent is asking somewhere in this session: show it, and the way there when it is another window
@@ -1013,10 +1013,11 @@ function softKeyboard(p) {
     if (!mine(e)) return;
     e.stopPropagation();
     const v = ta.value;
-    let k = 0; while (k < v.length && k < prev.length && v[k] === prev[k]) k++;
-    const out = '\x7f'.repeat(prev.length - k) + v.slice(k).replace(/\r?\n/g, '\r');
+    const edit = keyboardEdit(prev, v);
     prev = v;
+    const out = edit.dels + (edit.paste ? '' : edit.text);
     if (out) p.send(applyMods(out));
+    if (edit.paste) p.term.paste(edit.text); // bracketed when the program asks for it
     if (!composing && (v.length < PAD.length || /[\s]$/.test(v) || v.length > 200)) reset(); // between words: start fresh
   }, true);
   p.el.addEventListener('focusin', (e) => { if (mine(e) && !composing) reset(); }, true);

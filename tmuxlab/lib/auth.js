@@ -26,9 +26,13 @@ setInterval(() => fails.clear(), 60e3).unref();
 
 const mac = (key, text) => crypto.createHmac('sha256', key).update(text).digest('base64url');
 // a client that holds one of these tokens asks us to show we know it, before sending it (see public/js/safe.js)
-export function prove(id, text) {
+// A miss counts like a wrong token from `from`: the answer would otherwise test guesses of the server token.
+export function prove(id, text, from) {
   const now = Date.now();
-  const key = [hash(master), ...devices.filter((d) => !d.exp || d.exp > now).map((d) => d.hash)].find((k) => same(mac(k, 'tmuxlab-id'), id));
+  const keys = devices.filter((d) => !d.exp || d.exp > now).map((d) => d.hash);
+  if (!(fails.get(from) >= 20)) keys.unshift(hash(master));
+  const key = keys.find((k) => same(mac(k, 'tmuxlab-id'), id));
+  if (!key && from) fails.set(from, (fails.get(from) || 0) + 1);
   return key ? mac(key, text) : null;
 }
 

@@ -22,7 +22,7 @@ const b64 = (d) => d.digest('base64url');
 const hashOf = (t) => b64(crypto.createHash('sha256').update(t));
 const mac = (key, text) => b64(crypto.createHmac('sha256', key).update(text));
 // what a real server answers to a proof request for this token
-const proofFor = (token, url, port = 7681) => json({ port, mac: mac(hashOf(token), `tmuxlab-proof:${port}:${new URL(url).searchParams.get('nonce')}`) });
+const proofFor = (token, url, port = 7681, addr = new URL(url).hostname) => json({ port, addr, mac: mac(hashOf(token), `tmuxlab-proof:${port}:${addr}:${new URL(url).searchParams.get('nonce')}`) });
 
 test('reply fields are typed', async () => {
   const evil = '<img src=x onerror=alert(1)>';
@@ -124,4 +124,49 @@ test('links open without an opener', async () => {
   tab = null; opened.length = 0;
   await C.openPort(3000);
   assert.match(opened.at(-1)[2], /noopener/);
+});
+
+test('a proof counts only for the address it was asked on', () => {
+  for (const [base, addr] of [['http://100.64.0.1:7681', '100.64.0.1'], ['http://[fd7a:115c:a1e0::1]:7681', 'fd7a:115c:a1e0::1'], ['http://localhost:7681', '::1'], ['http://box.tail1.ts.net:7681', '100.64.0.9'], ['https://example.com', '10.0.0.1']]) assert.ok(X.reachedAt(base, addr), base);
+  for (const [base, addr] of [['http://100.64.0.1:7681', '192.168.1.9'], ['http://127.0.0.1:7681', '192.168.1.9'], ['http://localhost:7681', '192.168.1.9'], ['http://box.tail1.ts.net:7681', '192.168.1.9'], ['http://somebox:7681', '192.168.1.9']]) assert.ok(!X.reachedAt(base, addr), base);
+});
+
+test('a learned plain-http address is proved again before it gets the token', async () => {
+  const m = { base: 'http://100.64.0.1:7681', token: 't', url: 'http://100.64.0.2:7681' };
+  assert.equal(C.origin(m), m.base, 'saved by an earlier page load');
+  m.alts = [m.url];
+  globalThis.fetch = async (url) => { if (url.startsWith(m.base)) throw new TypeError('offline'); return url.includes('/api/proof') ? proofFor('t', url) : json({ ok: true }); };
+  assert.deepEqual(await C.api('/x', { m }), { ok: true });
+  assert.equal(C.origin(m), 'http://100.64.0.2:7681');
+});
+
+test('the token is not sent unencrypted without consent', async () => {
+  const sent = [];
+  globalThis.fetch = async (url) => { sent.push(url); return json({}); };
+  const m = { base: 'http://192.168.1.2:7681', token: 't' };
+  await assert.rejects(C.api('/x', { m }), C.Unauthorized);
+  assert.deepEqual(sent, []);
+  await C.api('/x', { m: { ...m, plain: true } });
+  assert.equal(sent.length, 1);
+});
+
+test('keyboard input is cleaned like a paste', () => {
+  assert.deepEqual(X.keyboardEdit('  ab', '  a'), { dels: '\x7f', text: '', paste: false });
+  assert.deepEqual(X.keyboardEdit('  ', '  \n'), { dels: '', text: '\r', paste: false });
+  assert.deepEqual(X.keyboardEdit('  ', '  x\x1b\x03y'), { dels: '', text: 'xy', paste: false });
+  assert.deepEqual(X.keyboardEdit('  ', '  one\ntwo'), { dels: '', text: 'one\ntwo', paste: true });
+});
+
+test('the worker keeps no link keys and drops older caches', async () => {
+  const on = {}, put = [], dropped = [];
+  const caches = { open: async () => ({ put: (k) => put.push(k) }), keys: async () => ['tmuxlab-v23', 'other'], delete: async (k) => dropped.push(k), match: async () => null };
+  const self = { addEventListener: (n, f) => { on[n] = f; }, clients: { claim: async () => {} } };
+  new Function('self', 'caches', 'location', 'fetch', fs.readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'))(
+    self, caches, { origin: 'http://h' }, async () => new Response('x'));
+  let done;
+  on.activate({ waitUntil: (p) => { done = p; } }); await done;
+  assert.deepEqual(dropped, ['tmuxlab-v23']);
+  on.fetch({ request: { method: 'GET', url: 'http://h/#token=abc' }, respondWith: (p) => { done = p; } }); await done;
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(put, ['http://h/']);
 });
