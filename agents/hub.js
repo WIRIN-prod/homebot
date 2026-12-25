@@ -247,6 +247,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     clearTimeout(chat.timer);
     chat.working = true; // claimed before any await, so two messages cannot both get through
     ended.delete(chat.key);
+    const message = chat.sending = { id: `q${++queued}`, text, files: files || [] }; // until the agent has it, Stop takes it back
     try {
       const why = chat.session && stale(chat);
       if (why) {
@@ -262,6 +263,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       while (chat.session && chat.opened.set !== wanted(chat).set) { drop(chat); await connect(chat, split(chat.key)[1]).opened; }
       spent?.(chat, { rows: [] }); // whose it is, noted while its session is surely there
       await hold(chat);
+      if (chat.sending !== message) { endTurn(chat); free(chat); chat.working = false; tell(chat.key, { type: 'state', state: 'idle' }); return; }
+      chat.sending = null;
       chat.session.send(text, files);
     } catch (e) { endTurn(chat, e); free(chat); chat.working = false; if (e.budget) rest(chat); throw e; }
   }
@@ -460,6 +463,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!chat) return;
       clearTimeout(chat.timer);
       live.delete(key); ended.delete(key);
+      chat.sending = null;
       lists.clear(); // so a closed session shows up in history at once
       const working = chat.working;
       settle(chat); askList(chat);
@@ -534,6 +538,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const chat = live.get(key);
       if (!chat) throw fail(404, 'Nothing is running in that chat.');
       const waiting = chat.queue.splice(0);
+      if (chat.sending) { waiting.unshift(chat.sending); chat.sending = null; }
       queueList(chat);
       for (const a of chat.asks.values()) a.resolve({ decision: 'deny' });
       askList(chat);

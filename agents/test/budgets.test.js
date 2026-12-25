@@ -298,3 +298,26 @@ test('running work is stopped only where the budget says so', { skip: !url }, as
   await use();
   assert.deepEqual(stopped, ['claude:ann']);
 });
+
+test('a message stopped while its budget is still being checked never reaches the agent, and goes back to the box', async (t) => {
+  const agent = slow();
+  let check = null;
+  const hub = createHub({ claude: agent });
+  t.after(() => hub.close());
+  hub.budget(async () => { await check; return () => {}; });
+  const key = await hub.create({ provider: 'claude', cwd: os.tmpdir(), text: 'one', mode: 'ask' });
+  const [at] = agent.chats;
+  at.finish();
+  let answer;
+  check = new Promise((ok) => { answer = ok; });
+  const sending = hub.send(key, 'stop me');
+  await wait();
+  assert.deepEqual(hub.stop(key).queued.map((q) => q.text), ['stop me']);
+  answer();
+  await sending;
+  assert.deepEqual(at.sent, ['one']);
+  assert.notEqual(hub.state(key).state, 'working');
+  check = null;
+  await hub.send(key, 'and on'); // the chat still works
+  assert.deepEqual(at.sent, ['one', 'and on']);
+});
