@@ -144,8 +144,13 @@ try {
     await page.getByRole('group', { name: /Create the app/ }).getByRole('button', { name: 'Create it' }).click({ timeout: 300_000 }); // builds the image the first time
     const ready = page.locator('.app-ready');
     const value = ready.getByLabel('Value for shop-key'), retry = page.getByRole('button', { name: 'Retry' });
-    await value.or(retry).first().waitFor({ timeout: 120_000 });
-    if (await retry.isVisible()) await retry.click(); // the card's own load can fall to the same network change
+    // the card's own load can fall to the same network change, more than once
+    for (let tries = 1; ; tries++) {
+      await value.or(retry).first().waitFor({ timeout: 120_000 });
+      if (await value.isVisible() || tries === 5) break;
+      await retry.click();
+      await page.waitForTimeout(1000);
+    }
     await value.fill('abc');
     await ready.getByRole('button', { name: 'Save' }).click();
     await ready.locator('.app-open').waitFor();
