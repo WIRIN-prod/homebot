@@ -1,7 +1,7 @@
 'use client';
 
 // A chat or terminal session in the list: open it, or rename and close it from the menu.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronRight, MoreHorizontal, Pencil, Pin, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -40,18 +40,26 @@ export default function SessionRow({ name, title, active, state, says, icon: Ico
   </SidebarMenuItem>;
 }
 
+// Whether all of `text` shows in the box given ref={ref}. The answer belongs to the text it was measured for, so
+// a new one counts as hidden until it has been measured too.
+export function useShowsAll(text) {
+  const [box, ref] = useState(null);
+  const [measured, setMeasured] = useState(null);
+  useEffect(() => {
+    if (!box) return;
+    const see = () => setMeasured(box.scrollHeight <= box.clientHeight + 1 ? { text } : null);
+    const watch = new ResizeObserver(see); // the side bar is dragged, the phone turned
+    watch.observe(box);
+    see();
+    return () => watch.disconnect();
+  }, [box, text]);
+  return [ref, !!measured && measured.text === text];
+}
+
 // a session that is waiting for you, in two lines: who, then what it asks with the answers that can be given from the list
 // allow: offered only while the whole request shows; children (the refusal) always
 export function WaitingRow({ name, title, icon: Icon, tone, says, command, className, onOpen, onRename, onClose, allow, children }) {
-  const box = useRef(null);
-  const [whole, setWhole] = useState(false);
-  useEffect(() => {
-    const see = () => setWhole(box.current.scrollHeight <= box.current.clientHeight + 1);
-    const watch = new ResizeObserver(see); // the side bar is dragged, the phone turned
-    watch.observe(box.current);
-    see();
-    return () => watch.disconnect();
-  }, [command]);
+  const [box, whole] = useShowsAll(command);
   return <SidebarMenuItem className={cn('session-row waiting-card group/row flex flex-col py-0.5 pr-2 pl-3.5 hover:bg-sidebar-accent', className)}>
     <div className="flex h-(--row) items-center gap-1.5">
       <Icon className={cn('size-4 shrink-0', tone)} aria-hidden="true"/>

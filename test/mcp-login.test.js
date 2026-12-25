@@ -18,7 +18,7 @@ function start(meta, { status = 200, body } = {}) {
 }
 
 test('prints an https sign-in link and keeps the sign-in state private', () => {
-  const run = start({ authorization_endpoint: 'https://mcp.example/authorize?a=1', registration_endpoint: 'https://mcp.example/register' });
+  const run = start({ authorization_endpoint: 'https://mcp.example/authorize?a=1', registration_endpoint: 'https://mcp.example/register', token_endpoint: 'https://mcp.example/token' });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /\nhttps:\/\/mcp\.example\/authorize\?a=1&response_type=code&client_id=c1&/);
   const dir = path.join(run.home, '.config/homebot/mcp-login');
@@ -28,15 +28,26 @@ test('prints an https sign-in link and keeps the sign-in state private', () => {
 });
 
 test('refuses a sign-in address that is not https', () => {
-  const run = start({ authorization_endpoint: 'file:///x', registration_endpoint: 'https://mcp.example/register' });
+  const run = start({ authorization_endpoint: 'file:///x', registration_endpoint: 'https://mcp.example/register', token_endpoint: 'https://mcp.example/token' });
   assert.equal(run.status, 1);
   assert.match(run.stderr, /not https/);
   assert.equal(run.stdout, '');
   fs.rmSync(run.home, { recursive: true });
 });
 
+test('refuses token and registration addresses that are not https', () => {
+  const good = { authorization_endpoint: 'https://mcp.example/authorize', registration_endpoint: 'https://mcp.example/register', token_endpoint: 'https://mcp.example/token' };
+  for (const key of ['token_endpoint', 'registration_endpoint']) {
+    const run = start({ ...good, [key]: 'http://mcp.example/x' });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /not https/);
+    assert.equal(run.stdout, '');
+    fs.rmSync(run.home, { recursive: true });
+  }
+});
+
 test('control characters from the server never reach the terminal', () => {
-  const link = start({ authorization_endpoint: 'https://mcp.example/a\u001b[2J', registration_endpoint: 'https://mcp.example/register' });
+  const link = start({ authorization_endpoint: 'https://mcp.example/a\u001b[2J', registration_endpoint: 'https://mcp.example/register', token_endpoint: 'https://mcp.example/token' });
   const failed = start({}, { status: 500, body: 'no\u001b]52;c;x\u0007\u009b\u202e' });
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /500 no/);

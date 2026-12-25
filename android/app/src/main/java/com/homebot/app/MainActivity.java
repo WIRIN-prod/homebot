@@ -802,8 +802,9 @@ public class MainActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
             if (ours(url)) return false;
-            if (known.kind(url.toString()) != Sites.Kind.APP) browse(url);
-            else if (request.isForMainFrame() || request.hasGesture()) openApp(url);
+            if (!request.isForMainFrame() && !request.hasGesture()) return true; // a frame opens nothing on its own
+            if (known.kind(url.toString()) == Sites.Kind.APP) openApp(url);
+            else browse(url);
             return true;
         }
 

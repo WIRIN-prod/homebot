@@ -4,7 +4,7 @@
 // Below 1000px it is the phone (./phone): ?tab= picks the tab, and the same keys (plus ?project= ?set=) are pushed screens over it.
 import ReadsNotice from './reads-notice';
 import { said } from '@/lib/said';
-import { lock } from '../../lib/lock';
+import { claim, lock } from '../../lib/lock';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
@@ -95,7 +95,7 @@ function useNarrow() {
   return narrow;
 }
 
-export default function Shell({ hostRoot: serverRoot, home }) {
+export default function Shell({ user, hostRoot: serverRoot, home }) {
   const router = useRouter();
   const [route, setRoute] = useState(null);
   const [rootEntries, setRootEntries] = useState(null);
@@ -163,6 +163,7 @@ export default function Shell({ hostRoot: serverRoot, home }) {
   const customize = useCallback((tab) => setCustomizing(tab || 'mcp'), []);
 
   useEffect(() => {
+    try { claim(localStorage, user); } catch {} // before anything kept here is read
     try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     try { setTabs(loadTabs(localStorage.getItem('homebot-tabs'))); } catch { setTabs([]); }
     try { setPanel(localStorage.getItem('homebot-panel') || ''); } catch { setPanel(''); }

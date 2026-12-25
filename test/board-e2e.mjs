@@ -198,6 +198,20 @@ await check('each step and sub-ticket has its own chat, reached from the ticket;
   await page.getByRole('button', { name: 'Back to the board' }).click();
 });
 
+await check('a request too tall for the ticket view has no Allow there, only Deny and its chat', async () => {
+  const { id } = (await post('/agents/api/tasks', { project: 'board', type: 'story', title: 'A step that asks for a tall command' })).task;
+  await page.goto(`${BASE}/?app=_tasks&ticket=${id}`);
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  const box = page.locator('.ask-detail');
+  await box.waitFor({ timeout: 30_000 });
+  const card = box.locator('..');
+  await card.getByRole('button', { name: 'Open chat' }).waitFor();
+  assert.equal(await card.getByRole('button', { name: 'Allow' }).count(), 0);
+  await card.getByRole('button', { name: 'Deny' }).waitFor();
+  await post(`/agents/api/tasks/${id}/stop`, {});
+  await post(`/agents/api/tasks/${id}/remove`, {});
+});
+
 await check('a fix in progress shows Implement working and Review waiting, on the ticket and its card, at both sizes; then Review checks again', async () => {
   const { id } = (await post('/agents/api/tasks', { project: 'board', type: 'story', title: 'A slow fix' })).task;
   const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();

@@ -205,7 +205,11 @@ export function fakeProvider(name, kept = null) {
             await new Promise((r) => setTimeout(r, 25_000));
             if (stopped) return;
           }
-          if (step(text) && /built in parallel/i.test(text)) await parallelPart(text, chat.cwd, use);
+          if (step(text) && /asks for a tall command/i.test(text)) { // a permission card too tall for the ticket view
+            await ask({ kind: 'permission', title: 'Allow Bash?', detail: `npm test${'\n'.repeat(30)}echo the last line` }, abort.signal);
+            if (stopped) return;
+            await use('ticket_report', { notes: 'Did my part.' });
+          } else if (step(text) && /built in parallel/i.test(text)) await parallelPart(text, chat.cwd, use);
           else if (/^You are the "Plan"/.test(text) && !/The user already decided/.test(text)) await use('ticket_ask', { questions: [{ question: 'Which colour should it be?', options: ['Blue', 'Green'] }, { question: 'What should it say?' }] });
           else {
             if (!step(text)) for (const title of ['Build the first part', 'Build the second part']) await use('ticket_create', { title });

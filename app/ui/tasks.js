@@ -19,6 +19,7 @@ import StatusDot from './status-dot';
 import { when } from './apps';
 import { Preview } from './files';
 import MergeButton from './merge-pr';
+import { useShowsAll } from './session-row';
 import { DOT, Field, NONE, Pick, Toggle, useTheme, WorkflowEditor } from './workflow-editor';
 import { AGENT_ICON } from './projects';
 import LiveView from './live-view';
@@ -366,16 +367,17 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const [sure, setSure] = useState(false);
   const load = useCallback(() => agentApi(`tasks/${id}`).then(setT, (e) => setError(e.message)), [id]);
   useEffect(() => { setT(null); setEdit(null); load(); const i = setInterval(load, 5000); return () => clearInterval(i); }, [load]);
+  // a session that waits for you: the one asking for permission first, as that can be answered here
+  const sessions = t?.steps ? Object.values(t.steps).flatMap(sessionsOf) : [];
+  const needy = sessions.find((s) => s.live?.ask?.kind === 'permission') || sessions.find((s) => s.live?.state === 'needs');
+  const permit = needy?.live.ask?.kind === 'permission' && needy;
+  const [askBox, askShown] = useShowsAll(permit ? permit.live.ask.detail || '' : null);
   if (!t) return error ? <Problem onRetry={() => { setError(''); load(); }}>{error}</Problem> : <Rows n={4} className="h-10"/>;
   const act = (what, body = {}) => agentApi(`tasks/${t.id}/${what}`, body).then(() => { setError(''); onChanged(what); load(); return true; }, (e) => { setError(e.message); });
   const saveEdit = () => act('edit', { fields: { ...edit, ...('labels' in edit ? { labels: edit.labels.split(',').map((l) => l.trim()).filter(Boolean) } : {}) } }).then((ok) => ok && setEdit(null));
   const firstWork = board.columns.find((c) => c.role === 'work');
   const runnable = !!(t.steps || t.workflowId);
   const asking = t.workflow?.nodes.map((n) => ({ id: n.id, at: sessionsOf(t.steps[n.id]).find((r) => r.state === 'asking') })).find((x) => x.at);
-  // a session that waits for you: the one asking for permission first, as that can be answered here
-  const sessions = t.steps ? Object.values(t.steps).flatMap(sessionsOf) : [];
-  const needy = sessions.find((s) => s.live?.ask?.kind === 'permission') || sessions.find((s) => s.live?.state === 'needs');
-  const permit = needy?.live.ask?.kind === 'permission' && needy;
   // fixes at work now: the run keeps them on the record of the step that sent the work back
   const fixes = t.workflow?.nodes.filter((n) => t.steps?.[n.id]?.fix && ['running', 'asking'].includes(t.steps[n.id].state) && t.steps[n.id].session) || [];
   const gated = t.workflow?.nodes.filter((n) => t.steps?.[n.id]?.state === 'gated') || [];
@@ -427,8 +429,9 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
     </div>}
     {asking && <Questions key={asking.at.questions.map((q) => q.question).join()} questions={asking.at.questions} onSend={(answers) => act('answer', { step: asking.id, answers })}/>}
     {permit && <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="text-sm font-semibold">{permit.live.ask.title}</p>
-      {permit.live.ask.detail && <pre className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{permit.live.ask.detail}</pre>}
-      <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
+      {/* a request too tall for this box is allowed only from its chat */}
+      {permit.live.ask.detail && <pre ref={askBox} className="ask-detail max-h-40 overflow-auto text-xs whitespace-pre-wrap wrap-anywhere">{permit.live.ask.detail}</pre>}
+      <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].filter(([d]) => d === 'deny' || !permit.live.ask.detail || askShown).map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
         <Button size="sm" variant="ghost" onClick={() => onSession(permit.session)}>Open chat</Button></div></div>}
     {needy && !permit && <div className="ticket-needs flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm break-words">Needs you: {needy.live.line}</p><Button size="sm" onClick={() => onSession(needy.session)}>Open chat</Button></div>}
     {fixes.map((n) => { const s = t.steps[n.id]; return <div key={n.id} className="ticket-fix flex flex-wrap items-center gap-2 rounded-xl border p-3"><p className="min-w-0 flex-1 text-sm break-words">{t.workflow.nodes.find((x) => x.id === n.back)?.name} is fixing what {n.name} found, round {roundsNow(s)} of {MAX_ROUNDS}{s.live?.line ? ` · ${s.live.line}` : ''}</p><Button size="sm" className="max-md:h-11" onClick={() => onSession(s.session)}>Open chat</Button></div>; })}

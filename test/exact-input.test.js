@@ -62,3 +62,16 @@ test('locking forgets paths, tabs and drafts, and only after the sign-in ended',
   assert.equal(await lock({ fetcher: async () => ({ ok: true }), storage: store }), true);
   assert.deepEqual(Object.keys(store).sort(), ['homebot-panel-size', 'homebot-theme']);
 });
+
+test('another account signing in starts clean; the same one keeps its own', async () => {
+  const { claim } = await lib('lock');
+  const store = Object.assign(Object.create({ removeItem(k) { delete this[k]; }, getItem(k) { return this[k] ?? null; }, setItem(k, v) { this[k] = v; } }), { 'homebot-tabs': '1', 'homebot-theme': 'dark' });
+  claim(store, 'u1'); // kept by nobody knows whom
+  assert.deepEqual(Object.keys(store).sort(), ['homebot-owner', 'homebot-theme']);
+  store['homebot-recent'] = 'mine';
+  claim(store, 'u1');
+  assert.equal(store['homebot-recent'], 'mine');
+  claim(store, 'u2');
+  assert.equal(store['homebot-recent'], undefined);
+  assert.equal(store['homebot-owner'], 'u2');
+});

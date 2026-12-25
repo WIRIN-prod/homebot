@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/net/netutil"
 	"tailscale.com/envknob"
 	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
@@ -109,8 +110,17 @@ func Start(dir, sites string) (int, error) {
 		return 0, err
 	}
 	srv, dial, port = s, s.Dial, ln.Addr().(*net.TCPAddr).Port
-	go http.Serve(ln, http.HandlerFunc(proxy))
+	go server().Serve(netutil.LimitListener(ln, maxConns))
 	return port, nil
+}
+
+// Any app on the phone can reach the port, so what it can hold open before showing the secret is bounded. A tunnel
+// is taken over from the server and keeps none of these timeouts.
+const maxConns = 256
+
+func server() *http.Server {
+	return &http.Server{Handler: http.HandlerFunc(proxy), ReadTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second,
+		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10}
 }
 
 func status() (state, authURL string) {

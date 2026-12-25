@@ -11,6 +11,7 @@
     <uses-permission android:name="com.homebot.app.LOOK" />
     <application
         android:allowBackup="false"
+        android:taskAffinity=""
         android:icon="@drawable/icon"
         android:label="Homebot"
         android:networkSecurityConfig="@xml/network"
