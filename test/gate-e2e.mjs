@@ -40,10 +40,15 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH 
 const context = await browser.newContext({ ignoreHTTPSErrors: true });
 const page = await context.newPage();
 page.setDefaultTimeout(10_000);
+page.on('requestfailed', (r) => console.log(`request failed: ${r.url()} ${r.failure()?.errorText}`));
 // Chrome gives up a load when a container starting adds a network interface on this machine; that is this test's doing
 const load = page.goto.bind(page);
 page.goto = (url, options) => load(url, options).catch((e) => (/ERR_NETWORK_CHANGED|chrome-error/.test(e.message) ? new Promise((ok) => setTimeout(ok, 1000)).then(() => page.goto(url, options)) : Promise.reject(e)));
-const check = async (name, fn) => { await fn(); console.log('ok -', name); };
+// a failure says which page was showing: a load that fails here looks like many different things
+const check = async (name, fn) => {
+  await fn().catch(async (e) => { console.log(`NOT OK - ${name}, at ${page.url()}: ${(await page.locator('body').innerText().catch((x) => x.message)).slice(0, 400)}`); throw e; });
+  console.log('ok -', name);
+};
 const body = () => page.locator('body').innerText();
 // a request the page itself makes; 'blocked' when the browser will not let it read the answer
 const from = (url, init) => page.evaluate(async ([url, init]) => {
