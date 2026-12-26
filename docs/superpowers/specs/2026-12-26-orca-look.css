@@ -1,0 +1,72 @@
+/* Candidate for the "Graphite" look (ticket #172; see 2026-12-26-orca-look-design.md). Not loaded by the app.
+   Selected by <html data-look="graphite">, beside today's VS Code look. Contrast is checked by test/look.test.js. */
+:root[data-look="graphite"] {
+    color-scheme: light;
+    --background: #ffffff; --foreground: #0a0a0a;
+    --card: #ffffff; --card-foreground: #0a0a0a;
+    --popover: #ffffff; --popover-foreground: #0a0a0a;
+    --primary: #171717; --primary-foreground: #fafafa;
+    --secondary: #f5f5f5; --secondary-foreground: #171717;
+    --muted: #f5f5f5; --muted-foreground: #666666;
+    --accent: #f0f0f0; --accent-foreground: #171717;
+    --destructive: #c10012; --border: #e5e5e5; --input: #8a8a8a; --ring: #737373;
+    --success: #147638; --warning: #855800; --link: #1d4ed8;
+    --claude: #a64b2a; --codex: #0a6e5e; --opencode: #7b3fb2; --shell: #35701f;
+    --sidebar: #fafafa; --sidebar-foreground: #0a0a0a; --sidebar-primary: #171717; --sidebar-primary-foreground: #fafafa;
+    --sidebar-accent: #eaeaea; --sidebar-accent-foreground: #171717; --sidebar-border: #e5e5e5; --sidebar-ring: #737373;
+    --chart-1: #1d4ed8; --chart-2: #0a6e5e; --chart-3: #855800; --chart-4: #a64b2a; --chart-5: #7b3fb2;
+    --syn-comment: #007000; --syn-keyword: #0000ff; --syn-control: #af00db; --syn-string: #a31515; --syn-number: #076e48; --syn-function: #745b22; --syn-type: #1f6b80; --syn-variable: #001080;
+    --bubble: #f2f2f2; --rail: #f5f5f5;
+    --radius: 0.625rem;
+    --elev-0: 0 1px 2px rgb(0 0 0 / .05);
+    --elev-1: 0 1px 2px rgb(0 0 0 / .06), 0 0 0 1px rgb(0 0 0 / .02);
+    --elev-2: 0 10px 24px rgb(0 0 0 / .12);
+    --elev-3: 0 20px 60px rgb(0 0 0 / .18);
+    --glow: 0 0 0 3px rgb(115 115 115 / .35);
+    --accent-gradient: linear-gradient(90deg, #171717, #737373);
+    /* terminal */
+    --term-background: #ffffff; --term-foreground: #2e3434; --term-cursor: #2e3434; --term-selection: #accef7;
+    --term-black: #2e3436; --term-red: #c00000; --term-green: #356b04; --term-yellow: #7a6500; --term-blue: #2f5a93; --term-magenta: #75507b; --term-cyan: #05727e; --term-white: #666666;
+    --term-bright-black: #555753; --term-bright-red: #c4121a; --term-bright-green: #1b7a1b; --term-bright-yellow: #6d5a00; --term-bright-blue: #204a87; --term-bright-magenta: #8a5a85; --term-bright-cyan: #034b50; --term-bright-white: #3d3d3d;
+}
+
+:root[data-look="graphite"].dark {
+    color-scheme: dark;
+    --background: #0a0a0a; --foreground: #f0f0f0;
+    --card: #171717; --card-foreground: #f0f0f0;
+    --popover: #171717; --popover-foreground: #f0f0f0;
+    --primary: #e5e5e5; --primary-foreground: #171717;
+    --secondary: #262626; --secondary-foreground: #f0f0f0;
+    --muted: #262626; --muted-foreground: #acacac;
+    --accent: #333333; --accent-foreground: #f0f0f0;
+    --destructive: #ff7578; --border: rgb(255 255 255 / .09); --input: #6e6e6e; --ring: #8a8a8a;
+    --success: #86efac; --warning: #eab308; --link: #60a5fa;
+    --claude: #ce9178; --codex: #4ec9b0; --opencode: #cf94ca; --shell: #89d185;
+    --sidebar: #171717; --sidebar-foreground: #f0f0f0; --sidebar-primary: #e5e5e5; --sidebar-primary-foreground: #171717;
+    --sidebar-accent: #262626; --sidebar-accent-foreground: #f0f0f0; --sidebar-border: rgb(255 255 255 / .07); --sidebar-ring: #8a8a8a;
+    --chart-1: #60a5fa; --chart-2: #4ec9b0; --chart-3: #d7ba7d; --chart-4: #ce9178; --chart-5: #cf94ca;
+    --syn-comment: #7aab63; --syn-keyword: #569cd6; --syn-control: #cf94ca; --syn-string: #ce9178; --syn-number: #b5cea8; --syn-function: #dcdcaa; --syn-type: #4ec9b0; --syn-variable: #9cdcfe;
+    --bubble: #262626; --rail: #171717;
+    --elev-0: 0 1px 2px rgb(0 0 0 / .3);
+    --elev-1: 0 1px 3px rgb(0 0 0 / .4), inset 0 1px 0 rgb(255 255 255 / .04);
+    --elev-2: 0 10px 24px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .06);
+    --elev-3: 0 24px 72px rgb(0 0 0 / .55), inset 0 1px 0 rgb(255 255 255 / .08);
+    --glow: 0 0 0 3px rgb(138 138 138 / .4);
+    --accent-gradient: linear-gradient(90deg, #f0f0f0, #8a8a8a);
+    /* terminal */
+    --term-background: #282c34; --term-foreground: #ffffff; --term-cursor: #ffffff; --term-selection: #48627c;
+    --term-black: #1d1f21; --term-red: #e08080; --term-green: #b5bd68; --term-yellow: #f0c674; --term-blue: #8fb0cd; --term-magenta: #bda2c6; --term-cyan: #8abeb7; --term-white: #c5c8c6;
+    --term-bright-black: #9aa0a8; --term-bright-red: #ee8a8e; --term-bright-green: #b9ca4a; --term-bright-yellow: #e7c547; --term-bright-blue: #8ab4e0; --term-bright-magenta: #c9a0da; --term-bright-cyan: #70c0b1; --term-bright-white: #eaeaea;
+}
+
+/* Motion: every look, light and dark (part 3). Today: --motion 150ms, --motion-panel 220ms. */
+:root {
+    --motion-fast: 100ms;   /* hover and press */
+    --motion: 150ms;        /* menus, popovers, tooltips, pane fade */
+    --motion-panel: 200ms;  /* dialogs, side panels, a phone's pushed screens, folding */
+    --motion-exit: 150ms;   /* anything closing */
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);      /* arriving */
+    --ease-exit: cubic-bezier(0.7, 0, 0.84, 0); /* leaving */
+    --loop-spin: 1s;        /* one turn of a spinner */
+    --loop-shimmer: 1.45s;  /* skeleton */
+}
