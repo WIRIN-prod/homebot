@@ -3,7 +3,7 @@
 // The Chats and History lists, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
 import { said } from '@/lib/said';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
+import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderGit2, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
 import { cn } from 'cn';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -25,6 +25,7 @@ import { SessionList, terminalState } from './sessions';
 import { wantsHiddenUpdates } from './agents';
 import { setMe } from './me';
 import { useWhy } from './me';
+import Worktrees from './worktrees';
 
 export function useWorkspace() {
   const [state, setState] = useState({ projects: [], sessions: [], steps: [], tickets: [], notices: [], loaded: false, error: '' });
@@ -109,7 +110,9 @@ export function useChats(openChats) {
 
 // favourite, move, hide: what you do to a project from its list
 export function ProjectMenu({ project, onArrange, onEdit, onMemory }) {
-  return <DropdownMenu>
+  const [trees, setTrees] = useState(false);
+  const noFiles = useWhy('files');
+  return <><DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs"/>} aria-label={`Options for ${project.label}`}><MoreHorizontal/></DropdownMenuTrigger>
     <DropdownMenuContent className="w-44">
       <DropdownMenuGroup>
@@ -118,10 +121,12 @@ export function ProjectMenu({ project, onArrange, onEdit, onMemory }) {
         <DropdownMenuItem onClick={() => onArrange(project.id, 'down')}><ArrowDown/>Move down</DropdownMenuItem>
         <DropdownMenuItem onClick={() => onArrange(project.id, 'hide')}>{project.hidden ? <Eye/> : <EyeOff/>}{project.hidden ? 'Show again' : 'Hide'}</DropdownMenuItem>
         {onMemory && project.cwd && <DropdownMenuItem onClick={() => onMemory(project.cwd)}><Brain/>Memory</DropdownMenuItem>}
+        {project.cwd && !noFiles && <DropdownMenuItem onClick={() => setTrees(true)}><FolderGit2/>Worktrees</DropdownMenuItem>}
         {onEdit && <DropdownMenuItem onClick={() => onEdit({ project })}><Pencil/>Edit project…</DropdownMenuItem>}
       </DropdownMenuGroup>
     </DropdownMenuContent>
-  </DropdownMenu>;
+  </DropdownMenu>
+  <Worktrees project={project} open={trees} onClose={() => setTrees(false)}/></>;
 }
 
 const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } };

@@ -365,6 +365,7 @@ function Resume({ t, note, setNote, onSend }) {
 function TicketChanges({ t, open, onClose, onComment }) {
   const { info, error } = useGit(t.cwd, t.updated);
   const no = useWhy('files');
+  if (t.removed) return open ? <p className="ticket-removed text-sm text-muted-foreground" role="status">This ticket’s folder was removed, so there are no changes to show here. Its branch <code>{t.branch}</code> is kept.</p> : null;
   if (info?.repo && !no) return <ReviewSheet ticket cwd={t.cwd} open={open} info={info} onClose={onClose} onComment={onComment}/>;
   if (!open) return null;
   const why = no || (info === undefined ? '' : error && !/does not exist/.test(error) ? error
@@ -420,7 +421,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       <span className="flex-1"/>
       {t.branch && t.cwd && <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => setChanges(true)}>Changes</Button>}
       {t.pr && <a className="text-xs text-primary underline" href={t.pr} target="_blank" rel="noreferrer noopener">{t.merged ? 'Pull request (merged)' : 'Pull request'}</a>}
-      {t.pr && !t.merged && t.cwd && <MergeButton cwd={t.cwd} pr={t.pr} onMerged={() => { onChanged('merge'); load(); }}/>}
+      {t.pr && !t.merged && t.cwd && !t.removed && <MergeButton cwd={t.cwd} pr={t.pr} onMerged={() => { onChanged('merge'); load(); }}/>}
       {!t.steps && firstWork && <div className="w-60 max-w-full"><Pick label="Workflow it runs" value={t.chosen || NONE} onChange={(w) => act('edit', { fields: { workflow: fromPick(w) } })} items={workflowItems(board, workflows, t.type)}/></div>}
       {t.state === 'idle' && runnable && firstWork && <Button size="sm" variant={t.parent ? 'outline' : 'default'} title={t.parent ? 'Its own worktree and pull request, apart from the ticket it is in' : undefined} onClick={() => act('move', { column: firstWork.id })}>{t.parent ? 'Run on its own' : 'Start'}</Button>}
       {t.state === 'running' ? <Button size="sm" variant="outline" onClick={() => act('stop')}>Stop</Button>
@@ -460,7 +461,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
     {fixes.map((n) => { const s = t.steps[n.id]; return <div key={n.id} className="ticket-fix flex flex-wrap items-center gap-2 rounded-xl border p-3"><p className="min-w-0 flex-1 text-sm break-words">{t.workflow.nodes.find((x) => x.id === n.back)?.name} is fixing what {n.name} found, round {roundsNow(s)} of {MAX_ROUNDS}{s.live?.line ? ` · ${s.live.line}` : ''}</p><Button size="sm" className="max-md:h-11" onClick={() => onSession(s.session)}>Open chat</Button></div>; })}
     {gated.map((n) => <div key={n.id} className="ticket-gate flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm">{n.name} waits for your OK to start.</p><Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button></div>)}
     {changes !== undefined && t.branch && t.cwd && <TicketChanges t={t} open={changes} onClose={() => setChanges(false)} onComment={resumable ? addToNote : undefined}/>}
-    {resumable && <Resume t={t} note={note} setNote={setNote} onSend={(note) => act('continue', { note }).then((ok) => ok && setNote(''))}/>}
+    {resumable && t.removed && <p className="ticket-removed rounded-xl border p-3 text-sm">This ticket cannot continue: its folder was removed. Its branch <code>{t.branch}</code> is kept.</p>}
+    {resumable && !t.removed && <Resume t={t} note={note} setNote={setNote} onSend={(note) => act('continue', { note }).then((ok) => ok && setNote(''))}/>}
     {lost.length > 0 && <p className="ticket-lost rounded-xl border border-l-2 border-l-destructive p-3 text-sm">Could not be built: {lost.map((k, i) => <span key={k.id}>{i > 0 && ', '}<button type="button" className="underline max-md:min-h-11 max-md:px-1" onClick={() => onOpen(k.id)}>#{k.n} {k.title}</button></span>)}</p>}
     <Problem>{error || t.error}</Problem>
     {(t.steps || t.children > 0) && <section className="ticket-run flex flex-col gap-2">

@@ -264,7 +264,7 @@ async function setup(home, what, method, ...args) {
 
 const OPS = {
   ...Object.fromEntries(['repo', 'diffOf', 'commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullBranch',
-    'openPulls', 'pullRequest', 'pushBranch', 'switchBranch', 'addWorktree'].map((name) => [name, { fn: git[name], cwd: 0 }])),
+    'openPulls', 'pullRequest', 'pushBranch', 'switchBranch', 'addWorktree', 'worktrees', 'removeWorktree'].map((name) => [name, { fn: git[name], cwd: 0 }])),
   joinWorktree: { fn: git.joinWorktree, cwd: 0, also: 1 },
   closeWorktree: { fn: git.closeWorktree, cwd: 0 }, // the second may be gone already, and it says so
   pipeHead: { fn: pipelines.pipeHead, cwd: 0 },

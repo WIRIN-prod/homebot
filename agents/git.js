@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gitEnv, safeGit } from '../tmuxlab/lib/git-safe.js';
+import { listPanes } from '../tmuxlab/lib/tmux.js';
 import { environ, fail } from './check.js';
 
 const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
@@ -331,4 +332,75 @@ export function closeWorktree(parent, dir) {
     } catch (e) { return kept(e.message.slice(0, 600)); }
     return { closed: true };
   });
+}
+
+// ---- the worktrees addWorktree made: what each holds, and removing one. Whatever cannot be found out refuses
+
+const MAX_IGNORED = 500;
+const realOf = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } };
+
+// only those beside the project, on a homebot/ branch: never the project's own folder or one made by hand
+async function made(cwd) {
+  const root = (await maybe(cwd, 'rev-parse', '--show-toplevel')).trim();
+  if (!root) return { root, all: [], own: [] };
+  const all = (await git(root, 'worktree', 'list', '--porcelain', '-z')).split('\0\0').filter(Boolean).map((block) => {
+    const at = Object.fromEntries(block.split('\0').map((l) => [l.split(' ')[0], l.slice(l.indexOf(' ') + 1)]));
+    return { dir: at.worktree, branch: (at.branch || '').replace('refs/heads/', ''), locked: 'locked' in at, gone: 'prunable' in at };
+  });
+  const own = [];
+  for (const t of all) {
+    if (path.dirname(t.dir) !== `${root}-worktrees` || t.gone) continue;
+    // mid-rebase there is no current branch; git keeps its name in head-name
+    const branch = t.branch || await gitPath(t.dir, 'rebase-merge/head-name').then((f) => fs.readFileSync(f, 'utf8').trim().replace('refs/heads/', '')).catch(() => '');
+    if (branch.startsWith('homebot/')) own.push({ ...t, branch });
+  }
+  return { root, all, own };
+}
+
+// why it must stay, or ''; and the ignored files that would go with it
+async function check(root, tree, all, panes) {
+  const { dir } = tree, no = (why) => ({ why, ignored: [] });
+  try {
+    if (tree.locked) return no('Git says it is locked.');
+    if (all.some((t) => t.dir.startsWith(`${dir}/`))) return no('Another worktree is inside it.');
+    const open = await Promise.all(['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'].map(async (n) => fs.existsSync(await gitPath(dir, n))));
+    if (open.some(Boolean)) return no('A rebase or merge is open there.');
+    if ((await git(dir, 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none')).trim()) return no('It has uncommitted or untracked files.');
+    // assume-unchanged and skip-worktree hide changes from status
+    if (lines(await git(dir, 'ls-files', '-v')).some((l) => /^[a-zS] /.test(l))) return no('Some files are marked so that git does not see their changes.');
+    const main = (await maybe(root, 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD')).trim().replace(/^origin\//, '');
+    const mains = [];
+    for (const name of main ? [main] : ['main', 'master']) if ((await maybe(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${name}`)).trim()) mains.push(`refs/heads/${name}`);
+    if (Number(await git(dir, 'rev-list', '--count', 'HEAD', '--not', '--remotes', ...mains, '--'))) return no('It has commits that are neither pushed nor in the main branch.');
+    if (!panes) return no('Homebot cannot find out whether a terminal is using it.');
+    const real = realOf(dir);
+    if (panes.some((p) => `${realOf(p.pane_current_path)}/`.startsWith(`${real}/`))) return no('A terminal is in it.');
+    const ignored = (await git(dir, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory')).split('\0').filter(Boolean);
+    if (ignored.length > MAX_IGNORED) return no('It has too many ignored files to list.');
+    return { why: '', ignored };
+  } catch (e) { return no(`Homebot could not check it: ${e.message.slice(0, 300)}`); }
+}
+
+const terminalsNow = () => listPanes().catch(() => null);
+// in KB from du, under a time limit: no size rather than a long wait
+const sizeOf = (dir) => exec('du', ['-sk', '--', dir], { timeout: 10_000 }).then((out) => parseInt(out, 10) * 1024, () => null);
+
+export async function worktrees(cwd) {
+  const { root, all, own } = await made(cwd), panes = own.length ? await terminalsNow() : [];
+  return Promise.all(own.map(async (t) => ({ dir: t.dir, branch: t.branch, size: await sizeOf(t.dir), ...await check(root, t, all, panes) })));
+}
+
+// `shown`: the ignored files you were told about. Everything is checked again; never forced; the branch stays
+export function removeWorktree(cwd, dir, shown) {
+  const work = async () => {
+    const { root, all, own } = await made(cwd), tree = own.find((t) => t.dir === dir);
+    if (!tree) throw fail(404, 'That is not a worktree Homebot made for this project.');
+    const { why, ignored } = await check(root, tree, all, await terminalsNow());
+    if (why) throw fail(409, why);
+    if (JSON.stringify(ignored) !== JSON.stringify(shown)) throw fail(409, 'The ignored files in it changed. Look again, then remove.');
+    try { await slow(root, 'worktree', 'remove', '--', dir); } catch (e) { throw refused(e); }
+  };
+  // in turn with the joins and closes of its own parts, and for a sub-ticket's with its parent's
+  const parent = String(dir).replace(/--\d+$/, '');
+  return parent === dir ? inTurn(dir, work) : inTurn(parent, () => inTurn(dir, work));
 }

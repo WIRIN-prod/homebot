@@ -26,4 +26,4 @@ if (process.env.HOMEBOT_TEST_RUNNER) {
   api.checkBranch = there.checkBranch;
   for (const name of Object.keys(there)) if (api[name]) api[name] = (...args) => (args.some((a) => typeof a === 'function') ? git[name] : there[name])(...args);
 }
-export const { addWorktree, changes, closeWorktree, commitAll, diffOf, githubRepo, joinWorktree, latestBuild, mergePullRequest, NEEDS_YOU, openPulls, prDetail, pullBranch, pullRequest, pushBranch, repo, run, screen, shell, suggestMessage, switchBranch, checkBranch } = api;
+export const { addWorktree, changes, closeWorktree, commitAll, diffOf, githubRepo, joinWorktree, latestBuild, mergePullRequest, NEEDS_YOU, openPulls, prDetail, pullBranch, pullRequest, pushBranch, removeWorktree, repo, run, screen, shell, suggestMessage, switchBranch, checkBranch, worktrees } = api;

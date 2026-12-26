@@ -749,6 +749,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
         throw fail(409, 'This ticket’s folder is in the workspace of whoever first started it, so only they can continue it.');
       }
       if (wf.worktree === false) Object.assign(t, { cwd: p.cwd, ...(away ? { away } : {}) });
+      else if (t.removed || (t.branch && t.cwd && !t.away && !fs.existsSync(t.cwd))) throw fail(409, `This ticket’s folder was removed. Its branch ${t.branch} is kept.`);
       else if (!t.branch) {
         let cwd;
         try { cwd = await (await workAt(t)).addWorktree(p.cwd, `${t.n}-${t.title}`); } // the shared sandbox: its own branch and folder
@@ -935,6 +936,11 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     },
     boardView: (scope = '') => { const { board, workflows } = boardAt(scope); return { board, workflows }; },
     projectOf: (id) => get(id).project,
+    // its worktree was removed (worktrees.js): Changes and Continue say so from now on
+    folderRemoved(dir, project) {
+      for (const t of state.tasks) if (t.cwd === dir && t.project === project) t.removed = now();
+      save();
+    },
     // the tickets as they are kept, for who only needs their project or folder: view() works out every card
     all: () => state.tasks,
     runId: (id) => get(id).runId,

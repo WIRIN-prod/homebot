@@ -210,6 +210,18 @@ test('a step can still wait for your OK', async (t) => {
   assert.equal(card(tasks, s.id).column, 'building');
 });
 
+test('a ticket whose folder was removed says so instead of continuing into a git error', async (t) => {
+  const { tasks } = setup(t);
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning');
+  tasks.stop(s.id);
+  const { cwd } = card(tasks, s.id);
+  tasks.folderRemoved(cwd, 'another-project');
+  assert.equal(card(tasks, s.id).removed, undefined);
+  tasks.folderRemoved(cwd, 'p');
+  await assert.rejects(tasks.resume(s.id), /folder was removed. Its branch homebot\/.* is kept/);
+});
+
 test('a failed step sends the card to Needs you; Continue resumes there with your note, in the same worktree', async (t) => {
   const { tasks, hub } = setup(t);
   tasks.saveBoard({ ...BOARD, sessions: 1 }); // one after another, in the shared folder

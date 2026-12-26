@@ -48,6 +48,7 @@ import { createPipelines } from './pipelines.js';
 import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { checkBranch } from './branch-check.js';
+import { heldBy, ticketsOf } from './worktrees.js';
 import { createNotices } from './notices.js';
 import { count, exportMetrics, gauge, observe, serveMetrics } from './metrics.js';
 import { auditWhole, createMonitor, diskRoom, errorRate, lastBackup, problem, responds, signInFailures } from './health.js';
@@ -961,6 +962,44 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const b = await input();
     const at = await memoryOf(who, await me(), path.resolve(String(b.cwd || '/')), true);
     send(res, 200, await at.write({ file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, remove: b.remove === true }));
+  });
+
+  // a project's worktrees: those in your own workspace, and in a team project's also those its board made
+  const treesOf = async (c, id, write) => {
+    const mine = await c.me(), p = workspace.projects().find((x) => x.id === id && x.cwd && mine.seeProject(x));
+    if (!p) throw fail(404, 'No such project.');
+    if (write && !mine.useProject(p)) throw fail(403, `You may not change the project ${p.label}.`);
+    const [own, cwd] = await spotFor(c, p.cwd, write), team = spaces.isolated && projectTeam(p.id);
+    const at = [{ ws: own, team: false }, ...(team && (!write || mine.useWork(p.id)) ? [{ ws: spaces.of(c.who, { project: p.id, team }), team: true }] : [])];
+    const why = (ws, dir) => heldBy(dir, { projects: workspace.projects(), sessions: workspace.view().sessions, tickets: tasks?.all() || [], stateOf: (t) => tasks.stateOf(t),
+      pullRequest: (from, pr) => ws.pullRequest(from, pr), seeChat: (s) => mine.seeChat(s.chat, s) });
+    return { mine, p, cwd, at, why };
+  };
+  get('/api/worktrees', 'files', async (c) => {
+    const { mine, cwd, at, why } = await treesOf(c, c.url.searchParams.get('project'));
+    const found = await Promise.all(at.map(async ({ ws, team }) => {
+      // a team's workspace may not have the project cloned yet
+      const trees = await ws.worktrees(cwd).catch((e) => { if (team && e.status === 400) return []; throw e; });
+      return Promise.all(trees.map(async (tree) => {
+        const t = ticketsOf(tasks?.all() || [], tree.dir).find((x) => mine.seeWork(x.project));
+        const chat = workspace.view().sessions.find((s) => s.cwd === tree.dir && mine.seeChat(s.chat, s));
+        return { ...tree, team, label: t ? `#${t.n} ${t.title}` : chat?.name || '', why: await why(ws, tree.dir) || tree.why };
+      }));
+    }));
+    send(c.res, 200, { worktrees: found.flat() });
+  });
+  post('/api/worktrees/remove', 'work', async (c) => {
+    const b = await c.input(), { p, cwd, at, why } = await treesOf(c, b.project, true);
+    const ws = at.find((x) => x.team === (b.team === true))?.ws, dir = String(b.cwd || '');
+    if (!ws) throw fail(403, 'You may see this project, not change it.');
+    if (!Array.isArray(b.ignored) || !b.ignored.every((f) => typeof f === 'string')) throw fail(400, 'Bad request.');
+    // only one of those listed, so a path from the request is never looked at otherwise
+    if (!(await ws.worktrees(cwd)).some((t) => t.dir === dir)) throw fail(404, 'That is not a worktree Homebot made for this project.');
+    const held = await why(ws, dir);
+    if (held) throw fail(409, held);
+    await ws.removeWorktree(cwd, dir, b.ignored);
+    tasks?.folderRemoved(dir, p.id);
+    send(c.res, 200, {});
   });
 
   get('/api/diff', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, await ws.diffOf(cwd, c.url.searchParams.get('source') || 'uncommitted', c.url.searchParams.get('sha') || '')); });

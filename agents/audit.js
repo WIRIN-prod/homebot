@@ -57,6 +57,7 @@ export const ROUTES = {
   'GET /api/diff': NOT, 'GET /api/git/pr': NOT, 'GET /api/git/prs': NOT, 'GET /api/git/pr/detail': NOT, 'POST /api/git/message': NOT,
   'POST /api/git/commit': 'git.commit', 'POST /api/git/pr/create': 'git.pr', 'POST /api/git/pr/merge': 'merge', 'POST /api/git/switch': 'git.switch', 'POST /api/git/push': 'git.push', 'POST /api/git/pull': 'git.pull',
   'POST /api/shell': 'command.run',
+  'GET /api/worktrees': NOT, 'POST /api/worktrees/remove': 'worktree.remove',
   'GET /api/quick': NOT, 'POST /api/quick': (b) => (b.remove ? 'quick.remove' : 'quick.save'),
 
   // the agents' tools

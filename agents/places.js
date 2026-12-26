@@ -54,6 +54,8 @@ function answers(root) {
     prDetail: detail,
     mergePullRequest: detail.extend({ deleted: z.boolean() }),
     addWorktree: inRoot,
+    worktrees: z.array(z.object({ dir: inRoot, branch: str(1000), size: z.number().nullable(), why: str(), ignored: z.array(str(5000)).max(500) })).max(1000),
+    removeWorktree: nothing,
     joinWorktree: z.object({ state: z.enum(['joined', 'nothing', 'conflict']), files: z.array(relative).max(10_000).optional() }),
     closeWorktree: z.object({ closed: z.boolean(), why: str().optional() }),
     checkBranch: z.object({ ok: z.boolean(), broken: z.boolean().optional(), text: str(200_000), tested: str(2000) }),
@@ -85,7 +87,7 @@ function answers(root) {
 }
 
 // these may be asked again when the connection is lost; a change may not, since it might have happened
-const READS = ['repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'screen', 'claudeHistory', 'claudeSetup', 'signedIn', 'openCodeGuard', 'pipeHead', 'pipeUnsaved', 'pipeStatus', 'pipeTail'];
+const READS = ['worktrees', 'repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'screen', 'claudeHistory', 'claudeSetup', 'signedIn', 'openCodeGuard', 'pipeHead', 'pipeUnsaved', 'pipeStatus', 'pipeTail'];
 // a long chat is bigger than anything else a workspace answers with
 const BIG = { archive: { line: 1_000_000, total: Infinity }, claudeHistory: { line: 64_000_000, total: 64_000_000 }, library: { line: 32_000_000, total: 32_000_000 }, setup: { line: 32_000_000, total: 32_000_000 } };
 // these reach GitHub or make commits, so they get the owner's token and name

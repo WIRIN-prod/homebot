@@ -111,7 +111,7 @@ test('a command that outlasts its time is ended, with what it started', async (t
 });
 
 test('the git, folder, build, terminal, board and pipeline tests pass against the runner', { timeout: 300_000 }, () => {
-  const files = ['git', 'review', 'review-exact', 'build', 'terminal', 'branch-check', 'parallel', 'pipelines'].map((n) => new URL(`${n}.test.js`, import.meta.url).pathname);
+  const files = ['git', 'review', 'review-exact', 'build', 'terminal', 'branch-check', 'parallel', 'pipelines', 'worktrees'].map((n) => new URL(`${n}.test.js`, import.meta.url).pathname);
   const env = { ...process.env, HOMEBOT_TEST_RUNNER: '1', TMUXLAB_SOCKET: `hbr${process.pid}` };
   delete env.NODE_TEST_CONTEXT; // so the run reports like any other
   const r = spawnSync(process.execPath, ['--test', ...files], { env, encoding: 'utf8' });
