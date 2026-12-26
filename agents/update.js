@@ -57,8 +57,7 @@ const start = (o) => {
   o.run('systemctl', ['--user', 'try-restart', 'tmuxlab'], o.repo);
 };
 
-// The containers that can write in Homebot's folder (apps, Prefect's worker). One left running while the folder is
-// unpacked could change where the files land.
+// The containers that can write in Homebot's folder (apps, Prefect's worker): held still while it is unpacked
 function writers(o) {
   const docker = (...args) => String(o.run('docker', args, o.repo) ?? '').split('\n').filter(Boolean);
   const ids = docker('ps', '-q', '--no-trunc');

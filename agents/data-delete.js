@@ -126,7 +126,7 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
     }
   }
   // files of chats and uploads, wherever their owner's agents run
-  // what runs in one workspace can make its files refuse to go: that is reported, and keeps nothing else from going
+  // one workspace's files that will not go are reported, and keep nothing else from going
   async function forget(org, byUser, left) {
     for (const [user, what] of byUser) {
       try {

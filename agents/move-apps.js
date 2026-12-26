@@ -21,7 +21,7 @@ const REMOVE = (name) => `docker exec ${process.env.PREFECT_WORKER || 'homebot-a
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 const readJson = (file) => { try { return JSON.parse(read(file)); } catch { return null; } };
 const listed = (folder) => { try { return fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => !f.isDirectory()).map((f) => path.relative(folder, path.join(f.parentPath, f.name))).sort(); } catch { return []; } };
-// the app chose its file names: nothing in one reaches the terminal as a control code
+// file names are printed with their control codes written out
 export const printable = (name) => name.replace(/[\x00-\x1f\x7f-\x9f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 const secretsIn = (code) => [...code.matchAll(/Secret\.a?load\(\s*(?:name\s*=\s*)?["']([a-z0-9-]+)["']/g)].map((m) => m[1]);
 

@@ -381,7 +381,7 @@ export async function back(o) {
   if (found.kept !== false) return o.log('The host workspace is already on: nothing to do.');
   if (found.people > 1) throw new Error('More than one person has an account. Whatever runs on the server can read everything, so remove the others first.');
   await quiet(o, found);
-  // others could write these while workspaces were on, and on the server they run with the owner's rights
+  // what would now run with the owner's rights is listed first
   const commands = await connected(o.url, async (query) => ((await query('select count(*)::int as n from users'))[0].n > 1 ? hostCommands(query) : []));
   if (commands.length && !o.confirmed) {
     o.log('Others have had accounts here. These would run on the server itself, whoever wrote them:');

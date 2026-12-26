@@ -115,7 +115,7 @@ export function createExports({ db, dir, spaces, uploads, webapps, record = crea
         await copyOwn(from, to, { skip: leftOut, write: counted, left: (rel) => unread.push(rel) });
       } catch (e) { console.error(`export: ${e.message}`); missing.push(`part of the app ${app.id}: ${e.message}`); }
       if (unread.length) missing.push(`${unread.length} file(s) of the app ${app.id} that could not be read`);
-      // the webhook token starts the app without signing in
+      // the webhook token is one of the app's keys
       try {
         const manifest = path.join(to, 'app.json');
         if (fs.lstatSync(manifest).isFile()) {

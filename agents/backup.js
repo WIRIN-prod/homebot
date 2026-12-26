@@ -82,7 +82,7 @@ const ended = (child, what, fine = [0]) => {
   return done;
 };
 
-// the password goes to pg_dump and pg_restore in their environment: a command line is there for every program to read
+// the password goes to pg_dump and pg_restore in their environment, not on their command line
 export function withoutPassword(url, env = process.env) {
   const at = new URL(url), password = at.searchParams.get('password') ?? decodeURIComponent(at.password);
   at.password = '';
