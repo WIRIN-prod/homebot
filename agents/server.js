@@ -1244,7 +1244,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   chatRoute('POST', 'stop', 'chat', async (id, { res, input }) => { await input(); send(res, 200, hub.stop(id)); });
   chatRoute('POST', 'unqueue', 'chat', async (id, { res, input }) => { hub.unqueue(id, String((await input()).queueId)); send(res, 200, {}); });
   chatRoute('POST', 'restart', 'chat', async (id, { res, input }) => { await input(); await hub.restart(id); send(res, 200, {}); });
-  chatRoute('POST', 'control', 'chat', async (id, { res, input }) => {
+  chatRoute('POST', 'control', 'chat', async (id, { res, input, who }) => {
     const b = await input();
     if (!ACTIONS.includes(b.action)) throw fail(400, 'That is not supported.');
     send(res, 200, { result: await hub.control(id, b.action, b.args, who?.user) ?? null });

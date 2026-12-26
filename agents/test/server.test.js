@@ -118,6 +118,8 @@ test('deny, stop, and follow-ups', async (t) => {
   await s.call(`/api/sessions/${sid}/send`, { text: 'wait forever' });
   await s.watch(id, (v) => v.state === 'working');
   assert.equal((await s.call(`/api/chats/${id}/stop`, {})).status, 200);
+  const stats = await s.call(`/api/chats/${id}/control`, { action: 'context' }); // what the chat menu and Stop task go through
+  assert.equal(stats.status, 200, stats.body.error);
   view = await s.watch(id, (v) => v.state !== 'working');
   assert.equal(view.asks.length, 0);
 });

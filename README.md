@@ -40,25 +40,20 @@ Files, AI agents, terminals and your own apps: in your browser, on your network,
 
 - Runs on **your** machine, reached only from **your** network
 - Uses the agent sign-ins you already have, or your own API key
-- Stores no conversations of its own
-- Sign in with email and password, HTTPS everywhere
+- Your conversations stay on that machine
+- For one person or a company: accounts, teams and roles, a workspace for each person, budgets and an audit log
+- HTTPS everywhere, two-step sign-in
 
 </td>
 </tr>
 </table>
 
-## Quick start
+## Install
 
-```sh
-git clone https://github.com/WIRIN-prod/homebot.git && cd homebot
-cp .env.example .env        # fill in your passphrase and secrets
-docker compose up -d --build
-```
-
-Then open **https://homebot.local:18443**. The full setup for agents, terminals and apps is in the **[guide](docs/guide.md)**. With no Claude or Codex sign-in, start the agent service, then open **Customize** → **Providers** and [add your key](docs/guide.md#opencode-your-own-key-or-model).
+You need a Linux server with Docker, Node.js and gVisor. Follow **[Install](docs/guide.md#install)** step by step: it covers a new company install, server size, mail, the first administrator, agent accounts, backups and the master key. Already running Homebot for yourself? See [Upgrade a one-person Homebot](docs/guide.md#upgrade-a-one-person-homebot). With no Claude or Codex sign-in, [add your own key](docs/guide.md#opencode-your-own-key-or-model).
 
 > [!WARNING]
-> Homebot gives whoever signs in a shell on your server. Keep it on a trusted network and never expose it to the internet. OpenCode's Auto mode runs commands with no sandbox and no safety check. See [SECURITY.md](SECURITY.md).
+> Homebot gives its users shells and agents that run commands on your server, in a workspace each. Keep it on a trusted network and never expose it to the internet. What is and is not defended: [SECURITY.md](SECURITY.md).
 
 <div align="center">
 

@@ -9,12 +9,12 @@ const pg = createRequire(new URL('../agents/package.json', import.meta.url))('pg
 const db = new pg.Client({ connectionString: 'postgres://homebot:stage-db-password@127.0.0.1:15434/homebot' }); // the stage's, never the live one
 await db.connect();
 
-// known data: one row of each sureness. Only the stage's database is emptied.
+// known data: one row of each sureness, priced rows with their price as the service records them (budgets count those). Only the stage's database is emptied.
 await db.query('delete from usage');
 await db.query('delete from budgets');
 for (const [source, agent, output, cost, sure] of [['a', 'claude', 1000, 2, 'exact'], ['b', 'codex', 2000, 3, 'estimate'], ['c', 'codex', 500, null, 'unknown']]) {
-  await db.query(`insert into usage (org_id, user_id, agent, model, output, cost, sure, source)
-    select org_id, id, $1, 'm', $2, $3, $4, $5 from users where email = 'stage@example.test'`, [agent, output, cost, sure, `costs-e2e-${source}`]);
+  await db.query(`insert into usage (org_id, user_id, agent, model, output, cost, sure, source, price)
+    select org_id, id, $1, 'm', $2, $3, $4, $5, $6 from users where email = 'stage@example.test'`, [agent, output, cost, sure, `costs-e2e-${source}`, cost === null ? null : '{}']);
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });

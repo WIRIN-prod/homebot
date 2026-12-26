@@ -7,6 +7,10 @@ The full run was made before the audit screen, backups and data deletion (#128, 
 the merged code missed the same three targets and met the rest, with slower reads: p95 788 ms, p99 2.6 s, write p95
 1.3 s. One short run cannot tell how much of that is the added permission query and how much is noise.
 
+A quick run on 2026-12-26, after the audit fixes: the same three targets missed and every other one met, with no server
+errors; read p95 938 ms, p99 2.9 s, write p95 2.1 s. That is slower than the runs above. It was one two-minute run on a
+machine also running the live Homebot and others, so it does not say how much is noise.
+
 **Read and write times miss their targets. Every other target measured is met, with stand-in agents.**
 
 ## Machine and limits

@@ -10,6 +10,246 @@ A self-hosted web OS for your home server: browse your files, chat with Claude C
 | `android/` | The Android app (build it yourself, see [`android/README.md`](../android/README.md)) |
 | `tmuxlab/` | The terminal server Homebot's terminals run on |
 
+**Install and upgrade:** [Install](#install) · [Upgrade a one-person Homebot](#upgrade-a-one-person-homebot) · [Getting back in when locked out](#getting-back-in-when-locked-out) · [HTTPS setup](#https-setup) · [Backups and updates](#backups-and-updates)
+
+**User guide:** [Your account](#your-account) · [Files](#files) · [Chats](#chats) · [OpenCode: your own key or model](#opencode-your-own-key-or-model) · [Terminal](#terminal) · [Apps](#apps) · [Board](#board) · [Pipelines](#pipelines) · [Android](#android) · [Supported previews](#supported-previews)
+
+**Admin guide:** [Admin](#admin) · [Workspaces](#workspaces) · [Export, deletion and retention](#export-deletion-and-retention) · [Waiting in line](#waiting-in-line) · [Health, metrics and alerts](#health-metrics-and-alerts) · [Tracing](#tracing) · [Security notes](#security-notes)
+
+## Install
+
+A new company install, from an empty Linux server to the first people. Every command is run on the server, as the user Homebot will run as.
+
+### Server
+
+- Linux with systemd, Docker Engine with Compose v2 (your user in the `docker` group), Node.js 20.9 or newer at `/usr/bin/node`, `git`, `curl`, `openssl`, tmux 3.2 or newer, and a C/C++ toolchain with Python (`build-essential python3` on Debian and Ubuntu) for the terminal server.
+- **Size:** Homebot itself needs about 1 GB of memory. Add about 1.5 GB for each agent that runs at the same time (more wait in line) and 10 GB of disk for each person's workspace. 8 cores and 16 GB suit a handful of people; [the benchmark](benchmark.md) ran 200 people's pages with stand-in agents on 16 cores and 23 GB, and missed its read and write time targets there.
+- A name for the server, `homebot.local` below, that your network's DNS (or each device's hosts file) points at it. See [HTTPS setup](#https-setup).
+- **gVisor**, which keeps each person's workspace apart from the server: [install `runsc`](https://gvisor.dev/docs/user_guide/install/), then `sudo runsc install && sudo systemctl reload docker` (reload, not restart). See [Workspaces](#workspaces).
+
+### 1. Get Homebot and set its secrets
+
+The service files expect the checkout at `~/homebot-library`.
+
+```sh
+git clone https://github.com/WIRIN-prod/homebot.git ~/homebot-library
+cd ~/homebot-library
+cp .env.example .env && chmod 600 .env
+for key in DOCS_PASSWORD AUTH_SECRET AGENTS_KEY DB_PASSWORD; do sed -i "s|^$key=.*|$key=$(openssl rand -hex 32)|" .env; done
+sed -i "s|^HOMEBOT_SITES=.*|HOMEBOT_SITES=https://homebot.local:18443|" .env
+echo "DOCS_DIR=$HOME" >> .env
+node --env-file=.env scripts/app-sites.mjs >> .env
+```
+
+`HOMEBOT_SITES` lists every address you will open Homebot by, comma separated (name, LAN address, Tailscale address). After changing it, run the last line again, after removing the old `HOMEBOT_APP_SITES` line.
+
+### 2. The terminal server
+
+```sh
+cd ~/homebot-library/tmuxlab
+npm ci
+HOST=127.0.0.1 scripts/install-service.sh
+sleep 2
+key=$(curl -s -X POST http://127.0.0.1:7681/api/devices -H "Authorization: Bearer $(cat ~/.config/tmuxlab/token)" -H 'content-type: application/json' -d '{"name":"Homebot"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).token')
+sed -i "s|^TMUXLAB_KEY=.*|TMUXLAB_KEY=$key|" ../.env
+```
+
+### 3. Start Homebot
+
+```sh
+cd ~/homebot-library
+docker compose up -d --build
+(cd agents && npm ci)
+mkdir -p ~/.config/homebot
+( umask 077
+  { grep -E '^(AGENTS_KEY|HOMEBOT_SITES)=' .env
+    echo "DATABASE_URL=postgres://homebot:$(sed -n 's/^DB_PASSWORD=//p' .env)@127.0.0.1:15433/homebot"
+    echo "ASK_BIND=172.27.0.1"
+    echo "ASK_KEY=$(openssl rand -hex 32)"
+    echo "PREFECT_API_AUTH_STRING=homebot:$(openssl rand -hex 24)"
+  } > ~/.config/homebot/agents.env )
+mkdir -p ~/.config/homebot/apps
+docker compose --env-file ~/.config/homebot/agents.env -f prefect/docker-compose.yml up -d
+mkdir -p ~/.config/systemd/user
+cp agents/homebot-agents.service agents/homebot-workspaces.service agents/homebot-backup.service agents/homebot-backup.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now homebot-workspaces homebot-agents homebot-backup.timer
+loginctl enable-linger "$USER" || sudo loginctl enable-linger "$USER"
+```
+
+`homebot-workspaces` is the one part of Homebot that talks to Docker. Prefect runs the [Board](#board) and [pipelines](#pipelines); `ASK_BIND`, its network’s gateway, is where they and [apps](#apps) report.
+
+### 4. The first administrator
+
+Open **https://homebot.local:18443** (your browser asks you to trust Homebot's certificate, see [HTTPS setup](#https-setup)). Enter the `DOCS_PASSWORD` value from `.env`, then your name, email and a password of at least 12 characters. That account is the organisation's administrator, and from then on `DOCS_PASSWORD` signs nothing in. Set up [two-step sign-in](#two-step-sign-in) now.
+
+### 5. Mail
+
+Invitations and password resets are mailed when `.env` has these, after `systemctl --user restart homebot-agents`. Without them an administrator copies each link.
+
+```
+SMTP_URL=smtps://user:password@smtp.example.com:465
+SMTP_FROM=Homebot <homebot@example.com>
+```
+
+### 6. Agent accounts
+
+People need an account for the agents before their chats answer. Any of:
+
+- an API key for everyone: **Customize** → **Secrets**, a secret called `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for the organisation or a team;
+- each person's own Claude or Codex sign-in, under **Account** → **Agent accounts** (an administrator allows it first);
+- [OpenCode](#opencode-your-own-key-or-model) with your own provider or a local model.
+
+See [Workspaces](#workspaces). Set a [budget](#budgets-and-costs) before inviting people who share a key.
+
+### 7. Backups and the master key
+
+```sh
+cd ~/homebot-library
+node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js
+cat ~/.config/homebot/master.key
+```
+
+**Keep a copy of `master.key` somewhere that is not this server** (a password manager). Stored secrets and every backup are encrypted with it: without it both are lost. Sets are in `~/.config/homebot/backups`; copy them off the server too, or point `HOMEBOT_BACKUP_DIR` at a mounted folder. See [Backups and updates](#backups-and-updates).
+
+Then invite people under **Customize** → **People**, and check **Customize** → **Status**.
+
+## Upgrade a one-person Homebot
+
+For a Homebot that one person used with the shared passphrase or one account. Nothing is moved into a workspace until you ask (step 8), so your chats, terminals and pipelines work on the server as before. Do it over SSH, not from a Homebot chat, when no chat, ticket or pipeline is running.
+
+1. **Keep the old version and its data**, outside the checkout:
+
+   ```sh
+   cd ~/homebot-library
+   git rev-parse HEAD > ~/homebot-before.commit
+   docker exec homebot-db pg_dump -U homebot homebot | gzip > ~/homebot-before.sql.gz
+   tar -czf ~/homebot-before.tar.gz --exclude=.config/homebot/backups --exclude=.config/homebot/webapps/*/node_modules -C ~ .config/homebot homebot-library/.env
+   chmod 600 ~/homebot-before.*
+   ```
+
+   If you never set up the database, there is nothing to dump: skip that line and do steps 3 and 4 of [Install](#install) for `DB_PASSWORD`, `AGENTS_KEY` and `DATABASE_URL`.
+2. **Get the new version:** `git pull --ff-only && (cd agents && npm ci) && (cd tmuxlab && npm ci)`.
+3. **Settings:** `.env` needs `AGENTS_KEY` and `DB_PASSWORD`, `agents.env` needs `AGENTS_KEY` and `DATABASE_URL`. If you use apps or the board, give `ASK_KEY` a new value, and if you use Prefect, see [Apps](#apps) for `PREFECT_API_AUTH_STRING`.
+4. **gVisor:** install it as under [Server](#server).
+5. **Services:**
+
+   ```sh
+   cp agents/homebot-agents.service agents/homebot-workspaces.service agents/homebot-backup.service agents/homebot-backup.timer ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   docker compose up -d --build && docker compose up -d --force-recreate caddy
+   systemctl --user restart tmuxlab
+   systemctl --user enable homebot-workspaces homebot-backup.timer
+   systemctl --user restart homebot-workspaces homebot-agents
+   systemctl --user start homebot-backup.timer
+   ```
+
+   Restarting tmuxlab keeps your tmux sessions.
+6. **Sign in.** If you used the passphrase, it now only makes your account: enter it once, then your email and a new password.
+7. **Back up** and copy the master key, as in [step 7](#7-backups-and-the-master-key). Rebuild the [Android app](#android) if you use it, and check **Customize** → **Status**. Later updates are one command: see [Backups and updates](#backups-and-updates).
+8. **Before inviting anyone**, [move into a workspace](#moving-into-a-workspace).
+
+### The way back
+
+If you moved into a workspace, run `agents/upgrade.js back` first ([how](#moving-into-a-workspace)). Then this returns to the old version and the data of step 1. What was done since is lost.
+
+```sh
+cd ~/homebot-library
+systemctl --user stop homebot-agents homebot-workspaces homebot-backup.timer
+git checkout "$(cat ~/homebot-before.commit)"
+docker compose up -d db
+docker exec homebot-db psql -U homebot -d postgres -c 'drop database homebot with (force)' -c 'create database homebot'
+gunzip -c ~/homebot-before.sql.gz | docker exec -i homebot-db psql -q -U homebot -d homebot
+tar -xzf ~/homebot-before.tar.gz -C ~
+(cd agents && npm ci) && (cd tmuxlab && npm ci)
+docker compose up -d --build && docker compose up -d --force-recreate caddy
+systemctl --user restart tmuxlab
+systemctl --user start homebot-workspaces homebot-agents
+```
+
+## Getting back in when locked out
+
+- **You know your email and mail works:** **Forgot your password?** on the sign-in page.
+- **Another administrator can sign in:** they open **Customize** → **People** and use **Reset link**, or **Reset two-step** if your phone is lost.
+- **Nobody can:** on the server, this prints a new password for an administrator, turns their two-step sign-in off and ends their sessions. Run it with the database up:
+
+  ```sh
+  cd ~/homebot-library
+  node --env-file="$HOME/.config/homebot/agents.env" agents/admin-password.js you@example.com
+  ```
+
+- **Too many wrong tries** stop sign-in from that address or account for 15 minutes. The command above clears that too.
+- **The sign-in page shows an error:** the agent service or database is down. `systemctl --user status homebot-agents`, `journalctl --user -u homebot-agents -n 50`, `docker compose ps`.
+
+## HTTPS setup
+
+Point `homebot.local` to the server's LAN IP in router DNS, or add an equivalent hosts-file entry on each client. To export Caddy's local CA certificate:
+
+```sh
+docker compose exec caddy cat /data/caddy/pki/authorities/local/root.crt > homebot-root.crt
+```
+
+Install `homebot-root.crt` in the trusted root certificate store on each browser device. Keep the private CA key in Caddy's data volume private; only distribute the root certificate.
+
+The Compose stack listens on port `18443` for HTTPS.
+
+Useful commands:
+
+```sh
+docker compose logs -f reader  # follow app logs
+docker compose restart reader # restart the app
+docker compose down            # stop the stack; named Caddy data is retained
+```
+
+To serve a different folder, change `DOCS_DIR` in `.env` and run `docker compose up -d` again.
+
+## Backups and updates
+
+**Back up:** `agents/backup.js` makes one dated set while Homebot runs: the database, `~/.config/homebot` (app data and settings), `.env`, uploads, the agents' own folders, every workspace's volume and Prefect's data. Each part is encrypted and has a checksum.
+
+```bash
+node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js                  # make a set
+node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js verify <set>     # check that it opens
+```
+
+- **Keep the master key apart.** The set is encrypted with a key made from `~/.config/homebot/master.key` (made by the first backup if there is none) and does not contain it. Without a copy of that key the set cannot be opened. After `rotate-key.js`, older sets need the old key: `HOMEBOT_MASTER_KEY_FILE=<the .old file>`, with the current key file still beside it, since the list of deletions made since is checked with it. A restore stops, naming the key it needs, if a line of that list cannot be checked.
+- **Where and how many:** `HOMEBOT_BACKUP_DIR` in `agents.env` names a folder you mounted (default `~/.config/homebot/backups`; a named folder that is not there is an error, not made). `HOMEBOT_BACKUP_KEEP` sets are kept (14).
+- **Daily:** copy `agents/homebot-backup.service` and `.timer` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now homebot-backup.timer`. Administrators are told when a backup fails or is more than a day old.
+- **While it runs:** each workspace is paused while its own files are copied (Prefect too), so they are as of one moment; whatever runs in it waits.
+- **Not in a set:** project folders on the server itself (the host workspace's), which are your own repositories; `node_modules`; pipeline checkouts; Caddy's certificates.
+
+**Restore** into an empty Homebot: a new install with its database running, the agent service stopped, and the master key in place. It refuses anything that has accounts, chats, apps, uploads or workspaces. It works from a private copy of the set, so Homebot's folder needs that much room for the time being. Everyone signs in again afterwards, and unused invitations and reset links are gone.
+
+```bash
+docker compose up -d db
+node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js restore <set>
+```
+
+Every part is checked before anything is written, and the database's row counts are compared afterwards. The new install's `.env` and `agents.env` stay; the backed-up ones are put beside them as `*.from-backup`. Chats and projects name folders under the old home folder, so use the same user name.
+
+**Time and size**, measured on 2026-12-24 on a 16-core server with its SSD: 1,000,000 messages in 5,000 chats (a 503 MB database) and 1 GB of files that do not compress gave a 1.03 GB set. Backup took 8 s, the check 2 s, restore 36 s. Workspaces add about their size on disk, uncompressed.
+
+**Update** (over SSH, not from a Homebot chat, as it stops the agent service):
+
+```bash
+node --env-file="$HOME/.config/homebot/agents.env" agents/update.js            # to origin/main; or name a tag
+node --env-file="$HOME/.config/homebot/agents.env" agents/update.js back       # undo the last update, data included; everyone signs in again
+```
+
+It checks that Homebot is healthy, waits for working chats as a deploy does (`--now` does not), stops the services, backs up, updates, migrates, starts and checks again. If any step after the backup fails it goes back to the old version and data by itself. `back` loses what was done since. A version that cannot be reached in one step says which to install first. Restarting Prefect after a change to its compose file is still yours to do.
+
+**App flows' secrets:** from this version each app's own Prefect encrypts them with a key kept outside the app's data, and moves what it already holds the first time the app starts. An older version cannot read them afterwards: if you go back by hand, delete the app's `data/.homebot/prefect` and `data/.homebot/seeded.json` so the typed secrets are stored again (values the app renewed itself, and its flow history, are lost). Reload Caddy too, for the shorter limit on open connections.
+
+## Your account
+
+### Two-step sign-in
+
+**Customize** → **Account** (on a phone, **Settings** → **Account**), press **Set it up**, scan the QR code with an authenticator app, type the code it shows, and save the ten recovery codes. From then on signing in asks for a code after the password; each recovery code works once instead. Turning it off or making new codes takes your password and a code. An administrator can **Require it for everyone** (people without it must set it up before they can do anything else) and, under **People**, **Reset two-step** for someone who lost their phone. Setting it up, requiring it, resetting it, inviting an administrator and making a reset link need a sign-in from the last 15 minutes. If the only administrator loses both phone and codes, the server command above turns theirs off too.
+
+### Password and sessions
+
+the same **Account** screen changes your name and password (which signs out your other sessions) and lists where you are signed in, with **End** for one and **End all others**.
+
 ## Files
 
 - Browse folders on demand and search names across the mounted library.
@@ -17,8 +257,8 @@ A self-hosted web OS for your home server: browse your files, chat with Claude C
 - Read common source and configuration files with syntax highlighting; preview images, PDFs, HTML, CSV/TSV, audio, and video in their native viewers.
 - Browse other file types and download them even when the browser cannot render them natively.
 - Copy or download files, switch between VS Code-style dark (the default) and light themes, and revisit recently opened files.
-- Sign in with a shared passphrase before the file APIs are available.
-- The source folder is mounted read-only: the file browser cannot write or delete. The terminal can.
+- Sign in with your own account before anything can be read.
+- The file browser only reads: it cannot write or delete. The terminal can. In [workspaces](#workspaces) it shows your workspace’s home; with the host workspace, the folder `DOCS_DIR` names on the server (`/` shows the whole server, keys and `.env` files that your user can read included).
 - Paths are checked against the library root, and links through symlinks outside that root are rejected.
 
 ## Chats
@@ -34,33 +274,16 @@ Talk to Claude Code, Codex and [OpenCode](#opencode-your-own-key-or-model) as ch
 - **Unsent text stays:** what you type in a chat's message box (the side chat and the Board's chats too) is kept for that chat when you go to another page or reload, until you send it or close the chat. It is kept in this browser only.
 - **Chat menu:** context and compact, MCP servers, changes in the folder (git), fork, side chat, and **Restart**, which reloads skills, plugins, MCP servers and settings.
 - **Usage limits:** a small card shows what is left of your plan's 5-hour and weekly limits. A chat stopped by a limit carries on by itself a minute after it resets (it is told to continue, not to start over); you can continue at once or call it off. Either way one notification says when the usage is back. OpenCode has no plan, so no limit card.
-- **Usage and costs:** the button under **Usage left** on Home (on a phone, **Overview**; where plan limits show there, tap them first): tokens and cost over a chosen period by person, team, project, ticket, agent or model, with a CSV file. A member sees their own use and their team projects' totals, a team administrator their team, an administrator all. Estimated cost (≈) and work of unknown cost are written apart, never added into one sum. A ticket shows its own cost, a chat in its **Session panel**.
-- **Token history:** for the server's administrators, terminals included. Under **Usage left** on Home (on a phone, **Overview**; where plan limits show there, tap them first): tokens per day for each agent, cached reads left out. OpenCode also shows the cost it works out from model prices; a model without a price says **cost not known**.
-- **What it cost:** each agent turn and question is recorded with whose it was (person, team, project, ticket, chat), the agent, model and account, its tokens and its cost. The cost is an **estimate** from the providers' list prices (with a subscription, what it would have cost), or **unknown** for a model with no listed price, never 0. An administrator can correct a price (`/api/prices`); what was already recorded keeps its price. The days before this are brought in for the owner as token totals, marked as brought in.
-- **Budgets:** a limit by the day or month (UTC), in dollars, tokens or both, for the organisation, a team, a person or a project (**Usage and costs** → **Budgets**). The organisation's administrators set any; a team's set them for people and projects in the team. At 80% (can be changed) the person and the administrators get a notice. At the limit no new turn starts: a message is refused, queued and scheduled ones wait, and a board run pauses until you press **Continue**. A reply already running may finish unless the budget says to stop it, so a budget can be passed by what is running. Agents typed into a terminal are not counted.
 - **On a message:** copy, edit and resend (in a fork, the original is kept), and for Claude restore the files to before it. Restoring covers Claude's editing tools only, not what a command changed.
 - **Uploads** are written to `~/homebot-uploads` (`AGENTS_UPLOADS` to change), 20 MB a file. Nothing removes them; delete them when you no longer need them.
 - Projects and open sessions are kept in `~/.config/homebot/workspace.json`. On first start, tmuxlab's projects are copied there.
 
-The agents run on the host in a small service (`agents/`), outside Docker. Claude and Codex use the sign-ins `claude` and `codex` already have there; OpenCode needs neither.
+A small service on the host (`agents/`) runs the agents, each in its owner’s [workspace](#workspaces). With the [host workspace](#the-host-workspace) they run on the server itself, with the sign-ins `claude` and `codex` already have there.
 
-```sh
-cd agents && npm install
-mkdir -p ~/.config/homebot
-printf 'AGENTS_KEY=%s\n' "$(openssl rand -hex 32)" > ~/.config/homebot/agents.env
-chmod 600 ~/.config/homebot/agents.env      # put the same AGENTS_KEY line in .env
-# the database (the `db` service): accounts need it. Add DB_PASSWORD to .env, then:
-echo 'DATABASE_URL=postgres://homebot:THE_SAME_DB_PASSWORD@127.0.0.1:15433/homebot' >> ~/.config/homebot/agents.env
-cp homebot-agents.service homebot-workspaces.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now homebot-workspaces homebot-agents
-```
-
-A new install runs agents in [workspaces](#workspaces): install gVisor first.
-
-`homebot-workspaces` is the workspace manager, the one part of Homebot that talks to Docker: [Apps](#apps) need it running. It takes a fixed set of requests on `~/.config/homebot/manager.sock`, which only your user can open.
+[Install](#install) sets the service up.
 
 - Git details, diffs and `!commands` work in the folders of your projects, chats and tickets. The agent service also accepts the top folder of the library itself: `DOCS_DIR`, which it reads from the repository's `.env`.
-- Sign-in needs this service and its database. Besides `agents.env`, it reads `AUTH_SECRET` and `DOCS_PASSWORD` from the repository's `.env`. Signing in unlocks the agents, which can run commands on this machine.
+- Sign-in needs this service and its database. Besides `agents.env`, it reads `AUTH_SECRET` and `DOCS_PASSWORD` from the repository's `.env`.
 - Restarting the service stops replies in progress. Conversations can be continued.
 - Close a conversation in the terminal before continuing it in a chat.
 - **Database:** accounts live in Postgres. The service updates the tables itself at start, and connects as its own user, `homebot_app`, which it makes. With `DATABASE_URL` set, new and changed chats are copied into Postgres a few minutes after they go quiet, so they open without re-reading their files. A chat whose file Claude later deletes stays in History, read-only. The copy holds everything said in your chats, secrets included; it listens on this machine only and is not backed up. Without it, or when it is down, chats are read from the agents' files, and nothing to do with accounts works.
@@ -82,7 +305,7 @@ OpenCode's MCP servers are on the same **MCP servers** tab; its sign-ins are don
 
 OpenCode is the third agent, for an API key of your own, a company gateway or a local model. It needs no Claude or Codex sign-in, and no terminal once the agent service runs.
 
-**OpenCode has no sandbox and no safety check.** In **Auto** it runs every command with your full user rights on this server, without asking, except what your OpenCode settings deny. Nothing else looks at the commands. The first time you choose Auto for OpenCode, Homebot asks you to confirm it with **Use Auto**.
+**OpenCode has no sandbox and no safety check of its own.** In **Auto** it runs every command without asking, with everything its workspace can reach (with the [host workspace](#the-host-workspace), your full user rights on this server), except what your OpenCode settings deny. Nothing else looks at the commands. The first time you choose Auto for OpenCode, Homebot asks you to confirm it with **Use Auto**.
 
 **Set it up:** **Customize** → **Providers** (on a phone, **Settings** → **OpenCode providers**) → **Set up OpenCode**. Homebot already has OpenCode's official client package, `@opencode/client`, but that package only talks to a running OpenCode server. The download is that server: the pinned version, about 270 MB, once, checked against a known hash. It is kept in `~/.local/share/homebot/opencode` on this server, and Homebot starts, restarts and stops it by itself. Its server listens on `127.0.0.1` only, behind a password made at each start. OpenCode's free models are switched off, so a chat cannot end up on an outside service nobody chose. If the page does not show the providers by itself after the download, press **Show providers**.
 
@@ -443,95 +666,86 @@ In [workspaces](#workspaces), the board and pipelines run in one too: a team pro
 - A workspace has no Docker, systemd or sudo and cannot reach this server. To deploy, have a step send the work to a machine that does the rest, with a deploy secret, for example over SSH to a public address or through your host's deploy command.
 - A ticket made on one side of [the move](#moving-into-a-workspace) is carried over by it; one begun in a workspace cannot be continued on the server.
 
-## Backups and updates
+## Android
 
-**Back up:** `agents/backup.js` makes one dated set while Homebot runs: the database, `~/.config/homebot` (app data and settings), `.env`, uploads, the agents' own folders, every workspace's volume and Prefect's data. Each part is encrypted and has a checksum.
+An Android app that opens your Homebot and your apps, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See [`android/README.md`](../android/README.md).
 
-```bash
-node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js                  # make a set
-node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js verify <set>     # check that it opens
-```
+## Supported previews
 
-- **Keep the master key apart.** The set is encrypted with a key made from `~/.config/homebot/master.key` (made by the first backup if there is none) and does not contain it. Without a copy of that key the set cannot be opened. After `rotate-key.js`, older sets need the old key: `HOMEBOT_MASTER_KEY_FILE=<the .old file>`, with the current key file still beside it, since the list of deletions made since is checked with it. A restore stops, naming the key it needs, if a line of that list cannot be checked.
-- **Where and how many:** `HOMEBOT_BACKUP_DIR` in `agents.env` names a folder you mounted (default `~/.config/homebot/backups`; a named folder that is not there is an error, not made). `HOMEBOT_BACKUP_KEEP` sets are kept (14).
-- **Daily:** copy `agents/homebot-backup.service` and `.timer` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now homebot-backup.timer`. Administrators are told when a backup fails or is more than a day old.
-- **While it runs:** each workspace is paused while its own files are copied (Prefect too), so they are as of one moment; whatever runs in it waits.
-- **Not in a set:** project folders on the server itself (the host workspace's), which are your own repositories; `node_modules`; pipeline checkouts; Caddy's certificates.
-
-**Restore** into an empty Homebot: a new install with its database running, the agent service stopped, and the master key in place. It refuses anything that has accounts, chats, apps, uploads or workspaces. It works from a private copy of the set, so Homebot's folder needs that much room for the time being. Everyone signs in again afterwards, and unused invitations and reset links are gone.
-
-```bash
-docker compose up -d db
-node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js restore <set>
-```
-
-Every part is checked before anything is written, and the database's row counts are compared afterwards. The new install's `.env` and `agents.env` stay; the backed-up ones are put beside them as `*.from-backup`. Chats and projects name folders under the old home folder, so use the same user name.
-
-**Time and size**, measured on 2026-12-24 on a 16-core server with its SSD: 1,000,000 messages in 5,000 chats (a 503 MB database) and 1 GB of files that do not compress gave a 1.03 GB set. Backup took 8 s, the check 2 s, restore 36 s. Workspaces add about their size on disk, uncompressed.
-
-**Update** (over SSH, not from a Homebot chat, as it stops the agent service):
-
-```bash
-node --env-file="$HOME/.config/homebot/agents.env" agents/update.js            # to origin/main; or name a tag
-node --env-file="$HOME/.config/homebot/agents.env" agents/update.js back       # undo the last update, data included; everyone signs in again
-```
-
-It checks that Homebot is healthy, waits for working chats as a deploy does (`--now` does not), stops the services, backs up, updates, migrates, starts and checks again. If any step after the backup fails it goes back to the old version and data by itself. `back` loses what was done since. A version that cannot be reached in one step says which to install first. Restarting Prefect after a change to its compose file is still yours to do.
-
-**App flows' secrets:** from this version each app's own Prefect encrypts them with a key kept outside the app's data, and moves what it already holds the first time the app starts. An older version cannot read them afterwards: if you go back by hand, delete the app's `data/.homebot/prefect` and `data/.homebot/seeded.json` so the typed secrets are stored again (values the app renewed itself, and its flow history, are lost). Reload Caddy too, for the shorter limit on open connections.
+Markdown (`.md`, `.mdx`, `.rst`, and related formats), Mermaid diagrams, common programming and configuration languages, diffs, images, PDFs, HTML, CSV/TSV, audio, and video. Text previews are limited to 2 MB and inline image previews to 12 MB. Other files remain visible with size information and a download action. Generated and dependency folders such as `.git`, `node_modules`, `dist`, and `build` are skipped. Hidden files can be shown from the interface.
 
 ## Admin
 
 Once a second person or a team exists, administrators and team admins get **Admin** (the shield in the side bar; on a phone, a group under **Settings**): People, Teams, Organisation, Workspaces, and links to cost, the audit log, members' chats and status. A team admin sees only their team. Before an action that cuts something off, the screen says what it will end. Saving a workspace's limits or network rules restarts the running workspaces it affects. Alone, none of this is shown, and the rest stays under **Customize** (**Settings**).
 
-## Export, deletion and retention
+### Roles
 
-Under **Customize → Data** (Settings → Data on a phone).
+![Admin, People: each person with their role and teams](screenshots/guide/roles.png)
 
-For an access review, **Customize → People → Access list (CSV)** lists everyone with their role, teams, two-step sign-in and last use. What Homebot can show a SOC 2 auditor, and what it cannot, is in [SOC 2 readiness](soc2.md).
+an **Administrator** can do everything. A **Member** works in their own and their teams' projects: chats, terminals, tickets, apps and files. A **Viewer** only looks: they read what their teams have and their own earlier work, and change nothing, whatever a team makes them. A **Team admin** (set under **Teams**) also manages that team. Only an administrator invites people, makes teams, changes model providers, and changes MCP servers, plugins and settings that apply to everyone. Pick another role beside a person under **People**; it counts from their next action, and what a new viewer had running stops. With the [host workspace](#the-host-workspace) on, nobody can be invited.
 
-- **Export.** Everyone can export their own data; an organisation admin also a person's, a team's or the whole organisation's. It is made in the background as a `.tar.gz` whose `README.md` describes the files: one JSON line per record, uploads, apps and workspaces. Secrets are named, not included; `.env` files, dot files at the top of a workspace and `node_modules` are left out. Only who asked can download it, for 7 days (1 to 30), and one of someone else's data only while they are still an administrator. A person's own export holds a team's things only while they are in the team, and never an app's keys or webhook address. A newer export of the same thing replaces the older, and three at most are kept for each person. Reading someone else's chats this way is recorded like opening them.
-- **Delete for good.** Only for a removed person or an archived team. It happens after 7 days and can be undone until then. The screen lists what stays. The account of a deleted person stays as an empty row (no name, no address), because the audit log, cost totals and team records point at it.
-- **After a restore.** Each finished deletion is also written to `deletions.jsonl` (ids only, signed with the master key) in the service's state folder and the backup folder. Restoring an older backup reads it and deletes the same data again. Keep that file with your backups.
-- **How long things are kept.** Chats, pipeline runs, step logs and uploads are kept until deleted; usage 24 months, ended sessions and used invitations 30 days, exports 7 days. Nothing is cleared by age until an admin turns on **Clear old data every day**; the screen first shows what that would remove. The audit log and backups have their own settings.
+### Inviting people and resetting passwords
 
-## Tracing
+an administrator opens **Customize** → **People** (on a phone, **Settings** → **People**), writes an email address, picks a role and presses **Invite**. The link works once, for 7 days, and can be cancelled. **Forgot your password?** on the sign-in page mails a link that works once, for an hour, and using it ends that person's sessions. Mail needs `SMTP_URL` (and `SMTP_FROM`) in `.env`, then a restart of the agent service; links start with the first address in `HOMEBOT_SITES`, or `HOMEBOT_URL`. Without mail, **Invite** and **Reset link** show a link to copy and pass on.
 
-Off until an address to send traces to is set, and then one request can be followed from the agent service through the workspace manager, the runner, the agent's turn and tools, the database and an app. Traces hold ids, routes and timings: never message text, prompts, tool input or output, folders, email addresses, query strings or secrets. A trace id a browser sends is ignored.
+### Teams
 
-Every error Homebot shows carries a **request** id. It is the trace's id, and the same one is on the service's log lines (one JSON object a line) and on the audit log's row.
+![Admin, Teams](screenshots/guide/teams.png)
 
-To try it, with a collector and viewer reachable from this server only:
+**Customize** → **Teams** (on a phone, **Settings** → **Teams**). An organisation administrator creates, renames and archives teams; they and each team's own **Team admin** add and remove its members and set their role (team admin, member or viewer). An archived team's members still read what it has but cannot change it. Removing a person takes them out of their teams.
 
-```bash
-echo 'READER_OTLP_ENDPOINT=http://traces:4318' >> .env
-docker compose --profile tracing up -d --build
-docker compose up -d --force-recreate caddy
-# the services on the host: add this line to ~/.config/homebot/agents.env, then restart them when no chat is running
-echo 'OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318' >> ~/.config/homebot/agents.env
-systemctl --user restart homebot-workspaces homebot-agents
-```
+### Suspending and removing people
 
-Open `http://127.0.0.1:16686` on the server (or through `ssh -L 16686:127.0.0.1:16686`). It has no sign-in, so do not publish it. Any OTLP/HTTP receiver works in its place. If it is down, traces are dropped and nothing waits. Both host services read that file.
+under **People**, an administrator can **Suspend** someone (until **Restore**) or **Remove** them. Either signs them out, closes their chat streams and terminal connections, stops the agents and tickets they set going, and stops their scheduled messages. Removing asks what becomes of their open chats, schedules and tickets: keep them with the organisation, hand them to someone, or delete them; what is kept stays listed there until you hand it over or delete it. Chats and tickets from before this have no recorded owner. A terminal's tmux session, and what runs in it, stays on the server, and an app or Prefect page already open may keep a WebSocket for up to five minutes. Scheduled messages that are handed over stay off: the new owner cancels each and schedules it again to use it. The last administrator cannot be removed.
 
-The browser itself sends no spans. A runner and an app cannot reach the collector, so the agent service records their part from how long they took.
+### A team’s projects
 
-## Health, metrics and alerts
+only its team’s administrator, or the organisation’s, can move one to another team, make it private or remove it, and its stored secrets have to be removed before it changes hands. A removed project’s name can be used again only by the same team or person.
 
-- **Health:** `/healthz` says the agent service answers. `/readyz` says whether what it needs does too: the database, the workspace manager, Prefect and disk space (200 `{"ok":true}`, else 503). Anyone may ask, and is told nothing more. Both pass through Caddy. The manager has the same two on its socket, and the web app's `/api/health` is both of its own.
-- **Status:** administrators see each check, with what to do, under **Customize → Status** (on a phone, **Settings → Status**).
-- **Alerts:** administrators get one notice, and the phone one ntfy message, when something fails, and one more when it is over: the database, manager, Prefect, web app or terminal server is down, the disk is nearly full, a backup failed or is late, the audit log does not add up, many requests fail, or many sign-ins are refused. The workspace manager watches the agent service, which cannot report that itself. For that, copy `agents/homebot-workspaces.service` again, then `systemctl --user daemon-reload && systemctl --user restart homebot-workspaces`. If the whole server is down, nothing on it can say so: point an outside monitor at `/readyz`.
-- **Metrics:** Prometheus form at `http://127.0.0.1:9464/metrics`, from this server only (`HOMEBOT_METRICS_PORT` in `agents.env` changes the port; 0 turns it off). With `OTEL_EXPORTER_OTLP_ENDPOINT` set they are also sent there every minute (Jaeger, below, takes traces only). Requests are labelled by route pattern; nothing is labelled by person, chat or path.
+### Who sees what
 
-## Android
+a project is your own, or a team’s (**Edit project** → **Who sees it**). A chat is private to whoever started it, also inside a team’s project, until they switch on **Share with the team, to read** (in its rename dialog); teammates can then read it, not write in it. Lists, search, notices and the Android app’s notices show only what you may see. An administrator sees every project but not other people’s chats. Chats started outside Homebot, known only from the agents’ own files, are the first administrator’s. The phone topic (ntfy) is the first administrator’s too; other people get their notices in the page and the Android app. Each team has its own [board](#board), and so has each person for their own projects: columns, types, limits, workflows and ticket numbers. A board's tickets and pipelines are seen by who sees their project; drafts in the workflow editor and the New ticket form are one person's. A run acts as whoever started or last set it going, and stops when they can no longer work in its project; only whose project it is, or who leads its team, edits its pipeline or gives the OK to deploy. An app is its maker’s, or the team’s when a chat in a team’s project made it; its runs, logs, versions, secrets and notices follow it (see [Access](#access)). A chat can be given only files the person sending uploaded. With the [host workspace](#the-host-workspace) on there is only its owner.
 
-An Android app that opens your Homebot and your apps, with notifications, share-to-chat and file picking. Build it yourself with `android/build.sh`: the APK contains your server's addresses and certificate, so it is never published. See [`android/README.md`](../android/README.md).
+### What administrators can read
 
-## Waiting in line
+![Admin, Members’ chats: read only, and each opening is recorded](screenshots/guide/members-chats.png)
 
-Only so many agents, check runs and app builds run at once, for the server, each team and each person. What does not fit waits: a chat or ticket shows its place and why, a waiting message can be cancelled, and teams take turns. To change a limit, set `server,team,person` in `agents.env`, for example `HOMEBOT_LIMIT_AGENTS=20,12,6` (also `HOMEBOT_LIMIT_PIPELINES`, `HOMEBOT_LIMIT_BUILDS`). Agents default to one for each 1.5 GB of memory. For workspaces, `HOMEBOT_WORKSPACES_AWAKE`, `HOMEBOT_WORKSPACES_AWAKE_TEAM` and `HOMEBOT_WORKSPACE_ROOM_MB` go in the workspace manager's environment.
+an organisation administrator can read any chat in the organisation, and a team administrator the chats in their team’s projects, both read only, under **Members’ chats** (Customize, or Settings on a phone). Each opening and each search result is recorded with who, whose, which chat and when; if that cannot be written, the chat does not open. Everyone is told this at their first sign-in and on their account page. A chat from before this version counts as in a team’s project only if it is still open; the organisation administrator sees all of them.
+
+### Audit log
+
+![Admin, Audit log](screenshots/guide/audit.png)
+
+sign-ins, changes to people, teams and access, commands, terminals, Auto mode, merges, deploys, secrets and provider settings are written to the database, without message text or secret values. Homebot can add and read these rows but not change them; rows older than a year are removed (**Audit log** screen: 90 days at least; a row records each clearing). An organisation administrator filters and reads it there and exports it as CSV or JSON lines, and the export is itself recorded. To check that none was changed or removed:
+
+### Secrets
+
+![A team’s secrets: values are never shown again](screenshots/guide/secrets.png)
+
+**Customize** → **Secrets** (on a phone, **Settings** → **Secrets**) lists yours, and those of the teams, projects, apps and organisation you look after: who can use each and when it was last used. A value can be replaced or removed, never shown. A replaced one reaches a running app at its next use, and chats, runs and commands started after it. Values are encrypted in the database with `master.key` (in `~/.config/homebot`, or `HOMEBOT_MASTER_KEY` / `HOMEBOT_MASTER_KEY_FILE`). **Keep a copy of that key somewhere else: without it the stored secrets are lost.** An organisation secret called `SMTP_URL` is the mail account when `.env` has none (restart the agent service after adding it).
+
+- **Apps' secrets** move from `webapps/<app>/secrets.json` into the store when the agent service starts, and each app is restarted once. The copy an app reads is kept in memory only (`$XDG_RUNTIME_DIR` or `/dev/shm`), so after a restart of the machine apps start once the agent service has written it again. A removed app's secrets are removed with it: they are not in the folder moved aside.
+- **What an agent or program that is given a secret can still do:** read it, send it to any public address, write it into a file, or print it in a changed form that Homebot does not recognise and hide. That goes for a project's secrets in its runs, a token in your workspace, an app's secrets in the app, and MCP values in everyone's workspace they apply to. Team and organisation model keys are the exception: they stay in the service.
+- **Not in the store:** what the agents' own programs keep for themselves (their sign-ins, MCP servers and OpenCode providers you set up), and the secrets of apps not moved off Prefect.
+
+**Going back to the version before:** stop the agent service, then `node --env-file="$HOME/.config/homebot/agents.env" agents/move-back.js`. It writes `workspace.json` from the database, puts apps' secrets back into their folders (it needs the master key; restart those apps afterwards) and lets the older version read the copied chats again.
+
+### Budgets and costs
+
+![Usage and costs, Budgets](screenshots/guide/budgets.png)
+
+- **Usage and costs:** the button under **Usage left** on Home (on a phone, **Overview**; where plan limits show there, tap them first): tokens and cost over a chosen period by person, team, project, ticket, agent or model, with a CSV file. A member sees their own use and their team projects' totals, a team administrator their team, an administrator all. Estimated cost (≈) and work of unknown cost are written apart, never added into one sum. A ticket shows its own cost, a chat in its **Session panel**.
+- **Token history:** for the server's administrators, terminals included. Under **Usage left** on Home (on a phone, **Overview**; where plan limits show there, tap them first): tokens per day for each agent, cached reads left out. OpenCode also shows the cost it works out from model prices; a model without a price says **cost not known**.
+- **What it cost:** each agent turn and question is recorded with whose it was (person, team, project, ticket, chat), the agent, model and account, its tokens and its cost. The cost is an **estimate** from the providers' list prices (with a subscription, what it would have cost), or **unknown** for a model with no listed price, never 0. An administrator can correct a price (`/api/prices`); what was already recorded keeps its price. The days before this are brought in for the owner as token totals, marked as brought in.
+- **Budgets:** a limit by the day or month (UTC), in dollars, tokens or both, for the organisation, a team, a person or a project (**Usage and costs** → **Budgets**). The organisation's administrators set any; a team's set them for people and projects in the team. At 80% (can be changed) the person and the administrators get a notice. At the limit no new turn starts: a message is refused, queued and scheduled ones wait, and a board run pauses until you press **Continue**. A reply already running may finish unless the budget says to stop it, so a budget can be passed by what is running. Agents typed into a terminal are not counted.
+
+### Traces
+
+See [Tracing](#tracing): one request can be followed through every part, without any message text.
 
 ## Workspaces
+
+![Admin, Workspaces: what each uses, with Stop](screenshots/guide/workspaces.png)
 
 A workspace is a container where one person's (or one team project's) commands run, with files, limits and network rules of its own. Agents, terminals, `!` commands, git, builds, pipelines, files and settings all run in them. A new Homebot uses them from the start, so install gVisor first (see **Runtime** below). A Homebot that was in use before there were accounts keeps the [host workspace](#the-host-workspace) until you move out of it.
 
@@ -566,116 +780,60 @@ systemctl --user start homebot-agents
 
 **Back:** stop the agent service, run `agents/upgrade.js back` the same way, and start it. It only works while you are the only person. If others have had accounts, it first lists the commands and messages that would now run on the server; read them, then run it again with `--commands-read`. Starting with `HOMEBOT_WORKSPACES=on`, or a second account, also switches the host workspace off for good: `back` is what switches it on again. What you did in the workspace meanwhile stays in the workspace. Running `run` again copies the server's files over once more; project folders the workspace already had are set aside under `before-upgrade-…` there, and the whole workspace is in the backup.
 
-## Benchmark
+## Export, deletion and retention
 
-Run `test/bench.sh quick` before each release. It starts a second Homebot in Docker with made-up data (200 people) and stand-in agents, loads it for two minutes and removes it; no model is asked, and the live Homebot is not touched. It prints each target from the design note, met or not, and fails if one is missed. It needs about 10 GB of free memory and stops by itself if free memory falls under 3 GB. `test/bench.sh` alone is the full 30-minute run, and `node test/bench/memory.mjs` measures what a workspace and an idle agent take. The last results are in [benchmark.md](benchmark.md).
+Under **Customize → Data** (Settings → Data on a phone).
 
-## Requirements
+For an access review, **Customize → People → Access list (CSV)** lists everyone with their role, teams, two-step sign-in and last use. What Homebot can show a SOC 2 auditor, and what it cannot, is in [SOC 2 readiness](soc2.md).
 
-- Docker Engine and Docker Compose v2
-- A host directory to browse, set with `DOCS_DIR` in `.env`. `DOCS_DIR=/` shows the whole server, read-only, except `/proc`, `/sys` and `/dev`. The reader runs as user id 1000, so anything that user can read, including keys and `.env` files, is then visible to whoever signs in
-- A local DNS or hosts-file entry for `homebot.local` pointing to the Docker host
+- **Export.** Everyone can export their own data; an organisation admin also a person's, a team's or the whole organisation's. It is made in the background as a `.tar.gz` whose `README.md` describes the files: one JSON line per record, uploads, apps and workspaces. Secrets are named, not included; `.env` files, dot files at the top of a workspace and `node_modules` are left out. Only who asked can download it, for 7 days (1 to 30), and one of someone else's data only while they are still an administrator. A person's own export holds a team's things only while they are in the team, and never an app's keys or webhook address. A newer export of the same thing replaces the older, and three at most are kept for each person. Reading someone else's chats this way is recorded like opening them.
+- **Delete for good.** Only for a removed person or an archived team. It happens after 7 days and can be undone until then. The screen lists what stays. The account of a deleted person stays as an empty row (no name, no address), because the audit log, cost totals and team records point at it.
+- **After a restore.** Each finished deletion is also written to `deletions.jsonl` (ids only, signed with the master key) in the service's state folder and the backup folder. Restoring an older backup reads it and deletes the same data again. Keep that file with your backups.
+- **How long things are kept.** Chats, pipeline runs, step logs and uploads are kept until deleted; usage 24 months, ended sessions and used invitations 30 days, exports 7 days. Nothing is cleared by age until an admin turns on **Clear old data every day**; the screen first shows what that would remove. The audit log and backups have their own settings.
 
-The Compose stack listens on port `18443` for HTTPS. Caddy creates a private local CA certificate, so clients must trust its root certificate to avoid browser certificate warnings. The first build downloads Node packages from npm.
+## Waiting in line
 
-## Start
+Only so many agents, check runs and app builds run at once, for the server, each team and each person. What does not fit waits: a chat or ticket shows its place and why, a waiting message can be cancelled, and teams take turns. To change a limit, set `server,team,person` in `agents.env`, for example `HOMEBOT_LIMIT_AGENTS=20,12,6` (also `HOMEBOT_LIMIT_PIPELINES`, `HOMEBOT_LIMIT_BUILDS`). Agents default to one for each 1.5 GB of memory. For workspaces, `HOMEBOT_WORKSPACES_AWAKE`, `HOMEBOT_WORKSPACES_AWAKE_TEAM` and `HOMEBOT_WORKSPACE_ROOM_MB` go in the workspace manager's environment.
 
-Clone the repository and enter it:
+## Health, metrics and alerts
 
-```sh
-git clone https://github.com/WIRIN-prod/homebot.git
-cd homebot
+- **Health:** `/healthz` says the agent service answers. `/readyz` says whether what it needs does too: the database, the workspace manager, Prefect and disk space (200 `{"ok":true}`, else 503). Anyone may ask, and is told nothing more. Both pass through Caddy. The manager has the same two on its socket, and the web app's `/api/health` is both of its own.
+- **Status:** administrators see each check, with what to do, under **Customize → Status** (on a phone, **Settings → Status**).
+- **Alerts:** administrators get one notice, and the phone one ntfy message, when something fails, and one more when it is over: the database, manager, Prefect, web app or terminal server is down, the disk is nearly full, a backup failed or is late, the audit log does not add up, many requests fail, or many sign-ins are refused. The workspace manager watches the agent service, which cannot report that itself. For that, copy `agents/homebot-workspaces.service` again, then `systemctl --user daemon-reload && systemctl --user restart homebot-workspaces`. If the whole server is down, nothing on it can say so: point an outside monitor at `/readyz`.
+- **Metrics:** Prometheus form at `http://127.0.0.1:9464/metrics`, from this server only (`HOMEBOT_METRICS_PORT` in `agents.env` changes the port; 0 turns it off). With `OTEL_EXPORTER_OTLP_ENDPOINT` set they are also sent there every minute (Jaeger, below, takes traces only). Requests are labelled by route pattern; nothing is labelled by person, chat or path.
+
+## Tracing
+
+![Traces of the agent service in Jaeger](screenshots/guide/traces.png)
+
+Off until an address to send traces to is set, and then one request can be followed from the agent service through the workspace manager, the runner, the agent's turn and tools, the database and an app. Traces hold ids, routes and timings: never message text, prompts, tool input or output, folders, email addresses, query strings or secrets. A trace id a browser sends is ignored.
+
+Every error Homebot shows carries a **request** id. It is the trace's id, and the same one is on the service's log lines (one JSON object a line) and on the audit log's row.
+
+To try it, with a collector and viewer reachable from this server only:
+
+```bash
+echo 'READER_OTLP_ENDPOINT=http://traces:4318' >> .env
+docker compose --profile tracing up -d --build
+docker compose up -d --force-recreate caddy
+# the services on the host: add this line to ~/.config/homebot/agents.env, then restart them when no chat is running
+echo 'OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318' >> ~/.config/homebot/agents.env
+systemctl --user restart homebot-workspaces homebot-agents
 ```
 
-Create local credentials, then start the stack:
+Open `http://127.0.0.1:16686` on the server (or through `ssh -L 16686:127.0.0.1:16686`). It has no sign-in, so do not publish it. Any OTLP/HTTP receiver works in its place. If it is down, traces are dropped and nothing waits. Both host services read that file.
 
-```sh
-cp .env.example .env
-DOCS_PASSWORD="$(openssl rand -hex 24)"
-AUTH_SECRET="$(openssl rand -hex 32)"
-printf 'DOCS_PASSWORD=%s\nAUTH_SECRET=%s\nDOCS_DIR=%s\n' "$DOCS_PASSWORD" "$AUTH_SECRET" "$HOME" > .env
-chmod 600 .env
-docker compose up -d --build --remove-orphans
-```
-
-Start the [agent service](#chats-with-claude-codex-and-opencode) too: nobody can sign in without it. Then open **https://homebot.local:18443**, enter the `DOCS_PASSWORD` value from `.env`, and make your account (email and a password of at least 12 characters). That is the administrator, and from then on the passphrase signs nothing in.
-
-Locked out? On the server, this prints a new password for an administrator and ends their sessions:
-
-```sh
-node --env-file="$HOME/.config/homebot/agents.env" agents/admin-password.js you@example.com
-```
-
-**Audit log:** sign-ins, changes to people, teams and access, commands, terminals, Auto mode, merges, deploys, secrets and provider settings are written to the database, without message text or secret values. Homebot can add and read these rows but not change them; rows older than a year are removed (**Audit log** screen: 90 days at least; a row records each clearing). An organisation administrator filters and reads it there and exports it as CSV or JSON lines, and the export is itself recorded. To check that none was changed or removed:
-
-```sh
-node --env-file="$HOME/.config/homebot/agents.env" agents/audit-check.js
-```
-
-**Who can read chats:** an organisation administrator can read any chat in the organisation, and a team administrator the chats in their team’s projects, both read only, under **Members’ chats** (Customize, or Settings on a phone). Each opening and each search result is recorded with who, whose, which chat and when; if that cannot be written, the chat does not open. Everyone is told this at their first sign-in and on their account page. A chat from before this version counts as in a team’s project only if it is still open; the organisation administrator sees all of them.
-
-**Two-step sign-in:** **Customize** → **Account** (on a phone, **Settings** → **Account**), press **Set it up**, scan the QR code with an authenticator app, type the code it shows, and save the ten recovery codes. From then on signing in asks for a code after the password; each recovery code works once instead. Turning it off or making new codes takes your password and a code. An administrator can **Require it for everyone** (people without it must set it up before they can do anything else) and, under **People**, **Reset two-step** for someone who lost their phone. Setting it up, requiring it, resetting it, inviting an administrator and making a reset link need a sign-in from the last 15 minutes. If the only administrator loses both phone and codes, the server command above turns theirs off too.
-
-**Your account:** the same **Account** screen changes your name and password (which signs out your other sessions) and lists where you are signed in, with **End** for one and **End all others**.
-
-**Teams:** **Customize** → **Teams** (on a phone, **Settings** → **Teams**). An organisation administrator creates, renames and archives teams; they and each team's own **Team admin** add and remove its members and set their role (team admin, member or viewer). An archived team's members still read what it has but cannot change it. Removing a person takes them out of their teams.
-
-**Who sees what:** a project is your own, or a team’s (**Edit project** → **Who sees it**). A chat is private to whoever started it, also inside a team’s project, until they switch on **Share with the team, to read** (in its rename dialog); teammates can then read it, not write in it. Lists, search, notices and the Android app’s notices show only what you may see. An administrator sees every project but not other people’s chats. Chats started outside Homebot, known only from the agents’ own files, are the first administrator’s. The phone topic (ntfy) is the first administrator’s too; other people get their notices in the page and the Android app. Each team has its own [board](#board), and so has each person for their own projects: columns, types, limits, workflows and ticket numbers. A board's tickets and pipelines are seen by who sees their project; drafts in the workflow editor and the New ticket form are one person's. A run acts as whoever started or last set it going, and stops when they can no longer work in its project; only whose project it is, or who leads its team, edits its pipeline or gives the OK to deploy. An app is its maker’s, or the team’s when a chat in a team’s project made it; its runs, logs, versions, secrets and notices follow it (see [Access](#access)). A chat can be given only files the person sending uploaded. With the [host workspace](#the-host-workspace) on there is only its owner.
-
-**Secrets:** **Customize** → **Secrets** (on a phone, **Settings** → **Secrets**) lists yours, and those of the teams, projects, apps and organisation you look after: who can use each and when it was last used. A value can be replaced or removed, never shown. A replaced one reaches a running app at its next use, and chats, runs and commands started after it. Values are encrypted in the database with `master.key` (in `~/.config/homebot`, or `HOMEBOT_MASTER_KEY` / `HOMEBOT_MASTER_KEY_FILE`). **Keep a copy of that key somewhere else: without it the stored secrets are lost.** An organisation secret called `SMTP_URL` is the mail account when `.env` has none (restart the agent service after adding it).
-
-- **Apps' secrets** move from `webapps/<app>/secrets.json` into the store when the agent service starts, and each app is restarted once. The copy an app reads is kept in memory only (`$XDG_RUNTIME_DIR` or `/dev/shm`), so after a restart of the machine apps start once the agent service has written it again. A removed app's secrets are removed with it: they are not in the folder moved aside.
-- **What an agent or program that is given a secret can still do:** read it, send it to any public address, write it into a file, or print it in a changed form that Homebot does not recognise and hide. That goes for a project's secrets in its runs, a token in your workspace, an app's secrets in the app, and MCP values in everyone's workspace they apply to. Team and organisation model keys are the exception: they stay in the service.
-- **Not in the store:** what the agents' own programs keep for themselves (their sign-ins, MCP servers and OpenCode providers you set up), and the secrets of apps not moved off Prefect.
-
-**Going back to the version before:** stop the agent service, then `node --env-file="$HOME/.config/homebot/agents.env" agents/move-back.js`. It writes `workspace.json` from the database, puts apps' secrets back into their folders (it needs the master key; restart those apps afterwards) and lets the older version read the copied chats again.
-
-**Suspending and removing people:** under **People**, an administrator can **Suspend** someone (until **Restore**) or **Remove** them. Either signs them out, closes their chat streams and terminal connections, stops the agents and tickets they set going, and stops their scheduled messages. Removing asks what becomes of their open chats, schedules and tickets: keep them with the organisation, hand them to someone, or delete them; what is kept stays listed there until you hand it over or delete it. Chats and tickets from before this have no recorded owner. A terminal's tmux session, and what runs in it, stays on the server, and an app or Prefect page already open may keep a WebSocket for up to five minutes. Scheduled messages that are handed over stay off: the new owner cancels each and schedules it again to use it. The last administrator cannot be removed.
-
-**A team’s projects:** only its team’s administrator, or the organisation’s, can move one to another team, make it private or remove it, and its stored secrets have to be removed before it changes hands. A removed project’s name can be used again only by the same team or person.
-
-**Inviting people and resetting passwords:** an administrator opens **Customize** → **People** (on a phone, **Settings** → **People**), writes an email address, picks a role and presses **Invite**. The link works once, for 7 days, and can be cancelled. **Forgot your password?** on the sign-in page mails a link that works once, for an hour, and using it ends that person's sessions. Mail needs `SMTP_URL` (and `SMTP_FROM`) in `.env`, then a restart of the agent service; links start with the first address in `HOMEBOT_SITES`, or `HOMEBOT_URL`. Without mail, **Invite** and **Reset link** show a link to copy and pass on.
-
-**Roles:** an **Administrator** can do everything. A **Member** works in their own and their teams' projects: chats, terminals, tickets, apps and files. A **Viewer** only looks: they read what their teams have and their own earlier work, and change nothing, whatever a team makes them. A **Team admin** (set under **Teams**) also manages that team. Only an administrator invites people, makes teams, changes model providers, and changes MCP servers, plugins and settings that apply to everyone. Pick another role beside a person under **People**; it counts from their next action, and what a new viewer had running stops. With the [host workspace](#the-host-workspace) on, nobody can be invited.
-
-**Updating to the version with the workspace manager:** before anything else, copy `agents/homebot-workspaces.service` and the new `agents/homebot-agents.service` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now homebot-workspaces`. Apps cannot be changed, woken or stopped until it runs.
-
-**Upgrading from the passphrase:** `AGENTS_KEY`, the database and `DATABASE_URL` in `agents.env` must be set up before you update. Then update all three parts together, and make your account as above:
-
-```sh
-docker compose up -d --build && docker compose up -d --force-recreate caddy
-systemctl --user restart homebot-agents
-```
-
-Useful commands:
-
-```sh
-docker compose logs -f reader  # follow app logs
-docker compose restart reader # restart the app
-docker compose down            # stop the stack; named Caddy data is retained
-```
-
-To serve a different folder, change `DOCS_DIR` in `.env` and run `docker compose up -d` again.
-
-## HTTPS setup
-
-Point `homebot.local` to the server's LAN IP in router DNS, or add an equivalent hosts-file entry on each client. To export Caddy's local CA certificate:
-
-```sh
-docker compose exec caddy cat /data/caddy/pki/authorities/local/root.crt > homebot-root.crt
-```
-
-Install `homebot-root.crt` in the trusted root certificate store on each browser device. Keep the private CA key in Caddy's data volume private; only distribute the root certificate.
-
-## Supported previews
-
-Markdown (`.md`, `.mdx`, `.rst`, and related formats), Mermaid diagrams, common programming and configuration languages, diffs, images, PDFs, HTML, CSV/TSV, audio, and video. Text previews are limited to 2 MB and inline image previews to 12 MB. Other files remain visible with size information and a download action. Generated and dependency folders such as `.git`, `node_modules`, `dist`, and `build` are skipped. Hidden files can be shown from the interface.
+The browser itself sends no spans. A runner and an app cannot reach the collector, so the agent service records their part from how long they took.
 
 ## Security notes
 
-Homebot is meant for a trusted home network. Anyone with an account can read every file under `DOCS_DIR` and, through the terminal and the agents, run commands on the host. The session is a random token in an HTTP-only, secure cookie; the database keeps only its hash. Use a unique password and never expose Homebot to the internet. Report vulnerabilities as described in [`SECURITY.md`](../SECURITY.md).
+Run Homebot on a network you trust and do not expose it to the internet. What it protects and what it does not is in [`SECURITY.md`](../SECURITY.md), with how to report a vulnerability.
 
 `.env`, runtime data, dependencies, and build output are excluded from Git. Do not commit secrets or private files.
+
+## Benchmark
+
+Run `test/bench.sh quick` before each release. It starts a second Homebot in Docker with made-up data (200 people) and stand-in agents, loads it for two minutes and removes it; no model is asked, and the live Homebot is not touched. It prints each target from the design note, met or not, and fails if one is missed. It needs about 10 GB of free memory and stops by itself if free memory falls under 3 GB. `test/bench.sh` alone is the full 30-minute run, and `node test/bench/memory.mjs` measures what a workspace and an idle agent take. The last results are in [benchmark.md](benchmark.md).
 
 ## Development
 

@@ -28,6 +28,7 @@ const check = async (name, fn) => {
   catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.message); console.log(e.stack.split('\n').filter((l) => l.startsWith('    at ')).slice(0, 3).join('\n')); await page.keyboard.press('Escape').catch(() => {}); }
 };
 
+execFileSync('git', ['-C', REPO, 'remote', 'add', 'origin', 'https://github.com/example/board-repo.git']); // only read by the stand-in gh
 await post('/agents/api/projects', { projects: [{ id: 'board', label: 'Board repo', cwd: REPO }] });
 for (const t of (await post('/agents/api/tasks')).tasks) { if (t.state === 'running') await post(`/agents/api/tasks/${t.id}/stop`, {}); if (!t.nested) await post(`/agents/api/tasks/${t.id}/remove`, {}); }
 const epic = (await post('/agents/api/tasks', { project: 'board', type: 'epic', title: 'User accounts', text: 'People can sign up and sign in.' })).task;
@@ -600,7 +601,6 @@ await check('the phone has a Board tab listing every status, with headings that 
 
 await check('phone: the git bar of a step\'s chat merges its open pull request', async () => {
   rmSync(`${STAGE}/gh-merged`, { force: true }); // GitHub has a fresh one open
-  execFileSync('git', ['-C', REPO, 'remote', 'add', 'origin', 'https://github.com/example/board-repo.git']); // only read by the stand-in gh
   const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
@@ -635,6 +635,8 @@ const PIPE = `${STAGE}/docs/pipe-repo`;
 rmSync(PIPE, { recursive: true, force: true }); rmSync(`${PIPE}.git`, { recursive: true, force: true });
 execFileSync('git', ['clone', '-q', '--bare', REPO, `${PIPE}.git`]);
 execFileSync('git', ['clone', '-q', `${PIPE}.git`, PIPE]);
+// merging is offered only for the folder's own repository (or the one it was forked from): the one the stand-in gh names
+execFileSync('git', ['-C', PIPE, 'remote', 'add', 'upstream', 'https://github.com/example/board-repo.git']);
 for (const [k, v] of [['user.name', 't'], ['user.email', 't@t']]) execFileSync('git', ['-C', PIPE, 'config', k, v]); // the parts commit and are joined as in a project of your own
 await post('/agents/api/projects', { projects: [{ id: 'board', label: 'Board repo', cwd: REPO }, { id: 'pipe', label: 'Pipe repo', cwd: PIPE, test: 'echo tests ran' }] });
 const pipeline = async () => (await post('/agents/api/pipelines?project=pipe'));

@@ -66,6 +66,7 @@ something turns out different. **Built** says what exists; the rest is the plan.
 - What model providers do with prompts.
 - An organisation admin who misuses their rights. The audit log records it; it cannot stop it.
 - Floods of traffic from outside, and timing side channels between workspaces.
+- Apps share Homebot's host name, and so its cookie jar, unless `HOMEBOT_APP_DOMAIN` gives them a domain of their own.
 
 What the first security audit found is covered by part 1 and is not described here.
 
@@ -375,7 +376,8 @@ So:
 
 For a Homebot that is one person today:
 
-1. One command backs up the database, `~/.config/homebot`, `.env` and the version in use, and checks the backup reads.
+1. Before updating, the database, `~/.config/homebot`, `.env` and the version in use are copied by hand (the old version
+   has no command for it; the steps are in the guide). Moving to a workspace (step 5) makes a checked backup itself.
 2. Migrations add owners to `chats` and `items`; the files above are imported. Nothing is edited or removed.
 3. The owner gets an account: the old passphrase works once, to set an email and password.
 4. Their **host workspace** stays on: agents, terminals and pipelines run on the server as the service user, with the
@@ -709,3 +711,6 @@ What this note settles beyond the ticket titles, so no part is left between two 
   workspaces and apps and a stand-in model and Prefect), `test/upgrade-e2e.mjs` (a one-person Homebot made by `main`,
   upgraded, compared, turned back with `agents/move-back.js` and compared) and `test/all.sh` (every check, twice). The
   turn back by restoring a backup, above, is checked by the backup tests; the upgrade check covers `move-back.js`.
+- #139: the fixes of both audits were read against the code once more. The guide has a new company install, the upgrade
+  and its way back, and getting back in; `SECURITY.md` describes the company version. Settled differently from above: a
+  separate app domain is optional, and the first upgrade's backup is made by hand.
