@@ -1,13 +1,15 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Maximize2, X } from 'lucide-react';
+import { ArrowLeft, Maximize2, X, Zap } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import StatusDot from './status-dot';
 import KeyBar from './key-bar';
+import QuickCommands, { useQuick } from './quick-commands';
 import { tmux, W } from '../../lib/terminal/api';
+import { oneLine } from '../../lib/quick';
 import { Refused, useWhy } from './me';
 import { ClosedTerminals, SLEEPS, useWorkspaceTerminals } from './sessions';
 
@@ -37,6 +39,16 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
   const index = view.current && data ? data.views[view.current] : undefined;
   const win = data?.windows.find((w) => w.index === index) || data?.windows.find((w) => w.active) || data?.windows[0] || null;
   latest.current = { win, refresh, onGone, toast };
+
+  // quick commands, of the project the window's folder is in; `commands` says which way the list was opened
+  const { quick, load } = useQuick(win?.cwd);
+  const [commands, setCommands] = useState('');
+  const openCommands = (how) => load().then(() => setCommands(how), (e) => toast(e.message));
+  const type = (text) => {
+    if (!oneLine(text)) return toast('Not typed: a terminal command is one line, without control characters.'); // checked again: Enter must stay yours
+    engine.current?.paste(text);
+    if (commands === 'header') setTimeout(() => engine.current?.focus()); // once the dialog is gone
+  };
 
   useEffect(() => {
     let disposed = false;
@@ -89,6 +101,7 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
         </TabsList>
       </Tabs>}
       <Badge variant="outline" className={`term-conn ${conn} ml-auto gap-1.5`} role="status"><StatusDot state={conn === 'ok' ? 'running' : 'asking'}/><span className="max-sm:sr-only">{conn === 'ok' ? 'Connected' : conn === 'wait' ? 'Connecting…' : 'Offline'}</span></Badge>
+      <Button variant="ghost" size="sm" className="term-commands" onClick={() => openCommands('header')}><Zap data-icon="inline-start"/>Commands</Button>
       {onFullWidth && <Button variant="ghost" size="icon-sm" onClick={onFullWidth} aria-label="Terminal full width" title="Terminal full width"><Maximize2/></Button>}
     </header>
     {data?.windows.length > 1 && <Tabs value={String(win?.index)} onValueChange={(index) => viewName && show(Number(index))} className="shrink-0 border-b bg-background px-2 py-1">
@@ -110,6 +123,7 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
       {conn === '' && <div className="term-banner absolute top-3 left-1/2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded-xl border bg-popover py-1.5 pr-1.5 pl-3 text-xs shadow-lg">{tries > 2 ? 'Can’t reach the terminal server. Retrying…' : 'Reconnecting…'}<Button variant="secondary" size="xs" onClick={() => engine.current?.reconnect()}>Retry now</Button></div>}
       {history && <div className="term-history absolute bottom-3 left-1/2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded-xl border bg-popover py-1.5 pr-1.5 pl-3 text-xs shadow-lg">History · scroll down to return<Button variant="secondary" size="xs" onClick={() => engine.current?.exitHistory()}>Exit</Button></div>}
     </div>
-    <KeyBar engine={engine} mods={mods}/>
+    <KeyBar engine={engine} mods={mods} onCommands={() => openCommands('keys')}/>
+    <QuickCommands open={!!commands} onClose={() => setCommands('')} phone={commands === 'keys'} quick={quick} load={load} onType={type}/>
   </section>;
 }

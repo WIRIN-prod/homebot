@@ -1168,6 +1168,24 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     }
     send(res, 200, {});
   });
+  // quick commands: your own, and those of the project a chat or terminal is in (by name, else by folder)
+  get('/api/quick', 'see', async ({ res, url, me, who }) => {
+    const mine = await me(), seen = workspace.projects().filter(mine.seeProject), cwd = url.searchParams.get('cwd') || '';
+    const p = seen.find((x) => x.id === url.searchParams.get('project'))
+      || seen.filter((x) => x.cwd && cwd && within(path.resolve(cwd), path.resolve(x.cwd))).sort((a, b) => b.cwd.length - a.cwd.length)[0];
+    send(res, 200, { mine: workspace.quickOf(who?.user), project: p ? { id: p.id, label: p.label, commands: p.commands || [], canEdit: mine.useProject(p) } : null });
+  });
+  post('/api/quick', 'chat', async ({ res, me, who, input }) => {
+    const b = await input();
+    if (b.project) {
+      const mine = await me(), p = workspace.projects().find((x) => x.id === b.project && mine.seeProject(x));
+      if (!p) throw fail(404, 'No such project.');
+      if (!mine.useProject(p)) throw fail(403, `You may not change the project ${p.label}.`);
+    }
+    if (b.remove) workspace.removeQuick({ user: who?.user, project: b.project, id: b.remove });
+    else workspace.saveQuick({ user: who?.user, project: b.project, id: b.id, label: b.label, kind: b.kind, text: b.text });
+    send(res, 200, {});
+  });
   post('/api/sessions', 'chat', async ({ res, me, who, input }) => {
     let b = await input();
     if (b.chat && !CHAT_RE.test(b.chat)) throw fail(400, 'Bad request.');

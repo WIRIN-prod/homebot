@@ -3,12 +3,23 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { QUICK_MAX, quickProblem } from '../lib/quick.js';
 import { CHAT_RE, EFFORT_RE, fail, isFolder, modeFits, MODEL_RE } from './check.js';
 
 const ID_RE = /^[\w.-]{1,64}$/;
 const LABELS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' };
+// a saved list of quick commands with one added, or changed when it names one
+function withQuick(list, { id, label, kind, text }) {
+  const wrong = quickProblem({ label, kind, text });
+  if (wrong) throw fail(400, wrong);
+  if (id && !list.some((c) => c.id === id)) throw fail(404, 'That command is not there any more.');
+  if (!id && list.length >= QUICK_MAX) throw fail(400, `A list holds at most ${QUICK_MAX}. Remove one first.`);
+  const made = { id: id || `q_${crypto.randomBytes(5).toString('hex')}`, label: label.trim(), kind, text };
+  return id ? list.map((c) => (c.id === id ? made : c)) : [...list, made];
+}
+const withoutQuick = (list, id) => { if (!list.some((c) => c.id === id)) throw fail(404, 'That command is not there any more.'); return list.filter((c) => c.id !== id); };
 const title = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
-export const asStored = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.test ? { test: p.test.trim() } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}), ...(p.by ? { by: p.by } : {}), ...(p.team ? { team: p.team } : {}) });
+export const asStored = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.test ? { test: p.test.trim() } : {}), ...(p.commands?.length ? { commands: p.commands } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}), ...(p.by ? { by: p.by } : {}), ...(p.team ? { team: p.team } : {}) });
 // where the app runs is a link you will be sent to, so only a web address
 const webAddress = (s) => { try { return ['http:', 'https:'].includes(new URL(s).protocol) && s.length <= 300; } catch { return false; } };
 // sent when the limit has reset: the conversation is still there, so it carries on rather than starting over
@@ -17,7 +28,8 @@ const TRIES = 10;
 // the chats that set up a workflow or a new ticket have only the tools for that
 const kindOf = (s) => (s.workflow ? { kind: 'workflow' } : s.newTicket ? { kind: 'ticket' } : {});
 export const wellFormed = (p) => p && typeof p.id === 'string' && ID_RE.test(p.id) && typeof p.label === 'string' && p.label.trim() && p.label.trim().length <= 40
-  && (!p.app || webAddress(p.app)) && (!p.build || (typeof p.build === 'string' && p.build.length <= 300)) && (!p.test || (typeof p.test === 'string' && p.test.length <= 500 && !/[\r\n]/.test(p.test)));
+  && (!p.app || webAddress(p.app)) && (!p.build || (typeof p.build === 'string' && p.build.length <= 300)) && (!p.test || (typeof p.test === 'string' && p.test.length <= 500 && !/[\r\n]/.test(p.test)))
+  && (!p.commands || (Array.isArray(p.commands) && p.commands.length <= QUICK_MAX && p.commands.every((c) => c && typeof c.id === 'string' && !quickProblem(c))));
 
 function read(file, seed) {
   let text;
@@ -330,12 +342,13 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       for (const sc of state.schedules) if (sc.by === user && sc.off) { delete sc.failed; delete sc.off; delete sc.error; sc.tries = 0; }
       save();
     },
-    owned: (user) => [...state.sessions, ...state.schedules, ...state.projects.filter((p) => !p.team)].filter((x) => x.by === user).length,
+    owned: (user) => api.quickOf(user).length + [...state.sessions, ...state.schedules, ...state.projects.filter((p) => !p.team)].filter((x) => x.by === user).length,
     handOver(user, to) {
       // another person's instructions never run as the new owner by themselves
       for (const sc of state.schedules) if (sc.by === user) { delete sc.off; Object.assign(sc, { failed: true, mode: 'ask', error: 'Handed over to you. Check it, then cancel it and schedule it again if you want it.' }); }
       for (const x of [...state.sessions, ...state.schedules, ...state.projects]) if (x.by === user) x.by = to;
       for (const x of Object.values(state.retired || {})) if (x.by === user) x.by = to;
+      if (state.quick?.[user]) { state.quick[to] = [...api.quickOf(to), ...state.quick[user]]; delete state.quick[user]; }
       for (const [chat, owner] of chats) if (owner.by === user) keepOwner({ ...owner, by: to, chat, provider: chat.split(':')[0], cwd: '', name: '' }, user);
       save();
     },
@@ -346,6 +359,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       for (const id of state.sessions.filter((x) => theirs(x) || gone.includes(x.chat)).map((x) => x.id)) if (state.sessions.some((x) => x.id === id)) api.closeSession(id);
       state.schedules = state.schedules.filter((x) => !(projects.has(x.project) || (user && x.by === user) || gone.includes(x.chat)));
       state.projects = state.projects.filter((p) => !projects.has(p.id));
+      if (user) delete state.quick?.[user];
       for (const s of state.sessions) if (projects.has(s.project)) s.project = '';
       for (const [chat, owner] of chats) if (theirs(owner) || gone.includes(chat)) { chats.delete(chat); recorded.delete(chat); }
       save();
@@ -367,7 +381,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       for (const p of Array.isArray(list) ? list : []) owned.set(p?.by, (owned.get(p?.by) || 0) + 1);
       if (!Array.isArray(list) || Math.max(0, ...owned.values()) > 200 || !list.every(wellFormed)) throw fail(400, 'Give each project a name of up to 40 characters, and a web address for its app.');
       if (new Set(list.map((p) => p.id)).size !== list.length) throw fail(400, 'Two projects share an id.');
-      const next = list.map(asStored);
+      // quick commands change only through their own route, so a screen's old copy of the list cannot undo them
+      const next = list.map((p) => asStored({ ...p, commands: state.projects.find((o) => o.id === p.id)?.commands }));
       // an unchanged folder may have vanished since; only new or changed ones must exist
       for (const p of next) if (p.cwd && state.projects.find((o) => o.id === p.id)?.cwd !== p.cwd && !there(p.cwd)) throw fail(400, `That folder does not exist: ${p.cwd}`);
       // a removed project's workspace, tickets and pipelines stay, so its id is only for whose it was
@@ -385,6 +400,19 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       save();
       // who leads a chat's project may read it: kept with the chat, so said again when a project changes team
       for (const s of state.sessions) if (teams.get(s.project) !== projectOf(s.project)?.team) keepOwner(s);
+    },
+    // quick commands: a project's stay on its record, a person's own (no project) are theirs alone
+    quickOf: (user) => state.quick?.[user || ''] || [],
+    saveQuick({ user, project: id, ...entry }) { api.changeQuick(user, id, (list) => withQuick(list, entry)); },
+    removeQuick({ user, project: id, id: entry }) { api.changeQuick(user, id, (list) => withoutQuick(list, entry)); },
+    changeQuick(user, id, change) {
+      if (id) {
+        const p = projectOf(id);
+        if (!p) throw fail(404, 'No such project.');
+        p.commands = change(p.commands || []);
+        if (!p.commands.length) delete p.commands;
+      } else (state.quick ||= {})[user || ''] = change(api.quickOf(user));
+      save();
     },
     createSession({ provider, cwd, project: id, name, mode = 'ask', model = '', effort = '', ticket = '', workflow = '', newTicket = '', setup = null, by = '' }) {
       if (!hub.providers.includes(provider)) throw fail(400, 'Unknown agent.');

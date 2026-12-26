@@ -11,6 +11,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { agentApi, fileName, joinOutside, noImages, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
 import { keepDraft, readDraft } from '../../lib/drafts';
 import { ModelMenu, SettingsControls } from './agent-settings';
+import { useQuick } from './quick-commands';
 
 // Homebot does these itself, so it offers them itself
 const HOMEBOT = [
@@ -27,6 +28,9 @@ const withOurs = (commands, provider) => {
   const ours = HOMEBOT.filter((c) => (!c.only || c.only.includes(provider)) && c.not !== provider);
   return [...ours, ...commands.filter((c) => !ours.some((o) => o.name === c.name))];
 };
+
+// saved messages lead a bare /, and follow the commands once a name is being typed, so Enter still completes that
+const inOrder = (messages, commands, bare) => (bare ? [...messages, ...commands] : [...commands, ...messages]);
 
 // the / command or @ file being typed at the cursor
 function typing(text, caret, provider) {
@@ -79,6 +83,12 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
   }
 
   const token = typing(text, caret, provider);
+  // saved messages, asked for afresh each time a / command is started
+  const saved = useQuick(cwd, session.project);
+  const slash = token?.kind === 'command' && token.query.startsWith('/');
+  useEffect(() => { if (slash) saved.load().catch(() => {}); }, [slash, cwd, session.project]);
+  const messages = slash ? saved.all.filter((c) => c.kind === 'chat' && c.label.toLowerCase().includes(token.query.slice(1).toLowerCase()))
+    .map((c) => ({ key: c.id, insert: c.text, name: c.label, description: c.text })) : [];
   const tokenKey = token ? `${token.kind}:${token.query}` : '';
   useEffect(() => {
     setPicked(0);
@@ -90,8 +100,8 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
   }, [tokenKey, cwd]);
   const suggestions = !token || dismissed === tokenKey ? []
     : token.kind === 'file' ? found.map((f) => ({ insert: `@${f} `, name: f }))
-    : withOurs(catalog?.commands || [], provider).filter((c) => [c.name.slice(1), ...(c.aliases || [])].some((n) => n.toLowerCase().includes(token.query.slice(1).toLowerCase())))
-      .sort((a, b) => Number(!a.name.slice(1).startsWith(token.query.slice(1))) - Number(!b.name.slice(1).startsWith(token.query.slice(1)))).slice(0, 8);
+    : inOrder(messages, withOurs(catalog?.commands || [], provider).filter((c) => [c.name.slice(1), ...(c.aliases || [])].some((n) => n.toLowerCase().includes(token.query.slice(1).toLowerCase())))
+      .sort((a, b) => Number(!a.name.slice(1).startsWith(token.query.slice(1))) - Number(!b.name.slice(1).startsWith(token.query.slice(1)))).slice(0, 8), token.query === '/');
 
   function accept(suggestion) {
     const next = text.slice(0, token.start) + suggestion.insert + text.slice(caret);
@@ -137,7 +147,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
   const shell = /^!/.test(text); // `!command` runs in the terminal, so the box says so
   return <div className="composer flex flex-col gap-2" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); attach(e.dataTransfer.files); }}>
     {suggestions.length > 0 && <div className="suggestions flex max-h-56 flex-col overflow-auto rounded-xl border bg-popover p-1 shadow-lg" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
-      {suggestions.map((s, i) => <Button key={s.insert} variant="ghost" size="sm" role="option" aria-selected={i === picked} className={cn('h-auto shrink-0 justify-start gap-2 py-1.5 text-left', i === picked && 'bg-muted')}
+      {suggestions.map((s, i) => <Button key={s.key || s.insert} variant="ghost" size="sm" role="option" aria-selected={i === picked} className={cn('h-auto shrink-0 justify-start gap-2 py-1.5 text-left', i === picked && 'bg-muted')}
         onMouseDown={(e) => e.preventDefault()} onClick={() => accept(s)}>
         <span className="shrink-0 font-mono text-xs text-link">{s.name}</span>{s.hint && <span className="max-w-32 shrink-0 truncate font-mono text-xs text-muted-foreground">{s.hint}</span>}{s.description && <span className="truncate text-xs font-normal text-muted-foreground">{s.description}</span>}
       </Button>)}

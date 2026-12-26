@@ -197,6 +197,7 @@ pre code.hljs { padding: 0; background: transparent; }
 }
 /* extra keys for touch keyboards; a mouse and keyboard don't need them */
 @media (hover: hover) and (pointer: fine) { .term-keys { display: none; } }
+@media not all and (hover: hover) and (pointer: fine) { .term-commands { display: none; } }
 
 /* on a phone the lists are a whole screen, not a drawer over part of one */
 [data-mobile="true"][data-sidebar="sidebar"] { width: 100% !important; max-width: none; }

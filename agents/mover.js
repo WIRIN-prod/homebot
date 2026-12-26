@@ -70,10 +70,13 @@ const BOARD_FILES = [{
 export const FILES = [{
   name: 'workspace.json',
   tables: ['projects', 'open_chats', 'schedules', 'settings'],
-  rows: ({ projects, sessions, schedules = [], limits, retired }) => ({ projects: projects.map((p, n) => rowOf(p, n)), open_chats: sessions.map((s, n) => rowOf(s, n)), schedules: schedules.map((s, n) => rowOf(s, n)), settings: [...(limits ? [rowOf(limits, 0, 'limits')] : []), ...(retired ? [rowOf({ retired }, 1, 'retired')] : [])] }),
+  rows: ({ projects, sessions, schedules = [], limits, retired, quick = {} }) => ({ projects: projects.map((p, n) => rowOf(p, n)), open_chats: sessions.map((s, n) => rowOf(s, n)), schedules: schedules.map((s, n) => rowOf(s, n)), settings: [...(limits ? [rowOf(limits, 0, 'limits')] : []), ...(retired ? [rowOf({ retired }, 1, 'retired')] : []),
+    // each person's own quick commands
+    ...Object.entries(quick).map(([by, commands], n) => rowOf({ by, commands }, 2 + n, `quick:${by}`))] }),
   json: ({ projects, open_chats, schedules, settings }) => {
-    const all = ordered(settings), limits = all.find((s) => !s.retired), retired = all.find((s) => s.retired)?.retired;
-    return { projects: ordered(projects), sessions: ordered(open_chats), schedules: ordered(schedules), ...(limits ? { limits } : {}), ...(retired ? { retired } : {}) };
+    const all = ordered(settings), limits = all.find((s) => !s.retired && !s.commands), retired = all.find((s) => s.retired)?.retired;
+    const quick = all.filter((s) => s.commands).map((s) => [s.by, s.commands]);
+    return { projects: ordered(projects), sessions: ordered(open_chats), schedules: ordered(schedules), ...(limits ? { limits } : {}), ...(retired ? { retired } : {}), ...(quick.length ? { quick: Object.fromEntries(quick) } : {}) };
   },
 }, ...BOARD_FILES];
 
