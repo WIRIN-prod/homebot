@@ -24,7 +24,7 @@ async function open(extra) {
 const post = (page, path, body, method = 'POST') => page.evaluate(([p, b, m]) => fetch(p, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }).then((r) => r.status), [path, body, method]);
 const check = async (name, fn) => { await fn(); console.log('ok -', name); };
 const screen = (page) => page.locator('.xterm-rows').innerText();
-const typed = (page) => page.waitForFunction(() => document.querySelector('.xterm-rows')?.innerText.includes('touch quick-ran'));
+const typed = (page) => page.waitForFunction(() => document.querySelector('.xterm-rows')?.innerText.replace(/\n/g, '').includes('touch quick-ran'));
 const add = async (page, label, text, kind) => {
   const dialog = page.getByRole('dialog', { name: 'Quick commands' });
   await dialog.getByRole('button', { name: 'Add command' }).click();
@@ -43,7 +43,7 @@ try {
 
   await check('desktop: a command is saved from the pane header, and a tap types it without running it', async () => {
     await desk.goto(`${BASE}/?term=quick`); await desk.locator('.xterm').waitFor();
-    await desk.getByRole('button', { name: 'Commands' }).click();
+    await desk.getByRole('button', { name: 'Commands', exact: true }).click();
     await add(desk, 'Mark', 'touch quick-ran');
     await add(desk, 'Ask', 'Summarise what changed', 'Chat message');
     await desk.screenshot({ path: `${SHOTS}/quick-desktop.png` });
@@ -60,7 +60,7 @@ try {
     await phone.goto(`${BASE}/?term=quick`); await phone.locator('.xterm').waitFor();
     await phone.waitForTimeout(1000);
     await desk.keyboard.press('Control+l');
-    await phone.waitForFunction(() => !document.querySelector('.xterm-rows').innerText.includes('touch quick-ran'));
+    await phone.waitForFunction(() => !document.querySelector('.xterm-rows').innerText.replace(/\n/g, '').includes('touch quick-ran'));
     assert.equal(await phone.getByRole('button', { name: 'Commands', exact: true }).isVisible(), false, 'no second button on a phone');
     assert.equal(await phone.locator('.term-keys button').first().getAttribute('aria-label'), 'Quick commands');
     await phone.locator('.term-host').tap();
@@ -89,7 +89,7 @@ try {
 
   await check('edit and remove from the same list', async () => {
     await desk.goto(`${BASE}/?term=quick`); await desk.locator('.xterm').waitFor();
-    await desk.getByRole('button', { name: 'Commands' }).click();
+    await desk.getByRole('button', { name: 'Commands', exact: true }).click();
     const dialog = desk.getByRole('dialog', { name: 'Quick commands' });
     await dialog.getByRole('button', { name: 'Edit Mark' }).click();
     await dialog.getByLabel('Label').fill('Marker');

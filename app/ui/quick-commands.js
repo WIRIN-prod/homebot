@@ -26,7 +26,7 @@ export default function QuickCommands({ open, onClose, phone, quick, load, onTyp
   const [sure, setSure] = useState(''); // the id whose remove was tapped once
   const [Root, Content, Header, Title, Description] = phone ? [Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription] : [Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription];
   const close = () => { setForm(null); setError(''); setSure(''); onClose(); };
-  const change = (body) => agentApi('quick', body).then(load).then(() => { setForm(null); setError(''); setSure(''); }, (e) => setError(e.message));
+  const change = (body) => agentApi('quick', body).then(load).then(() => { setForm(null); setError(''); }, (e) => setError(e.message));
   const set = (field) => (value) => setForm((f) => ({ ...f, [field]: value }));
   function save(e) {
     e.preventDefault();
