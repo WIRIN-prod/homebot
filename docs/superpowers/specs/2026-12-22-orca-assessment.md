@@ -1,20 +1,20 @@
 # Orca compared with Homebot
 
-Ticket #58, 2026-12-22. An assessment only: nothing here is built. Each item in [the list](#what-to-add-in-order) can be pasted into a new ticket.
+Ticket #58, 2026-12-22. An assessment only, as written. **All seven items in [the list](#what-to-add-in-order) were built in epic #153 (2026-12-27)**, with a second look, [Graphite](2026-12-26-orca-look-design.md), and shared motion rules besides; [the guide](../../guide.md) says how each works. The comparison below describes Homebot as it was before.
 
 ## Short answer
 
 Orca is a desktop app for running many coding agents in git worktrees, with phone apps and remote servers. Homebot already covers much of the same ground for one private server, and its board goes further than Orca's experimental orchestration as a hands-off path from a request to a pull request. The gaps worth closing are at the two ends of that path: what happens **after** the pull request (failing checks, review comments), and **around** the worktree (setting it up, removing it, seeing at a glance what is waiting).
 
-| # | Add | Points |
-|---|---|---|
-| 1 | Send a finished ticket back: failing checks, PR comments, your notes | 8 |
-| 2 | Review a ticket's changes on the ticket | 3 |
-| 3 | One "Needs you" and "Finished" list for chats and tickets, on both sizes | 5 |
-| 4 | Remove worktrees that are done with | 3 |
-| 5 | Set up a new worktree: copy chosen ignored files, run a setup command | 5 |
-| 6 | Quick commands shared by phone and desktop | 3 |
-| 7 | Scheduled messages: a check before the run, weekly and weekday repeats | 3 |
+| # | Add | Points | Built |
+|---|---|---|---|
+| 1 | Send a finished ticket back: failing checks, PR comments, your notes | 8 | #177 |
+| 2 | Review a ticket's changes on the ticket | 3 | #176 |
+| 3 | One "Needs you" and "Finished" list for chats and tickets, on both sizes | 5 | #175 |
+| 4 | Remove worktrees that are done with | 3 | #178 |
+| 5 | Set up a new worktree: copy chosen ignored files, run a setup command | 5 | #179 |
+| 6 | Quick commands shared by phone and desktop | 3 | #180 |
+| 7 | Scheduled messages: a check before the run, weekly and weekday repeats | 3 | #181 |
 
 ## How this was checked
 
@@ -94,6 +94,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 
 ### 1. Send a finished ticket back (8 points)
 
+**Built** in #177.
+
 **Value.** Today a run ends at the pull request. If a check fails on GitHub or a reviewer comments, you carry the text into a new chat or ticket yourself.
 
 **Smallest scope.** On a ticket with an open pull request, **Send back** shows the failing checks and unresolved review comments, each with a tick box, plus a box for your own words. Sending reopens the run at Implement in the same worktree, then Review and Publish as usual, so the same pull request is updated. Only by your press; nothing is sent automatically. Failing check names and links first; job logs can come later.
@@ -110,6 +112,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 
 ### 2. Review a ticket's changes on the ticket (3 points)
 
+**Built** in #176.
+
 **Value.** The ticket shows reports but not the code. To read the diff you leave for GitHub.
 
 **Smallest scope.** A **Changes** button on a ticket with a branch opens the existing review sheet on its worktree, "whole branch" first. Read and comment only: no commit or push buttons here. Comments go into item 1's box, or, on a failed or stopped ticket, into **Continue**'s advice. Before item 1, a finished ticket is read-only.
@@ -124,6 +128,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 
 ### 3. One "Needs you" and "Finished" list (5 points)
 
+**Built** in #175.
+
 **Value.** Home on the desktop shows what is waiting or running but not what finished and is unread. The phone's Overview shows finished chats. Neither lists tickets. You have to look in two or three places.
 
 **Smallest scope.** One component used by both Home and Overview: **Needs you** (chats, tickets, terminals) and **Finished** (chats and tickets from the last day, unread ones bold until opened). Status dots for running, finished and failed gain different shapes. App notices are kept only in memory, in `agents/notices.js` (the last 50, lost on a restart), so a list could be built from them but would not survive a restart. They stay out: they are messages from apps, not agent work waiting on you or finished, and apps already have run history (guide, Apps).
@@ -137,6 +143,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 **Done when.** The same rows appear on both sizes, a finished ticket shows there, and opening it clears its unread mark.
 
 ### 4. Remove worktrees that are done with (3 points)
+
+**Built** in #178.
 
 **Value.** Every ticket and "Own branch" chat leaves a full folder, often with `node_modules`, on the server.
 
@@ -154,6 +162,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 
 ### 5. Set up a new worktree (5 points)
 
+**Built** in #179.
+
 **Value.** A fresh worktree has no local config and no dependencies, so a step can spend turns installing, or fail its tests for no real reason.
 
 **Smallest scope.** Two fields in **Edit project**, beside the test command: **Files to copy** (literal paths, only ones git ignores) and **Setup command**, run once after the worktree is made and before the first step. A failure stops the run with its output.
@@ -170,6 +180,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 
 ### 6. Quick commands (3 points)
 
+**Built** in #180.
+
 **Value.** Typing `docker compose logs -f reader` on a phone keyboard is slow.
 
 **Smallest scope.** A saved list, per project or for all, of a label and a command or a chat message. In a terminal it is **typed without Enter**; in a chat it goes into the message box. Kept on the server, so phone and desktop share it.
@@ -185,6 +197,8 @@ Points use the board's scale and are rough. Order is by value to a one-person ho
 **Done when.** A command saved on the desktop is one tap away in a terminal on the phone.
 
 ### 7. Better scheduled messages (3 points)
+
+**Built** in #181.
 
 **Value.** "Every morning, triage new issues" spends usage even on mornings with none.
 

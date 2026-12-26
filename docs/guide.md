@@ -12,7 +12,7 @@ A self-hosted web OS for your home server: browse your files, chat with Claude C
 
 **Install and upgrade:** [Install](#install) · [Upgrade a one-person Homebot](#upgrade-a-one-person-homebot) · [Getting back in when locked out](#getting-back-in-when-locked-out) · [HTTPS setup](#https-setup) · [Backups and updates](#backups-and-updates)
 
-**User guide:** [Your account](#your-account) · [Files](#files) · [Chats](#chats) · [OpenCode: your own key or model](#opencode-your-own-key-or-model) · [Terminal](#terminal) · [Apps](#apps) · [Board](#board) · [Pipelines](#pipelines) · [Android](#android) · [Supported previews](#supported-previews)
+**User guide:** [Your account](#your-account) · [Look and motion](#look-and-motion) · [Needs you and Finished](#needs-you-and-finished) · [Files](#files) · [Chats](#chats) · [OpenCode: your own key or model](#opencode-your-own-key-or-model) · [Terminal](#terminal) · [Apps](#apps) · [Board](#board) · [Pipelines](#pipelines) · [Android](#android) · [Supported previews](#supported-previews)
 
 **Admin guide:** [Admin](#admin) · [Workspaces](#workspaces) · [Export, deletion and retention](#export-deletion-and-retention) · [Waiting in line](#waiting-in-line) · [Health, metrics and alerts](#health-metrics-and-alerts) · [Tracing](#tracing) · [Security notes](#security-notes)
 
@@ -250,13 +250,31 @@ It checks that Homebot is healthy, waits for working chats as a deploy does (`--
 
 the same **Account** screen changes your name and password (which signs out your other sessions) and lists where you are signed in, with **End** for one and **End all others**.
 
+## Look and motion
+
+Homebot has two looks: **VS Code** (the default) and **Graphite**, with neutral greys, near-black or near-white main buttons and colour kept mostly for state. Each comes in light and dark, which you still switch on its own. The layout is the same in both.
+
+- **Choose it:** on a computer, the gear at the bottom of the left rail → **Look: VS Code** (press to switch); on a phone, **Settings** → **Appearance** → **Look**. Each device keeps its own choice.
+- The look covers the terminal (light in Graphite light), code, diagrams, the live view and the phone browser's bar.
+- **Motion** is the same in both looks. If your device asks for reduced motion, nothing moves.
+
+## Needs you and Finished
+
+Home on a computer and **Overview** on a phone show the same list:
+
+- **Needs you:** chats, tickets and terminals waiting for you, with their answer buttons. A stopped or failed ticket stays here while its card is in **Needs you** on the board.
+- **Finished:** chats and tickets that finished in the last day, newest first, **bold until you open them**. Which ones you have opened is kept per device. Settled, snoozed and queued chats are left out, and a restart of the agent service forgets which chats finished.
+- **Running:** what is at work now.
+
+Home also shows **Recent chats**; the phone shows **Idle**. The state is a shape as well as a colour: an open ring is running, a diamond is asking, a tick is finished, a cross is failed.
+
 ## Files
 
 - Browse folders on demand and search names across the mounted library.
 - Read Markdown with tables, task lists, local images, links, syntax-highlighted code blocks, and Mermaid diagrams.
 - Read common source and configuration files with syntax highlighting; preview images, PDFs, HTML, CSV/TSV, audio, and video in their native viewers.
 - Browse other file types and download them even when the browser cannot render them natively.
-- Copy or download files, switch between VS Code-style dark (the default) and light themes, and revisit recently opened files.
+- Copy or download files, switch between dark (the default) and light in either [look](#look-and-motion), and revisit recently opened files.
 - Sign in with your own account before anything can be read.
 - The file browser only reads: it cannot write or delete. The terminal can. In [workspaces](#workspaces) it shows your workspace’s home; with the host workspace, the folder `DOCS_DIR` names on the server (`/` shows the whole server, keys and `.env` files that your user can read included).
 - Paths are checked against the library root, and links through symlinks outside that root are rejected.
@@ -269,7 +287,7 @@ Talk to Claude Code, Codex and [OpenCode](#opencode-your-own-key-or-model) as ch
 - **A project in git** shows, on its row on Home (on a phone, at the top of the project's page), its branch, its main branch, how many commits it is ahead of and behind the main branch (and, named apart, its own remote copy), what is not committed, and its open pull requests on GitHub as links (up to 20, drafts marked). The pull requests are read when the project is shown and when you come back to the page. If GitHub cannot be asked (such as `gh` not signed in), it says they could not be read. A folder without git shows nothing extra.
 - **Sessions** (Claude, Codex, OpenCode or terminal) are opened in a project or a folder and stay until you close them. A chat's agent keeps running meanwhile.
 - **History** holds past conversations from all agents; any of them can be reopened as a session.
-- **On a phone** the tabs at the bottom are **Overview**, **Projects**, **Board**, **Apps** and **Settings** (swipe to move between them); the app opens on **Projects**. **Overview** shows what is left of your plans, then every open session under **Needs you**, **Working** and **Idle** (finished, settled and snoozed chats are idle): chats, terminals, the working chats of running tickets, and tickets that wait for you. Tap one to open it. A project's page has a box at the bottom that starts a chat in its folder: pick the agent from the list, then its model, effort and permissions, before you send. The same list has **Terminal**, which opens one in the project's folder straight away.
+- **On a phone** the tabs at the bottom are **Overview**, **Projects**, **Board**, **Apps** and **Settings** (swipe to move between them); the app opens on **Projects**. **Overview** shows what is left of your plans, then the [Needs you, Finished and Running](#needs-you-and-finished) list, **Idle** and **Scheduled**. Tap a row to open it. A project's page has a box at the bottom that starts a chat in its folder: pick the agent from the list, then its model, effort and permissions, before you send. The same list has **Terminal**, which opens one in the project's folder straight away.
 - **Composer:** model, effort and permissions (Auto is for Claude, which checks what it runs, and OpenCode, which [does not](#opencode-your-own-key-or-model); Codex has no Auto), `/` commands, `@` files, attachments, and messages queued while a reply runs. A changed setting applies from the next message; a permission mode also reaches the reply under way (Codex is stopped when it is tightened).
 - **Unsent text stays:** what you type in a chat's message box (the side chat and the Board's chats too) is kept for that chat when you go to another page or reload, until you send it or close the chat. It is kept in this browser only.
 - **Chat menu:** context and compact, MCP servers, changes in the folder (git), fork, side chat, and **Restart**, which reloads skills, plugins, MCP servers and settings.
@@ -288,6 +306,35 @@ A small service on the host (`agents/`) runs the agents, each in its owner’s [
 - Close a conversation in the terminal before continuing it in a chat.
 - **Database:** accounts live in Postgres. The service updates the tables itself at start, and connects as its own user, `homebot_app`, which it makes. With `DATABASE_URL` set, new and changed chats are copied into Postgres a few minutes after they go quiet, so they open without re-reading their files. A chat whose file Claude later deletes stays in History, read-only. The copy holds everything said in your chats, secrets included; it listens on this machine only and is not backed up. Without it, or when it is down, chats are read from the agents' files, and nothing to do with accounts works.
 - Claude: SDK use with a Claude plan signed in on your own machine is billed as Anthropic's help pages describe, and that can change. Do not offer your plan to other people; anyone else running this should use their own sign-in or API key, within Anthropic's terms.
+
+### Scheduled messages
+
+**Run later** (on a project on Home; on a phone, under **Scheduled** on Overview) sends a message at a time you choose, to the project's latest chat or a new one. **Repeat** is **Once**, **Every day**, **Weekdays** or **Every week**. Weekday and weekly messages keep their time of day when the clocks change, and a weekday message never goes out on a weekend: it waits for Monday.
+
+**Check command (optional)** saves usage when there is nothing to do. Just before sending, it runs in the project's folder; only if it succeeds (exit code 0) is the message sent. If it fails, or takes more than 60 seconds, that run is skipped and the list says **Skipped**, when and why. Its output is not shown. It runs unattended with your rights and without Homebot's own keys, so only someone who may use terminals can set one.
+
+The list under **Scheduled** shows what is waiting; its **✕** cancels one.
+
+### Worktrees
+
+A ticket, and a chat started with **Own branch**, each work in a git worktree: a folder of its own beside the project (`<project>-worktrees/`), on a `homebot/…` branch.
+
+**Set up a new one:** a fresh worktree has no local settings and no installed dependencies. In the project's **Edit project** form:
+
+- **Files to copy:** one path per line, from the project's folder, such as `.env`. Only files git ignores are copied, never over a file the branch already has. Links are not followed or copied, and 1 GB is the limit.
+- **Setup command:** such as `npm ci`, run once in the new folder, before any work there. It has 15 minutes, your rights and none of Homebot's own keys.
+
+Both are empty unless you fill them in, and are kept by Homebot, never read from the repository. **Copied files may hold secrets, and every agent working in the new folder can read them** (and so can whoever may open that folder). Copy only what the work needs.
+
+If setting up fails, a ticket stops with the end of the output in the step's report, and **Continue** tries again; for a chat, the half-made folder and its branch are removed (unless the command changed tracked files). Links inside a copied folder are skipped, so a copied `node_modules` does not work: install with the setup command instead.
+
+**Remove one:** a project's **⋯** menu → **Worktrees** (on a phone, open the project first) lists each one, its size, and either **Remove** or why it stays. Removing deletes the folder and keeps the branch. It is refused while:
+
+- anything is uncommitted or untracked, or a commit is neither pushed nor in the main branch;
+- a project, chat, terminal or running ticket uses it, or its ticket is not finished, or its pull request is still open;
+- Homebot cannot check one of these.
+
+**Ignored files** (a copied `.env`, local data, `node_modules/`) are deleted for good with the folder, so they are listed before you confirm. Nothing is removed by itself. A program started outside tmux and running in the folder is not noticed.
 
 ### Subagents and the session panel
 
@@ -382,6 +429,16 @@ Homebot also runs terminals on the server, through a tmuxlab server (`tmuxlab/` 
 - Notices when an agent needs you or finishes, when a used-up limit is back, when a ticket is done, when an app run fails and when an app has something to tell you. The bell turns them all off; Settings (on a phone, Settings → Notifications) also has a switch for each kind: **Finished**, **Needs you**, **Usage restored**, **Ticket done** and **Apps**. All are on by default, and each device keeps its own choice. The browser can show them while you are in another tab. In a browser nothing arrives once the page is closed; the Android app keeps telling you (except about agents in terminals) until you tap **Disconnect** on its "Homebot is connected" notification.
 - **Tabs** for the sessions you have open (Alt+1–9, Alt+[ and Alt+]), and for the windows of a session.
 - On phones, a key bar under the terminal adds Esc, Tab, Ctrl, Alt, arrows, Paste and more. Ctrl and Alt apply to the next key you type.
+
+### Quick commands
+
+Commands you type often, saved on the server, so phone and computer share them.
+
+- Open them with **Commands** above a terminal, or on a phone with the **⚡** key at the start of the key bar. Add, edit and remove them there.
+- **A tap types the command and does not press Enter**, so you can read or change it first. A terminal command is one line without control characters.
+- A command is for **This project** (seen by everyone who sees the project, changed by whoever may change it) or for **All my projects** (only yours).
+- A **Chat message** can be saved there too; type `/` in a chat to find it, and it goes into the message box, unsent.
+- Up to 30 in each list. **Do not store passwords or keys in them.**
 
 **Your account opens everything.** Whoever signs in can run commands as the user who runs tmuxlab, not just read the library.
 Sessions end after 14 days, or 7 without use, and signing out ends one at once, along with every app opened from it.
@@ -593,6 +650,9 @@ The **Board** (its own button in the rail, its own tab on the phone) is a softwa
 - **Everything is a setting.** **Board settings** changes the columns (name, kind, order, a limit on how many sessions work there at once, and whether the AI picks up what lands in a To-do or Backlog column), the ticket types (name, colour, which types they go inside, their workflow, whether they have points), the point scale and **Sessions at once**. **Workflows** opens the editor: each step has its own agent, model, effort, permissions, skills and instructions, picked from what its agent offers here (a value no longer offered is shown as such and kept), the column its card sits in, which earlier step it **sends work back to**, and whether it waits for your OK, may ask you questions, and gets a fresh chat for each ticket inside. Drag from a step's right edge to another step to make it wait for the first; steps with nothing between them run at the same time.
 - **A step is a whole agent.** **Advanced** in a step's form sets it up like a chat of its own: **extra instructions** added to its system prompt, **tools it may use without asking** and **tools it may not use** (Claude's tools, an MCP server's tools, or a narrowed one such as `Bash(npm test:*)`; Homebot's own tools, which it reports with, always stay), **only the MCP servers you pick** (by name, from those set up under Settings; off means all of yours), a **turn limit**, whether **your own settings and hooks** load (the project's always do), and **subagents** it may hand work to (name, when to use it, instructions, tools, model). Codex steps show only the extra instructions, which is what Codex takes; OpenCode steps show the extra instructions and the two tool lists, in OpenCode's names (such as `shell(npm test *)`). A step without these runs as before. An MCP server picked by name is the one set up for the ticket's folder; one that is not set up there is left out.
 - **OpenCode steps** start in **Auto**, unless the step only reads: every command runs with your full rights and [nothing checks it](#opencode-your-own-key-or-model). Only your OpenCode deny rules and the step's blocked tools hold it back. What would need a person, such as `sudo`, is refused. A refused key, a spending limit or a provider error shows as the ticket's problem, never as a finished step.
+- **Changes:** a ticket with a branch has a **Changes** button that shows its diff, the whole branch first, without leaving Homebot. There is no commit or push there. Tap a line to comment (**Remove** takes a comment back). On a failed or stopped ticket the comments are added to **Continue**'s note (4,000 characters); on a finished one with an open pull request they go to **Send back**. While it runs, the diff is only for reading.
+- **Send back:** a finished ticket with an open pull request has **Send back**. It lists the failing checks, the unresolved review threads, the reviews that ask for changes and your own notes from **Changes**, with a box for anything else. **Your notes start ticked; everything from GitHub starts unticked**, and only what is ticked goes to the agent, marked as quoted material from others. Read it first: on a public repository anyone can write a comment, and the steps run in Auto. **Send** reads GitHub again and asks you to look again if a ticked item changed. Implement then fixes it, Review checks it, and Publish updates the same pull request. Nothing is ever sent by itself. It needs `gh` signed in and a workflow with a step that sends work back, and is refused for a pull request from a fork or another branch. At most the latest 100 review threads are listed, long text is cut and marked, and a check shows its name and link, not its log.
+- **Its folder:** a ticket's worktree can be [set up and removed](#worktrees). Once removed, the ticket keeps its reports and branch, and says so instead of showing changes; **Send back** is no longer offered.
 - **Merge from Homebot.** An open pull request has **Merge** beside it: on a ticket next to its **Pull request** link, and in a chat's git bar next to **PR #n**. It shows the pull request, the branch it goes into, its checks, its review, whether GitHub says it can merge (and why not), and only the ways the repository allows; **Squash and merge** is chosen when allowed. **Delete the branch afterwards** deletes it on GitHub only; your folder keeps its branch. Nothing happens until you press the button that names the action, such as **Squash and merge into main**. When GitHub refuses (failing checks, a required review, a straight-line history), its own words are shown. A ticket whose pull request was merged, here or on GitHub, says **Merged** and goes to Done: Homebot checks when you open the ticket, and every few minutes for tickets with an open pull request.
 - **Set a workflow up by chat.** Beside the graph (on the phone, the **Chat** tab) is a chat about that workflow (Claude, or OpenCode [where Claude is not set up](#without-claude)). Say what you want; it sees the real models, skills and columns, and each change shows on the graph as a draft with **Undo**. It cannot touch files, run commands or save: only your **Save workflow** keeps a change, and **Discard** goes back to what is saved. Your own edits and the chat's go into the same draft, which is kept until you save or discard it. **New chat** starts the conversation over. These chats do not show in the chat lists or History.
 

@@ -103,7 +103,7 @@ export default function ScheduleDialog({ dialog, projects, latest, ready, onDone
               <ToggleGroupItem value="new" className="aria-pressed:border-sidebar-primary">A new chat</ToggleGroupItem>
             </ToggleGroup>
           </Field>
-          {target === 'new' && <div className="grid grid-cols-2 gap-3">
+          {target === 'new' && <div className="grid gap-3 sm:grid-cols-2">
             <Field>
               <FieldLabel>Agent</FieldLabel>
               <Select value={provider} onValueChange={(next) => { setProvider(next); setMode('ask'); }} items={Object.entries(PROVIDERS).map(([value, label]) => ({ value, label }))}>
@@ -118,7 +118,7 @@ export default function ScheduleDialog({ dialog, projects, latest, ready, onDone
           </div>}
           {target === 'new' && <OpencodeSetup provider={provider} cwd={folders.find((p) => p.id === project)?.cwd}/>}
           <Field><FieldLabel htmlFor="later-text">Message</FieldLabel><Textarea id="later-text" value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={4000} required autoFocus/></Field>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <Field><FieldLabel htmlFor="later-when">When</FieldLabel><Input id="later-when" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} required/></Field>
             <Field>
               <FieldLabel>Repeat</FieldLabel>

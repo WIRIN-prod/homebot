@@ -1,14 +1,13 @@
-// Before/after pictures of the candidate look (docs/superpowers/specs/2026-12-26-orca-look.css), from the real app on the stage.
-// Needs test/stage.sh up. Writes docs/screenshots/orca-look/<screen>-<size>-<light|dark>-<before|after>.png.
+// Pictures of the finished app on the stage, to set beside those from before the epic (#153).
+// Needs test/stage.sh up. Writes docs/screenshots/orca/<screen>-<size>-<light|dark>-<after|graphite>.png: the default look, and Graphite.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const BASE = 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
 const REPO = `${STAGE}/docs/garden-shop`;
-const OUT = new URL('../docs/screenshots/orca-look/', import.meta.url).pathname;
-const CSS = readFileSync(new URL('../docs/superpowers/specs/2026-12-26-orca-look.css', import.meta.url), 'utf8');
+const OUT = new URL('../docs/screenshots/orca/', import.meta.url).pathname;
 mkdirSync(OUT, { recursive: true });
 
 rmSync(REPO, { recursive: true, force: true }); rmSync(`${REPO}-worktrees`, { recursive: true, force: true });
@@ -20,9 +19,9 @@ git('remote', 'add', 'origin', 'https://github.com/example/board-repo.git'); // 
 writeFileSync(`${REPO}/README.md`, '# Garden shop\n\nSeeds and tools.\n');
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
-async function open(viewport, mode, after, extra) {
+async function open(viewport, mode, look, extra) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport, colorScheme: mode, ...extra });
-  await context.addInitScript((m) => localStorage.setItem('homebot-theme', m), mode);
+  await context.addInitScript(([m, l]) => { localStorage.setItem('homebot-theme', m); if (l) localStorage.setItem('homebot-look', l); }, [mode, look]);
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   await page.goto(BASE, { waitUntil: 'networkidle' });
@@ -32,7 +31,7 @@ async function open(viewport, mode, after, extra) {
 const api = (page, path, body) => page.evaluate(([p, b]) => fetch(p, { method: b ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }).then((r) => r.json().catch(() => ({}))), [path, body]);
 
 // something to look at: a chat, a board with a ticket in several columns, and a terminal
-const seed = await open({ width: 1440, height: 900 }, 'dark', false);
+const seed = await open({ width: 1440, height: 900 }, 'dark', '');
 await api(seed, '/agents/api/projects', { projects: [{ id: 'garden', label: 'Garden shop', cwd: REPO }] });
 await seed.goto(`${BASE}/?new=garden`);
 const box = seed.getByRole('textbox', { name: 'Message' });
@@ -58,16 +57,12 @@ const SIZES = { desktop: [{ width: 1440, height: 900 }, {}], phone: [{ width: 39
 const SCREENS = {
   home: (size) => (size === 'phone' ? '/?tab=overview' : '/'), chat: () => `/?s=${chat}`, board: (size) => (size === 'phone' ? '/?tab=board' : '/?app=_tasks'), terminal: () => '/?term=look',
 };
-for (const [size, [viewport, extra]] of Object.entries(SIZES)) for (const mode of ['light', 'dark']) for (const after of [false, true]) {
-  const page = await open(viewport, mode, after, extra);
+for (const [size, [viewport, extra]] of Object.entries(SIZES)) for (const mode of ['light', 'dark']) for (const [name, look] of [['after', ''], ['graphite', 'graphite']]) {
+  const page = await open(viewport, mode, look, extra);
   for (const [screen, path] of Object.entries(SCREENS)) {
     await page.goto(BASE + path(size));
-    if (after) {
-      await page.evaluate(() => { document.documentElement.dataset.look = 'graphite'; });
-      await page.addStyleTag({ content: CSS });
-    }
     await page.waitForTimeout(screen === 'terminal' ? 3000 : 2000);
-    await page.screenshot({ path: `${OUT}${screen}-${size}-${mode}-${after ? 'after' : 'before'}.png`, animations: 'disabled' });
+    await page.screenshot({ path: `${OUT}${screen}-${size}-${mode}-${name}.png`, animations: 'disabled' });
   }
   await page.context().close();
 }

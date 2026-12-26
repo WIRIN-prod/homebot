@@ -6,7 +6,7 @@ Read: [`stablyai/orca`](https://github.com/stablyai/orca) at `67dc64523a5dd3db79
 Paths below are in that repository. Short names: **main.css** = `src/renderer/src/assets/main.css`, **ui/** = `src/renderer/src/components/ui/`.
 
 - Candidate stylesheet: [`2026-12-26-orca-look.css`](2026-12-26-orca-look.css)
-- Pictures: [`../../screenshots/orca-look/`](../../screenshots/orca-look/), named `<screen>-<desktop|phone>-<light|dark>-<before|after>.png`, made by `test/look-shots.mjs`; retaken 2026-12-27 on the app with parts 4 to 10 in it
+- Pictures: [`../../screenshots/orca-look/`](../../screenshots/orca-look/), named `<screen>-<desktop|phone>-<light|dark>-<before|after>.png`, made by `test/look-shots.mjs` as it was then (it now pictures the built app, in [`../../screenshots/orca/`](../../screenshots/orca/)); retaken 2026-12-27 on the app with parts 4 to 10 in it
 
 ## In short
 
