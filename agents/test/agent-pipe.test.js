@@ -42,14 +42,16 @@ test('a process in a workspace: its input and output, what it asks back, and its
   const { open, root } = await workspace(t);
   const asked = [];
   const pipe = await open(async (r) => { asked.push(r); return { status: 200, headers: {}, body: Buffer.from(`answer to ${r.body}`) }; });
+  t.after(() => pipe.close()); // a failure must not leave it open: the run would never end
   const child = pipe.spawn({ cmd: 'claude', env: { SAID: 'there', BACK: '{back}' }, cwd: root });
   await child.started;
   child.stdin.write('echo hi\n');
   assert.equal(await line(child.stdout), 'hi there');
   child.stdin.write('ask /model/x\n');
   assert.equal(await line(child.stdout), '200 answer to question');
-  assert.equal(asked[0].url, '/model/x');
-  assert.equal(asked[0].headers.authorization, 'Bearer pass');
+  const mine = asked.find((r) => r.method === 'POST'); // something on this machine may GET any new port
+  assert.equal(mine.url, '/model/x');
+  assert.equal(mine.headers.authorization, 'Bearer pass');
   // closing ends what it started too
   child.stdin.write('child\n');
   const pid = Number(await line(child.stdout));
@@ -81,7 +83,7 @@ test('a pipe needs the workspace’s key, and runs only the agents, only in the 
 
 test('a workspace reaches the tools with its own chats’ keys, and a model only to ask it, with the shared key added here', async (t) => {
   const seen = [];
-  const provider = http.createServer((req, res) => { seen.push({ url: req.url, headers: req.headers }); res.end('ok'); }).listen(0, '127.0.0.1');
+  const provider = http.createServer((req, res) => { if (req.method === 'POST') seen.push({ url: req.url, headers: req.headers }); res.end('ok'); }).listen(0, '127.0.0.1');
   await new Promise((ok) => provider.once('listening', ok));
   t.after(() => provider.close());
   const at = `http://127.0.0.1:${provider.address().port}`;

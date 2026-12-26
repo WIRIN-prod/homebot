@@ -14,7 +14,8 @@ process.env.AGENTS_STATE = path.join(root, 'state', 'workspace.json'); // where 
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 let n = 0;
 const sleep = (ms = 30) => new Promise((r) => setTimeout(r, ms));
-const until = async (what) => { for (const end = Date.now() + 15_000; ;) { const v = await what(); if (v) return v; assert.ok(Date.now() < end, `never: ${what}`); await sleep(); } };
+// how long to wait, not how fast it must be: in the whole suite, and again inside runner.test.js, a run took over 15 s
+const until = async (what) => { for (const end = Date.now() + 60_000; ;) { const v = await what(); if (v) return v; assert.ok(Date.now() < end, `never: ${what}`); await sleep(); } };
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const ident = (cwd) => { git(cwd, 'config', 'user.email', 't@t'); git(cwd, 'config', 'user.name', 't'); };
 

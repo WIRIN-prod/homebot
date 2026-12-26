@@ -17,7 +17,8 @@ const appPassword = (ownerPassword) => crypto.createHmac('sha256', ownerPassword
 export async function migrate(url, dir = MIGRATIONS) {
   const password = decodeURIComponent(new URL(url).password);
   if (!password) throw new Error('DATABASE_URL needs a password');
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2000 });
+  // as long as the pool below waits: a busy server can take over 2 s to take a connection
+  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
   client.on('error', () => {}); // the query under way reports it
   await client.connect();
   try {
