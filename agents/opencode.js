@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CHAT_PROMPTS, clip, imageFiles, summarize } from './claude.js';
-import { fail, KEEPS, denied } from './check.js';
+import { fail, KEEPS, denied, OPENCODE_ACTION } from './check.js';
 export { denied };
 import { keyFile, toolsFor, writeKey } from './homebot-tools.js';
 import { guard } from './opencode-trust.js';
@@ -117,20 +117,36 @@ export function narrowed(base, only) {
   if (!only) return base;
   const effect = (action) => base.findLast((r) => wild(r.action, action) && r.resource === '*')?.effect || 'ask';
   const actions = new Set(only.filter((r) => r.effect !== 'deny').map((r) => r.action));
-  return [...base, rule('*', '*', 'deny'), ...only.map((r) => (r.effect === 'allow' ? { ...r, effect: effect(r.action) } : r)),
-    ...base.filter((r) => (actions.has(r.action) && r.resource !== '*') || r.action.startsWith('homebot')),
+  // allow takes the chat's effect; ask does too where the chat denies, and an ask for everything is followed by those denies again
+  const asksAll = only.filter((r) => r.effect === 'ask' && r.action.includes('*'));
+  return [...base, rule('*', '*', 'deny'), ...only.map((r) => (r.effect === 'allow' || (r.effect === 'ask' && effect(r.action) === 'deny') ? { ...r, effect: effect(r.action) } : r)),
+    ...base.filter((r) => (actions.has(r.action) && r.resource !== '*') || r.action.startsWith('homebot')
+      || (r.effect === 'deny' && r.resource === '*' && r.action !== '*' && asksAll.some((a) => wild(a.action, r.action)) && effect(r.action) === 'deny')),
     ...only.filter((r) => r.effect === 'deny')];
 }
 
 const CLOSED = [rule('read', '*opencode-bridge/*', 'deny'), rule('edit', '*opencode-bridge/*', 'deny'), rule('external_directory', '*/opencode-bridge/*', 'deny')];
 
-// The last matching rule wins and session rules beat the config, so what the user configured is said again after the mode's rules.
+function openCodeAction(name) {
+  const mcp = name.match(/^mcp__(.+?)(?:__(.+))?$/);
+  if (mcp) return `${mcp[1]}_${mcp[2] || '*'}`;
+  return OPENCODE_ACTION[name] || name;
+}
+
+// an agent without a free shell has no shared terminal either: that is checked by the chat's rules, not the agent's
+export function noTerminal(rules, { only, denies = [] }) {
+  const shell = (r) => wild(r.action, 'shell');
+  const without = denies.some(shell) || (only && !only.some((r) => r.effect !== 'deny' && shell(r)));
+  return without ? [...rules, rule('homebot_terminal_run', '*', 'deny')] : rules;
+}
+
 // a board step's allowed or blocked tools (tasks.js checkSetup) as rules: shell, or narrowed as shell(git push *)
 const stepRules = (tools = [], effect) => tools.filter((t) => !KEEPS(t)).map((t) => {
   const [, name, resource = '*'] = t.match(/^([^(]+)(?:\((.+)\))?$/);
-  return rule(name === 'write' || name === 'patch' ? 'edit' : name, resource, effect);
+  return rule(openCodeAction(name), resource.replace(/:\*$/, ' *'), effect);
 });
 
+// The last matching rule wins and session rules beat the config, so what the user configured is said again after the mode's rules.
 export function sessionRules(mode, configured, always = [], uploads = '', kind = '', setup = null) {
   const blocked = stepRules(setup?.block, 'deny'); // said last, so nothing gives them back
   const denies = configured.filter((r) => r.effect === 'deny');
@@ -158,7 +174,10 @@ export function sessionRules(mode, configured, always = [], uploads = '', kind =
 
 // a project's config is loaded in the background when it is first asked about; until then it has no rules and no models
 // `home`: this server's home folder, or the check a workspace's OpenCode brings for its own folders
-const check = (directory, home) => (typeof home === 'function' ? home(directory) : guard(directory, home));
+const check = (directory, home) => {
+  if (!home) throw new Error('OpenCode was asked to load a folder without a trust check.');
+  return typeof home === 'function' ? home(directory) : guard(directory, home);
+};
 export async function loaded(c, location, home) {
   await check(location.directory, home);
   for (const until = Date.now() + 15_000; ;) {
@@ -169,7 +188,7 @@ export async function loaded(c, location, home) {
 }
 
 const configFiles = async (c, location, home) => { await check(location.directory, home); return (await c.config.get({ location })).filter((e) => e.type === 'document'); };
-export const documents = async (c, location) => (await configFiles(c, location)).map((e) => e.info);
+export const documents = async (c, location, home) => (await configFiles(c, location, home)).map((e) => e.info);
 const HOME_PATHS = new Set(['external_directory', 'read', 'edit']);
 
 // yours, not a folder's: no path, under your global config, in your home, or the machine's
@@ -198,22 +217,22 @@ async function configuredRules(c, location, agent, home = os.homedir(), trusted 
   return Object.assign([...written, ...extra].map(expand), { only });
 }
 
-export async function secrets(c, location) {
+export async function secrets(c, location, home) {
   const found = [];
   try { for (const k of await c.credential.list()) found.push(k.value?.key, k.value?.access, k.value?.refresh); } catch {}
   try {
-    for (const d of await documents(c, location)) for (const p of Object.values(d.providers || {})) found.push(p.settings?.apiKey, ...Object.values(p.headers || {}));
+    for (const d of await documents(c, location, home)) for (const p of Object.values(d.providers || {})) found.push(p.settings?.apiKey, ...Object.values(p.headers || {}));
   } catch {}
   return found;
 }
 
 // ---- models ----
 export const named = (value) => { const at = value.indexOf('/'); return at < 0 ? null : { providerID: value.slice(0, at), id: value.slice(at + 1) }; };
-async function chosen(c, location, model, effort) {
+async function chosen(c, location, model, effort, home) {
   if (model && !named(model)) throw fail(400, 'Choose an OpenCode model, such as provider/model.');
   let ref = model ? named(model) : null;
   if (!ref) {
-    await loaded(c, location);
+    await loaded(c, location, home);
     const d = (await c.model.default({ location })).data;
     ref = d ? { providerID: d.providerID, id: d.id } : null;
   }
@@ -262,7 +281,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
     return out;
   }
 
-  const trusted = oc.guard || oc.home; // what says whether a folder's own OpenCode files may load
+  const trusted = oc.guard || oc.home || os.homedir(); // what says whether a folder's own OpenCode files may load
 
   return {
     uncached: true, // a changed config shows in the model and command lists at once
@@ -291,7 +310,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
     async history(id) {
       const c = await oc.client();
       const { location } = await c.session.get({ sessionID: id });
-      const how = { cwd: location.directory, scrub: scrubber(await secrets(c, location)) };
+      const how = { cwd: location.directory, scrub: scrubber(await secrets(c, location, trusted)) };
       return expand(c, (await messages(c, id)).flatMap((m) => messageItems(m, how)), how);
     },
     async usage() { return []; }, // no subscription, so no limit bar
@@ -336,7 +355,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         ({ location, metadata = {} } = session);
         always = metadata.homebot?.always || [];
         await check(location.directory, trusted);
-        const want = await chosen(c, location, model, effort);
+        const want = await chosen(c, location, model, effort, trusted);
         const has = session.model;
         if (want && (model || effort || has) && (has?.providerID !== want.providerID || has?.id !== want.id || (has?.variant || '') !== (want.variant || ''))) await c.session.switchModel({ sessionID: id, model: want });
       }
@@ -344,10 +363,10 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
       const rules = async () => {
         configured = await configuredRules(c, location, session?.agent, oc.home, trusted);
         const base = sessionRules(current, configured, always, uploads, kind, setup);
-        return kind ? base : narrowed(base, configured.only);
+        return kind ? base : noTerminal(narrowed(base, configured.only), { only: configured.only });
       };
       if (!id) {
-        const ref = model || effort || kind ? await chosen(c, location, model, effort) : null;
+        const ref = model || effort || kind ? await chosen(c, location, model, effort, trusted) : null;
         // without one these two chats would only say that a model is missing
         if (kind && !ref) throw fail(409, `OpenCode has no model yet. ${SET_UP}`);
         session = await c.session.create({ location, permissions: await rules(), ...(ref && (model || effort) ? { model: ref } : {}) });
@@ -371,7 +390,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         emit({ type: 'usage', rows: [...spent.values()] });
         spent.clear();
       }
-      let scrub = scrubber(await secrets(c, location));
+      let scrub = scrubber(await secrets(c, location, trusted));
       const how = () => ({ cwd: location.directory, scrub });
       const mine = (sid) => sid === sessionID || children.has(sid);
       // a card remembers its child, so what the child does lands inside it and its end shows on it
@@ -386,7 +405,8 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
       async function childRules(agent, base) {
         if (!agent) return base;
         const own = await configuredRules(c, location, agent, oc.home, trusted);
-        return narrowed([...base, ...own.filter((r) => r.effect === 'deny')], own.only);
+        const denies = own.filter((r) => r.effect === 'deny' && !base.some(same(r))); // the agent's own
+        return noTerminal(narrowed([...base, ...denies], own.only), { only: own.only, denies });
       }
       let applying = Promise.resolve();
       // one at a time, so an older setting never lands after a newer one
@@ -475,6 +495,15 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
         const active = await c.session.active();
         const had = running.size > 0;
         running.clear();
+        let found = false;
+        for (const parent of [sessionID, ...children.keys()]) { // the map grows as it is walked, so their children are reached too
+          for (const s of (await c.session.list({ parentID: parent, limit: 100 })).data) {
+            if (children.has(s.id)) continue;
+            children.set(s.id, s.agent || '');
+            found = true;
+          }
+        }
+        if (found) await apply();
         for (const sid of [sessionID, ...children.keys()]) if (active[sid]) running.add(sid);
         if (running.size) { await reconcile(); await waiting(); }
         else if (busy && had) {
@@ -618,7 +647,7 @@ export function opencodeProvider(oc, { settle = 2000 } = {}) {
           emit({ type: 'state', state: 'working' });
           (async () => {
             await apply(); // the config may have changed since the last message; without its rules nothing is sent
-            scrub = scrubber(await secrets(c, location));
+            scrub = scrubber(await secrets(c, location, trusted));
             if (stopping || closed) return idle();
             await deliver(text, files, steer);
           })().catch((e) => {

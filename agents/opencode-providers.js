@@ -61,7 +61,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
   const location = (directory) => ({ directory: directory || oc.home });
   // `config` may be a workspace's, asked for over a connection: every call to it is awaited
   const entries = async () => (await config.values('')).providers || {};
-  const open = async () => { const c = await oc.client(); await loaded(c, location()); return c; };
+  const open = async () => { const c = await oc.client(); await loaded(c, location(), oc.guard || oc.home); return c; };
   const integrations = async (c) => (await c.integration.list({ location: location() })).data;
   const credentialsOf = async (c, id) => (await c.credential.list()).filter((x) => x.integrationID === id);
   const keyMethod = (integration) => integration?.methods.find((m) => m.type === 'key');
@@ -237,7 +237,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
       fs.writeFileSync(path.join(dir, 'opencode.jsonc'), JSON.stringify({ agents: { title: { disabled: true } }, providers: { [p.id]: entry } }), { mode: 0o600 });
       sandbox = oc.sandbox(home);
       const c = await sandbox.client(), there = { directory: home };
-      await loaded(c, there);
+      await loaded(c, there, oc.guard || oc.home);
       if (p.key && p.key !== entry.settings?.apiKey) await c.credential.create({ integrationID: p.id, value: { type: 'key', key: p.key, ...(p.metadata ? { metadata: p.metadata } : {}) } });
       let found;
       for (const until = Date.now() + 5000; ; await sleep(100)) {

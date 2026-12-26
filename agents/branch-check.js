@@ -2,7 +2,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline';
 import { environ } from './check.js';
 import { safeGit } from '../tmuxlab/lib/git-safe.js';
 
@@ -20,6 +19,7 @@ export const isEnv = (file) => /^\.env(\..+)?$/.test(path.basename(file)) && !/\
 const MAX_FOUND = 20;
 const TEST_MS = 15 * 60_000;
 const TAIL = 6000; // of the tests' output, for whoever fixes them
+const GIT_KEYS = /^(GH|GITHUB)_TOKEN$/; // for pushing the branch, not for its tests
 export const OWN_ENV = /^(AGENTS_|ASK_|DATABASE_URL$|PREFECT_API_AUTH)/; // this service's own keys are not for a project's tests
 
 // one git command, line by line, so a branch of any size can be read; the repository's own settings run no program
@@ -29,11 +29,20 @@ async function git(cwd, args, onLine = () => {}) {
     const child = spawn('git', ['-C', cwd, ...safe.args], { env: safe.env, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
     child.stderr.on('data', (d) => { if (err.length < 2000) err += d; });
-    const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
-    const read = new Promise((done) => lines.on('close', done));
-    lines.on('line', onLine);
+    // git ends lines with LF only; a lone CR or a Unicode separator is part of the line it is in
+    let held = [];
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (data) => {
+      const [first, ...rest] = data.split('\n');
+      held.push(first);
+      for (const next of rest) { onLine(held.join('')); held = [next]; }
+    });
     child.on('error', reject);
-    child.on('close', (code) => read.then(() => (code ? reject(new Error(err.trim() || `git ${args[0]} failed`)) : resolve())));
+    child.on('close', (code) => { // after stdout has ended
+      const last = held.join('');
+      if (last) onLine(last);
+      if (code) reject(new Error(err.trim() || `git ${args[0]} failed`)); else resolve();
+    });
   });
 }
 const linesOf = async (cwd, ...args) => { const out = []; await git(cwd, args, (l) => out.push(l)); return out; };
@@ -82,7 +91,7 @@ export async function secretsIn(cwd) {
 // the project's test command, in the branch's folder; the end of what it printed is what tells you why
 export function runTests(command, cwd, { signal, ms = TEST_MS } = {}) {
   return new Promise((resolve) => {
-    const env = { ...Object.fromEntries(Object.entries(environ()).filter(([k]) => !OWN_ENV.test(k))), CI: '1' }; // CI: test runners that would watch for changes do one run
+    const env = { ...Object.fromEntries(Object.entries(environ()).filter(([k]) => !OWN_ENV.test(k) && !GIT_KEYS.test(k))), CI: '1' }; // CI: test runners that would watch for changes do one run
     const child = spawn('bash', ['-lc', command], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let output = '', over = false;
     const add = (d) => { output = (output + d).slice(-TAIL * 2); };

@@ -61,12 +61,13 @@ export function createHelpers({ opencode = null, spaced = null, env = process.en
   async function withOpencode(prompt, model, system, timeout, owner, oc = opencode, kind = 'server') {
     const signal = AbortSignal.timeout(timeout), location = { directory: oc.home };
     const c = await oc.client();
-    await loaded(c, location, oc.guard);
+    const vouch = oc.guard || oc.home;
+    await loaded(c, location, vouch);
     // "haiku" asks for a quick one: your small model, when you have set one
-    const small = model === 'haiku' && (await documents(c, location)).findLast((d) => d.agents?.title?.model)?.agents.title.model;
+    const small = model === 'haiku' && (await documents(c, location, vouch)).findLast((d) => d.agents?.title?.model)?.agents.title.model;
     const found = (typeof small === 'string' && named(small)) || (await c.model.default({ location })).data;
     if (!found) throw noModel();
-    const scrub = scrubber(await secrets(c, location));
+    const scrub = scrubber(await secrets(c, location, vouch));
     let sessionID;
     try {
       ({ id: sessionID } = await c.session.create({ location, model: { providerID: found.providerID, id: found.id }, permissions: [{ action: '*', resource: '*', effect: 'deny' }] }, { signal }));

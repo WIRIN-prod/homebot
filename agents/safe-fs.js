@@ -29,6 +29,20 @@ export const readOwn = (root, file, max = Infinity) => inFolder(root, file, (at)
   }
 });
 
+// A file a repository may control, links followed: only a plain one, read up to `max`, so a link to a device or a pipe
+// cannot hold the service up.
+export function readPlain(file, max = 16 << 20) {
+  const fd = fs.openSync(file, O_RDONLY | O_NONBLOCK);
+  try {
+    const found = fs.fstatSync(fd);
+    if (found.isDirectory()) throw Object.assign(new Error(`${path.basename(file)} is a folder.`), { code: 'EISDIR' });
+    if (!found.isFile() || found.size > max) throw Object.assign(new Error(`${path.basename(file)} is not a plain file of a size that can be read.`), { code: 'EFBIG' });
+    return fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 // written beside it and renamed over it, so a link in its place is replaced, not followed
 export const writeOwn = (root, file, text) => inFolder(root, file, (at) => {
   const part = `${at}.${crypto.randomBytes(8).toString('hex')}`;

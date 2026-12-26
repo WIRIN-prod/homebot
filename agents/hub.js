@@ -12,7 +12,11 @@ const ASK_IN_LIST = 500; // a longer request is only answered in the chat, where
 // how far each mode lets an agent go, to tell a tightening
 const REACH = { read: 0, ask: 1, edits: 2, auto: 3 };
 // the terminal's line editor acts on these, and direction marks reorder what is shown: the card would not be what runs
-const HIDDEN = /[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
+const HIDDEN = /[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+// on an approval card, a mark that reorders text is shown as its code
+const MARKS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const visible = (v) => (typeof v === 'string' ? v.replace(MARKS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  : Array.isArray(v) ? v.map(visible) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, visible(x)])) : v);
 const GONE = 'The original chat was deleted, so this copy can only be read.';
 
 const byParent = (items) => {
@@ -170,7 +174,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   }
 
   // puts a question to the person and waits for the answer
-  function raise(chat, ask, signal) {
+  function raise(chat, asked, signal) {
+    const ask = asked.kind === 'permission' ? visible(asked) : asked;
     // an OpenCode step in Auto never waits: what is asked about whatever the mode (sudo, deleting an app) is refused there
     if (ask.stay && chat.provider === 'opencode' && chat.mode === 'auto' && unattended(chat)) return Promise.resolve({ decision: 'deny', message: 'Not allowed: this needs a person, and nobody watches a ticket’s step.' });
     return new Promise((resolve) => {
@@ -262,10 +267,10 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         }
       }
       if (!chat.session) await connect(chat, split(chat.key)[1]).opened;
+      await hold(chat); // before the mode is compared: nothing is awaited between that check and the send
       // the mode may have changed while the agent was starting: it must not get the message with the old one
       while (chat.session && chat.opened.set !== wanted(chat).set) { drop(chat); await connect(chat, split(chat.key)[1]).opened; }
       spent?.(chat, { rows: [] }); // whose it is, noted while its session is surely there
-      await hold(chat);
       if (chat.sending !== message) { endTurn(chat); free(chat); chat.working = false; tell(chat.key, { type: 'state', state: 'idle' }); return; }
       chat.sending = null;
       chat.session.send(text, files);

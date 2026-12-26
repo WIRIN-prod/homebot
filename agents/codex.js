@@ -28,6 +28,12 @@ export function codexItem(i) {
   return null;
 }
 
+// what an approval card says of one file: what is done to it, where it moves to, and the whole difference
+const wholeChange = (c) => {
+  const to = c.kind?.move_path ?? c.kind?.movePath;
+  return `${c.kind?.type || 'change'} ${c.path}${to ? ` → moved to ${to}` : ''}${c.diff ? `\n${c.diff}` : ''}`;
+};
+
 // each line a process writes; one longer than any message may be ends the process, which may be a workspace's
 export function lines(child, each, most = LINE) {
   const text = new StringDecoder();
@@ -172,7 +178,7 @@ export function codexProvider(server = rpc()) {
       const opened = await (id ? server.call('thread/resume', { threadId: id, ...params, excludeTurns: true }) : server.call('thread/start', { cwd, ...params }))
         .catch((e) => { throw /active writer/.test(e.message) ? new Error('This conversation is open somewhere else, such as a terminal. Close it there first.') : e; });
       const threadId = opened.thread.id;
-      const seen = new Map(), asking = new AbortController();
+      const changes = new Map(), asking = new AbortController(); // by item: each file change, whole
       let turnId = '', trouble = '', usage = null, stopping = false;
       const interrupt = () => server.call('turn/interrupt', { threadId, turnId }).catch(() => {});
       // one row for each turn: what its requests, and its subagents', used
@@ -194,7 +200,7 @@ export function codexProvider(server = rpc()) {
         turn = null;
       }
       const ended = () => { inTurn = false; flush(); };
-      const item = (raw) => { const it = codexItem(raw); if (it) { seen.set(it.id, it); emit({ type: 'item', item: it }); } };
+      const item = (raw) => { if (raw.type === 'fileChange') changes.set(raw.id, raw.changes); const it = codexItem(raw); if (it) emit({ type: 'item', item: it }); };
       server.threads.set(threadId, {
         closed: (why) => { ended(); emit({ type: 'closed', error: why }); },
         event(method, p) {
@@ -219,7 +225,7 @@ export function codexProvider(server = rpc()) {
           };
           // what is approved is shown whole: a long one is answered in the chat, not from the list
           if (method === 'item/commandExecution/requestApproval') return approve('Run this command?', `${p.command || p.reason || ''}`);
-          if (method === 'item/fileChange/requestApproval') return approve('Change these files?', [...(seen.get(p.itemId)?.files || []), p.reason, p.grantRoot && `Allow writing anywhere under ${p.grantRoot}`].filter(Boolean).join('\n'));
+          if (method === 'item/fileChange/requestApproval') return approve('Change these files?', [...(changes.get(p.itemId) || []).map(wholeChange), p.reason, p.grantRoot && `Allow writing anywhere under ${p.grantRoot}`].filter(Boolean).join('\n'));
           if (method === 'item/tool/requestUserInput') {
             const reply = await ask({ kind: 'question', title: 'Codex has a question', questions: p.questions.map((q) => ({ key: q.id, header: q.header, question: q.question, options: q.options || [], multiSelect: false })) }, asking.signal);
             return { answers: Object.fromEntries(Object.entries(reply.answers || {}).map(([k, v]) => [k, { answers: v }])) };

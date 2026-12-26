@@ -27,6 +27,9 @@ test('the shared terminal runs a command, sees it fail, and stops at a password 
   const waiting = await mod.run('hb-test', os.tmpdir(), 'read -s -p "[sudo] password for me: " x', 5000);
   assert.equal(waiting.status, 'waiting');
   assert.match(await mod.screen('hb-test'), /password for me/);
+  const odd = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-'));
+  fs.mkdirSync(path.join(odd, '#{session_name}')); // taken as it is written, not filled in by tmux
+  assert.match((await mod.run('hb-odd', path.join(odd, '#{session_name}'), 'pwd')).screen, /#\{session_name\}/);
 });
 
 function setup(t) {

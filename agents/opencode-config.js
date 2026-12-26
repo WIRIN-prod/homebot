@@ -31,7 +31,7 @@ const ASSIGNED = /^([\w-]+)(\s*[:=]\s*)(.+)$/;
 const ASSIGNED_NAME = /authorization|key|token|secret|passw|cookie/i;
 // under these the property names are the user's own, so a provider called "key-gateway" is not a secret
 const NAMED = /^(providers?|mcp|mcp\.servers|agents?|commands?|.*\.models)$/;
-const onlyReferences = (v) => /^\s*(bearer|basic|token)?\s*$/i.test(v.replace(/\{(env|file):[^}]*\}/g, ''));
+const onlyReferences = (v) => /^\s*(?:(?:bearer|basic|token)\s*)?$/i.test(v.replace(/\{(env|file):[^{}]*\}/g, ''));
 
 export function hidden(value, secret, previous) {
   if (!value || onlyReferences(value)) return value;
@@ -210,6 +210,16 @@ const real = (file) => {
   catch { try { return path.resolve(path.dirname(file), fs.readlinkSync(file)); } catch { return file; } } // a link to a file not yet written
 };
 const contents = (file) => { try { return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { if (e.code === 'ENOENT') return null; throw fail(500, `${file} cannot be read (${e.code}).`); } };
+const MOST = 1 << 20; // of a config file
+// a project's file may be a link, as long as it stays in the project; only a plain file of a sensible size is read
+function guarded(scope, file) {
+  const target = real(file);
+  const found = fs.statSync(target, { throwIfNoEntry: false });
+  if (!found) return null;
+  if (scope && !inside(String(scope), target)) throw fail(409, `${file} is a link to a file outside the project. Edit it where it points.`);
+  if (!found.isFile() || found.size > MOST) throw fail(409, `${file} is not a plain file of at most 1 MB, so it is not read.`);
+  return contents(target);
+}
 const formatting = (text) => ({ formattingOptions: { insertSpaces: !/^\t/m.test(text), tabSize: 2, eol: text.includes('\r\n') ? '\r\n' : '\n' } });
 const values = (text) => (text?.trim() && !read(text).errors.length ? parse(text, [], PARSE) : {});
 const revisionOf = (text) => (text === null ? 'new' : crypto.createHash('sha256').update(text).digest('hex'));
@@ -250,7 +260,7 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
 
   function show(scope, folders = []) {
     const { file, places } = locate(scope, folders);
-    const text = contents(real(file));
+    const text = guarded(scope, file);
     const wrong = text === null ? '' : problem(text);
     return { file, others: others(scope, file, places), exists: text !== null, text: text === null ? '' : mask(text), revision: revisionOf(text), undo: undoable(real(file), text),
       problem: wrong, warnings: text === null || wrong ? [] : deprecated(parse(text, [], PARSE)) };
@@ -283,7 +293,7 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
   // the file as it is, if it is still the one that was shown
   function opened(scope, revision, folders) {
     const { file } = locate(scope, folders);
-    const current = contents(real(file));
+    const current = guarded(scope, file);
     if (revision !== revisionOf(current)) throw fail(409, `${file} changed since it was opened. Open it again.`);
     return { file, current };
   }
@@ -307,14 +317,14 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
     undo(scope, revision, folders = []) {
       const { file, current } = opened(scope, revision, folders);
       if (!undoable(real(file), current)) throw fail(409, 'There is nothing to undo: nothing was saved here, or the file was changed elsewhere since.');
-      const before = contents(backupOf(real(file)));
+      const before = contents(backupOf(real(file))); // kept by this service, not the project
       write(file, before, current, scope);
       return saved(scope, folders, current, before);
     },
     // what would be wrong with saving this text; nothing is written
     check(scope, text, folders = []) {
       if (typeof text !== 'string') throw fail(400, 'Bad request.');
-      const current = contents(real(locate(scope, folders).file));
+      const current = guarded(scope, locate(scope, folders).file);
       let whole = text;
       if (!read(text).errors.length) try { whole = unmask(text, current || ''); } catch (e) { return { problems: [e.message], revision: revisionOf(current) }; }
       return { problems: problems(whole), revision: revisionOf(current) };
@@ -333,14 +343,14 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
     },
     // what the files say, secrets included: for this service's own use, never for an answer
     values(scope, folders = []) {
-      return values(contents(real(locate(scope, folders).file)));
+      return values(guarded(scope, locate(scope, folders).file));
     },
     // settings, for the forms: [path, value] pairs written together; no value removes one
     editMany(scope, changes, folders = []) {
       const fits = ([at]) => Array.isArray(at) && at.length && at.every((p) => typeof p === 'string' || Number.isInteger(p));
       if (!changes.every(fits)) throw fail(400, 'Bad request.');
       const { file } = locate(scope, folders);
-      const current = contents(real(file));
+      const current = guarded(scope, file);
       let text = current?.trim() ? current : '{}\n';
       if (read(text).errors.length) throw fail(409, `${file} is broken, so it was not changed. ${problem(text)}`);
       for (const [at, value] of changes) {

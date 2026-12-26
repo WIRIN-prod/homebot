@@ -976,7 +976,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const b = await c.input(), [ws, cwd] = await spotFor(c, b.cwd, true);
     const done = await ws.mergePullRequest(cwd, { pr: String(b.pr || ''), method: String(b.method || ''), deleteBranch: b.deleteBranch === true, sha: String(b.sha || ''), base: String(b.base || '') });
     // a workspace's word moves only tickets its person could move
-    if (ws === host || (await c.me()).useWork(tasks?.projectOfPr(done.url))) tasks?.merged(done.url, done.base);
+    tasks?.merged(done.url, done.base, ws === host ? undefined : (await c.me()).useWork);
     send(c.res, 200, done);
   });
   for (const action of ['switch', 'push', 'pull']) post(`/api/git/${action}`, 'chat', async (c) => {

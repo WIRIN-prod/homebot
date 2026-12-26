@@ -17,7 +17,7 @@ export const NEEDS_YOU = { test: (command) => ROOT.test(command.replace(/["'\\]/
 
 async function ensure(name, cwd) {
   try { await tmux('has-session', '-t', `=${name}`); }
-  catch { await tmux('new-session', '-d', '-s', name, '-c', cwd, '-x', '200', '-y', '50'); }
+  catch { await tmux('new-session', '-d', '-s', name, '-c', cwd.replaceAll('#', '##'), /* -c is read as a tmux format */ '-x', '200', '-y', '50'); }
 }
 
 export async function screen(name, lines = 60) {

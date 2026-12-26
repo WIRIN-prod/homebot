@@ -7,6 +7,7 @@ import { denied, KEEPS } from './check.js';
 import { claudeMcp, createConfig, fingerprint } from './config.js';
 import { claudeUntrusted } from './opencode-trust.js';
 import { claudeCounts, claudeUsage, modelName } from './spend.js';
+import { readPlain } from './safe-fs.js';
 import { appUi, UI_NAMES } from './ui-tools.js';
 
 export const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}\n… (cut)` : s);
@@ -58,7 +59,7 @@ export function stepOptions(setup, servers = () => ({})) {
 export function bashDenies(home, cwd, setup) {
   const files = [...(setup?.ownSettings === false ? [] : [path.join(home, '.claude/settings.json')]),
     path.join(cwd, '.claude/settings.json'), path.join(cwd, '.claude/settings.local.json'), '/etc/claude-code/managed-settings.json'];
-  const written = files.flatMap((f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')).permissions?.deny || []; } catch { return []; } });
+  const written = files.flatMap((f) => { try { return JSON.parse(readPlain(f)).permissions?.deny || []; } catch { return []; } });
   return [...written, ...(setup?.block || [])].flatMap((t) => {
     const m = String(t).match(/^Bash(?:\((.*)\))?$/s);
     return m ? [{ action: 'shell', resource: (m[1] || '*').replace(/:\*$/, ' *'), effect: 'deny' }] : [];
@@ -74,7 +75,7 @@ function projectCommands(home, cwd) {
     ...createConfig({ home }).skills([cwd]).filter((s) => s.where === cwd)]
     .map(({ name, description }) => ({ insert: `/${name} `, name: `/${name}`, description }));
 }
-const head = (file) => { try { return fs.readFileSync(file, 'utf8').match(/^---\n[\s\S]*?^description:[ \t]*(.*)$/m)?.[1].trim().slice(0, 300) || ''; } catch { return ''; } };
+const head = (file) => { try { return readPlain(file).match(/^---\n[\s\S]*?^description:[ \t]*(.*)$/m)?.[1].trim().slice(0, 300) || ''; } catch { return ''; } };
 
 // the chat beside the board's New ticket form. It may read the project to understand the ask, and must change nothing. Safest setup:
 // only the read tools exist (`tools`), so there is no Bash, Edit, Write or web to switch on; dontAsk refuses anything not listed in
@@ -109,6 +110,8 @@ function extras(name, input = {}) {
   return appUi(ui, input);
 }
 
+// the tags the SDK stores its own messages under; other text that starts with < is what you typed
+const SDK_TAG = /^<(command-(name|message|args)|local-command-(stdout|stderr|caveat)|bash-(input|stdout|stderr)|task-notification|system-reminder|user-memory-input|ide_(opened_file|selection))[\s>]/;
 const COMPACTED = 'This session is being continued from a previous conversation';
 // slash commands and their output are stored as tagged text
 function command(text) {
@@ -204,7 +207,7 @@ export function claudeReader(emit) {
           compacted = false;
           return;
         }
-        if (c.text.startsWith('<')) { const said = command(c.text); if (said) item({ id: `u:${m.uuid}:${i}`, ...said }); return; }
+        if (SDK_TAG.test(c.text)) { const said = command(c.text); if (said) item({ id: `u:${m.uuid}:${i}`, ...said }); return; }
         if (m.isMeta || m.isSynthetic) return;
         item(c.text.startsWith('[Request interrupted') ? { id: `u:${m.uuid}:${i}`, kind: 'note', text: 'Stopped' } : { id: `u:${m.uuid}:${i}`, kind: 'user', text: c.text });
       });
@@ -239,7 +242,7 @@ export const claudeSetup = (home, cwd, setup) => {
   return { untrusted, denies: bashDenies(home, cwd, setup), mcp: setup && Array.isArray(setup.mcp) ? claudeMcp(home, untrusted ? home : cwd) : {}, memory: memorySettings(home), commands: projectCommands(home, cwd) };
 };
 
-// `machine(cwd, setup, owner)`: where Claude runs when that is not this server (space-agents.js): the SDK options that
+// `machine(cwd, setup, owner, noChat)`: where Claude runs when that is not this server (space-agents.js): the SDK options that
 // start it there, how it starts Homebot's tools, what its files there say, and `done` for when it is closed
 export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}) {
   const load = async () => sdk || (sdk = await import('@anthropic-ai/claude-agent-sdk'));
@@ -249,7 +252,7 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
     denies: (command) => denied(bashDenies(home, cwd, setup), command),
     mcp: () => claudeMcp(home, cwd), memory: memorySettings(home), commands: () => projectCommands(home, cwd),
   });
-  const on = async (cwd, setup, owner) => (machine ? machine(cwd, setup, owner) : here(cwd, setup));
+  const on = async (cwd, setup, owner, noChat) => (machine ? machine(cwd, setup, owner, noChat) : here(cwd, setup));
   const base = (cwd, at) => ({ cwd, settingSources: ['user', 'project', 'local'], settings: at.memory, systemPrompt: { type: 'preset', preset: 'claude_code' }, ...at.options });
   // the history id of the message before `itemId`'s, '' when there is none
   const uuidOf = (itemId) => String(itemId).split(':')[1] || '';
@@ -298,7 +301,7 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
     // like the catalog: a process that is never sent a message, so asking costs nothing
     async usage(owner) {
       const { query } = await load();
-      const at = await on(home, null, owner);
+      const at = await on(home, null, owner, true);
       let end;
       async function* silent() { await new Promise((r) => { end = r; }); }
       const q = query({ prompt: silent(), options: { cwd: home, settingSources: [], ...at.options } });

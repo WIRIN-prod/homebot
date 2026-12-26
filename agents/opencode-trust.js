@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'jsonc-parser';
+import { readPlain } from './safe-fs.js';
 import { fail } from './check.js';
 
 const NAMES = ['opencode.jsonc', 'opencode.json'];
@@ -15,7 +16,7 @@ const real = (p) => { try { return fs.realpathSync(p); } catch { return path.res
 
 function harmless(file) {
   let text;
-  try { text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { return e.code === 'ENOENT'; }
+  try { text = readPlain(file).replace(/^\uFEFF/, ''); } catch (e) { return e.code === 'ENOENT'; }
   const errors = [], value = parse(text, errors, { allowTrailingComma: true });
   return !text.trim() || (!errors.length && !!value && Object.keys(value).every((k) => HARMLESS.has(k)));
 }
@@ -33,7 +34,7 @@ const PLAIN = new Set(['CLAUDE.md', 'rules', 'plans', 'worktrees', '.gitignore']
 const SETTINGS = new Set(['settings.json', 'settings.local.json']);
 function narrows(file) {
   let value;
-  try { value = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return e.code === 'ENOENT'; }
+  try { value = JSON.parse(readPlain(file)); } catch (e) { return e.code === 'ENOENT'; }
   return !!value && Object.entries(value).every(([k, v]) => k === '$schema' || (k === 'permissions' && Object.keys(v || {}).every((p) => p === 'deny' || p === 'ask')));
 }
 function claudeBrings(dir) {
@@ -47,8 +48,8 @@ function claudeBrings(dir) {
 // a linked worktree is its repository's, checked both ways, so a stray .git file cannot borrow another folder's trust
 function mainOf(dir) {
   try {
-    const link = path.join(dir, '.git'), at = fs.readFileSync(link, 'utf8').match(/^gitdir: (.+)/)[1].trim();
-    const back = fs.readFileSync(path.join(at, 'gitdir'), 'utf8').trim();
+    const link = path.join(dir, '.git'), at = readPlain(link, 4096).match(/^gitdir: (.+)/)[1].trim();
+    const back = readPlain(path.join(at, 'gitdir'), 4096).trim();
     const repo = path.dirname(path.dirname(at));
     return real(back) === real(link) && path.basename(repo) === '.git' ? path.dirname(repo) : '';
   } catch { return ''; }

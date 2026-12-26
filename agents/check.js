@@ -46,3 +46,6 @@ export function environ() {
   for (const [name, value] of Object.entries(own)) if (value === null) delete env[name];
   return env;
 }
+
+// Claude's names for the same things, so a list written with them still holds in an OpenCode step
+export const OPENCODE_ACTION = { Agent: 'subagent', Task: 'subagent', AskUserQuestion: 'question', Bash: 'shell', Edit: 'edit', Glob: 'glob', Grep: 'grep', MultiEdit: 'edit', NotebookEdit: 'edit', Read: 'read', Skill: 'skill', TodoWrite: 'todowrite', WebFetch: 'webfetch', WebSearch: 'websearch', Write: 'edit', write: 'edit', patch: 'edit' };

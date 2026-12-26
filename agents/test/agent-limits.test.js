@@ -235,6 +235,45 @@ test('a Codex approval card lists every file and the whole command', async () =>
   assert.ok(asked[1].detail.endsWith('END'));
 });
 
+test('a Codex approval card shows each change whole, and where a file moves', async () => {
+  const threads = new Map(), asked = [];
+  const server = { threads, call: async () => ({ thread: { id: 't1' } }), close() {} };
+  await codexProvider(server).open({ cwd: '/tmp', mode: 'ask', emit() {}, ask: async (a) => { asked.push(a); return { decision: 'deny' }; } });
+  const t = threads.get('t1');
+  const diff = `+${'z'.repeat(9000)}END`;
+  t.event('item/started', { item: { id: 'f1', type: 'fileChange', status: 'inProgress', changes: [{ path: '/a', kind: { type: 'update', move_path: '/b' }, diff }, { path: '/c', kind: { type: 'delete' }, diff: '' }] } });
+  await t.request('item/fileChange/requestApproval', { itemId: 'f1' });
+  for (const part of ['update /a → moved to /b', 'delete /c', diff]) assert.ok(asked[0].detail.includes(part), part.slice(0, 40));
+});
+
+test('marks that reorder text are refused in commands and spelled out on cards', async (t) => {
+  let ask;
+  const claude = stub();
+  const open_ = claude.open;
+  claude.open = (o) => { ask = o.ask; return open_(o); };
+  const { hub } = setup(t, { claude });
+  const { chat, tid } = await open(hub, 'auto');
+  for (const mark of ['\u061c', '\u200e', '\u200f']) assert.match(await hub.terminal(tid, 'run', { command: `ls ${mark}x` }), /control characters/);
+  ask({ kind: 'permission', title: 'Run?', detail: 'a\u202eb' });
+  await wait();
+  assert.equal((await snapshot(hub, chat)).asks[0].detail, 'a\\u202eb');
+});
+
+test('a mode tightened while a message waits for its budget reaches that message', async (t) => {
+  let go;
+  const claude = stub({ setMode: false });
+  const { hub } = setup(t, { claude });
+  const { chat } = await open(hub, 'auto');
+  claude.opened[0].emit({ type: 'state', state: 'idle' });
+  hub.budget(() => new Promise((ok) => { go = ok; }));
+  const sending = hub.send(chat, 'more', 'auto');
+  await wait();
+  hub.setMode(chat, 'read');
+  go(() => {});
+  await sending;
+  assert.equal(claude.sent.at(-1).mode, 'read');
+});
+
 test('the command list loads only your own settings, and still names the project’s commands', async () => {
   const home = tmp(), cwd = tmp(), seen = [];
   write(path.join(cwd, '.claude/commands/ship.md'), '---\ndescription: Ship it\n---\ngo');

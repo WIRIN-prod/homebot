@@ -481,6 +481,8 @@ test('merging from Homebot marks the ticket at once; a failing gh changes nothin
   assert.deepEqual([card(tasks, s.id).column, card(tasks, s.id).merged], ['done', undefined]);
   tasks.merged('https://github.com/o/r/pull/8');
   assert.equal(card(tasks, s.id).merged, undefined, 'another pull request');
+  tasks.merged('https://github.com/o/r/pull/7', 'main', (project) => project !== 'p');
+  assert.equal(card(tasks, s.id).merged, undefined, 'not a ticket of theirs');
   tasks.merged('https://github.com/o/r/pull/7');
   assert.deepEqual([card(tasks, s.id).column, card(tasks, s.id).line, !!card(tasks, s.id).merged], ['done', 'Merged', true]);
 });

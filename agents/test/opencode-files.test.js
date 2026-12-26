@@ -82,11 +82,19 @@ test('secrets in addresses are still hidden, and long lines are masked quickly',
   assert.ok(Date.now() - before < 5000, `${Date.now() - before} ms`);
 });
 
-test('search results leave out secret files', () => {
-  const found = (entry, at) => ({ entry: { path: entry }, line: 1, text: `in ${entry}\n` });
-  const run = (entries, at) => { const e = { tool: 'grep', input: { path: at }, result: { output: entries.map((x) => found(x)), metadata: {} } }; withoutSecrets(e); return e.result.output.map((m) => m.entry.path); };
-  assert.deepEqual(run(['.env', 'a/.env.local', '.env.example', 'a.env.js', 'a.txt']), ['.env.example', 'a.env.js', 'a.txt']);
-  assert.deepEqual(run(['.env'], '.env'), []);
-  assert.deepEqual(run(['tools.json'], '/h/opencode-bridge'), []);
-  assert.deepEqual(run(['tools.json'], '/h/opencode-bridge/tools.json'), []);
+test('search results leave out secret files', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const d of ['a', 'opencode-bridge', 'private']) fs.mkdirSync(path.join(dir, d));
+  for (const f of ['.env', 'a/.env.local', 'prod.env', 'a/x.env.local', '.env.example', 'a.envrc', 'a.txt', 'opencode-bridge/key', 'private/notes']) fs.writeFileSync(path.join(dir, f), 'x');
+  fs.symlinkSync(path.join(dir, 'opencode-bridge'), path.join(dir, 'link'));
+  fs.symlinkSync(path.join(dir, 'prod.env'), path.join(dir, 'a/inner'));
+  const run = (entries, permissions = []) => {
+    const e = { tool: 'grep', input: {}, result: { output: entries.map((x) => ({ entry: { path: x }, line: 1, text: `in ${x}\n` })), metadata: {} } };
+    withoutSecrets(e, { directory: dir, permissions });
+    return e.result.output.map((m) => m.entry.path);
+  };
+  assert.deepEqual(run(['.env', 'a/.env.local', 'prod.env', 'a/x.env.local', '.env.example', 'a.envrc', 'a.txt', 'link/key', 'a/inner', 'gone']), ['.env.example', 'a.envrc', 'a.txt']);
+  const rules = [{ action: '*', resource: '*', effect: 'allow' }, { action: 'read', resource: 'private/*', effect: 'deny' }, { action: 'read', resource: '*.txt', effect: 'ask' }];
+  assert.deepEqual(run(['a.txt', 'private/notes', 'a.envrc'], rules), ['a.envrc']);
 });

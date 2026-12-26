@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fail, isFolder } from './check.js';
+import { readPlain } from './safe-fs.js';
 
 const NAME = /^[A-Za-z0-9][\w-]{0,63}$/;
 const EXISTING = /^[^-\n\0][^\n\0]{0,150}$/; // names already there may have spaces or colons
@@ -20,8 +21,8 @@ const shell = (home) => (cmd, args, { cwd = home, timeout = 60_000 } = {}) => ne
   child.stdin?.end(); // nothing here can answer a prompt
 });
 
-const json = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
-const text = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+const json = (file) => { try { return JSON.parse(readPlain(file)); } catch { return {}; } };
+const text = (file) => { try { return readPlain(file); } catch { return ''; } };
 const above = (dir) => { const out = []; for (let d = dir; d; d = path.dirname(d)) { out.push(d); if (d === path.dirname(d)) break; } return out; };
 
 export function shownUrl(url) {

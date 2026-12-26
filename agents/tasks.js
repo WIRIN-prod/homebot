@@ -10,7 +10,7 @@ import path from 'node:path';
 import { askUrl } from './ask.js';
 import { STEP_SETUP } from '../lib/chat.js';
 import { MAX_ROUNDS, roundsNow } from '../lib/live.js';
-import { fail, EFFORT_RE, KEEPS, modeFits, MODEL_RE } from './check.js';
+import { fail, EFFORT_RE, KEEPS, modeFits, MODEL_RE, OPENCODE_ACTION } from './check.js';
 import { host } from './places.js';
 
 export const STEP_ID = /^[a-z][a-z0-9-]{0,30}$/; // a workflow's id too
@@ -101,6 +101,11 @@ function checkSetup(n) {
   }
   const allow = tools(n.allow, 'allowed tools'), block = tools(n.block, 'blocked tools');
   if (block.some(KEEPS)) throw fail(400, `${n.name}: Homebot's own tools (such as ticket_report) and ToolSearch cannot be blocked; the step needs them to report.`);
+  if (n.provider === 'opencode') {
+    // a name OpenCode has no action for would block or allow nothing: one with _ is an MCP server's or a plugin's tool
+    const unknown = [...allow, ...block].map((t) => t.split('(')[0]).find((t) => !OPENCODE_TOOLS.includes(t) && !OPENCODE_ACTION[t] && !t.includes('_'));
+    if (unknown) throw fail(400, `${n.name}: OpenCode has no tool named ${unknown}. Its tools are ${OPENCODE_TOOLS.join(', ')}.`);
+  }
   if (allow.length) out.allow = allow;
   if (block.length) out.block = block;
   if (Array.isArray(n.mcp)) {
@@ -952,7 +957,8 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     sweep: () => state.tasks.forEach((t) => checkMerged(t, SWEEP)),
     projectOfPr: (url) => state.tasks.find((t) => t.pr === url && !t.merged)?.project || '',
     // merged from Homebot: the ticket knows at once
-    merged: (url, base) => state.tasks.filter((t) => t.pr === url).forEach((t) => markMerged(t, base)),
+    // `may(project)`: only the tickets whoever merged may change; the rest hear from GitHub through their own workspace
+    merged: (url, base, may = () => true) => state.tasks.filter((t) => t.pr === url && may(t.project)).forEach((t) => markMerged(t, base)),
     // a chat of some ticket's run: it is reached from the ticket and left out of the chat lists
     owns: (chat) => !!ticketOfChat(chat),
     // tickets as the page wants them. One that started needing you since the last call gets its notice here: pages and apps call this every few seconds.

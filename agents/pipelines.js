@@ -316,8 +316,10 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     },
     // a ticket's pull request was merged: one run for each pull request. base: the branch it went into
     merged({ ticket, n, title, project: projectId, pr, base, user }) {
-      if (!state.pipelines[projectId] || !pr || !base || state.seen.includes(pr) || !homebot || !key) return;
-      state.seen = [...state.seen, pr].slice(-SEEN);
+      if (!state.pipelines[projectId] || !pr || !base || !homebot || !key) return;
+      const start = `${projectId} ${pr}`; // for each project, so one cannot use up another's
+      if (state.seen.includes(start) || state.seen.includes(pr)) return; // a bare link: kept before projects were
+      state.seen = [...state.seen, start].slice(-SEEN);
       create(projectId, { ticket, n, title, pr, base, by: 'merge', ...(user ? { user } : {}) });
     },
     startByHand(projectId, user = '') {

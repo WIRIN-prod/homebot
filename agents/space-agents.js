@@ -54,9 +54,10 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
   // what a pipe's requests are billed by: the person, and the team and project its key was picked for
   const payer = (owner, team) => ({ ...owner, team: team || '' });
 
-  async function claudeMachine(cwd, setup, owner) {
+  async function claudeMachine(cwd, setup, owner, noChat = false) {
     const { space, account: use, given, team } = await account('claude', owner);
-    const found = cwd === HOME ? { denies: [], mcp: {}, memory: {}, commands: [] } : await space.claudeSetup(cwd, setup);
+    // asking about usage opens no chat, so nothing of a folder is read for it
+    const found = noChat ? { denies: [], mcp: {}, memory: {}, commands: [] } : await space.claudeSetup(cwd, setup);
     const token = crypto.randomBytes(24).toString('base64url');
     const pipe = await space.pipe(backFor(space, use, token, { agent: 'claude', owner: payer(owner, team) }));
     const env = use.keys.anthropic ? { ANTHROPIC_API_KEY: use.keys.anthropic }

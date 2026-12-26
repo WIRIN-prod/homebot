@@ -97,6 +97,11 @@ export async function prDetail(cwd, pr = '', run = ghRun) {
   try { got = JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,title,url,state,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision'])); }
   catch (e) { throw e.status ? e : fail(404, e.message.slice(0, 600) || 'No pull request.'); }
   const slug = got.url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\//)[1];
+  // a link can name any repository the token reaches: only the folder's own, or the one it is a fork of, is served
+  if (/^https:/.test(pr)) {
+    const own = await Promise.all(['origin', 'upstream'].map(async (name) => githubRepo(await maybe(cwd, 'remote', 'get-url', name)).toLowerCase()));
+    if (!own.includes(`https://github.com/${slug}`.toLowerCase())) throw fail(403, 'That pull request belongs to another repository than this folder’s.');
+  }
   let repo = {};
   try { repo = JSON.parse(await run(cwd, ['repo', 'view', slug, '--json', 'squashMergeAllowed,rebaseMergeAllowed,mergeCommitAllowed,deleteBranchOnMerge'])); } catch {}
   const checks = { passed: 0, failed: 0, pending: 0 };
@@ -212,10 +217,10 @@ export async function commitAll(cwd, message, reviewed) {
 }
 
 // a one-line message from the changes: the model when it answers, else a plain count
-export async function suggestMessage(cwd, ask) {
-  const found = await repo(cwd);
+export async function suggestMessage(cwd, ask, on = { repo, diffOf }) { // `on`: where the folder is, when not on this server
+  const found = await on.repo(cwd);
   if (!found.repo || !found.dirty) throw fail(400, 'Nothing to commit.');
-  const { diff, files } = await diffOf(cwd, 'uncommitted');
+  const { diff, files = [] } = await on.diffOf(cwd, 'uncommitted');
   const plain = `Update ${files.length || found.dirty} file${(files.length || found.dirty) === 1 ? '' : 's'}`;
   try {
     const said = (await ask(`Write one git commit message line, imperative mood, at most 70 characters, no quotes, for this change:\n\n${diff.slice(0, 12_000)}`, { model: 'haiku', timeout: 45_000 })).trim().split('\n')[0].replace(/^["'`]+|["'`]+$/g, '');

@@ -326,7 +326,9 @@ export function createSettings({ config, oc = null, claude = false }) {
       mcpChanges(b, values, config.values(b.project, folders));
     },
     mcpRows(folders = []) {
-      return ['', ...folders].flatMap((cwd) => Object.entries(servers(shownOf(cwd, folders).values)).map(([name, s]) => ({
+      // a folder whose file cannot be read lists nothing; its own page says why
+      const values = (cwd) => { try { return shownOf(cwd, folders).values; } catch (e) { if (!cwd) throw e; return {}; } };
+      return ['', ...folders].flatMap((cwd) => Object.entries(servers(values(cwd))).map(([name, s]) => ({
         agent: 'opencode', name, scope: cwd ? 'project' : 'user', cwd, type: s.type === 'local' ? 'stdio' : 'http', disabled: !!s.disabled,
         target: s.type === 'local' ? shownCommand(s.command?.[0] || '', list(s.command).slice(1)) : shownUrl(s.url),
         vars: Object.keys(object(s[maps[s.type]])),
@@ -337,7 +339,7 @@ export function createSettings({ config, oc = null, claude = false }) {
       await config.read(scope, folders); // refuses a folder that is not one of yours
       if (!oc?.installed()) return { plugins: [], mcp: [] };
       const c = await oc.client(), location = { directory: scope || oc.home };
-      await loaded(c, location);
+      await loaded(c, location, oc.guard || oc.home);
       const [plugins, mcp, integrations] = await Promise.all([c.plugin.list({ location }), c.mcp?.list({ location }) ?? { data: [] }, c.integration?.list({ location }) ?? { data: [] }]);
       const scrub = scrubber();
       return {
