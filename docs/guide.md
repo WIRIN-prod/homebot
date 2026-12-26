@@ -478,6 +478,8 @@ node --env-file="$HOME/.config/homebot/agents.env" agents/update.js back       #
 
 It checks that Homebot is healthy, waits for working chats as a deploy does (`--now` does not), stops the services, backs up, updates, migrates, starts and checks again. If any step after the backup fails it goes back to the old version and data by itself. `back` loses what was done since. A version that cannot be reached in one step says which to install first. Restarting Prefect after a change to its compose file is still yours to do.
 
+**App flows' secrets:** from this version each app's own Prefect encrypts them with a key kept outside the app's data, and moves what it already holds the first time the app starts. An older version cannot read them afterwards: if you go back by hand, delete the app's `data/.homebot/prefect` and `data/.homebot/seeded.json` so the typed secrets are stored again (values the app renewed itself, and its flow history, are lost). Reload Caddy too, for the shorter limit on open connections.
+
 ## Admin
 
 Once a second person or a team exists, administrators and team admins get **Admin** (the shield in the side bar; on a phone, a group under **Settings**): People, Teams, Organisation, Workspaces, and links to cost, the audit log, members' chats and status. A team admin sees only their team. Before an action that cuts something off, the screen says what it will end. Saving a workspace's limits or network rules restarts the running workspaces it affects. Alone, none of this is shown, and the rest stays under **Customize** (**Settings**).

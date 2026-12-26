@@ -33,7 +33,7 @@ const bridge = Object.entries(os.networkInterfaces()).find(([n]) => /^(docker|br
 const notices = createNotices({ keep: (...a) => tables.keepNotices(...a) }); // who sees a notice is read from the database
 fs.rmSync(path.join(STAGE, 'whole-workspace.json'), { force: true }); // an earlier run's chats are another database's
 let box;
-const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } });
+const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { keyId: (id) => box.keyId(id), notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } });
 await new Promise((ok) => askServer.listen(0, bridge, ok));
 const ask = `http://${bridge}:${askServer.address().port}`;
 await testManager({ ask });

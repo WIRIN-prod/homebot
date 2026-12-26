@@ -25,7 +25,7 @@ assert.ok(home && bridge, 'the fence test needs a home network address and a Doc
 // the real ask endpoint, on a Docker gateway as the live one is; only Claude is a stand-in
 const askKey = 'stage-ask-key-0123456789', notices = [];
 let box;
-const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } });
+const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { keyId: (id) => box.keyId(id), notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } });
 await new Promise((ok) => askServer.listen(0, bridge, ok));
 servers.push(askServer);
 const asked = { address: bridge, port: askServer.address().port };

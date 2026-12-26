@@ -52,7 +52,7 @@ try {
   const notices = [];
   askServer = createAskServer({ key: askKey, run: async () => { asked++; return 'four'; },
     tasks: { runId: () => 'r1', order: async () => ({ steps: [{ id: 's1', name: 'Step', after: [] }] }), start: async () => ({ state: 'done' }), status: async () => ({ state: 'done' }) },
-    apps: { notify: (id, m) => (box?.find({ id }) ? box : old).notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } }); // notify goes where app-api.js sends it
+    apps: { keyId: (id) => box?.keyId(id), notify: (id, m) => (box?.find({ id }) ? box : old).notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } }); // notify goes where app-api.js sends it
   await new Promise((ok) => askServer.listen(0, `${subnet}.1`, ok));
   const askPort = askServer.address().port, ask = `http://${subnet}.1:${askPort}`;
 
@@ -128,7 +128,7 @@ def run(city: str = "Delhi", ask_url: str = ""):
   console.log('ok  moved; the schedule that fell due ran once on the new side');
   const now = await box.get('digest');
   assert.deepEqual([now.paused, now.claude, now.hook, now.schedules.run, now.settings.run], [false, true, m.hook, { cron, timezone: 'Asia/Kolkata' }, { city: 'Pune', ask_url: `${ask}/ask/digest` }]);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(webapps, 'digest', 'secrets.json')))['homebot-ask-key'], notifyKey(askKey, 'digest'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(webapps, 'digest', 'secrets.json')))['homebot-ask-key'], notifyKey(askKey, 'digest', box.find({ id: 'digest' }).keyId));
   assert.equal((await pf('/deployments/filter', { deployments: { tags: { all_: ['homebot-app'] } } })).length, 0);
   assert.equal((await box.upcoming('digest'))[0].flow, 'run');
   assert.match((await cli()).stdout, /already moved/);
