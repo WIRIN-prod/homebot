@@ -188,7 +188,7 @@ function Agents({ list }) {
 function Card({ board, t, all, onOpen, onDrag }) {
   const parent = t.parent && all.find((x) => x.id === t.parent);
   return <button type="button" draggable={t.state !== 'running'} onDragStart={(e) => { e.dataTransfer.setData('text/plain', t.id); onDrag?.(t.id); }} onClick={() => onOpen(t.id)}
-    className={`ticket-card flex min-h-[var(--row)] w-full flex-col gap-2 rounded-xl border border-l-2 bg-card p-3 text-left shadow-sm transition-[transform,box-shadow,background-color] duration-150 hover:-translate-y-px hover:bg-accent hover:shadow-md active:scale-[0.98] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100 ${EDGE[typeOf(board, t).color] || ''}`}>
+    className={`ticket-card flex min-h-[var(--row)] w-full flex-col gap-2 rounded-xl border border-l-2 bg-card p-3 text-left shadow-sm transition-[background-color,box-shadow,opacity] hover:bg-accent hover:shadow-md active:opacity-80 ${EDGE[typeOf(board, t).color] || ''}`}>
     <div className="flex items-center gap-1.5">
       <TypeTag board={board} t={t}/>
       {t.points != null && <span className="rounded-full bg-muted px-2 text-xs tabular-nums" title="Story points">{t.points}</span>}
@@ -421,7 +421,7 @@ function SendBack({ t, open, own, onClose, onSent }) {
         </ul>
         <Field id="tk-sendback" label="Anything else to change?"><Textarea id="tk-sendback" rows={3} maxLength={NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)}/></Field>
       </div>
-      <div className="border-t p-4"><Button className="w-full max-md:h-11" disabled={busy || !got || !count} onClick={send}>{busy && <Spinner data-icon="inline-start"/>}Send {count} {count === 1 ? 'item' : 'items'}</Button></div>
+      <div className="border-t p-4"><Button busy={busy} className="w-full max-md:h-11" disabled={busy || !got || !count} onClick={send}>Send {count} {count === 1 ? 'item' : 'items'}</Button></div>
     </SheetContent>
   </Sheet>;
 }

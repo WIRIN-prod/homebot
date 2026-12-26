@@ -100,7 +100,7 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
           })}
         </TabsList>
       </Tabs>}
-      <Badge variant="outline" className={`term-conn ${conn} ml-auto gap-1.5`} role="status"><StatusDot state={conn === 'ok' ? 'running' : 'asking'}/><span className="max-sm:sr-only">{conn === 'ok' ? 'Connected' : conn === 'wait' ? 'Connecting…' : 'Offline'}</span></Badge>
+      <Badge variant="outline" className={`term-conn ${conn} ml-auto gap-1.5`} role="status"><StatusDot state={conn === 'ok' ? 'running' : 'asking'} className="animate-none"/><span className="max-sm:sr-only">{conn === 'ok' ? 'Connected' : conn === 'wait' ? 'Connecting…' : 'Offline'}</span></Badge>
       <Button variant="ghost" size="sm" className="term-commands" onClick={() => openCommands('header')}><Zap data-icon="inline-start"/>Commands</Button>
       {onFullWidth && <Button variant="ghost" size="icon-sm" onClick={onFullWidth} aria-label="Terminal full width" title="Terminal full width"><Maximize2/></Button>}
     </header>

@@ -134,7 +134,7 @@ export default function ScheduleDialog({ dialog, projects, latest, ready, onDone
             <FieldDescription id="later-check-help">{noTerminal || 'Sends only if this command succeeds. It runs in the project’s folder, for up to 60 seconds.'}</FieldDescription>
           </Field>
           <Problem>{error}</Problem>
-          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" disabled={busy || !project}>Schedule</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" busy={busy} disabled={!project}>Schedule</Button></DialogFooter>
         </FieldGroup>
       </form>}
       {confirmAuto}

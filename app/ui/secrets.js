@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { Muted, Problem, Rows } from './forms';
 import { agentApi, ago } from '../../lib/chat';
@@ -83,7 +82,7 @@ export default function Secrets({ onAsk, team }) {
         <Field><FieldLabel htmlFor="secret-name">Name</FieldLabel><Input id="secret-name" className="font-mono" required maxLength={100} autoComplete="off" autoCapitalize="none" spellCheck={false} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder={place.kind === 'app' ? 'weather-key' : 'GH_TOKEN'}/></Field>
         <Field><FieldLabel htmlFor="secret-value">Value</FieldLabel><Value id="secret-value" value={form.value} onChange={(e) => setForm((f) => ({ ...f, value: e.target.value }))}/>
           <FieldDescription>A name already in use there is replaced.</FieldDescription></Field>
-        <Button type="submit" className="self-end" disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}Save secret</Button>
+        <Button busy={busy} type="submit" className="self-end" disabled={busy}>Save secret</Button>
       </FieldGroup>
     </form>}
   </div>;

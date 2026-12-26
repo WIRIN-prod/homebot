@@ -267,7 +267,7 @@ await check('phone screens slide in and Back slides them out; reduced motion and
   await p.evaluate(() => { window.__moves = []; document.addEventListener('animationstart', (e) => { if (/^(push-in|pop-out)$/.test(e.animationName)) window.__moves.push(e.animationName); }, true); });
   await p.getByRole('button', { name: 'Chat options' }).click(); await p.getByRole('menuitem', { name: 'Show files' }).click(); await p.waitForTimeout(500); // a phone chat keeps it in ⋯
   assert.deepEqual(await p.evaluate(() => window.__moves), ['push-in'], 'chat -> files slides in once');
-  assert.deepEqual(await name(), ['push-in', '0.22s']);
+  assert.deepEqual(await name(), ['push-in', '0.2s']);
   await p.locator('.phone-stack').getByText('README.md', { exact: true }).first().click(); await p.waitForTimeout(500);
   assert.deepEqual(await p.evaluate(() => window.__moves), ['push-in', 'push-in'], 'folder -> file slides in again');
   await p.goBack(); await p.waitForTimeout(500);

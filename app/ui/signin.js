@@ -101,7 +101,7 @@ export default function SignIn({ provider, directory, methods, onDone, onCancel 
       <Problem>{error}</Problem>
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
-        <Button type="submit" disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}{method.command ? 'Run this command' : method.type === 'external' ? 'Connect' : 'Sign in'}</Button>
+        <Button busy={busy} type="submit" disabled={busy}>{method.command ? 'Run this command' : method.type === 'external' ? 'Connect' : 'Sign in'}</Button>
       </div>
     </FieldGroup>
   </form>;
@@ -123,7 +123,7 @@ export default function SignIn({ provider, directory, methods, onDone, onCancel 
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="ghost" className="mr-auto" onClick={back}>{over ? 'Start again' : 'Back'}</Button>
         <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
-        {asksPaste && !over && <Button type="submit" disabled={busy || !code.trim()}>{busy && <Spinner data-icon="inline-start"/>}Finish</Button>}
+        {asksPaste && !over && <Button busy={busy} type="submit" disabled={busy || !code.trim()}>Finish</Button>}
       </div>
     </FieldGroup>
   </form>;

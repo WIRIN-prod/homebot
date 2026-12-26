@@ -53,7 +53,7 @@ export default function PhoneShell({ route, navigate, tabs, screen, screenKey })
     <Pager pages={TABS.map((id) => ({ id, label: LABEL[id], node: tabs[id] }))} active={tab} onSettle={go} locked={pushed}/>
     <nav aria-label="Tabs" className={`grid h-[calc(64px+env(safe-area-inset-bottom))] shrink-0 grid-cols-5 gap-1 border-t bg-sidebar px-2 pt-1.5 pb-[env(safe-area-inset-bottom)] ${pushed ? 'invisible' : ''}`}>
       {TABS.map((id) => { const Icon = ICON[id], on = id === tab; return <button key={id} type="button" onClick={() => go(id)} aria-current={on ? 'page' : undefined}
-        className={`flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl text-xs transition-colors active:scale-[0.98] ${on ? 'bg-sidebar-primary/12 font-semibold text-sidebar-primary' : 'text-muted-foreground'}`}>
+        className={`flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl text-xs transition-[color,background-color,opacity] active:opacity-80 ${on ? 'bg-sidebar-primary/12 font-semibold text-sidebar-primary' : 'text-muted-foreground'}`}>
         <Icon className="size-5" aria-hidden/>{LABEL[id]}
       </button>; })}
     </nav>

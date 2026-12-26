@@ -212,7 +212,7 @@ function Older({ onLoad }) {
     }, 600);
     return () => { clearTimeout(timer); seen?.disconnect(); };
   }, []);
-  return <Button ref={here} variant="ghost" size="sm" className="older-messages self-center" disabled={busy} onClick={() => load.current()}>{busy ? 'Loading…' : 'Show older messages'}</Button>;
+  return <Button ref={here} variant="ghost" size="sm" className="older-messages self-center" busy={busy} onClick={() => load.current()}>Show older messages</Button>;
 }
 
 export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, hello, phone, project, onTicket, reading }) {

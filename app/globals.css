@@ -68,6 +68,9 @@
     --shadow-md: var(--elev-2);
     --shadow-lg: var(--elev-3);
     --shadow-xl: var(--elev-3);
+    /* hover and press change colour in --motion-fast; the spinner's turn is one of the loops below */
+    --default-transition-duration: var(--motion-fast);
+    --animate-spin: spin var(--loop-spin) linear infinite;
 }
 
 /* VS Code's Light Modern and Dark Modern, values from microsoft/vscode theme-defaults; syntax colours from Light+/Dark+ */
@@ -278,12 +281,13 @@ pre code.hljs { padding: 0; background: transparent; }
 /* on a phone the lists are a whole screen, not a drawer over part of one */
 [data-mobile="true"][data-sidebar="sidebar"] { width: 100% !important; max-width: none; }
 
-/* one motion style: 150ms ease-out, shared by popups and sheets; panels and a phone's pushed screens take 220ms on the same curve */
-:root { --motion: 150ms; --motion-panel: 220ms; --ease: cubic-bezier(0.2, 0, 0, 1); }
+/* one motion style for every look (docs/superpowers/specs/2026-12-26-orca-look-design.md): menus and fades take --motion, dialogs, panels,
+   phone screens and folding --motion-panel, and anything closing leaves sooner. Only transform and opacity move. */
+:root { --motion-fast: 100ms; --motion: 150ms; --motion-panel: 200ms; --motion-exit: 150ms; --ease: cubic-bezier(0.16, 1, 0.3, 1); --ease-exit: cubic-bezier(0.7, 0, 0.84, 0); --loop-spin: 1s; --loop-shimmer: 1.45s; }
 @keyframes push-in { from { transform: translateX(100%); } }
 @keyframes pop-out { to { transform: translateX(100%); } }
 .push-in { animation: push-in var(--motion-panel) var(--ease); }
-.pop-out { animation: pop-out var(--motion-panel) var(--ease) forwards; }
+.pop-out { animation: pop-out var(--motion-exit) var(--ease-exit) forwards; } /* app/ui/phone/stack.js waits this long */
 /* tabs: a tap scrolls smoothly; what scrolls sideways itself keeps its swipe, and the terminal keeps its touches */
 .phone-pager { scroll-behavior: smooth; }
 .phone-pager :is(pre, table, .term-keys, .overflow-x-auto) { overscroll-behavior-x: contain; }
@@ -292,9 +296,12 @@ pre code.hljs { padding: 0; background: transparent; }
 html:has(.phone-pager) { overscroll-behavior-x: none; }
 @media (max-width: 999px) { :root { --row: 44px; --tabs: 48px; } }
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  /* none, not merely short: a very short endless animation would still be running */
+  *, ::before, ::after { animation: none !important; transition: none !important; }
   .phone-pager { scroll-behavior: auto; }
-  .stagger > *, .pane-in, .panel-in { animation: none !important; }
+  .pop-out { transform: translateX(100%); }
+  /* a stopped shimmer would leave part of the words faded */
+  .shimmer { background: none !important; -webkit-text-fill-color: currentColor !important; }
 }
 
 /* motion: panes fade in, side panels slide, list items rise and fade (first 8 only, 20ms apart). Reduce-motion above shortens all of them to nothing. */
@@ -305,6 +312,18 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
 .stagger > * { animation: rise-in var(--motion-panel) var(--ease) backwards; }
 .stagger > :nth-child(2) { animation-delay: 20ms; } .stagger > :nth-child(3) { animation-delay: 40ms; } .stagger > :nth-child(4) { animation-delay: 60ms; }
 .stagger > :nth-child(5) { animation-delay: 80ms; } .stagger > :nth-child(6) { animation-delay: 100ms; } .stagger > :nth-child(7) { animation-delay: 120ms; } .stagger > :nth-child(8) { animation-delay: 140ms; }
+/* a status that changes fades in (status-dot.js remounts it); the running ring spins instead */
+.session-dot:not(.running) { animation: fade-in var(--motion) var(--ease); }
+
+/* popups (components/ui) only fade: a dialog takes the panel's time, and anything closing leaves sooner */
+:is([data-slot="dialog-content"], [data-slot="dialog-overlay"], [data-slot="alert-dialog-content"], [data-slot="alert-dialog-overlay"])[data-open] { animation-duration: var(--motion-panel); }
+[data-closed]:is([data-slot$="-content"], [data-slot$="-overlay"]) { animation-duration: var(--motion-exit); animation-timing-function: var(--ease-exit); }
+/* side panels slide (a transition, not an animation); folding sections only fade, as height is not ours to animate */
+[data-slot="sheet-content"] { transition: translate var(--motion-panel) var(--ease), opacity var(--motion-panel) var(--ease); }
+[data-slot="sheet-overlay"], [data-slot="collapsible-content"], [data-slot="trace-collapsible-content"] { transition: opacity var(--motion-panel) var(--ease); }
+:is([data-slot="sheet-content"], [data-slot="sheet-overlay"], [data-slot="collapsible-content"], [data-slot="trace-collapsible-content"])[data-ending-style] { transition-duration: var(--motion-exit); transition-timing-function: var(--ease-exit); }
+:is([data-slot="collapsible-content"], [data-slot="trace-collapsible-content"]):is([data-starting-style], [data-ending-style]) { opacity: 0; }
+[data-slot="trace-collapsible-content"][data-ending-style] { height: var(--collapsible-panel-height); }
 
 /* glass: translucent popover with blur; "glass-lg" is for desktop only, a phone keeps the solid popover colour (no blur cost) */
 @utility glass {
@@ -314,9 +333,8 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
   @media (min-width: 1000px) { @supports (backdrop-filter: blur(1px)) { background-color: color-mix(in oklab, var(--popover) 80%, transparent); backdrop-filter: blur(24px) saturate(1.4); } }
 }
 /* skeleton shimmer; the reduce-motion rule above stops it */
-.skeleton-shimmer { background: linear-gradient(90deg, var(--muted) 25%, color-mix(in oklab, var(--muted), var(--foreground) 8%) 50%, var(--muted) 75%) 0 0 / 200% 100%; animation: shimmer 1.4s linear infinite; }
+.skeleton-shimmer { background: linear-gradient(90deg, var(--muted) 25%, color-mix(in oklab, var(--muted), var(--foreground) 8%) 50%, var(--muted) 75%) 0 0 / 200% 100%; animation: shimmer var(--loop-shimmer) linear infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
-@media (prefers-reduced-motion: reduce) { .skeleton-shimmer { animation: none; } }
 
 /* the live view until you zoom in (app/ui/live-view.js): a finger on it scrolls the page */
 .live-view.still .react-flow__pane { touch-action: auto; }

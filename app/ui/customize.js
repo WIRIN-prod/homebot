@@ -97,7 +97,7 @@ function AddServer({ folders, busy, onAdd, onCancel }) {
       {(form.claude || form.opencode) && <Field><FieldLabel htmlFor="mcp-where">{['claude', 'opencode'].filter((a) => form[a]).map((a) => PROVIDERS[a]).join(' and ')} {form.claude && form.opencode ? 'use' : 'uses'} it in</FieldLabel>
         <Select value={form.cwd} onValueChange={set('cwd')} items={places}><SelectTrigger id="mcp-where" className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{places.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectGroup></SelectContent></Select>
         <FieldDescription>Codex always uses its servers everywhere.{form.opencode && form.cwd !== 'all' && ' For OpenCode it is written into the project’s config, variables and headers included, which may be committed.'}</FieldDescription></Field>}
-      <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button><Button type="submit" disabled={!!busy || !(form.claude || form.codex || form.opencode)}>{busy === 'add' && <Spinner data-icon="inline-start"/>}Add</Button></div>
+      <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button><Button busy={busy === 'add'} type="submit" disabled={!!busy || !(form.claude || form.codex || form.opencode)}>Add</Button></div>
     </FieldGroup>
   </form>;
 }
@@ -151,7 +151,7 @@ function Servers({ onAsk }) {
   return <div className="flex flex-col gap-2">
     <div className="flex flex-wrap gap-2">
       {!adding && <Button size="sm" onClick={() => setAdding(true)}><Plus data-icon="inline-start"/>Add server</Button>}
-      <Button size="sm" variant="outline" onClick={check} disabled={!!busy}>{busy === 'check' ? <Spinner data-icon="inline-start"/> : <RefreshCw data-icon="inline-start"/>}Check connections</Button>
+      <Button busy={busy === 'check'} size="sm" variant="outline" onClick={check} disabled={!!busy}><RefreshCw data-icon="inline-start"/>Check connections</Button>
     </div>
     <Problem>{error || data?.error}</Problem>
     {adding && <AddServer folders={data?.folders || []} busy={busy} onCancel={() => setAdding(false)} onAdd={async (body) => { if (await act('add', 'config/mcp', body)) setAdding(false); }}/>}
@@ -186,7 +186,7 @@ function Skills() {
   const { data, error, busy, act } = useSettings('config/skills');
   const [reloaded, setReloaded] = useState(null);
   return <div className="flex flex-col gap-2">
-    <Button size="sm" variant="outline" className="self-start" disabled={!!busy || !!why} title={why || undefined} onClick={async () => { const r = await act('reload', 'config/reload', {}); if (r) setReloaded(r.chats); }}>{busy ? <Spinner data-icon="inline-start"/> : <RefreshCw data-icon="inline-start"/>}Reload in open chats</Button>
+    <Button busy={!!busy} size="sm" variant="outline" className="self-start" disabled={!!busy || !!why} title={why || undefined} onClick={async () => { const r = await act('reload', 'config/reload', {}); if (r) setReloaded(r.chats); }}><RefreshCw data-icon="inline-start"/>Reload in open chats</Button>
     <Problem>{error}</Problem>
     {reloaded !== null && <Muted>{reloaded ? `Reloaded in ${reloaded} running ${reloaded === 1 ? 'chat' : 'chats'}.` : 'No chat is running; the next one reads them fresh.'}</Muted>}
     {!data && !error && <Rows/>}
@@ -231,11 +231,11 @@ function Plugins({ onAsk }) {
         <Switch checked={p.enabled} disabled={off} onCheckedChange={(on) => run({ action: on ? 'enable' : 'disable', id: p.id })} aria-label={`Use ${p.id}`}/>
       </>}
     </Row>)}
-    <form onSubmit={search} className="mt-2 flex gap-2"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a plugin…" aria-label="Find a plugin"/><Button type="submit" variant="outline" disabled={searching}>{searching && <Spinner data-icon="inline-start"/>}Search</Button></form>
+    <form onSubmit={search} className="mt-2 flex gap-2"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a plugin…" aria-label="Find a plugin"/><Button busy={searching} type="submit" variant="outline" disabled={searching}>Search</Button></form>
     {found?.length === 0 && <Muted>Nothing matches.</Muted>}
     {found?.map((p) => <Row key={p.id} className="config-found">
       <div className="min-w-0 flex-1"><div className="truncate font-medium">{p.id}</div><div className="line-clamp-2 text-xs text-muted-foreground">{p.description}</div></div>
-      {have.has(p.id) ? <Badge variant="secondary">installed</Badge> : <Button size="sm" variant="outline" disabled={off} onClick={() => onAsk({ title: `Install ${p.id}?`, text: 'A plugin can run its own code on this server. Install only what you trust.', action: 'Install', run: () => run({ action: 'install', id: p.id }) })}>{busy === `install:${p.id}` && <Spinner data-icon="inline-start"/>}Install</Button>}
+      {have.has(p.id) ? <Badge variant="secondary">installed</Badge> : <Button busy={busy === `install:${p.id}`} size="sm" variant="outline" disabled={off} onClick={() => onAsk({ title: `Install ${p.id}?`, text: 'A plugin can run its own code on this server. Install only what you trust.', action: 'Install', run: () => run({ action: 'install', id: p.id }) })}>Install</Button>}
     </Row>)}
     {data && <>
       <p className="mt-4 text-sm font-semibold">Marketplaces</p>
@@ -244,7 +244,7 @@ function Plugins({ onAsk }) {
         <Button variant="ghost" size="icon-sm" disabled={off} aria-label={`Remove marketplace ${m.name}`} title="Remove" onClick={() => onAsk({ title: `Remove ${m.name}?`, text: 'Plugins installed from it are removed too.', action: 'Remove', run: () => run({ action: 'marketplaceRemove', id: m.name }) })}><Trash2/></Button>
       </Row>)}
       <form onSubmit={async (e) => { e.preventDefault(); if (await run({ action: 'marketplaceAdd', source: source.trim() })) setSource(''); }} className="flex gap-2">
-        <Input value={source} onChange={(e) => setSource(e.target.value)} placeholder="owner/repo or git address" aria-label="Marketplace to add" required/><Button type="submit" variant="outline" disabled={off}>{busy === 'marketplaceAdd:' && <Spinner data-icon="inline-start"/>}Add marketplace</Button>
+        <Input value={source} onChange={(e) => setSource(e.target.value)} placeholder="owner/repo or git address" aria-label="Marketplace to add" required/><Button busy={busy === 'marketplaceAdd:'} type="submit" variant="outline" disabled={off}>Add marketplace</Button>
       </form>
     </>}
     <Muted>Claude plugins only. Open chats pick up changes at your next message.</Muted>

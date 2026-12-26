@@ -90,7 +90,7 @@ export function SpaceRules({ team = '', admin, onAsk }) {
       {team ? <Field><FieldLabel htmlFor={`${id}-only`}>Reach only these addresses</FieldLabel><Textarea className="font-mono" placeholder="Empty: the whole internet. One IPv4 address or range a line" spellCheck={false} {...field('only')}/></Field>
         : <Field><FieldLabel htmlFor={`${id}-allow`}>Home-network addresses to allow</FieldLabel><Textarea className="font-mono" placeholder="192.168.1.20:443, one a line" spellCheck={false} {...field('allow')}/></Field>}
       <Problem>{error}</Problem>
-      <Button type="submit" size="sm" className="self-end" disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}Save rules</Button>
+      <Button busy={busy} type="submit" size="sm" className="self-end" disabled={busy}>Save rules</Button>
     </FieldGroup>
   </form>;
 }

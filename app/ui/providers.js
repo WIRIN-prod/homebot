@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Problem, Rows } from './forms';
@@ -62,7 +61,6 @@ function ProviderForm({ old, onDone, onCancel }) {
     const more = r.models.filter((m) => !have.has(m.id)).map((m) => (m.name && m.name !== m.id ? `${m.id} = ${m.name}` : m.id));
     setForm((f) => ({ ...f, models: [f.models.trim(), ...more].filter(Boolean).join('\n') }));
   }
-  const spin = (what) => busy === what && <Spinner data-icon="inline-start"/>;
   const ready = custom || (chosen && known);
   const how = signins.length > 0 && found.key && <ToggleGroup variant="outline" value={[signing ? 'account' : 'key']} onValueChange={([v]) => v && setAccount(v === 'account')} aria-label="Sign in or key">
     <ToggleGroupItem value="account" className="aria-pressed:border-sidebar-primary">Sign in</ToggleGroupItem><ToggleGroupItem value="key" className="aria-pressed:border-sidebar-primary">API key</ToggleGroupItem>
@@ -104,13 +102,13 @@ function ProviderForm({ old, onDone, onCancel }) {
           {old?.headers.length > 0 && <FieldDescription>A header without a value keeps the saved one.</FieldDescription>}</Field>
       </>}
       {custom && <Field><FieldLabel htmlFor="provider-models">Models</FieldLabel><Textarea id="provider-models" className="max-h-40 font-mono" value={form.models} onChange={set('models')} placeholder="model-id (one per line, or model-id = Shown name)" spellCheck={false} required/>
-        <Button type="button" size="sm" variant="outline" className="self-start" disabled={!!busy} onClick={readModels}>{spin('models')}Read from the address</Button></Field>}
+        <Button busy={busy === 'models'} type="button" size="sm" variant="outline" className="self-start" disabled={!!busy} onClick={readModels}>Read from the address</Button></Field>}
       <Problem>{error}</Problem>
       <Result result={result}/>
       <div className="flex flex-wrap justify-end gap-2">
-        {ready && <Button type="button" variant="outline" className="mr-auto" disabled={!!busy} onClick={test}>{spin('test')}Test</Button>}
+        {ready && <Button busy={busy === 'test'} type="button" variant="outline" className="mr-auto" disabled={!!busy} onClick={test}>Test</Button>}
         <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" disabled={!!busy || !ready}>{spin('save')}Save</Button>
+        <Button busy={busy === 'save'} type="submit" disabled={!!busy || !ready}>Save</Button>
       </div>
       {ready && <FieldDescription>{COSTS}</FieldDescription>}
     </FieldGroup>
@@ -164,7 +162,7 @@ export default function Providers({ onAsk }) {
             <div className="flex flex-wrap items-center gap-1.5"><b className="truncate font-medium">{p.name}</b>{p.custom && <Badge variant="outline">Own address</Badge>}{p.hasKey && <Badge variant="secondary">Key saved</Badge>}{p.credentials.some((c) => c.type !== 'key') && <Badge variant="secondary">Signed in</Badge>}</div>
             {p.address && <div className="truncate font-mono text-xs text-muted-foreground" title={p.address}>{p.address}</div>}
           </div>
-          {!p.credentials.some((c) => c.active && c.type !== 'key') && <Button size="sm" variant="outline" disabled={!!busy} onClick={() => test(p)} title={COSTS}>{busy === `test:${p.id}` && <Spinner data-icon="inline-start"/>}Test</Button>}
+          {!p.credentials.some((c) => c.active && c.type !== 'key') && <Button busy={busy === `test:${p.id}`} size="sm" variant="outline" disabled={!!busy} onClick={() => test(p)} title={COSTS}>Test</Button>}
           {p.editable && <Button variant="ghost" size="icon-sm" disabled={!!busy} onClick={() => setEditing(p)} aria-label={`Edit ${p.name}`} title="Edit"><Pencil/></Button>}
           <Button variant="ghost" size="icon-sm" disabled={!!busy} onClick={() => remove(p)} aria-label={`Remove ${p.name}`} title="Remove"><Trash2/></Button>
         </div>

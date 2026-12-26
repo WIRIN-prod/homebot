@@ -7,7 +7,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { Spinner } from '@/components/ui/spinner';
 import AgentAccounts from './agent-accounts';
 import { Problem, Row, Rows } from './forms';
 import TwoStep from './two-step';
@@ -35,7 +34,6 @@ export default function Account({ onAsk }) {
   };
   const submit = (e, run) => { e.preventDefault(); run(); };
   const password = (key) => ({ type: 'password', required: true, value: passwords[key], onChange: (e) => setPasswords((p) => ({ ...p, [key]: e.target.value })) });
-  const spinner = (path) => busy === path && <Spinner data-icon="inline-start"/>;
 
   if (!data) return error ? <Problem>{error}</Problem> : <Rows/>;
   return <div className="flex flex-col gap-2">
@@ -43,7 +41,7 @@ export default function Account({ onAsk }) {
     <form onSubmit={(e) => submit(e, () => act('account/name', { name }, 'Name saved'))} className="rounded-xl border bg-card p-4 shadow-xs">
       <FieldGroup className="gap-3">
         <Field><FieldLabel htmlFor="account-name">Name</FieldLabel><Input id="account-name" maxLength={100} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)}/></Field>
-        <div className="flex items-center gap-3"><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{data.email}</span><Button type="submit" disabled={!!busy || name.trim() === data.name}>{spinner('account/name')}Save name</Button></div>
+        <div className="flex items-center gap-3"><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{data.email}</span><Button busy={busy === 'account/name'} type="submit" disabled={!!busy || name.trim() === data.name}>Save name</Button></div>
       </FieldGroup>
     </form>
     <Heading>Password</Heading>
@@ -51,7 +49,7 @@ export default function Account({ onAsk }) {
       <FieldGroup className="gap-3">
         <Field><FieldLabel htmlFor="account-password">Current password</FieldLabel><Input id="account-password" autoComplete="current-password" {...password('password')}/></Field>
         <Field><FieldLabel htmlFor="account-next">New password, at least 12 characters</FieldLabel><Input id="account-next" autoComplete="new-password" minLength={12} {...password('next')}/></Field>
-        <Button type="submit" className="self-end" disabled={!!busy}>{spinner('account/password')}Change password</Button>
+        <Button busy={busy === 'account/password'} type="submit" className="self-end" disabled={!!busy}>Change password</Button>
       </FieldGroup>
     </form>
     <Heading>Two-step sign-in</Heading>
