@@ -23,7 +23,7 @@ A new company install, from an empty Linux server to the first people. Every com
 ### Server
 
 - Linux with systemd, Docker Engine with Compose v2 (your user in the `docker` group), Node.js 20.9 or newer at `/usr/bin/node`, `git`, `curl`, `openssl`, tmux 3.2 or newer, and a C/C++ toolchain with Python (`build-essential python3` on Debian and Ubuntu) for the terminal server.
-- **Size:** Homebot itself needs about 1 GB of memory. Add about 1.5 GB for each agent that runs at the same time (more wait in line) and 10 GB of disk for each person's workspace. 8 cores and 16 GB suit a handful of people; [the benchmark](benchmark.md) ran 200 people's pages with stand-in agents on 16 cores and 23 GB, and missed its read and write time targets there.
+- **Size:** Homebot itself needs about 1 GB of memory. Add about 1.5 GB for each agent that runs at the same time (more wait in line) and 10 GB of disk for each person's workspace. 8 cores and 16 GB suit a handful of people; [the benchmark](benchmark.md) ran 200 people's pages with stand-in agents on 16 cores and 23 GB, and met every target there.
 - A name for the server, `homebot.local` below, that your network's DNS (or each device's hosts file) points at it. See [HTTPS setup](#https-setup).
 - **gVisor**, which keeps each person's workspace apart from the server: [install `runsc`](https://gvisor.dev/docs/user_guide/install/), then `sudo runsc install && sudo systemctl reload docker` (reload, not restart). See [Workspaces](#workspaces).
 
