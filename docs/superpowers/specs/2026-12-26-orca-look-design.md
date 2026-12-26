@@ -91,6 +91,8 @@ Kept from today: the agents' own hues and the code colours (adjusted only for co
 
 Two things to look at in the pictures. Inputs and outline buttons have a clearer grey edge than in Orca (the 3:1 rule). And because the look has no brand colour, things Homebot paints with `primary`, such as the "running" dot and usage bars, turn black or white; part 4 gives states their own shapes.
 
+For part 2: in the dark version `--input` is also the fill behind fields. The message box needs `dark:has-disabled:bg-card` in `app/ui/composer.js`, or it turns solid grey while Send is disabled; the candidate stylesheet does this with one extra rule, so the pictures show the intended result.
+
 Borders that only separate areas stay faint, as in Orca and today. They are not control edges.
 
 ### Terminal

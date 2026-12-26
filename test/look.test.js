@@ -30,6 +30,10 @@ for (const [name, selector, dark] of [['light', ':root[data-look="graphite"]', f
     const v = block(selector);
     const measured = pairs(dark).map(([fg, bg, min]) => ({ fg, bg, min, got: ratio(v[fg], v[bg]) }));
     if (process.env.LOOK_TABLE) console.log(`TABLE ${name} ${JSON.stringify(measured)}`);
+    if (dark) { // fields are filled with --input at 30% (components/ui/input.jsx); their placeholder sits on that
+      const fill = `#${[1, 3, 5].map((i) => Math.round(0.3 * parseInt(v.input.slice(i, i + 2), 16) + 0.7 * parseInt(v.card.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('')}`;
+      assert.ok(ratio(v['muted-foreground'], fill) >= 4.5, `placeholder on a filled field: ${ratio(v['muted-foreground'], fill).toFixed(2)}`);
+    }
     assert.deepEqual(measured.filter((m) => m.got < m.min).map((m) => `${m.fg} on ${m.bg}: ${m.got.toFixed(2)} < ${m.min}`), []);
   });
 }

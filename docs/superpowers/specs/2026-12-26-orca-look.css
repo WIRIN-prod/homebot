@@ -59,6 +59,9 @@
     --term-bright-black: #9aa0a8; --term-bright-red: #ee8a8e; --term-bright-green: #b9ca4a; --term-bright-yellow: #e7c547; --term-bright-blue: #8ab4e0; --term-bright-magenta: #c9a0da; --term-bright-cyan: #70c0b1; --term-bright-white: #eaeaea;
 }
 
+/* --input is also shadcn's fill. With the send button disabled, the message box would turn solid grey (part 2: composer.js, dark:has-disabled:bg-card). */
+:root[data-look="graphite"].dark [data-slot="input-group"]:has(:disabled) { background-color: var(--card); }
+
 /* Motion: every look, light and dark (part 3). Today: --motion 150ms, --motion-panel 220ms. */
 :root {
     --motion-fast: 100ms;   /* hover and press */
