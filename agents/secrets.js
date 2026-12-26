@@ -198,6 +198,12 @@ export function createSecrets({ db, access, record = async () => {}, env = '', f
       const s = which(who, body);
       return allowed(await access(who), who, s, false) && !!(await db.as(who, (c) => c.query(`select 1 from secrets where ${AT}`, at(who, s)))).rows.length;
     },
+    // when the one they may use was last set, or '' where there is none for them now
+    async stamp(who, body) {
+      const s = which(who, body);
+      if (!allowed(await access(who), who, s, false)) return '';
+      return (await db.as(who, (c) => c.query(`select updated::text as at from secrets where ${AT}`, at(who, s)))).rows[0]?.at || '';
+    },
     // the names of one owner's that may be used, for work that is given them all
     async usable(who, { kind, owner }) {
       const s = which(who, { kind, owner, name: 'x' });

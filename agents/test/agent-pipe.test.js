@@ -103,7 +103,7 @@ test('a workspace reaches the tools with its own chats’ keys, and a model only
 
 test('which account a chat uses: nobody’s own for a team or for another', async () => {
   const held = new Set();
-  const secrets = { has: async (who, s) => held.has(`${s.kind}:${s.name}`), read: async (who, s) => `${s.kind}-key` };
+  const secrets = { has: async (who, s) => held.has(`${s.kind}:${s.name}`), stamp: async (who, s) => (held.has(`${s.kind}:${s.name}`) ? 'then' : ''), read: async (who, s) => `${s.kind}-key` };
   let allow = true;
   const db = { as: async (who, work) => work({ query: async () => ({ rows: [{ on: allow }] }) }) };
   const { pick } = createAccounts({ db, secrets });
@@ -114,9 +114,11 @@ test('which account a chat uses: nobody’s own for a team or for another', asyn
   await assert.rejects(claude({ signedIn: true, shared: true }), /No team or organisation API key/);
 
   for (const kind of ['person', 'team', 'org']) held.add(`${kind}:ANTHROPIC_API_KEY`);
-  assert.deepEqual(await claude({ team: 't' }), { kind: 'own-key', label: 'Your API key', keys: { anthropic: 'person-key' }, proxy: {}, allowed: true });
+  assert.deepEqual(await claude({ team: 't' }), { current: null, kind: 'own-key', label: 'Your API key', keys: { anthropic: 'person-key' }, proxy: {}, allowed: true });
   // a team's workspace takes the team's, never the person's own, sign-in or key
-  assert.deepEqual(await claude({ team: 't', shared: true, signedIn: true }), { kind: 'team-key', label: 'The team’s API key', keys: {}, proxy: { anthropic: 'team-key' }, allowed: false });
+  const { current, ...team } = await claude({ team: 't', shared: true, signedIn: true });
+  assert.equal(await current('anthropic'), 'team-key');
+  assert.deepEqual(team, { kind: 'team-key', label: 'The team’s API key', keys: {}, proxy: { anthropic: 'team-key' }, allowed: false });
   held.delete('team:ANTHROPIC_API_KEY');
   assert.equal((await claude({ team: 't', shared: true })).kind, 'org-key');
 

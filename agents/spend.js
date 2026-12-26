@@ -13,8 +13,9 @@ const spent = (c) => c.input + c.output + c.cacheRead + c.cacheWrite;
 const each = (a, b, fn) => Object.fromEntries(KINDS.map((k) => [k, fn(a?.[k] || 0, b?.[k] || 0)]));
 
 // a model as the price list names it
-export const modelName = (model) => String(model || '').replace(/^(anthropic|openai)\//, '').replace(/\[.*\]$/, '').replace(/[-@]20\d{6}$/, '');
-export const priceFor = (model, corrected = {}) => corrected[modelName(model)] || (Object.hasOwn(PRICES, modelName(model)) ? PRICES[modelName(model)] : null);
+export const modelName = (model) => String(model || '').replace(/^(anthropic|openai)\//, '').replace(/\[.*\]$/, '').replace(/[-@]20(\d{6}|\d\d-\d\d-\d\d)$/, '');
+const own = (list, name) => (Object.hasOwn(list, name) ? list[name] : null);
+export const priceFor = (model, corrected = {}) => own(corrected, modelName(model)) || own(PRICES, modelName(model));
 
 // `one`: the tokens are those of one request, so a price for long ones can be told; a turn's total cannot
 // shortcut: turns are priced at the short rate; price them by step once the agents report each one
@@ -61,14 +62,17 @@ const since = (now, mark) => Object.fromEntries(Object.entries(now).map(([model,
 
 // ---- the model proxy: a reply read as it is passed on ----
 
-export async function* meter(vendor, body, done) {
-  let model = '', id = '', found = null, text = '';
+// `guess()`: what to count where the reply ends without saying all it used
+export async function* meter(vendor, body, done, guess = null) {
+  let model = '', id = '', found = null, text = '', whole = false;
   const read = (m) => {
     const r = m.message || m.response || m;
     model = r.model || model;
     id = r.id || id;
     const u = r.usage || m.usage;
     if (!u) return;
+    // Anthropic's stream opens with the input alone; the output comes at the end
+    if (vendor !== 'anthropic' || m.type !== 'message_start') whole = true;
     if (vendor === 'anthropic') {
       // a stream says the input at the start and the output at the end
       const next = claudeUsage(u);
@@ -98,6 +102,10 @@ export async function* meter(vendor, body, done) {
     }
   } finally { // also when it was stopped part way
     lines(true);
+    if (!whole && guess) {
+      const least = tokens(guess());
+      found = each(found, least, Math.max);
+    }
     if (found || model) done({ id, model, ...found });
   }
 }
@@ -107,6 +115,10 @@ export async function* meter(vendor, body, done) {
 const BY = { day: "to_char(at at time zone 'UTC', 'YYYY-MM-DD')", person: 'user_id', team: 'team_id', project: 'project', ticket: 'ticket', chat: 'chat', agent: 'agent', model: 'model' };
 const text = (v, most = 200) => String(v || '').slice(0, most);
 const PRICE = ['input', 'output', 'cacheRead', 'cacheWrite', 'cacheWrite1h'];
+// for a model with no price: the highest listed, so that not knowing it is never the cheaper way
+const DEAREST = Object.fromEntries(PRICE.map((k) => [k, Math.max(...Object.values(PRICES).map((p) => p[k] || 0))]));
+// the most of one kind that one report from a workspace is believed for
+const MOST = 50_000_000;
 
 export function createSpend({ db }) {
   let chain = Promise.resolve();
@@ -124,9 +136,14 @@ export function createSpend({ db }) {
     if (!org) return; // no accounts yet: there is nobody to count it for
     const corrected = await corrections(c, org);
     for (const r of rows) {
-      const counts = tokens(r), price = r.unsplit ? null : priceFor(r.model, corrected);
-      // what the agent works out itself (OpenCode, from its own price list) stands in for a price not listed here
-      const cost = (spent(counts) ? costOf(price, counts, r.request) : null) ?? (r.cost > 0 ? r.cost : null);
+      const trusted = r.request || r.imported; // counted here, not said by a workspace
+      const counts = trusted ? tokens(r) : Object.fromEntries(Object.entries(tokens(r)).map(([k, v]) => [k, Math.min(v, MOST)]));
+      const price = r.unsplit ? null : priceFor(r.model, corrected) || (r.request ? DEAREST : null);
+      // what the agent works out itself (OpenCode, from its own price list) stands in for a price not listed here, up to
+      // what the tokens would cost at the dearest
+      const said = Number.isFinite(r.cost) && r.cost > 0 ? (trusted ? r.cost : Math.min(r.cost, costOf(DEAREST, counts))) : 0;
+      const worked = (spent(counts) ? costOf(price, counts, r.request) : null) ?? (said || null);
+      const cost = Number.isFinite(worked) ? worked : null;
       await c.query(`insert into usage (org_id, at, user_id, team_id, project, ticket, chat, agent, model, account,
           input, output, cache_read, cache_write, reasoning, unsplit, cost, sure, price, source, imported)
         values ($1, coalesce($2, now()), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) on conflict (org_id, source) do nothing`,
@@ -147,8 +164,9 @@ export function createSpend({ db }) {
     // `session`: Claude's id of the chat; `skip`: the key is a shared one, which the proxy counts
     claude: (bill, session, report, skip = false) => later(async () => {
       await db.service(async (c) => {
-        const found = claudeRows(report, await marked(c, `claude:${session}`));
-        await mark(c, `claude:${session}`, found.mark);
+        const key = `claude:${bill.by || ''}:${session}`; // a workspace names the session, so each person has their own
+        const found = claudeRows(report, await marked(c, key));
+        await mark(c, key, found.mark);
         if (!skip) await insert(c, bill, found.rows);
       });
       if (!skip) await recorded?.(bill);
@@ -220,18 +238,30 @@ export function createBilling({ spend, hub, workspace, tasks = null, projectTeam
     const owner = { ...given(chat.owner), ...given(chat.key && workspace.chatOwner?.(chat.key)) };
     // kept on the chat, as a session that is closed no longer says which project it was in
     const bill = (chat.bill = { ...chat.bill, ...given({ by: owner.by, team: owner.team, project: session?.project || owner.work || owner.project, ticket: session?.ticket || tasks?.ticketOf?.(chat.key) }) });
-    return { by: '', project: '', ticket: '', ...bill, team: projectTeam(bill.project) || bill.team || '' };
+    // whoever sent the message being answered pays for it, also in a colleague's ticket chat
+    const sender = chat.sender || (chat.key && hub.senderOf?.(chat.key));
+    return { by: '', project: '', ticket: '', ...bill, ...(sender ? { by: sender } : {}), team: projectTeam(bill.project) || bill.team || '' };
   }
-  // whose a request at the model proxy is. `use`: the account and whose it is; `session`: what the request says it is
-  // from, which counts only when that chat is this person's, as a workspace can say anything
+  // whose a request at the model proxy is. `use`: the account and what its pipe was opened for: the person, and the
+  // team and project whose key it may hold. A workspace can say anything, so what a request says it is from only
+  // names the chat, and only one of that person's with that same team and project.
   function proxied({ agent, kind, owner = {} }, session) {
-    const mine = (key) => workspace.chatOwner?.(key)?.by === owner.by;
-    const replying = () => hub.replying(agent).filter((c) => billOf(c).by === owner.by);
-    let key = /^[\w-]{1,100}$/.test(session || '') && mine(`${agent}:${session}`) ? `${agent}:${session}` : '';
+    const pinned = { team: owner.team || '', project: owner.work || owner.project || '' };
+    const fits = (key, chat = { key, owner: { by: owner.by } }) => {
+      if ((workspace.chatOwner?.(key)?.by || chat.owner?.by) !== owner.by) return null;
+      const bill = billOf(chat);
+      return bill.team === pinned.team && bill.project === pinned.project ? bill : null;
+    };
+    let key = /^[\w-]{1,100}$/.test(session || '') ? `${agent}:${session}` : '';
+    let bill = key && workspace.chatOwner?.(key)?.by === owner.by ? fits(key) : null; // a named chat is one already kept
     // shortcut: an agent that names no chat is counted to one only while that person has just one replying
-    if (!key) { const all = replying(); if (all.length === 1) key = all[0].key; }
-    const bill = key ? billOf({ key, owner }) : billOf({ key: '', owner });
-    return { ...bill, by: owner.by, chat: key || (owner.app ? `app:${owner.app}` : ''), agent, account: kind };
+    if (!bill) {
+      const all = hub.replying(agent).filter((c) => fits(c.key, c));
+      key = all.length === 1 ? all[0].key : '';
+      if (key) bill = fits(key, all[0]);
+    }
+    bill ||= { ...billOf({ key: '', owner }), ...pinned };
+    return { ...bill, by: bill.by || owner.by, chat: key || (owner.app ? `app:${owner.app}` : ''), agent, account: kind };
   }
   return {
     // a chat's turn (hub.js). With a shared key the proxy counts, and what the agent says of that provider is left out.

@@ -179,7 +179,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       }
       s.tries = (s.tries || 0) + 1;
       save();
-      await hub.send(s.chat, CONTINUE, s.mode);
+      await hub.send(s.chat, CONTINUE, s.mode, [], { by: hub.senderOf?.(s.chat) });
     } catch (e) {
       if (e.budget) { hub.note(s.chat, e.message); s.tries--; s.resume = { at: now() + 3_600_000 }; return save(); }
       console.error(e);
@@ -198,7 +198,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     save();
     try {
       await api.saved(); // written first: a restart must not send it a second time
-      await api.send(s.id, { text: w.text, files: w.files, answers: w.answers, decline: w.decline, admitted: true });
+      await api.send(s.id, { text: w.text, files: w.files, answers: w.answers, decline: w.decline, by: w.by, admitted: true });
     } catch (e) {
       // kept, and tried again in an hour where a budget was the reason; else only you can send or drop it
       s.waiting = { ...w, error: e.message, at: e.budget ? now() + HELD : null };
@@ -423,7 +423,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (mode !== undefined && s.chat) hub.setMode?.(s.chat, mode);
       return s;
     },
-    async send(id, { text, mode, files = [], steer = false, decline = false, answers, background = false, admitted = false }) {
+    async send(id, { text, mode, files = [], steer = false, decline = false, answers, background = false, admitted = false, by }) {
       const s = get(id);
       // whoever the chat is, as they stand now: a step, a schedule or an answer starts nothing they may not
       if (permit) await permit({ by: s.by, project: s.project, mode: mode || s.mode });
@@ -442,12 +442,13 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
           text = `${before.text}\n\n${text}`; files = [...before.files, ...files]; answers ||= before.answers;
           if (text.length > WAITING || files.length > WAITING_FILES) throw fail(400, 'Too much is already waiting in this chat. Wait for it to be sent, or drop it.');
         }
-        const wait = { text, files, answers, decline, since: before?.since ?? now(), ...(background && (!before || before.background) ? { background: true } : {}) };
+        by ||= before?.by;
+        const wait = { text, files, answers, decline, ...(by ? { by } : {}), since: before?.since ?? now(), ...(background && (!before || before.background) ? { background: true } : {}) };
         s.waiting = wait;
         release = line.claim(jobOf(s));
         if (release) delete s.waiting;
         else {
-          try { await afford?.(s); } catch (e) { api.cancelWaiting(id); if (before) s.waiting = before; throw e; }
+          try { await afford?.(by ? { ...s, by } : s); } catch (e) { api.cancelWaiting(id); if (before) s.waiting = before; throw e; }
           save();
           return { chat: s.chat, queued: true, waiting: true };
         }
@@ -459,11 +460,11 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       // a tapped answer is words, never a command: the agent wrote its label
       if (answers && /^\s*[/!]/.test(full)) full = `Answer: ${full}`;
       if (answers) full += `\n\n<answer-to>${answers}</answer-to>`;
-      if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline, answer: !!answers }); return { chat: s.chat, queued, ...more }; }
+      if (s.chat) { const { queued, ...more } = await hub.send(s.chat, full, s.mode, files, { steer, decline, answer: !!answers, by }); return { chat: s.chat, queued, ...more }; }
       busy.add(id);
       try {
         const owner = { by: s.by || first, project: s.project, work: workOf(s) };
-        const chat = await hub.create({ owner, provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort, ...kindOf(s), ...(s.setup ? { setup: s.setup } : {}) });
+        const chat = await hub.create({ owner, by, provider: s.provider, cwd: s.cwd, text: full, files, mode: s.mode, model: s.model, effort: s.effort, ...kindOf(s), ...(s.setup ? { setup: s.setup } : {}) });
         if (!state.sessions.includes(s)) { hub.release(chat); throw fail(404, 'That session is closed.'); }
         s.chat = chat;
         keepOwner(s);

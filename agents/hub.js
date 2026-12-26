@@ -245,11 +245,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     startTurn(chat, current());
     return within(chat.traced.turn.ctx, () => dispatchNow(chat, message));
   }
-  async function dispatchNow(chat, { text, files }) {
+  async function dispatchNow(chat, { text, files, by }) {
     clearTimeout(chat.timer);
     chat.working = true; // claimed before any await, so two messages cannot both get through
     ended.delete(chat.key);
-    const message = chat.sending = { id: `q${++queued}`, text, files: files || [] }; // until the agent has it, Stop takes it back
+    chat.sender = by; // whose budget this turn is checked against and counted to; none: the chat's owner
+    const message = chat.sending = { id: `q${++queued}`, text, files: files || [], ...(by ? { by } : {}) }; // until the agent has it, Stop takes it back
     try {
       const why = chat.session && stale(chat);
       if (why) {
@@ -406,6 +407,16 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   return {
     providers: Object.keys(providers),
     taken(fn) { takers.push(fn); },
+    // who sent what the chat is answering now, where that was said
+    senderOf: (key) => live.get(key)?.sender,
+    // the chat moved: its process holds what the old place was given, so the next message starts another
+    reopen(key) {
+      const chat = live.get(key);
+      if (!chat) return;
+      delete chat.owner; delete chat.bill;
+      if (chat.working || chat.asks.size) chat.opened = { ...chat.opened, set: '' };
+      else drop(chat);
+    },
     // an agent's chats as the database keeps them
     kept: async (provider) => (await db('listed', provider)) || [],
     info,
@@ -494,9 +505,10 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       // newest conversation first, by when it began: rows never move just because you opened one
       return { chats: [...chats.values()].sort((a, b) => b.created - a.created), errors };
     },
-    async create({ provider, cwd, text, files, mode, model, effort, kind, setup, owner }) {
+    async create({ provider, cwd, text, files, mode, model, effort, kind, setup, owner, by }) {
       const chat = blank(provider, cwd, mode, model, effort, kind, setup);
       chat.owner = owner; // whose it is, before there is a chat to look that up by
+      chat.sender = by;
       await hold(chat);
       startTurn(chat, current());
       return within(chat.traced.turn.ctx, async () => {
@@ -508,7 +520,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         } catch (e) { endTurn(chat, e); free(chat); throw e; }
       });
     },
-    async send(key, text, mode, files, { steer = false, decline = false, answer = false } = {}) {
+    async send(key, text, mode, files, { steer = false, decline = false, answer = false, by } = {}) {
       const chat = await load(key);
       if (mode && REACH[mode] < REACH[chat.mode]) this.setMode(key, mode); // the reply under way must follow
       else if (mode) chat.mode = mode;
@@ -519,20 +531,21 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       // Claude and OpenCode take it into the turn that is running; Codex and a waiting question queue it
       // an act element's answer is not: Claude Code stores a steered message as an attachment, not as a user message, so it would not show as answered after a reload
       if (chat.provider !== 'codex' && chat.working && !chat.asks.size && chat.session && !answer) {
-        await charge?.(chat, false);
+        await charge?.({ ...chat, sender: by }, false);
+        chat.sender = by;
         chat.session.send(text, files);
-        (chat.steered ||= []).push({ id: `q${++queued}`, text, files: files || [] }); // kept until the turn ends, in case the limit refuses it
+        (chat.steered ||= []).push({ id: `q${++queued}`, text, files: files || [], ...(by ? { by } : {}) }); // kept until the turn ends, in case the limit refuses it
         return { queued: false, steered: true };
       }
       if (chat.working || chat.asks.size) {
         if (chat.queue.length >= 20) throw fail(409, 'Too many messages are waiting.');
-        const waiting = { id: `q${++queued}`, text, files: files || [] };
+        const waiting = { id: `q${++queued}`, text, files: files || [], ...(by ? { by } : {}) };
         sent.set(waiting, current());
         chat.queue.push(waiting);
         queueList(chat);
         return { queued: true };
       }
-      await dispatch(chat, { text, files });
+      await dispatch(chat, { text, files, by });
       return { queued: false };
     },
     unqueue(key, queueId) {
@@ -568,13 +581,13 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       tell(key, { type: 'state', state: 'idle' });
       rest(chat);
     },
-    async control(key, action, args) {
+    async control(key, action, args, by) {
       const chat = await load(key);
       if (chat.session && !chat.working && stale(chat)) drop(chat);
       if (!chat.session) await connect(chat, split(key)[1]).opened;
       rest(chat);
       if (!chat.session.control) throw fail(400, 'That is not supported here.');
-      if (action === 'compact') await charge?.(chat, false);
+      if (action === 'compact') { await charge?.({ ...chat, sender: by }, false); chat.sender = by; }
       try { return await chat.session.control(action, args || {}); }
       catch (e) { throw e.status ? e : fail(502, e.message); }
     },

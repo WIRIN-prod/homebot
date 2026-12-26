@@ -18,10 +18,14 @@ export const since = (period, at) => { const d = new Date(at); return new Date(D
 const applies = (b, w) => b.org_id === w.org && (b.scope === 'org' || (b.scope === 'team' ? b.team_id === w.team
   : b.scope === 'project' ? b.project === w.project : b.user_id === w.by && (!b.team_id || b.team_id === w.team)));
 
-const usedBy = async (c, b, at) => (await c.query(`select coalesce(sum(cost), 0)::float as money, coalesce(sum(${USED}), 0)::float as tokens,
+// A workspace's own figures for a model with no listed price cannot be checked: they count against that person's own
+// budgets, and not against what others share. Without workspaces (`server`) there is nobody else to guard against.
+const CHECKED = "(price is not null or imported or account = 'server')";
+const usedBy = async (c, b, at) => (await c.query(`select coalesce(sum(cost) filter (where $6 or ${CHECKED}), 0)::float as money,
+    coalesce(sum(${USED}) filter (where $6 or ${CHECKED}), 0)::float as tokens,
     count(*) filter (where sure = 'unknown' and not imported)::int as unknown
   from usage where org_id = $1 and at >= $2 and ($3::uuid is null or team_id = $3) and ($4::uuid is null or user_id = $4) and ($5 = '' or project = $5)`,
-[b.org_id, since(b.period, at), b.scope === 'project' ? null : b.team_id, b.user_id, b.project])).rows[0];
+[b.org_id, since(b.period, at), b.scope === 'project' ? null : b.team_id, b.user_id, b.project, b.scope === 'person'])).rows[0];
 
 const amount = (kind, v) => (kind === 'money' ? `$${Number(v).toFixed(2)}` : `${Number(v).toLocaleString('en-GB')} tokens`);
 const whose = (b) => ({ org: 'the organisation’s', team: 'the team’s', project: `the project ${b.project}’s`, person: 'your' })[b.scope];
@@ -70,7 +74,7 @@ export function createBudgets({ db, spend, projects = () => [], notices = null, 
     let estimate = { money: 0, tokens: 0 };
     if (mine.length) {
       const { rows: [seen] } = await c.query(`select coalesce(avg(cost), 0)::float as money, coalesce(avg(${USED}), 0)::float as tokens
-        from (select * from usage where org_id = $1 and not imported order by at desc limit 100) u`, [w.org]);
+        from (select * from usage where org_id = $1 and not imported and ${CHECKED} order by at desc limit 100) u`, [w.org]);
       estimate = { money: Math.max(seen.money, FLOOR.money), tokens: Math.max(seen.tokens, FLOOR.tokens) };
     }
     const hold = { w, ...estimate };

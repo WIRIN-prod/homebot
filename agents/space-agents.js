@@ -44,22 +44,25 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
     return { ...at, given, account: await deps.accounts.pick({ who: at.who, team: at.team, shared: at.shared, agent, signedIn }) };
   }
   // `use`: whose the requests are, for what a shared key spends
-  const backFor = (space, account, token, use) => createBack({ token, keys: account.proxy, upstream, self: deps.self, mine: (pass) => deps.mine(pass, space.id),
+  const backFor = (space, account, token, use) => createBack({ token, keys: account.proxy, current: account.current, upstream, self: deps.self, mine: (pass) => deps.mine(pass, space.id),
     spent: use && ((counts) => deps.spent?.({ ...use, kind: account.kind }, counts)),
     full: use && ((session) => deps.full?.({ ...use, kind: account.kind }, session)) });
   const paid = (use) => ({ kind: use.kind, proxied: Object.keys(use.proxy) });
 
   // ---- Claude: one process for each chat ----
 
+  // what a pipe's requests are billed by: the person, and the team and project its key was picked for
+  const payer = (owner, team) => ({ ...owner, team: team || '' });
+
   async function claudeMachine(cwd, setup, owner) {
-    const { space, account: use, given } = await account('claude', owner);
+    const { space, account: use, given, team } = await account('claude', owner);
     const found = cwd === HOME ? { denies: [], mcp: {}, memory: {}, commands: [] } : await space.claudeSetup(cwd, setup);
     const token = crypto.randomBytes(24).toString('base64url');
-    const pipe = await space.pipe(backFor(space, use, token, { agent: 'claude', owner }));
+    const pipe = await space.pipe(backFor(space, use, token, { agent: 'claude', owner: payer(owner, team) }));
     const env = use.keys.anthropic ? { ANTHROPIC_API_KEY: use.keys.anthropic }
       : use.proxy.anthropic ? { ANTHROPIC_API_KEY: token, ANTHROPIC_BASE_URL: `${pipe.url}/model/anthropic` } : {};
     return {
-      account: use.label, paid: paid(use), given,
+      account: use.label, paid: paid(use), given, untrusted: found.untrusted,
       options: { env, settingsDelivery: 'initialize', pathToClaudeCodeExecutable: '/usr/local/bin/claude', spawnClaudeCodeProcess: (o) => pipe.spawn({ cmd: 'claude', args: o.args, cwd: o.cwd, env: claudeOnly(o.env) }) },
       tools: (terminal, kind) => ({ type: 'stdio', command: 'node', args: [`${CODE}/terminal-mcp.js`], env: terminalEnv({ ...terminal, url: pipe.url, kind }) }),
       denies: (command) => deps.denied(found.denies, command), mcp: () => found.mcp, memory: found.memory, commands: () => found.commands,
@@ -115,15 +118,17 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
     const token = crypto.randomBytes(24).toString('base64url'), password = crypto.randomBytes(32).toString('base64url');
     const listeners = new Set(), abort = new AbortController();
     let pipe = null, starting = null;
+    // each server's own, beside the one the plugin's key files are in: two servers must not take each other's address
+    const bridge = BRIDGE.replace(/\.json$/, `-${token.slice(0, 8)}.json`);
     async function start() {
       pipe = await space.pipe(backFor(space, use, token, owner && { agent: 'opencode', owner }));
       const providers = Object.fromEntries(Object.keys(KEY_NAMES).filter((v) => use.keys[v] || use.proxy[v])
         .map((v) => [v, { settings: use.keys[v] ? { apiKey: use.keys[v] } : { apiKey: token, baseURL: `{back}/model/${v}/v1` } }]));
       const child = pipe.spawn({
         cmd: 'opencode', args: ['serve', '--hostname', '127.0.0.1', '--port', '{port}', '--log-level', 'fatal'], cwd: HOME,
-        write: [{ file: BRIDGE, text: JSON.stringify({ url: '{back}' }) }],
+        write: [{ file: bridge, text: JSON.stringify({ url: '{back}' }) }],
         env: { OPENCODE_PASSWORD: password, OPENCODE_DISABLE_FREE_MODELS: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
-          OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [{ package: `${CODE}/opencode-plugin`, options: { file: `${HOME}/${BRIDGE}` } }], providers,
+          OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [{ package: `${CODE}/opencode-plugin`, options: { file: `${HOME}/${bridge}` } }], providers,
             ...(Object.keys(given.mcp).length ? { mcp: { servers: Object.fromEntries(Object.entries(given.mcp).map(([name, s]) => [name,
               s.url ? { type: 'remote', url: s.url, headers: s.headers } : { type: 'local', command: [s.command, ...s.args], environment: s.env }])) } } : {}) }) },
       });
@@ -177,9 +182,11 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
   async function served(agent, owner) {
     const { space, account: use, team, shared, given } = await account(agent, owner);
     // changed defaults are a new server: the old one goes with its last chat
-    const key = [agent, space.id, use.kind, team, JSON.stringify(given)].join(':');
+    // a shared key is billed by the server's pipe, so a server is for one person, team, project and app
+    const project = Object.keys(use.proxy).length ? owner.work || owner.project || '' : '';
+    const key = [agent, space.id, use.kind, team, owner.by, project, owner.app || '', JSON.stringify(given)].join(':');
     if (!pool.has(key)) {
-      const of = { by: owner.by, team: team || '', ...(shared && owner.work ? { work: owner.work } : {}), ...(owner.app ? { app: owner.app } : {}) };
+      const of = { by: owner.by, team: team || '', project, ...(shared && owner.work ? { work: owner.work } : {}), ...(owner.app ? { app: owner.app } : {}) };
       const made = Promise.resolve(agent === 'codex' ? codexServer(space, use, shared, given, of) : opencodeAt(space, use, shared, given, of))
         .then((server) => Object.assign(server, { users: 0, label: use.label + server.note, paid: paid(use) }));
       pool.set(key, made);
@@ -255,9 +262,9 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
   // ---- one question, one answer (helpers.js): titles, commit messages, apps that ask ----
 
   async function askClaude(prompt, { model, system, timeout, owner }) {
-    const { space, account: use } = await account('claude', owner);
+    const { space, account: use, team } = await account('claude', owner);
     const token = crypto.randomBytes(24).toString('base64url');
-    const pipe = await space.pipe(backFor(space, use, token, { agent: 'claude', owner }));
+    const pipe = await space.pipe(backFor(space, use, token, { agent: 'claude', owner: payer(owner, team) }));
     try {
       const env = use.keys.anthropic ? { ANTHROPIC_API_KEY: use.keys.anthropic }
         : use.proxy.anthropic ? { ANTHROPIC_API_KEY: token, ANTHROPIC_BASE_URL: `${pipe.url}/model/anthropic` } : {};

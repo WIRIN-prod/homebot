@@ -10,7 +10,7 @@ import { shownCommand, shownUrl } from './config.js';
 import { hidden, MASK } from './opencode-config.js';
 import { loaded, scrubber } from './opencode.js';
 import { signinMethods } from './opencode-signin.js';
-import { untrusted } from './opencode-trust.js';
+import { claudeUntrusted, untrusted } from './opencode-trust.js';
 
 const NAME = /^[A-Za-z0-9][\w-]{0,63}$/;
 const PATHLIKE = /^(?=.{1,200}$)[A-Za-z0-9_][\w.-]{0,63}(\/[A-Za-z0-9_][\w.-]{0,63}){0,5}$/; // no "..", no dot files
@@ -63,7 +63,7 @@ function restore(next, current) {
   }).join('\n');
 }
 
-export function createSettings({ config, oc = null }) {
+export function createSettings({ config, oc = null, claude = false }) {
   const shownOf = (scope, folders) => {
     const read = config.read(scope, folders);
     return { ...read, values: (!read.problem && parse(read.text, [], { allowTrailingComma: true })) || {} };
@@ -292,7 +292,7 @@ export function createSettings({ config, oc = null }) {
         try { at = spec.startsWith('file:') ? fileURLToPath(spec) : /^[./]/.test(spec) ? path.resolve(folder, spec) : ''; } catch { /* not an address of a file */ }
         return { spec: off ? spec.slice(1) : spec, off, options: !!p.options, ...(at ? { path: at } : {}) };
       }),
-      untrusted: scope ? untrusted(scope) : [],
+      untrusted: scope ? [...new Set([...untrusted(scope), ...(claude ? claudeUntrusted(scope) : [])])] : [],
       files: files(baseOf(scope, folders), scope).map(withText).map(({ file: full, ...f }) => ({ ...f, path: full })),
     };
   }

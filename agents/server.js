@@ -1156,6 +1156,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     workspace.saveProjects(next);
     // a workspace it already has takes its new team's rules
     for (const p of moved) {
+      for (const s of workspace.sessions()) if (s.project === p.id && s.chat) hub.reopen(s.chat);
       const team = p.team && { project: p.id, team: p.team };
       if (team && spaces.isolated && await spaces.exists?.(who, team)) { await spaces.halt(spaces.of(who, team).id); await spaces.remake(spaces.of(who, team).id, who, team); }
     }
@@ -1181,7 +1182,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (c.who) workspace.own(id, c.who.user);
     send(c.res, 200, await handle(id, b, mine, c.who));
   });
-  session('send', async (id, b, mine, who) => workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: await mayAttach(attached(b.files), mine, who), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers) }));
+  session('send', async (id, b, mine, who) => workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: await mayAttach(attached(b.files), mine, who), steer: b.steer === true, decline: b.decline === true, answers: answers(b.answers), by: who?.user }));
   session('unwait', async (id) => { workspace.cancelWaiting(id); return {}; });
   session('resume', async (id, b) => { if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.'); await workspace.resume(id, b.action); return {}; });
   session('fork', async (id, b, mine, who) => ({ session: await workspace.fork(id, { before: b.before && String(b.before), side: !!b.side, by: who?.user }) }));
@@ -1193,7 +1194,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       if (!mine.mine(s)) throw fail(403, 'Only whoever started a chat can share it.');
     }
     if (b.project !== undefined) useProject(mine, b.project);
+    const from = workspace.sessions().find((x) => x.id === id)?.project;
     const changed = workspace.updateSession(id, b);
+    if (b.project !== undefined && changed.chat && changed.project !== from) hub.reopen(changed.chat);
     if (b.shared !== undefined) {
       workspace.share(id, b.shared);
       if (!b.shared) live.cut((it) => it.chat === changed.chat && it.user !== who?.user);
@@ -1238,7 +1241,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   chatRoute('POST', 'control', 'chat', async (id, { res, input }) => {
     const b = await input();
     if (!ACTIONS.includes(b.action)) throw fail(400, 'That is not supported.');
-    send(res, 200, { result: await hub.control(id, b.action, b.args) ?? null });
+    send(res, 200, { result: await hub.control(id, b.action, b.args, who?.user) ?? null });
   });
   chatRoute('POST', 'answer', 'chat', async (id, { res, input }) => {
     const b = await input();
@@ -1536,6 +1539,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // whose account an app's question uses: its owner's, or its team's (never anyone's own); the shared key is the owner's
   const accountFor = async (app) => {
     const of = app && owners?.of(app);
+    // its question runs in its creator's workspace, so that must still be someone of the app's team
+    if (of?.team && isolated) {
+      const [{ id: org }] = await db.query('select homebot_org_of($1) as id', [of.user]);
+      const may = org && await db.as({ org, user: of.user }, async (c) => (await c.query("select homebot_admin() or exists (select 1 from homebot_teams() where team_id = $1 and role <> 'viewer') as yes", [of.team])).rows[0].yes);
+      if (!may) throw fail(409, 'Whoever made this app has left its team, so it cannot ask a model. Someone in the team can make it again, or an administrator can hand it over.');
+    }
     return of ? { by: of.user, ...(of.team ? { team: of.team, shared: true } : {}) } : { by: kept.first };
   };
   const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, legacy: () => apps.ids().some(apps.isOld), apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: async (prompt, model, system, app) => helpers.ask(prompt, { model, system, timeout: 240_000, for: DATABASE_URL ? { ...await accountFor(app), app } : undefined }) });

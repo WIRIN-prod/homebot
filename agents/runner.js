@@ -257,7 +257,7 @@ async function setup(home, what, method, ...args) {
   if (what === 'config') return (await import('./config.js')).createConfig({ home })[method](...args);
   const config = (await import('./opencode-config.js')).createOpencodeConfig({ home });
   if (what === 'opencodeConfig') return config[method](...args);
-  return (await import('./opencode-settings.js')).createSettings({ config })[method](...args);
+  return (await import('./opencode-settings.js')).createSettings({ config, claude: true })[method](...args);
 }
 
 // ---- what can be asked. `cwd` is which argument names a folder ----

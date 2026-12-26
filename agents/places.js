@@ -67,7 +67,7 @@ function answers(root) {
     screen: str(5000),
     claudeHistory: z.array(z.looseObject({ id: str(1000), kind: str(50) })).max(100_000),
     claudeFork: str(200).regex(/^[\w-]*$/),
-    claudeSetup: z.object({ denies: z.array(z.object({ action: str(100), resource: str(300), effect: z.literal('deny') })).max(300), mcp: z.record(str(200), z.looseObject({})),
+    claudeSetup: z.object({ untrusted: str(4096).optional(), denies: z.array(z.object({ action: str(100), resource: str(300), effect: z.literal('deny') })).max(300), mcp: z.record(str(200), z.looseObject({})),
       memory: z.object({ autoMemoryEnabled: z.boolean().optional() }), commands: z.array(z.object({ insert: str(500), name: str(500), description: str() })).max(2000) }),
     signedIn: z.object({ claude: z.boolean(), codex: z.boolean() }),
     openCodeGuard: str(4096),

@@ -10,6 +10,10 @@ test('shared defaults are seen by whom they apply to and changed only by who adm
   await s.teams.setMember(s.admin.who, { team: s.red, person: s.dave.id, role: 'admin' });
   const server = { command: 'npx', args: ['server'], env: { TOKEN: 'zqtoken' } };
   await defaults.save(s.admin.who, { rules: 'Org rule.', mcp: { wiki: { url: 'https://wiki.test/mcp', headers: { authorization: 'zqhead' } }, tool: server } });
+  // a command runs in each member's own workspace: a team administrator may keep one, not set or change it
+  await assert.rejects(defaults.save(s.dave.who, { team: s.red, mcp: { tool: { command: 'red-tool' } } }), { status: 403 });
+  await defaults.save(s.admin.who, { team: s.red, mcp: { tool: { command: 'red-tool' } } });
+  await assert.rejects(defaults.save(s.dave.who, { team: s.red, mcp: { tool: { command: 'red-tool', args: ['more'] } } }), { status: 403 });
   await defaults.save(s.dave.who, { team: s.red, rules: 'Red rule.', mcp: { tool: { command: 'red-tool' } } });
 
   assert.deepEqual(await defaults.of(s.ann.who, s.red), { rules: 'Org rule.\n\nRed rule.', mcp: { wiki: { url: 'https://wiki.test/mcp', headers: { authorization: 'zqhead' } }, tool: { command: 'red-tool', args: [], env: {} } } });

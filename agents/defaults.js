@@ -60,6 +60,16 @@ export function createDefaults(db, secrets = null) {
       const set = servers(mcp);
       const { admin, mine } = await all(who);
       if (team ? !mine.some((t) => t.id === team && t.leads) : !admin) throw fail(403, team ? 'Only a team administrator can do that.' : 'Only an administrator can do that.');
+      // a command is started in each member's own workspace, so only an administrator sets one for a team
+      if (team && !admin) {
+        const was = (await db.as(who, (c) => c.query('select mcp from shared_defaults where team_id = $1', [team]))).rows[0]?.mcp || {};
+        const values = await held(who, team);
+        const runs = (s) => JSON.stringify([s.command, s.args, Object.entries(s.env || {}).sort()]);
+        const same = (name, s) => Object.hasOwn(was, name) && was[name].command !== undefined
+          && runs(filled({ [name]: s }, values)[name]) === runs(filled({ [name]: was[name] }, values)[name]);
+        const added = Object.entries(set).find(([name, s]) => s.command !== undefined && !same(name, s));
+        if (added) throw fail(403, `${added[0]}: only an administrator can set a command for a team’s servers. A server with an address can be added.`);
+      }
       let kept = set;
       if (secrets) {
         // a value left empty stays as it was

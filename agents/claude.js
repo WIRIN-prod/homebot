@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { denied, KEEPS } from './check.js';
 import { claudeMcp, createConfig, fingerprint } from './config.js';
+import { claudeUntrusted } from './opencode-trust.js';
 import { claudeCounts, claudeUsage, modelName } from './spend.js';
 import { appUi, UI_NAMES } from './ui-tools.js';
 
@@ -233,7 +234,10 @@ const HIDDEN_COMMANDS = new Set(['focus', 'fast', 'agents', 'extra-usage', '__re
 const claudeServers = (mcp) => Object.fromEntries(Object.entries(mcp).map(([name, s]) => [name, s.url ? { type: 'http', url: s.url, headers: s.headers } : { type: 'stdio', ...s }]));
 
 // what a chat started in `cwd` takes from files: the Bash deny rules, the MCP servers to pick from, memory and commands
-export const claudeSetup = (home, cwd, setup) => ({ denies: bashDenies(home, cwd, setup), mcp: setup && Array.isArray(setup.mcp) ? claudeMcp(home, cwd) : {}, memory: memorySettings(home), commands: projectCommands(home, cwd) });
+export const claudeSetup = (home, cwd, setup) => {
+  const untrusted = claudeUntrusted(cwd, home)[0] || '';
+  return { untrusted, denies: bashDenies(home, cwd, setup), mcp: setup && Array.isArray(setup.mcp) ? claudeMcp(home, untrusted ? home : cwd) : {}, memory: memorySettings(home), commands: projectCommands(home, cwd) };
+};
 
 // `machine(cwd, setup, owner)`: where Claude runs when that is not this server (space-agents.js): the SDK options that
 // start it there, how it starts Homebot's tools, what its files there say, and `done` for when it is closed
@@ -363,6 +367,10 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
       }
       const own = stepOptions(setup, at.mcp);
       const options = { ...base(cwd, at), ...own };
+      if (at.untrusted) { // nothing of the folder is read as settings; the deny rules above still hold
+        options.settingSources = options.settingSources.filter((s) => s === 'user');
+        emit({ type: 'item', item: { id: 'trust', kind: 'note', text: `${at.untrusted} has its own Claude settings, hooks, MCP servers or skills, so they and its CLAUDE.md are left out. Check them, then trust the folder in Customize → OpenCode.` } });
+      }
       const shared = at.given || { rules: '', mcp: {} }; // the organisation's and the team's, in a workspace
       const q = query({ prompt: input(), options: { ...options, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
         ...(Object.keys(shared.mcp).length ? { mcpServers: { ...own.mcpServers, ...claudeServers(shared.mcp) } } : {}),
