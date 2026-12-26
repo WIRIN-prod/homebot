@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -355,6 +356,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   const [app, setApp] = useState('');
   const [build, setBuild] = useState('');
   const [test, setTest] = useState('');
+  const [copy, setCopy] = useState('');
+  const [setup, setSetup] = useState('');
   const [team, setTeam] = useState('');
   const [teams, setTeams] = useState([]);
   const [sure, setSure] = useState(false);
@@ -364,7 +367,7 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   useEffect(() => {
     if (!dialog) return;
     const start = dialog.project?.cwd ?? dialog.cwd ?? hostRoot;
-    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setTest(dialog.project?.test || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTeam(dialog.project?.team || ''); agentApi('teams').then((d) => setTeams(d.teams.filter((t) => !t.archived)), () => setTeams([])); setTyped(!!dialog.project); setSure(false); setError('');
+    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setTest(dialog.project?.test || ''); setCopy(dialog.project?.copy || ''); setSetup(dialog.project?.setup || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTeam(dialog.project?.team || ''); agentApi('teams').then((d) => setTeams(d.teams.filter((t) => !t.archived)), () => setTeams([])); setTyped(!!dialog.project); setSure(false); setError('');
   }, [dialog, hostRoot]);
   const label = typed ? name : folderName(cwd);
   const who = [{ value: 'none', label: 'Only me' }, ...teams.map((t) => ({ value: t.id, label: t.name }))];
@@ -375,8 +378,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   function submit(e) {
     e.preventDefault();
     const folder = cwd.trim().replace(/(.)\/+$/, '$1');
-    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim(), test: test.trim(), ...owner } : p)), {});
-    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim(), test: test.trim(), ...owner };
+    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim(), test: test.trim(), copy: copy.trim(), setup: setup.trim(), ...owner } : p)), {});
+    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim(), test: test.trim(), copy: copy.trim(), setup: setup.trim(), ...owner };
     return save([...projects, made], { made });
   }
   const at = editing ? projects.findIndex((p) => p.id === editing.id) : -1;
@@ -401,6 +404,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
           <Field><FieldLabel htmlFor="project-app">Where the app runs</FieldLabel><Input id="project-app" type="url" value={app} onChange={(e) => setApp(e.target.value)} placeholder="https://" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-build">Where builds are saved</FieldLabel><Input id="project-build" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="dist, or the file itself" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-test">Test command</FieldLabel><Input id="project-test" value={test} onChange={(e) => setTest(e.target.value)} maxLength={500} placeholder="npm test" spellCheck={false} aria-describedby="project-test-hint"/><FieldDescription id="project-test-hint">Homebot runs it on a ticket’s branch before the pull request.</FieldDescription></Field>
+          <Field><FieldLabel htmlFor="project-copy">Files to copy</FieldLabel><Textarea id="project-copy" value={copy} onChange={(e) => setCopy(e.target.value)} maxLength={4000} rows={3} placeholder={'.env'} spellCheck={false} aria-describedby="project-copy-hint"/><FieldDescription id="project-copy-hint">Copied into each new worktree, one path per line, only files git ignores. They may hold secrets, and every agent working in the new folder can read them.</FieldDescription></Field>
+          <Field><FieldLabel htmlFor="project-setup">Setup command</FieldLabel><Input id="project-setup" value={setup} onChange={(e) => setSetup(e.target.value)} maxLength={500} placeholder="npm ci" spellCheck={false} aria-describedby="project-setup-hint"/><FieldDescription id="project-setup-hint">Runs once in each new worktree, before any work starts there.</FieldDescription></Field>
           <Problem>{error || why}</Problem>
           {editing && <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => move(-1)} disabled={at <= 0}>Move up</Button>

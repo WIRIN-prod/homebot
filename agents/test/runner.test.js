@@ -122,7 +122,7 @@ test('the git, folder, build, terminal, board and pipeline tests pass against th
 // (places.js). What is left is named here, with the ticket that moves it.
 test('nothing else in the agent service runs a user’s command or git', () => {
   const dir = new URL('..', import.meta.url);
-  const INSIDE = ['runner.js', 'places.js', 'git.js', 'folder.js', 'build.js', 'terminal.js', 'branch-check.js', 'pipeline-run.js', 'pipeline-git.js', 'archive.js'];
+  const INSIDE = ['runner.js', 'places.js', 'git.js', 'folder.js', 'build.js', 'terminal.js', 'branch-check.js', 'setup.js', 'pipeline-run.js', 'pipeline-git.js', 'archive.js'];
   const LEFT = {
     'codex.js': '#119', 'opencode-server.js': '#119', 'helpers.js': '#119', 'config.js': '#121',
     'app-ops.js': 'the manager’s own', 'workspaces.js': 'the manager’s own', 'fake.js': 'stand-ins', 'fake-apps.js': 'stand-ins', 'upgrade.js': 'the server owner’s own command, never for a request',
@@ -184,4 +184,21 @@ test('a schedule’s check runs in the workspace, and is ended when its time is 
   assert.ok(fs.existsSync(path.join(root, 'here')));
   assert.deepEqual((({ passed, timedOut }) => [passed, timedOut])(await at().runCheck(root, 'sleep 30', 300)), [false, true]);
   await assert.rejects(at().runCheck(os.tmpdir(), 'true', 1000), /outside the workspace/);
+});
+
+test('a new worktree is set up in the workspace, and only from and into its folders', async (t) => {
+  const { base, root, at } = await setup(t);
+  const app = path.join(root, 'app'), dir = path.join(root, 'app-worktrees', 'a');
+  const git = (...args) => spawnSync('git', ['-C', app, ...args]);
+  fs.mkdirSync(app);
+  git('init', '-q');
+  fs.writeFileSync(path.join(app, '.gitignore'), '.env\n');
+  git('add', '.');
+  git('-c', 'user.name=a', '-c', 'user.email=a@example.com', 'commit', '-qm', 'x');
+  git('worktree', 'add', '-q', '-b', 'homebot/a', dir);
+  fs.writeFileSync(path.join(app, '.env'), 'A=1');
+  assert.deepEqual(await at().setUp(app, dir, { copy: '.env\ngone' }), { ok: true, text: 'Not in the project’s folder, so not copied: gone.' });
+  assert.equal(fs.readFileSync(path.join(dir, '.env'), 'utf8'), 'A=1');
+  await assert.rejects(at().setUp(base, dir, {}), { status: 404 });
+  await assert.rejects(at().setUp(app, base, {}), { status: 404 });
 });

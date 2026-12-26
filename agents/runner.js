@@ -17,6 +17,7 @@ import { environ, fail, isFolder, requestEnv } from './check.js';
 import { changes, findFiles, saveUpload } from './folder.js';
 import { forgetFiles } from './forget.js';
 import * as git from './git.js';
+import { setUp } from './setup.js';
 import { library } from './library.js';
 import * as pipelines from './pipeline-git.js';
 import * as job from './pipeline-run.js';
@@ -331,6 +332,11 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
       const [cwd, command, tested, ms] = given, stop = new AbortController();
       const watch = setInterval(() => { if (gone()) stop.abort(); }, 200);
       try { return await checkBranch(inside(cwd), String(command || ''), { signal: stop.signal, tested: String(tested || ''), ms: ms || undefined }); } finally { clearInterval(watch); }
+    }
+    if (op === 'setUp') {
+      const [from, dir, what] = given, stop = new AbortController();
+      const watch = setInterval(() => { if (gone()) stop.abort(); }, 200);
+      try { return await setUp(inside(from), inside(dir), what, { signal: stop.signal }); } finally { clearInterval(watch); }
     }
     if (op === 'runCheck') {
       const [cwd, command, ms] = given;

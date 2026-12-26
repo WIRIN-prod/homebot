@@ -239,7 +239,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // With workspaces (runIn), a ticket's worktree and everything Homebot runs there is in a workspace: a team project's
   // own, else that of whoever first started it. Otherwise on this server
   let placeFor = null;
-  const local = { addWorktree, joinWorktree: host.joinWorktree, closeWorktree: host.closeWorktree, pullRequest, checkBranch };
+  const local = { addWorktree, joinWorktree: host.joinWorktree, closeWorktree: host.closeWorktree, setUp: host.setUp, pullRequest, checkBranch };
   const workAt = async (t) => (placeFor ? placeFor(t.project, t.holder || t.startedBy) : local);
   const scopeOf = (t) => workspace.boardOf(t.project);
   const here = (t) => boardAt(scopeOf(t));
@@ -356,22 +356,37 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   const tellDone = (list) => list.forEach((x) => notices?.add({ kind: 'board', title: `Ticket done: #${x.n} ${x.title}`, text: x.pr ? 'Pull request ready' : '', url: `/?s=${x.id}`, project: x.project }));
 
   // Homebot's own look at the branch (branch-check.js), while the step stands still; it can outlast many of Prefect's calls
+  // Setting up a new worktree (setup.js) waits the same way, under ticket/setup and ticket/setup:sub-ticket
   const checking = new Map(); // ticket/step: how to stop it
   const underCheck = (t, id) => checking.has(`${t.id}/${id}`);
-  function verify(t, id, then) {
-    const at = `${t.id}/${id}`, stop = new AbortController();
+  function aside(t, key, work, failed, then) {
+    const at = `${t.id}/${key}`, stop = new AbortController();
     if (checking.has(at)) return;
     checking.set(at, stop);
-    const command = workspace.projects().find((p) => p.id === t.project)?.test || '';
-    workAt(t).then((w) => w.checkBranch(t.cwd, command, { signal: stop.signal, tested: t.tested || '' }))
-      .catch((e) => ({ ok: false, broken: true, text: `Homebot could not check the branch: ${e.message}` })) // not checked is not passed
+    workAt(t).then((w) => work(w, stop.signal))
+      .catch((e) => ({ ok: false, broken: true, text: `${failed}: ${e.message}` })) // not checked is not passed
       .then((r) => {
         if (stop.signal.aborted) return;
         checking.delete(at);
         if (find(t.id) !== t) return;
-        t.tested = r.tested || '';
         return then(r);
       }).catch((e) => console.error(e));
+  }
+  function verify(t, id, then) {
+    const command = workspace.projects().find((p) => p.id === t.project)?.test || '';
+    aside(t, id, (w, signal) => w.checkBranch(t.cwd, command, { signal, tested: t.tested || '' }), 'Homebot could not check the branch', (r) => {
+      t.tested = r.tested || '';
+      return then(r);
+    });
+  }
+  const setupOfProject = (t) => { const p = workspace.projects().find((x) => x.id === t.project); return p?.copy || p?.setup ? p : null; };
+  // the files and command are read when it runs, so a corrected command is used on Continue
+  function prepare(t, key, dir, then) {
+    const p = setupOfProject(t);
+    aside(t, key, (w, signal) => (p ? w.setUp(p.cwd, dir, { copy: p.copy, command: p.setup }, { signal }) : { ok: true, text: '' }), 'The new folder could not be set up', (r) => {
+      if (r.ok && r.text) t.setupNote = r.text;
+      return then(r);
+    });
   }
   const stopChecks = (t) => { for (const [at, stop] of checking) if (at.startsWith(`${t.id}/`)) { stop.abort(); checking.delete(at); } };
   // the step that publishes: nothing comes after it, and an earlier step did the work
@@ -603,12 +618,15 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     if (st === 'stopped') return t.error || t.why || 'Stopped';
     if (st === 'done') return t.merged ? 'Merged' : t.pr ? 'Pull request ready' : '';
     if (t.workflow.nodes.some((n) => underCheck(t, n.id))) return 'Homebot is checking the branch';
+    if (underCheck(t, 'setup')) return 'Setting up the new folder';
     if (!s) return 'Waiting for its next step';
     const name = actor(t, id).name;
     if (s.state === 'failed') return `${name} could not finish`;
     if (s.state === 'gated') return `${name} waits for your OK`;
     if (records(s).some((x) => x.state === 'asking' && waitsOnYou(x))) return 'Has questions for you';
     const here = agentsIn(t, id), lost = s.lost?.length ? `${numbers(s.lost)} could not be built · ` : '';
+    const setting = records(s).filter((x) => x.sub && underCheck(t, `setup:${x.sub}`));
+    if (!here.length && setting.length) return `${lost}${name}: setting up ${setting.length === 1 ? 'the folder' : 'folders'} for ${numbers(setting.map((x) => x.sub))}`;
     if (here.length > 1) {
       const asks = here.filter((x) => x.state === 'needs').length, works = here.length - asks;
       return `${lost}${name}: ${[works && `${works} working`, asks && `${asks} ${asks === 1 ? 'needs' : 'need'} you`].filter(Boolean).join(', ')}`;
@@ -761,7 +779,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
             writeOwn(cwd, path.join(cwd, NOTES, '.gitignore'), '*\n');
           } catch (e) { console.error(`notes: ${e.message}`); }
         }
-        Object.assign(t, { cwd, branch: `homebot/${path.basename(cwd)}`, ...(away ? { away, holder: t.startedBy } : {}) });
+        Object.assign(t, { cwd, branch: `homebot/${path.basename(cwd)}`, ...(p.copy || p.setup ? { unprepared: true } : {}), ...(away ? { away, holder: t.startedBy } : {}) });
       }
       if (!t.steps) Object.assign(t, { workflow: structuredClone(wf), steps: Object.fromEntries(wf.nodes.map((n) => [n.id, { state: 'waiting' }])) });
       else for (const [id, s] of Object.entries(t.steps)) if (s.state !== 'done') {
@@ -842,22 +860,35 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     sub.work = { state: 'running', started: now() };
     save();
     const gone = () => t.stopped || t.steps[id] !== s;
-    try {
-      r.cwd = await (await workAt(t)).addWorktree(t.cwd, String(sub.n), { sub: true });
-      if (gone()) return;
-      const session = newSession(t, id, sub, r.cwd);
-      r.session = s.session = sub.work.session = session.id;
-      save();
-      const { chat } = await workspace.send(session.id, { text: prompt(t, id, sub, { cwd: r.cwd, branch: `${t.branch}--${sub.n}` }) });
-      r.chat = chat; (t.chats ||= []).push(chat);
-      if (gone()) hub.stop(chat); // stopped while it was starting
-    } catch (e) {
+    // false: the budget is used up and others still run beside it
+    const failed = (e) => {
       if (!e.budget) lose(t, id, r, e.message);
       else if (s.open?.some((x) => x !== r)) { // what runs beside it finishes first; then this pauses the run
         s.open.splice(s.open.indexOf(r), 1); delete sub.work; s.line = e.message; save();
         return false;
       } else pause(t, e.message);
-    }
+    };
+    const enter = async () => {
+      try {
+        if (gone()) return;
+        const session = newSession(t, id, sub, r.cwd);
+        r.session = s.session = sub.work.session = session.id;
+        save();
+        const { chat } = await workspace.send(session.id, { text: prompt(t, id, sub, { cwd: r.cwd, branch: `${t.branch}--${sub.n}` }) });
+        r.chat = chat; (t.chats ||= []).push(chat);
+        if (gone()) hub.stop(chat); // stopped while it was starting
+      } catch (e) { if (failed(e) === false) return false; }
+      save();
+    };
+    try { r.cwd = await (await workAt(t)).addWorktree(t.cwd, String(sub.n), { sub: true }); }
+    catch (e) { const out = failed(e); save(); return out; }
+    if (!setupOfProject(t) || gone()) return enter();
+    // it can take a while, so the others are not held up
+    prepare(t, `setup:${sub.id}`, r.cwd, async (done) => {
+      if (gone()) return;
+      if (done.ok) return enter();
+      lose(t, id, r, done.text); save();
+    });
     save();
   }
 
@@ -1086,7 +1117,14 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       for (const r of [...records(s)]) watch(t, stepId, r);
       const early = t.workflow.edges.some((e) => e.to === stepId && t.steps[e.from].state !== 'done');
       if (s.asked && !t.stopped && !early) {
-        if (together(t, stepId)) { if (['waiting', 'running'].includes(s.state)) await fill(t, stepId); }
+        if (t.unprepared && s.state === 'waiting') { // before the first step
+          prepare(t, 'setup', t.cwd, async (r) => {
+            if (!r.ok) { Object.assign(s, { state: 'failed', ended: now(), notes: r.text, line: 'The new folder could not be set up.' }); ended(t); return save(); }
+            delete t.unprepared; save();
+            await api.status(t.id, stepId);
+          });
+        }
+        else if (together(t, stepId)) { if (['waiting', 'running'].includes(s.state)) await fill(t, stepId); }
         else if (s.state === 'waiting') {
           const release = admit(t, stepId), said = release ? '' : inLine(t, stepId);
           if (!release) { if (said !== (s.line || '') && (said || s.line?.startsWith('Waiting, number'))) { s.line = said; save(); } }

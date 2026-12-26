@@ -18,6 +18,7 @@ const run = async (cwd, args, { env, ...options } = {}) => {
   return exec('git', ['-C', cwd, ...safe.args], { ...options, env: safe.env });
 };
 const git = (cwd, ...args) => run(cwd, args);
+export { git as inRepo }; // setup.js reads a repository the same careful way
 // rewriting a branch or a working folder can take a while
 const slow = (cwd, ...args) => run(cwd, args, { timeout: 120_000 });
 // talking to a remote can take a while, and must fail rather than wait for a password nobody can type

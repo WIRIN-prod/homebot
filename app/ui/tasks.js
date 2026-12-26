@@ -448,6 +448,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         {t.points != null && ` · ${t.points} points`} · {t.priority} priority{t.labels?.length ? ` · ${t.labels.join(', ')}` : ''} · added {when(t.created)}
         {t.branch && <> · branch <code>{t.branch}</code></>}
       </p>
+      {t.setupNote && <p className="ticket-setup text-xs text-muted-foreground">{t.setupNote}</p>}
       {t.after.length > 0 && <p className="ticket-waits text-xs text-muted-foreground"><Waits ids={t.after} tickets={tickets} onOpen={onOpen}/></p>}
       {!t.started && <Description text={t.text}/>}
     </div>}

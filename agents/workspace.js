@@ -6,6 +6,7 @@ import path from 'node:path';
 import { QUICK_MAX, quickProblem } from '../lib/quick.js';
 import { runTests } from './branch-check.js';
 import { CHAT_RE, EFFORT_RE, fail, isFolder, modeFits, MODEL_RE } from './check.js';
+import { pathProblem } from './setup.js';
 
 const ID_RE = /^[\w.-]{1,64}$/;
 const LABELS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' };
@@ -40,7 +41,7 @@ function nextDay(sc, after) {
   return at;
 }
 const title = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
-export const asStored = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.test ? { test: p.test.trim() } : {}), ...(p.commands?.length ? { commands: p.commands } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}), ...(p.by ? { by: p.by } : {}), ...(p.team ? { team: p.team } : {}) });
+export const asStored = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.test ? { test: p.test.trim() } : {}), ...(p.copy?.trim() ? { copy: p.copy.trim() } : {}), ...(p.setup?.trim() ? { setup: p.setup.trim() } : {}), ...(p.commands?.length ? { commands: p.commands } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}), ...(p.by ? { by: p.by } : {}), ...(p.team ? { team: p.team } : {}) });
 // where the app runs is a link you will be sent to, so only a web address
 const webAddress = (s) => { try { return ['http:', 'https:'].includes(new URL(s).protocol) && s.length <= 300; } catch { return false; } };
 // sent when the limit has reset: the conversation is still there, so it carries on rather than starting over
@@ -50,6 +51,7 @@ const TRIES = 10;
 const kindOf = (s) => (s.workflow ? { kind: 'workflow' } : s.newTicket ? { kind: 'ticket' } : {});
 export const wellFormed = (p) => p && typeof p.id === 'string' && ID_RE.test(p.id) && typeof p.label === 'string' && p.label.trim() && p.label.trim().length <= 40
   && (!p.app || webAddress(p.app)) && (!p.build || (typeof p.build === 'string' && p.build.length <= 300)) && (!p.test || (typeof p.test === 'string' && p.test.length <= 500 && !/[\r\n]/.test(p.test)))
+  && (!p.copy || (typeof p.copy === 'string' && p.copy.length <= 4000 && !pathProblem(p.copy))) && (!p.setup || (typeof p.setup === 'string' && p.setup.length <= 500 && !/[\r\n]/.test(p.setup)))
   && (!p.commands || (Array.isArray(p.commands) && p.commands.length <= QUICK_MAX && p.commands.every((c) => c && typeof c.id === 'string' && !quickProblem(c))));
 
 function read(file, seed) {
@@ -425,6 +427,9 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       return { schedules: state.schedules, projects: state.projects, sessions: state.sessions.map((s) => ({ ...s, ...(busy.has(s.id) ? { state: 'working', line: '' } : hub.state(s.chat)), ...(s.resume ? { line: line?.say(`chat:${s.id}`) || 'Waiting for the usage limit to reset' } : {}), ...(s.waiting ? queued(s) : {}) })) };
     },
     saveProjects(list) {
+      // an unsafe path is said as such, before the general refusal
+      const unsafe = Array.isArray(list) && list.map((p) => typeof p?.copy === 'string' && pathProblem(p.copy)).find(Boolean);
+      if (unsafe) throw fail(400, unsafe);
       // the limit is each person's own
       const owned = new Map();
       for (const p of Array.isArray(list) ? list : []) owned.set(p?.by, (owned.get(p?.by) || 0) + 1);

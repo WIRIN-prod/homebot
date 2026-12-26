@@ -16,9 +16,10 @@ import { openPipe } from './pipe.js';
 import * as pipelineGit from './pipeline-git.js';
 import * as job from './pipeline-run.js';
 import { messages, prove, same, terminalKey, UPLOADS, within } from './runner.js';
+import { setUp } from './setup.js';
 import { run, screen, shell } from './terminal.js';
 
-export const host = { ...git, changes, findFiles, latestBuild, run, screen, shell, checkBranch, ...pipelineGit,
+export const host = { ...git, setUp, changes, findFiles, latestBuild, run, screen, shell, checkBranch, ...pipelineGit,
   runCheck: (cwd, command, ms) => runTests(command, cwd, { ms }),
   pipeStart: (id, step, spec) => job.start(job.runDir(id), step, spec), pipeStatus: (id, step) => job.status(job.runDir(id), step),
   pipeStop: (id, step) => job.stop(job.runDir(id), step), pipeTail: (id, step, size) => job.tail(job.runDir(id), step, size),
@@ -54,6 +55,7 @@ function answers(root) {
     prDetail: detail,
     mergePullRequest: detail.extend({ deleted: z.boolean() }),
     addWorktree: inRoot,
+    setUp: z.object({ ok: z.boolean(), text: str() }),
     worktrees: z.array(z.object({ dir: inRoot, branch: str(1000), size: z.number().nullable(), why: str(), ignored: z.array(str(5000)).max(500) })).max(1000),
     removeWorktree: nothing,
     joinWorktree: z.object({ state: z.enum(['joined', 'nothing', 'conflict']), files: z.array(relative).max(10_000).optional() }),
@@ -94,7 +96,7 @@ const BIG = { archive: { line: 1_000_000, total: Infinity }, claudeHistory: { li
 const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell', 'joinWorktree', 'checkBranch', 'pipeCheckout', 'pipeBring', 'pipeStart'];
 
 // these start something that goes on running and writing
-const NEW_WORK = ['shell', 'run', 'checkBranch', 'runCheck', 'pipeStart'];
+const NEW_WORK = ['shell', 'run', 'checkBranch', 'runCheck', 'setUp', 'pipeStart'];
 
 // ---- the service's side of a runner ----
 
@@ -162,6 +164,8 @@ export function remote({ connect, peek = () => connect(), key, root, env = async
   const space = Object.fromEntries(Object.keys(schema).filter((op) => !['library', 'upload', 'receive', 'terminals', 'archive'].includes(op)).map((op) => [op, (...args) => call(op, args)]));
   // a project's tests can take a quarter of an hour
   space.checkBranch = (cwd, command = '', { signal, tested = '', ms } = {}) => call('checkBranch', [cwd, command, tested, ms], { ms: (ms || 900_000) + 300_000, signal });
+  // copying and the setup command, a quarter of an hour; not SIGNED: no GitHub token
+  space.setUp = (from, dir, what, { signal } = {}) => call('setUp', [from, dir, what], { ms: 1_800_000, signal });
   // asked again under the same job, the runner goes on telling about the command it already started, from the start
   space.runCheck = (cwd, command, ms) => call('runCheck', [cwd, command, ms], { ms: ms + 30_000 }); // not SIGNED: no GitHub token
   space.shell = (command, cwd, ms = 60_000, onOutput) => {

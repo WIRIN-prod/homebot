@@ -76,7 +76,7 @@ function NewChat({ shared, where, projects, loaded, hostRoot, ready, nav, onWher
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={cwd}>{cwd}</span>
           {git.info?.repo && <label className="own-branch flex items-center gap-2 text-xs text-muted-foreground" title="A new branch in its own folder, so other chats in this project are not disturbed"><Switch size="sm" checked={worktree} onCheckedChange={setWorktree}/>Own branch</label>}
         </div>
-        {starting && <Marker role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">Starting</MarkerContent></Marker>}
+        {starting && <Marker role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">{worktree && (chosen.copy || chosen.setup) ? 'Setting up the new folder' : 'Starting'}</MarkerContent></Marker>}
         {commands.ran.map((r, i) => <Marker key={i} className="chat-ran text-xs"><MarkerContent><pre className="max-h-40 overflow-auto font-mono whitespace-pre-wrap">{`$ ${r.command}\n${r.output}${r.exit ? `\n(exit ${r.exit})` : ''}`}</pre></MarkerContent></Marker>)}
         {commands.notice && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice}</MarkerContent></Marker>}
         <Problem>{error || commands.error}</Problem>

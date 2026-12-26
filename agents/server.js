@@ -1240,9 +1240,20 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const mine = await me();
     if (!b.chat) { ownFolder(b.cwd); useProject(mine, b.project); }
     else myChat(mine, b.chat, true);
-    if (!b.chat && b.worktree === true) b = { ...b, cwd: await placeFor(who, mine, folder(b.cwd, mine, true), true).addWorktree(b.cwd, String(b.worktreeName || '')) }; // its own branch and folder
+    let note = '';
+    if (!b.chat && b.worktree === true) { // its own branch and folder, set up as the project says
+      const at = placeFor(who, mine, folder(b.cwd, mine, true), true), cwd = await at.addWorktree(b.cwd, String(b.worktreeName || ''));
+      const p = workspace.projects().find((x) => x.id === b.project && x.cwd);
+      if (p?.copy || p?.setup) {
+        const done = await at.setUp(p.cwd, cwd, { copy: p.copy, command: p.setup, drop: true });
+        if (!done.ok) throw fail(422, done.text);
+        note = done.text;
+      }
+      b = { ...b, cwd };
+    }
     const made = b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null, by: who?.user });
     if (who) workspace.own(made.id, who.user);
+    if (note) notices.add({ kind: 'board', title: `New folder: ${made.name}`, text: note, url: `/?s=${made.id}`, session: made.id, to: who?.user, project: b.project });
     send(res, 200, { session: made });
   });
   // an open session, as the person who may write in it
