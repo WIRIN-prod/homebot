@@ -339,7 +339,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     },
     // deleted for good (data-delete.js): what was one person's alone, or one team's, and the chats named
     purge({ user, team, projects, gone = [] }) {
-      const theirs = (x) => (team ? x.team === team : x.by === user && !x.team);
+      // with neither named, only what `gone` names: a record without an owner is nobody's in particular
+      const theirs = (x) => (team ? x.team === team : !!user && x.by === user && !x.team);
       for (const id of state.sessions.filter((x) => theirs(x) || gone.includes(x.chat)).map((x) => x.id)) if (state.sessions.some((x) => x.id === id)) api.closeSession(id);
       state.schedules = state.schedules.filter((x) => !(projects.has(x.project) || (user && x.by === user) || gone.includes(x.chat)));
       state.projects = state.projects.filter((p) => !projects.has(p.id));

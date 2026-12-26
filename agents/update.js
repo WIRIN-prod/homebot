@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { checkAudit } from './audit-check.js';
-import { backup, options as backupOptions, restoreDatabase, restoreFiles, verify } from './backup.js';
+import { backup, endSignIns, fromCopy, options as backupOptions, restoreDatabase, restoreFiles, verify } from './backup.js';
 import { migrate } from './db.js';
 
 const SERVICES = ['homebot-workspaces', 'homebot-agents'];
@@ -57,20 +57,42 @@ const start = (o) => {
   o.run('systemctl', ['--user', 'try-restart', 'tmuxlab'], o.repo);
 };
 
+// The containers that can write in Homebot's folder (apps, Prefect's worker). One left running while the folder is
+// unpacked could change where the files land.
+function writers(o) {
+  const docker = (...args) => String(o.run('docker', args, o.repo) ?? '').split('\n').filter(Boolean);
+  const ids = docker('ps', '-q', '--no-trunc');
+  if (!ids.length) return [];
+  const within = (p, dir) => p === dir || p.startsWith(`${dir}/`);
+  const state = fs.realpathSync(o.state);
+  return docker('inspect', '-f', '{{.Id}} {{json .Mounts}}', ...ids).filter((line) => (JSON.parse(line.slice(line.indexOf(' ') + 1)) || [])
+    .some((m) => m.RW && m.Source && (within(m.Source, state) || within(state, m.Source)))).map((line) => line.split(' ')[0]);
+}
+
 // the version and the data as they were before; safe to run again if it was stopped halfway
 export async function back(o) {
   let was;
   try { was = JSON.parse(fs.readFileSync(marker(o), 'utf8')); } catch { throw new Error('There is no update to go back from.'); }
-  const { key } = await verify(o, was.set);
-  stop(o);
-  git(o, 'reset', '--keep', was.from);
-  install(o);
-  await restoreDatabase(o, was.set, key);
-  await restoreFiles(was.set, key, 'state', o.state);
+  await fromCopy(o, was.set, async (set) => {
+    const { key } = await verify(o, set);
+    stop(o);
+    git(o, 'reset', '--keep', was.from);
+    install(o);
+    // noted before they are stopped, so that running this again starts them too
+    const found = writers(o), held = [...new Set([...was.held || [], ...found])];
+    fs.writeFileSync(marker(o), JSON.stringify({ ...was, held }), { mode: 0o600 });
+    if (found.length) o.run('docker', ['stop', ...found], o.repo);
+    await restoreDatabase(o, set, key);
+    await endSignIns(o.url);
+    await restoreFiles(set, key, 'state', o.state);
+    for (const id of held) {
+      try { o.run('docker', ['start', id], o.repo); } catch (e) { o.log(`A container that was stopped could not be started again (${id.slice(0, 12)}): ${e.message}`); }
+    }
+  });
   start(o);
   await healthy(o);
   fs.rmSync(marker(o), { force: true });
-  o.log(`Back on ${was.from.slice(0, 10)}, with the data as it was before the update. What was done since is not carried back.`);
+  o.log(`Back on ${was.from.slice(0, 10)}, with the data as it was before the update. What was done since is not carried back. Everyone signs in again.`);
 }
 
 export async function update(o, ref = 'origin/main') {
@@ -125,7 +147,7 @@ export function options(env = process.env) {
   const reader = Number(env.READER_PORT) || 13000;
   return {
     ...o,
-    run: (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', cmd === 'git' ? 'pipe' : 'inherit', 'inherit'] }),
+    run: (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', cmd === 'git' || ['ps', 'inspect'].includes(args[0]) ? 'pipe' : 'inherit', 'inherit'] }),
     busy: async () => {
       const r = await get(o.port, '/api/busy', env.AGENTS_KEY);
       return r?.status === 200 ? JSON.parse(r.body).working : [];

@@ -46,6 +46,10 @@ export async function migrate(url, dir = MIGRATIONS) {
         throw new Error(`migration ${name} failed: ${e.message}`);
       }
     }
+    // move-back.js switches these off for the version before, and a migration that already ran does not switch them on
+    const { rows: off } = await client.query(`select c.relname from pg_class c where c.relnamespace = 'public'::regnamespace and c.relname in ('chats', 'items')
+      and not c.relrowsecurity and exists (select 1 from schema_migrations where id = 8)`);
+    for (const { relname } of off) await client.query(`alter table ${relname} enable row level security`);
   } finally { await client.end(); }
 }
 

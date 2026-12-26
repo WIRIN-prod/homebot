@@ -5,9 +5,11 @@ import path from 'node:path';
 
 const ID = /^(claude|codex):([\w-]{8,100})$/;
 const list = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
-const gone = (file) => fs.rmSync(file, { recursive: true, force: true });
 
 export function forgetFiles(home, uploads, { chats = [], files = [] } = {}) {
+  // one that will not go does not keep the rest
+  let failed;
+  const gone = (file) => { try { fs.rmSync(file, { recursive: true, force: true }); } catch (e) { failed ||= e; } };
   const ids = (agent) => chats.map((key) => ID.exec(key)).filter((m) => m?.[1] === agent).map((m) => m[2]);
   const claude = ids('claude'), codex = ids('codex');
   const projects = path.join(home, '.claude', 'projects');
@@ -21,4 +23,5 @@ export function forgetFiles(home, uploads, { chats = [], files = [] } = {}) {
   };
   if (codex.length) walk(path.join(home, '.codex', 'sessions'));
   for (const file of files) if (path.basename(file) === file && file !== '.' && file !== '..') gone(path.join(uploads, file));
+  if (failed) throw failed;
 }

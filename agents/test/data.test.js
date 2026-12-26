@@ -7,11 +7,12 @@ import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import { archive } from '../archive.js';
-import { replayDeletions } from '../backup.js';
-import { checkDays, daysOf, readLedger, writeLedger } from '../data-delete.js';
-import { intoFile } from '../data-export.js';
+import { ledgerKeys, replayDeletions } from '../backup.js';
+import { checkDays, daysOf, readLedger, resignLedger, writeLedger } from '../data-delete.js';
+import { intoFile, leftOut } from '../data-export.js';
 import { forgetFiles } from '../forget.js';
 import { remote } from '../places.js';
+import { copyOwn, removeTree } from '../safe-fs.js';
 import { createRunner } from '../runner.js';
 import { project, setup, url } from './two-orgs.js';
 
@@ -58,9 +59,47 @@ test('the ledger of deletions is believed only with the master key', () => {
   const dir = temp(), key = Buffer.alloc(32, 1), id = '11111111-1111-1111-1111-111111111111';
   writeLedger([dir], () => [key], { kind: 'person', org: id, target: id, at: 1 });
   assert.equal(readLedger([dir, temp()], () => [key]).length, 1);
-  assert.equal(readLedger([dir], () => [Buffer.alloc(32, 2)]).length, 0);
-  fs.appendFileSync(path.join(dir, 'deletions.jsonl'), `not json\n${JSON.stringify({ kind: 'team', org: id, target: id, at: 2, mac: 'no' })}\n`);
-  assert.equal(readLedger([dir], () => [key]).length, 1);
+  const next = Buffer.alloc(32, 2);
+  assert.throws(() => readLedger([dir], () => [next]), /needs the master key with id/);
+  // a rotation signs it again, and the key before it is no longer needed
+  resignLedger([dir], () => [next, key]);
+  assert.equal(readLedger([dir], () => [next]).length, 1);
+  fs.appendFileSync(path.join(dir, 'deletions.jsonl'), `${JSON.stringify({ kind: 'team', org: id, target: id, at: 2, mac: 'no' })}\n`);
+  assert.throws(() => readLedger([dir], () => [next]), /cannot be checked/);
+  // the current key file and the old ones beside it are all asked
+  const keys = temp(), file = path.join(keys, 'master.key');
+  write(keys, 'master.key', `${next.toString('base64')}\n`);
+  write(keys, 'master.key.2026-01-01T00-00-00.000Z.old', `${key.toString('base64')}\n`);
+  const found = ledgerKeys({ keyFile: `${file}.2026-01-01T00-00-00.000Z.old`, master: '', state: keys })();
+  assert.ok([key, next].every((k) => found.some((f) => f.equals(k))));
+});
+
+test('a copy of an app’s folder reads nothing outside it, and leaves its keys behind', async () => {
+  const outside = temp(), app = temp(), to = path.join(temp(), 'copy');
+  write(outside, 'secret', 'outside-the-app');
+  for (const f of ['data/x.db', 'data/control.json', 'control.json', 'ask.json', 'secrets.json', '.tests/a/control.json', 'versions/0/main.py']) write(app, f);
+  fs.symlinkSync(path.join(outside, 'secret'), path.join(app, 'data/link'));
+  write(app, 'data/unreadable/f');
+  fs.chmodSync(path.join(app, 'data/unreadable'), 0);
+  const unread = [];
+  await copyOwn(app, to, { skip: leftOut, left: (rel) => unread.push(rel) });
+  assert.ok(fs.lstatSync(path.join(to, 'data/link')).isSymbolicLink(), 'a link stays a link');
+  assert.deepEqual(everyFile(to).map((f) => path.relative(to, f)).sort(), ['data/control.json', 'data/x.db', 'versions/0/main.py']);
+  if (process.getuid()) assert.deepEqual(unread, ['data/unreadable']);
+  removeTree(app);
+  assert.ok(!fs.existsSync(app));
+  assert.equal(fs.readFileSync(path.join(outside, 'secret'), 'utf8'), 'outside-the-app');
+});
+
+test('a file that will not go does not keep the others', () => {
+  const home = temp(), id = 'aaaaaaaa-1111';
+  write(home, `.claude/projects/a/${id}.jsonl`);
+  write(home, `.claude/projects/b/${id}.jsonl`);
+  fs.chmodSync(path.join(home, '.claude/projects/a'), 0);
+  try {
+    if (process.getuid()) assert.throws(() => forgetFiles(home, home, { chats: [`claude:${id}`] }), /EACCES/);
+    assert.ok(!fs.existsSync(path.join(home, `.claude/projects/b/${id}.jsonl`)));
+  } finally { fs.chmodSync(path.join(home, '.claude/projects/a'), 0o700); }
 });
 
 test('retention days are held to their bounds', () => {
@@ -241,4 +280,42 @@ test('what a workspace sends into an export is counted, and stops before the dis
   assert.throws(() => write(Buffer.alloc(3)), { status: 507 });
   assert.throws(() => intoFile(fd, 10, () => 2 ** 30)(Buffer.alloc(1)), { status: 507 });
   assert.equal(fs.statSync(file).size, 8);
+});
+
+test('an export follows the person’s teams and the asker’s role, and a deletion under way is finished', { skip: !url }, async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { s } = await marked(t);
+  const take = async (who, body) => {
+    assert.equal(await s.status(who, '/api/exports', body), 200);
+    await s.server.data.exports.idle();
+    const [made] = (await s.json(who, '/api/exports')).exports;
+    return made;
+  };
+  await s.sql('delete from team_members where user_id = $1', [s.ann.id]);
+  const mine = await take(s.ann, {});
+  const file = path.join(temp(), 'e.tar.gz');
+  fs.writeFileSync(file, Buffer.from(await (await s.ask(s.ann, `/api/exports/${mine.id}/file`)).arrayBuffer()));
+  const text = everyFile(unpack(file)).map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  assert.ok(text.includes(`${MARK} ticket`) && !text.includes('walrus team ticket'));
+  // a newer one replaces it
+  await take(s.ann, {});
+  assert.equal((await s.json(s.ann, '/api/exports')).exports.length, 1);
+  // asked several times at once, one is made
+  const asked = await Promise.all([1, 2, 3, 4].map(() => s.status(s.bob, '/api/exports', {})));
+  assert.ok(asked.every((status) => [200, 409].includes(status)));
+  await s.server.data.exports.idle();
+
+  const whole = await take(s.admin, { kind: 'org' });
+  assert.equal(await s.status(s.admin, `/api/exports/${whole.id}/file`), 200);
+  await s.sql("update memberships set role = 'member' where user_id = $1", [s.admin.id]);
+  assert.equal(await s.status(s.admin, `/api/exports/${whole.id}/file`), 403);
+  await s.sql("update memberships set role = 'admin' where user_id = $1", [s.admin.id]);
+
+  // once begun it is neither cancelled nor taken back
+  assert.equal(await s.status(s.admin, '/api/teams/archive', { id: s.red }), 200);
+  assert.equal(await s.status(s.admin, '/api/deletions', { kind: 'team', id: s.red }), 200);
+  await s.sql('update deletions set started = now()');
+  const [{ id }] = await s.sql('select id from deletions');
+  assert.equal(await s.status(s.admin, '/api/deletions/cancel', { id }), 404);
+  assert.equal(await s.status(s.admin, '/api/teams/archive', { id: s.red, archived: false }), 409);
 });

@@ -450,13 +450,13 @@ node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js             
 node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js verify <set>     # check that it opens
 ```
 
-- **Keep the master key apart.** The set is encrypted with a key made from `~/.config/homebot/master.key` (made by the first backup if there is none) and does not contain it. Without a copy of that key the set cannot be opened. After `rotate-key.js`, older sets need the old key: `HOMEBOT_MASTER_KEY_FILE=<the .old file>`.
+- **Keep the master key apart.** The set is encrypted with a key made from `~/.config/homebot/master.key` (made by the first backup if there is none) and does not contain it. Without a copy of that key the set cannot be opened. After `rotate-key.js`, older sets need the old key: `HOMEBOT_MASTER_KEY_FILE=<the .old file>`, with the current key file still beside it, since the list of deletions made since is checked with it. A restore stops, naming the key it needs, if a line of that list cannot be checked.
 - **Where and how many:** `HOMEBOT_BACKUP_DIR` in `agents.env` names a folder you mounted (default `~/.config/homebot/backups`; a named folder that is not there is an error, not made). `HOMEBOT_BACKUP_KEEP` sets are kept (14).
 - **Daily:** copy `agents/homebot-backup.service` and `.timer` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now homebot-backup.timer`. Administrators are told when a backup fails or is more than a day old.
 - **While it runs:** each workspace is paused while its own files are copied (Prefect too), so they are as of one moment; whatever runs in it waits.
 - **Not in a set:** project folders on the server itself (the host workspace's), which are your own repositories; `node_modules`; pipeline checkouts; Caddy's certificates.
 
-**Restore** into an empty Homebot: a new install with its database running, the agent service stopped, and the master key in place. It refuses anything that has accounts, chats, apps, uploads or workspaces.
+**Restore** into an empty Homebot: a new install with its database running, the agent service stopped, and the master key in place. It refuses anything that has accounts, chats, apps, uploads or workspaces. It works from a private copy of the set, so Homebot's folder needs that much room for the time being. Everyone signs in again afterwards, and unused invitations and reset links are gone.
 
 ```bash
 docker compose up -d db
@@ -471,7 +471,7 @@ Every part is checked before anything is written, and the database's row counts 
 
 ```bash
 node --env-file="$HOME/.config/homebot/agents.env" agents/update.js            # to origin/main; or name a tag
-node --env-file="$HOME/.config/homebot/agents.env" agents/update.js back       # undo the last update, data included
+node --env-file="$HOME/.config/homebot/agents.env" agents/update.js back       # undo the last update, data included; everyone signs in again
 ```
 
 It checks that Homebot is healthy, waits for working chats as a deploy does (`--now` does not), stops the services, backs up, updates, migrates, starts and checks again. If any step after the backup fails it goes back to the old version and data by itself. `back` loses what was done since. A version that cannot be reached in one step says which to install first. Restarting Prefect after a change to its compose file is still yours to do.
@@ -486,7 +486,7 @@ Under **Customize → Data** (Settings → Data on a phone).
 
 For an access review, **Customize → People → Access list (CSV)** lists everyone with their role, teams, two-step sign-in and last use. What Homebot can show a SOC 2 auditor, and what it cannot, is in [SOC 2 readiness](soc2.md).
 
-- **Export.** Everyone can export their own data; an organisation admin also a person's, a team's or the whole organisation's. It is made in the background as a `.tar.gz` whose `README.md` describes the files: one JSON line per record, uploads, apps and workspaces. Secrets are named, not included; `.env` files, dot files at the top of a workspace and `node_modules` are left out. Only who asked can download it, for 7 days (1 to 30). Reading someone else's chats this way is recorded like opening them.
+- **Export.** Everyone can export their own data; an organisation admin also a person's, a team's or the whole organisation's. It is made in the background as a `.tar.gz` whose `README.md` describes the files: one JSON line per record, uploads, apps and workspaces. Secrets are named, not included; `.env` files, dot files at the top of a workspace and `node_modules` are left out. Only who asked can download it, for 7 days (1 to 30), and one of someone else's data only while they are still an administrator. A person's own export holds a team's things only while they are in the team, and never an app's keys or webhook address. A newer export of the same thing replaces the older, and three at most are kept for each person. Reading someone else's chats this way is recorded like opening them.
 - **Delete for good.** Only for a removed person or an archived team. It happens after 7 days and can be undone until then. The screen lists what stays. The account of a deleted person stays as an empty row (no name, no address), because the audit log, cost totals and team records point at it.
 - **After a restore.** Each finished deletion is also written to `deletions.jsonl` (ids only, signed with the master key) in the service's state folder and the backup folder. Restoring an older backup reads it and deletes the same data again. Keep that file with your backups.
 - **How long things are kept.** Chats, pipeline runs, step logs and uploads are kept until deleted; usage 24 months, ended sessions and used invitations 30 days, exports 7 days. Nothing is cleared by age until an admin turns on **Clear old data every day**; the screen first shows what that would remove. The audit log and backups have their own settings.
@@ -560,7 +560,7 @@ systemctl --user start homebot-agents
 
 `run` backs up the database, `~/.config/homebot`, `.env` and the version in use to `~/.config/homebot/backups/`, copies your project folders, Claude, Codex and OpenCode sign-ins, chats, memory, skills, settings and uploads into your workspace, checks that every file arrived, and switches the host workspace off. Nothing on the server is changed or removed. If it is interrupted, run it again. It does not copy `node_modules`, SSH keys, the GitHub CLI's sign-in or programs installed on the server, and pipeline steps that use Docker or `systemctl` cannot run afterwards; the command lists what it leaves.
 
-**Back:** stop the agent service, run `agents/upgrade.js back` the same way, and start it. It only works while you are the only person. What you did in the workspace meanwhile stays in the workspace. Running `run` again copies the server's files over once more; project folders the workspace already had are set aside under `before-upgrade-…` there, and the whole workspace is in the backup.
+**Back:** stop the agent service, run `agents/upgrade.js back` the same way, and start it. It only works while you are the only person. If others have had accounts, it first lists the commands and messages that would now run on the server; read them, then run it again with `--commands-read`. Starting with `HOMEBOT_WORKSPACES=on`, or a second account, also switches the host workspace off for good: `back` is what switches it on again. What you did in the workspace meanwhile stays in the workspace. Running `run` again copies the server's files over once more; project folders the workspace already had are set aside under `before-upgrade-…` there, and the whole workspace is in the backup.
 
 ## Benchmark
 

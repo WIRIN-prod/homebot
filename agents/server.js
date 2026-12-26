@@ -616,8 +616,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       await exports.request(who, { kind, id });
       send(res, 200, { exports: await exports.list(who) });
     });
-    get('/api/exports/:id/file', 'account', async ({ res, who, params }) => {
+    get('/api/exports/:id/file', 'account', async ({ res, who, params, need }) => {
       const found = await exports.file(who, params.id);
+      // asked for as an administrator: still one when it is taken
+      if (found.kind !== 'person' || found.target !== who.user) await need('data');
       res.writeHead(200, { 'content-type': 'application/gzip', 'content-length': found.size, 'cache-control': 'no-store', 'content-disposition': `attachment; filename="${found.name}"` });
       fs.createReadStream(found.file).on('error', () => res.destroy()).pipe(res);
     });

@@ -4,6 +4,10 @@
 // 2. Every secret is encrypted again (new data key, new master key), a few at a time.
 // 3. With none left on the old key, the file keeps only the new one. A copy of the old one stays beside it.
 // Stopped halfway, run it again: it goes on with the same new key.
+import path from 'node:path';
+import os from 'node:os';
+import { ledgerKeys } from './backup.js';
+import { resignLedger } from './data-delete.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +24,7 @@ function write(file, keys) {
 }
 
 // as the database's owner, whom row-level security does not hold back. `stopAfter`: for tests, batches before stopping
-export async function rotateKey(url, file, { batch = BATCH, stopAfter = Infinity } = {}) {
+export async function rotateKey(url, file, { batch = BATCH, stopAfter = Infinity, ledger = [] } = {}) {
   await migrate(url);
   const ring = keyRing({ file });
   const client = new pg.Client({ connectionString: url });
@@ -65,6 +69,8 @@ export async function rotateKey(url, file, { batch = BATCH, stopAfter = Infinity
     await client.query("insert into audit (org_id, actor, action, target) select id, 'server', 'secret.rotate-key', $1 from orgs", [`secrets=${done}`]);
     await client.query('commit');
     write(file, [fresh]); // after the commit: every row is on it now, and writers only ever use the first key
+    // the ledger of deletions is signed with it too, or deleting the old key later would leave the ledger unreadable
+    resignLedger(ledger, ledgerKeys({ keyFile: file, master: '', state: path.dirname(file) }));
     return done;
   } finally { await client.end(); }
 }
@@ -74,7 +80,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (process.env.HOMEBOT_MASTER_KEY) throw new Error('The master key is in HOMEBOT_MASTER_KEY. Put it in a key file (HOMEBOT_MASTER_KEY_FILE) to replace it without downtime.');
     if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set. Run it with --env-file="$HOME/.config/homebot/agents.env".');
     const file = keyFile();
-    console.log(`Encrypted ${await rotateKey(process.env.DATABASE_URL, file)} secrets again. The new key is in ${file}; copy it somewhere safe.`);
+    const state = path.dirname(process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'));
+    const ledger = [...new Set([state, process.env.HOMEBOT_BACKUP_DIR || path.join(state, 'backups')])];
+    console.log(`Encrypted ${await rotateKey(process.env.DATABASE_URL, file, { ledger })} secrets again. The new key is in ${file}; copy it somewhere safe.`);
     console.log('The old key is in a .old file beside it, for database backups made before now. Delete it once you no longer need those.');
   } catch (e) { console.error(e.message); process.exit(1); }
 }

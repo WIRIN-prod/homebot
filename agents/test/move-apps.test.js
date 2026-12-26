@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAppBox } from '../app-box.js';
 import { notifyKey } from '../ask.js';
-import { moveApp } from '../move-apps.js';
+import { moveApp, printable } from '../move-apps.js';
 
 const ASK = 'http://172.30.0.1:7692', KEY = 'test-ask-key-0123456789';
 const main = `from prefect import flow
@@ -220,4 +220,8 @@ test('the command refuses to run without the agent service’s settings', () => 
   const r = spawnSync('node', [new URL('../move-apps.js', import.meta.url).pathname, 'digest', '--check'], { env, encoding: 'utf8' });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /--env-file/);
+});
+
+test('a file name from an app is printed without its control codes', () => {
+  assert.equal(printable('a\x1b[2J\n\u009bb'), 'a\\x1b[2J\\x0a\\x9bb');
 });

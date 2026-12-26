@@ -8,6 +8,8 @@ import path from 'node:path';
 import { createAudit } from './audit.js';
 import { fail } from './check.js';
 import { forgetFiles } from './forget.js';
+import { removeTree } from './safe-fs.js';
+import { keyId } from './secrets.js';
 
 export const WAIT_DAYS = 7;
 const DAY = 86_400_000;
@@ -51,22 +53,48 @@ const NAME = 'deletions.jsonl';
 const mac = (key, e) => crypto.createHmac('sha256', key).update(`homebot deletion\n${e.kind}\n${e.org}\n${e.target}\n${e.at}`).digest('hex');
 export function writeLedger(dirs, keys, entry) {
   const [key] = keys();
-  const line = `${JSON.stringify({ ...entry, ...(key ? { mac: mac(key, entry) } : {}) })}\n`;
-  for (const dir of dirs) if (fs.existsSync(dir)) fs.appendFileSync(path.join(dir, NAME), line, { mode: 0o600 });
+  const line = `${JSON.stringify({ ...entry, ...(key ? { key: keyId(key), mac: mac(key, entry) } : {}) })}\n`;
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    const file = path.join(dir, NAME);
+    let torn = false;
+    try { const text = fs.readFileSync(file, 'utf8'); torn = !!text && !text.endsWith('\n'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    fs.appendFileSync(file, `${torn ? '\n' : ''}${line}`, { mode: 0o600 });
+  }
 }
-// the deletions written in these folders that carry one of these master keys
+const parsed = (line) => { try { return JSON.parse(line); } catch { return null; } };
+const signed = (e, ring) => ['person', 'team'].includes(e?.kind) && UUID.test(e.org) && UUID.test(e.target) && ring.some((key) => mac(key, e) === e.mac);
+// every deletion written in these folders. A line none of the keys signed stops the reading: it may be a deletion
 export function readLedger(dirs, keys) {
   const found = new Map(), ring = keys();
   for (const dir of dirs) {
     let text = '';
     try { text = fs.readFileSync(path.join(dir, NAME), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    for (const line of text.split('\n')) {
-      let e;
-      try { e = JSON.parse(line); } catch { continue; }
-      if (['person', 'team'].includes(e?.kind) && UUID.test(e.org) && UUID.test(e.target) && ring.some((key) => mac(key, e) === e.mac)) found.set(`${e.kind} ${e.target}`, e);
+    for (const [i, line] of text.split('\n').entries()) {
+      if (!line.trim()) continue;
+      const e = parsed(line);
+      if (!signed(e, ring)) throw new Error(`Line ${i + 1} of ${path.join(dir, NAME)} cannot be checked, so a deletion could be missed. ${e?.key ? `It needs the master key with id ${e.key}: put that key’s file beside the master key, ending in .old. ` : ''}If you know the line is not a deletion, remove it.`);
+      found.set(`${e.kind} ${e.target}`, e);
     }
   }
   return [...found.values()];
+}
+// signs with the current first key what an older one signed (rotate-key.js). Lines no key knows stay as they are
+export function resignLedger(dirs, keys) {
+  const ring = keys();
+  if (!ring.length) return;
+  for (const dir of dirs) {
+    const file = path.join(dir, NAME);
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+    const next = text.split('\n').map((line) => {
+      const e = parsed(line);
+      return signed(e, ring) ? JSON.stringify({ ...e, key: keyId(ring[0]), mac: mac(ring[0], e) }) : line;
+    }).join('\n');
+    // shortcut: a deletion finishing in this instant is lost from the ledger; rotation is a rare, attended step
+    fs.writeFileSync(`${file}.tmp`, next, { mode: 0o600 });
+    fs.renameSync(`${file}.tmp`, file);
+  }
 }
 
 // ---- the service's side ----
@@ -77,14 +105,15 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
   const openKeys = () => workspace.view().sessions.map((s) => s.chat).filter(Boolean);
 
   // moved-aside folders of the apps that were theirs; an id is used again, so the time must fit
-  async function emptyTrash(org, column, id) {
+  async function emptyTrash(org, column, id, left) {
     const trash = path.join(webapps, '.trash');
     let names = [];
     try { names = fs.readdirSync(trash); } catch {}
     for (const app of await rows(`select id, extract(epoch from at) * 1000 as at from app_trash where org_id = $1 and ${column} = $2`, [org, id])) {
       for (const name of names) {
         const at = name.startsWith(`${app.id}-`) && Number(name.slice(app.id.length + 1));
-        if (at && Math.abs(at - app.at) < 600_000) fs.rmSync(path.join(trash, name), { recursive: true, force: true });
+        if (!at || Math.abs(at - app.at) >= 600_000) continue;
+        try { removeTree(path.join(trash, name)); } catch (e) { left.push(`the removed app’s folder ${path.join(trash, name)}: ${e.message}`); }
       }
     }
     await rows(`delete from app_trash where org_id = $1 and ${column} = $2`, [org, id]);
@@ -97,10 +126,13 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
     }
   }
   // files of chats and uploads, wherever their owner's agents run
-  async function forget(org, byUser) {
+  // what runs in one workspace can make its files refuse to go: that is reported, and keeps nothing else from going
+  async function forget(org, byUser, left) {
     for (const [user, what] of byUser) {
-      if (!spaces.isolated) forgetFiles(home, uploads, what);
-      else if (await spaces.exists({ org, user })) await spaces.of({ org, user }).forget(what);
+      try {
+        if (!spaces.isolated) forgetFiles(home, uploads, what);
+        else if (await spaces.exists({ org, user })) await spaces.of({ org, user }).forget(what);
+      } catch (e) { left.push(`the files of ${user}: ${e.message}`); }
     }
   }
   const sweep = (org, statements) => db.service(async (c) => {
@@ -111,6 +143,7 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
   const usage = (where) => `update usage set chat = '', source = 'deleted:' || id, ${where} where org_id = $1`;
 
   async function person(org, id) {
+    const left = [];
     const who = { org, user: id };
     await owners?.adopt();
     const projects = new Set(workspace.view().projects.filter((p) => !p.team && p.by === id).map((p) => p.id));
@@ -128,9 +161,9 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
     workspace.purge({ user: id, projects, gone: chats });
     notices.remove((n) => n.by === id && !n.team);
     if (apps && owners) await removeApps(owners.privateOf(id));
-    if (webapps) await emptyTrash(org, 'team_id is null and user_id', id);
+    if (webapps) await emptyTrash(org, 'team_id is null and user_id', id, left);
     await spaces.drop?.(who); // their own workspace and its files
-    if (!spaces.isolated) forgetFiles(home, uploads, { chats, files });
+    if (!spaces.isolated) await forget(org, new Map([[id, { chats, files }]]), left);
     await workspace.saved();
     const [{ email } = {}] = await rows('select lower(email) as email from users where org_id = $1 and id = $2', [org, id]);
     await sweep(org, [
@@ -148,9 +181,11 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
       // the row stays, empty: the audit log, cost totals and a team's records point at it
       ["update users set email = '', name = '', told_reads = null, seen = null where org_id = $1 and id = $2", org, id],
     ]);
+    return left;
   }
 
   async function team(org, id) {
+    const left = [];
     await owners?.adopt();
     const projects = new Set(workspace.view().projects.filter((p) => p.team === id).map((p) => p.id));
     const found = await rows('select key, user_id, work from chats where org_id = $1 and team_id = $2', [org, id]);
@@ -163,11 +198,11 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
     workspace.purge({ team: id, projects, gone: chats });
     notices.remove((n) => n.team === id || projects.has(n.project));
     if (apps && owners) await removeApps(owners.ofTeam(id));
-    if (webapps) await emptyTrash(org, 'team_id', id);
+    if (webapps) await emptyTrash(org, 'team_id', id, left);
     for (const project of projects) await spaces.drop?.({ org }, { project, team: id });
     const byUser = new Map();
     for (const r of found) if (!r.work && r.user_id) byUser.set(r.user_id, { chats: [...byUser.get(r.user_id)?.chats || [], r.key] });
-    await forget(org, byUser);
+    await forget(org, byUser, left);
     await workspace.saved();
     await sweep(org, [
       ['delete from chats where org_id = $1 and team_id = $2', org, id],
@@ -180,6 +215,7 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
       ['delete from teams where org_id = $1 and id = $2', org, id],
     ]);
     await owners?.adopt();
+    return left;
   }
 
   // still to be deleted: removed for good, or archived. Anything else is a deletion somebody took back another way
@@ -191,11 +227,18 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
   async function runDue() {
     for (const d of await rows('select * from deletions where done is null and due <= $1', [new Date(now())])) {
       try {
-        if (!(await rows(still[d.kind], [d.org_id, d.target])).length) { await rows('delete from deletions where id = $1', [d.id]); continue; }
-        await (d.kind === 'person' ? person : team)(d.org_id, d.target);
-        writeLedger(ledger, keys, { kind: d.kind, org: d.org_id, target: d.target, at: now() });
+        // Claimed before anything is touched: from then on it cannot be cancelled or taken back, and a retry finishes it
+        if (!d.started && !(await rows(still[d.kind], [d.org_id, d.target])).length) { await rows('delete from deletions where id = $1 and started is null', [d.id]); continue; }
+        if (!(await rows('update deletions set started = coalesce(started, now()) where id = $1 and done is null returning id', [d.id])).length) continue; // cancelled meanwhile
+        // the ledger first: once the data is gone, a retry may find nothing that says it was to be deleted
+        try { writeLedger(ledger, keys, { kind: d.kind, org: d.org_id, target: d.target, at: now() }); } catch (e) {
+          if (!d.started) await rows('update deletions set started = null where id = $1', [d.id]);
+          throw e;
+        }
+        const left = await (d.kind === 'person' ? person : team)(d.org_id, d.target);
+        for (const what of left) console.error(`deletion: left behind: ${what}`);
         await record({ action: 'data.purge', actor: 'server', org: d.org_id, target: `kind=${d.kind} id=${d.target}` });
-        await rows("update deletions set done = now(), problem = '' where id = $1", [d.id]);
+        await rows('update deletions set done = now(), problem = $2 where id = $1', [d.id, left.length ? `Deleted, but some files are still there: ${left.join('; ')}`.slice(0, 300) : '']);
       } catch (e) { // tried again within the hour: each step can be done twice
         console.error(`deletion: ${e.message}`);
         await rows('update deletions set problem = $2 where id = $1', [d.id, String(e.message).slice(0, 300)]);
@@ -235,7 +278,9 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
       workspace.purge({ projects: new Set(), gone: keys_ });
       await workspace.saved();
     }
-    await forget(org, byUser);
+    const left = [];
+    await forget(org, byUser, left);
+    for (const what of left) console.error(`retention: left behind: ${what}`);
     await sweep(org, [
       ['delete from chats where org_id = $1 and key = any($2)', org, chats.map((c) => c.key)],
       ['delete from uploads where org_id = $1 and id = any($2)', org, files.map((f) => f.id)],
@@ -266,7 +311,7 @@ export function createDeletions({ db, workspace, hub, tasks = null, pipelines = 
       if (!UUID.test(id)) throw fail(404, 'No such deletion.');
       await db.as(who, async (c) => {
         await admin(c);
-        if (!(await c.query('delete from deletions where id = $1 and done is null', [id])).rowCount) throw fail(404, 'No such deletion: it may be done already.');
+        if (!(await c.query('delete from deletions where id = $1 and done is null and started is null', [id])).rowCount) throw fail(404, 'No such deletion: it may be under way or done already.');
       });
     },
     // what waits and what was done, and whose data could be asked for

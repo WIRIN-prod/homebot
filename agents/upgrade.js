@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { createAudit } from './audit.js';
+import { withoutPassword } from './backup.js';
 import { createDb } from './db.js';
 import { managerClient } from './manager-client.js';
 import { moveIn } from './mover.js';
@@ -281,7 +282,7 @@ export async function run(o) {
   const db = createDb(o.url);
   try { await moveIn(db, o.state); } finally { await db.close(); } // what the service had not taken in yet
   const found = await connected(o.url, read);
-  if (found.kept === false) return o.log('The host workspace is already off: nothing to do.');
+  if (found.kept === false) return o.log('The host workspace is already off: nothing to do. (To copy the server’s files into your workspace after all, run “back” first.)');
   if (found.people > 1) throw new Error('More than one person has an account, so this is not a one-person Homebot.');
   await quiet(o, found);
   const planned = plan({ home: o.home, state: o.state, cwds: found.cwds });
@@ -331,6 +332,8 @@ export async function run(o) {
       const changes = [];
       for (const table of TABLES) {
         for (const r of found.rows[table]) {
+          // made in a workspace, so its folder is already the workspace's (back leaves it alone too)
+          if (table === 'tickets' && r.body.away) continue;
           const to = move(`${table}:${r.id}`), body = mapCwds(r.body, to, to);
           // a ticket's folder says where it was made, and only there is it worked on
           if (table === 'tickets' && body.branch && !body.away) { Object.assign(body, { away: true, holder: body.startedBy || found.owner.user }); away.push(r.id); }
@@ -360,11 +363,31 @@ export async function run(o) {
   } finally { space.done(); }
 }
 
+// quoted as JSON, so nothing in them reaches the terminal as more than text
+const shown = (text) => JSON.stringify(String(text)).replace(/[\x7f-\x9f]/g, '?');
+async function hostCommands(query) {
+  const bodies = async (table) => (await query(`select body from ${table}`)).map((r) => r.body);
+  return [
+    ...(await bodies('pipelines')).flatMap((p) => (p.steps || []).map((s) => `pipeline step ${shown(s.name)}: ${shown(s.command)}`)),
+    ...(await bodies('pipeline_runs')).filter((r) => ACTIVE.includes(r.state)).flatMap((r) => (r.steps || []).map((s) => `unfinished run, step ${shown(s.name)}: ${shown(s.command)}`)),
+    ...(await bodies('projects')).filter((p) => p.test).map((p) => `test command of ${shown(p.label)}: ${shown(p.test)}`),
+    ...(await bodies('workflows')).map((w) => `workflow ${shown(w.name)} (its steps tell agents what to run)`),
+    ...(await bodies('schedules')).map((s) => `scheduled message: ${shown(String(s.text).slice(0, 200))}`),
+  ];
+}
+
 export async function back(o) {
   const found = await connected(o.url, read);
   if (found.kept !== false) return o.log('The host workspace is already on: nothing to do.');
   if (found.people > 1) throw new Error('More than one person has an account. Whatever runs on the server can read everything, so remove the others first.');
   await quiet(o, found);
+  // others could write these while workspaces were on, and on the server they run with the owner's rights
+  const commands = await connected(o.url, async (query) => ((await query('select count(*)::int as n from users'))[0].n > 1 ? hostCommands(query) : []));
+  if (commands.length && !o.confirmed) {
+    o.log('Others have had accounts here. These would run on the server itself, whoever wrote them:');
+    for (const line of commands) o.log(`  - ${line}`);
+    throw new Error('Read them, remove in Homebot what you do not want, then run this again with --commands-read.');
+  }
   const { note, keep } = paths(o);
   const { was = {}, away = [] } = note();
   const move = (id) => (cwd) => was[id]?.[cwd] || unmapped(cwd, o.home);
@@ -402,7 +425,8 @@ export function dump(url, file, env = process.env) {
   const local = here('pg_dump') && here('pg_restore');
   const out = fs.openSync(file, 'w', 0o600);
   try {
-    if (local) execFileSync('pg_dump', ['-Fc', url], { stdio: ['ignore', out, 'inherit'] });
+    const bare = withoutPassword(url, env);
+    if (local) execFileSync('pg_dump', ['-Fc', bare.url], { stdio: ['ignore', out, 'inherit'], env: bare.env });
     else execFileSync('docker', ['exec', container(env), 'pg_dump', '-Fc', '-U', decodeURIComponent(at.username), at.pathname.slice(1)], { stdio: ['ignore', out, 'inherit'] });
   } finally { fs.closeSync(out); }
   const input = fs.openSync(file, 'r'); // read back: a backup that cannot be read is none
@@ -449,7 +473,7 @@ export function options(env = process.env) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
   const command = { undefined: check, check, run, back }[process.argv[2]];
   try {
-    if (!command) throw new Error('usage: node agents/upgrade.js [check|run|back]');
-    await command(options());
+    if (!command) throw new Error('usage: node agents/upgrade.js [check|run|back [--commands-read]]');
+    await command({ ...options(), confirmed: process.argv.includes('--commands-read') });
   } catch (e) { console.error(e.message); process.exit(1); }
 }

@@ -82,14 +82,22 @@ const ended = (child, what, fine = [0]) => {
   return done;
 };
 
+// the password goes to pg_dump and pg_restore in their environment: a command line is there for every program to read
+export function withoutPassword(url, env = process.env) {
+  const at = new URL(url), password = at.searchParams.get('password') ?? decodeURIComponent(at.password);
+  at.password = '';
+  at.searchParams.delete('password');
+  return { url: at.href, env: password ? { ...env, PGPASSWORD: password } : env };
+}
+
 // pg_dump or pg_restore from this server, else the one in the database's container
 export function postgres(url, env = process.env) {
   const at = new URL(url), user = decodeURIComponent(at.username), database = at.pathname.slice(1);
   let local = true;
   try { for (const c of ['pg_dump', 'pg_restore']) execFileSync(c, ['--version'], { stdio: 'ignore' }); } catch { local = false; }
-  const box = env.HOMEBOT_DB_CONTAINER || env.DB_NAME || 'homebot-db';
-  const run = (cmd, args, input) => spawn(local ? cmd : 'docker', local ? args : ['exec', ...(input ? ['-i'] : []), box, cmd, ...args], { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
-  const to = local ? ['-d', url] : ['-U', user, '-d', database];
+  const box = env.HOMEBOT_DB_CONTAINER || env.DB_NAME || 'homebot-db', bare = withoutPassword(url, env);
+  const run = (cmd, args, input) => spawn(local ? cmd : 'docker', local ? args : ['exec', ...(input ? ['-i'] : []), box, cmd, ...args], { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], env: bare.env });
+  const to = local ? ['-d', bare.url] : ['-U', user, '-d', database];
   return {
     dump: (snapshot) => run('pg_dump', ['-Fc', `--snapshot=${snapshot}`, ...to]),
     restore: () => run('pg_restore', ['--single-transaction', '--exit-on-error', '--no-owner', ...to], true),
@@ -223,7 +231,7 @@ async function writeSet(o, dir, key) {
   const inside = (file) => { const rel = path.relative(o.state, path.resolve(file)); return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null; };
   if (path.resolve(o.target) === path.resolve(o.state) || (inside(o.target) && inside(o.target) !== 'backups')) throw new Error(`Keep backups outside ${o.state}, or in its "backups" folder.`);
   const exclude = ['backups', 'exports', 'master.key', 'master.key.*', 'agents.env', 'manager.sock', 'pipeline-checkouts', ...(inside(o.keyFile) ? [inside(o.keyFile), `${inside(o.keyFile)}.*`] : [])];
-  await part('state', tarOf(o.state, fs.readdirSync(o.state).filter((n) => !exclude.includes(n) && !n.startsWith('master.key')), exclude));
+  await part('state', tarOf(o.state, fs.readdirSync(o.state).filter((n) => !exclude.includes(n) && !n.startsWith('master.key') && !n.startsWith('.restore-')), exclude));
   for (const [name, file] of [['agents-env', path.join(o.state, 'agents.env')], ['dot-env', path.join(o.repo, '.env')]]) {
     if (fs.existsSync(file)) await part(name, { stream: [Buffer.from(withoutKey(fs.readFileSync(file, 'utf8')))] });
   }
@@ -300,6 +308,36 @@ export async function verify(o, dir) {
   return { manifest, key };
 }
 
+// A set is checked and used from a private copy, so what is restored is what was checked
+export async function fromCopy(o, dir, work) {
+  if (!fs.existsSync(path.join(dir, 'set.json'))) throw new Error(`${dir} is not a backup set, or its set.json is damaged.`);
+  fs.mkdirSync(o.state, { recursive: true, mode: 0o700 });
+  const copy = fs.mkdtempSync(path.join(o.state, '.restore-'));
+  try {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isFile() && (e.name === 'set.json' || e.name.endsWith('.enc'))) fs.copyFileSync(path.join(dir, e.name), path.join(copy, e.name));
+    }
+    return await work(copy);
+  } finally { fs.rmSync(copy, { recursive: true, force: true }); }
+}
+
+// the ledger's lines may be signed with a key from before or after the one that opens this set: the current key file
+// and every .old one beside it (rotate-key.js)
+export function ledgerKeys(o) {
+  const base = o.keyFile.replace(/\.\d{4}-[^/]*\.old$/, ''), folder = path.dirname(base);
+  let old = [];
+  try { old = fs.readdirSync(folder).filter((n) => n.startsWith(`${path.basename(base)}.`) && n.endsWith('.old')).map((n) => path.join(folder, n)); } catch {}
+  const files = [...new Set([base, ...old, path.join(o.state, 'master.key')])];
+  return () => [...keyRing({ env: o.master, file: o.keyFile })(), ...files.flatMap((file) => keyRing({ file })())];
+}
+
+// what was signed out, reset or withdrawn since the backup stays so: everyone signs in again
+export const endSignIns = (url) => connected(url, async (query) => {
+  for (const sql of ['delete from auth_sessions', 'delete from resets', 'delete from invitations where used is null']) {
+    await query(sql);
+  }
+});
+
 const listening = (port) => new Promise((resolve) => {
   const req = http.get({ host: '127.0.0.1', port, path: '/healthz', agent: false, timeout: 3000 }, (res) => { res.resume(); resolve(true); });
   req.on('timeout', () => req.destroy()).on('error', (e) => resolve(e.code !== 'ECONNREFUSED'));
@@ -354,44 +392,51 @@ export const replayDeletions = (url, entries) => connected(url, async (query) =>
   return n;
 });
 
-export async function restore(o, dir) {
+export const restore = (o, dir) => fromCopy(o, dir, (copy) => restoreFrom(o, dir, copy));
+
+async function restoreFrom(o, dir, copy) {
   const started = Date.now();
-  const { manifest, key } = await verify(o, dir);
+  const { manifest, key } = await verify(o, copy);
   if (manifest.migration > codeVersion()) throw new Error(`This set is from a newer Homebot (database version ${manifest.migration}). Check out commit ${manifest.commit} or a newer one, then restore.`);
   const why = await inUse(o, manifest);
   if (why) throw new Error(`Restore goes into an empty Homebot only, and ${why}.`);
   const has = (name) => manifest.parts.some((p) => p.name === name);
 
+  // the ledger of deletions is beside the sets and in Homebot's folder. Read before anything is written: a line that
+  // cannot be checked stops the restore
+  const deleted = readLedger([...new Set([path.dirname(dir), o.target, o.state])], ledgerKeys(o));
+
   o.log('Restoring the database …');
-  await restoreDatabase(o, dir, key);
+  await restoreDatabase(o, copy, key);
   const now = await connected(o.url, counts);
   const differs = Object.entries(manifest.counts).filter(([t, n]) => now[t] !== n).map(([t, n]) => `${t}: ${now[t] ?? 'missing'} of ${n}`);
   if (differs.length) throw new Error(`The database did not come back as it was (${differs.join(', ')}).`);
   if ((await checkAudit(o.url)).length) o.log('Warning: the audit log does not add up; run agents/audit-check.js.');
   await migrate(o.url);
 
-  // the ledger of deletions is beside the sets and in Homebot's folder: whatever was deleted since this set is deleted
-  // again, by the service before it serves anyone. Until then the person cannot sign in.
-  const again = await replayDeletions(o.url, readLedger([...new Set([path.dirname(dir), o.target, o.state])], keyRing({ env: o.master, file: o.keyFile })));
+  await endSignIns(o.url);
+  // whatever was deleted since this set is deleted again, by the service before it serves anyone. Until then the person
+  // cannot sign in.
+  const again = await replayDeletions(o.url, deleted);
   if (again) o.log(`${again} deletion${again > 1 ? 's' : ''} made after this set will be applied again when the service starts.`);
 
   o.log('Restoring files …');
-  if (has('state')) await restoreFiles(dir, key, 'state', o.state, true);
-  if (has('uploads')) await restoreFiles(dir, key, 'uploads', o.uploads);
-  if (has('agent-folders')) await restoreFiles(dir, key, 'agent-folders', o.home, true); // an agent signed in here stays so
+  if (has('state')) await restoreFiles(copy, key, 'state', o.state, true);
+  if (has('uploads')) await restoreFiles(copy, key, 'uploads', o.uploads);
+  if (has('agent-folders')) await restoreFiles(copy, key, 'agent-folders', o.home, true); // an agent signed in here stays so
   // this install's own settings (its database password among them) stay; the backed-up ones go beside them
   for (const [name, file] of [['agents-env', path.join(o.state, 'agents.env')], ['dot-env', path.join(o.repo, '.env')]]) {
     if (!has(name)) continue;
     const at = fs.existsSync(file) ? `${file}.from-backup` : file;
     const chunks = [];
-    await unseal(key, name, path.join(dir, `${name}.enc`), new Writable({ write(c, _, done) { chunks.push(c); done(); } }));
+    await unseal(key, name, path.join(copy, `${name}.enc`), new Writable({ write(c, _, done) { chunks.push(c); done(); } }));
     fs.writeFileSync(at, Buffer.concat(chunks), { mode: 0o600 });
     if (at !== file) o.log(`${file} was kept; the backed-up one is ${at}. Compare them.`);
   }
   for (const p of manifest.parts.filter((x) => x.volume)) {
     o.log(`Restoring the volume ${p.volume.name} …`);
     const { sink, done } = await o.volumes.load(p.volume);
-    await Promise.all([unseal(key, p.name, path.join(dir, `${p.name}.enc`), sink), done]);
+    await Promise.all([unseal(key, p.name, path.join(copy, `${p.name}.enc`), sink), done]);
   }
   await record(o.url, 'backup.restore', path.basename(dir));
   o.log(`Restored and checked: ${Object.values(manifest.counts).reduce((a, b) => a + b, 0)} database rows and ${manifest.parts.length} parts, in ${((Date.now() - started) / 1000).toFixed(1)} s. Start Homebot again.`);

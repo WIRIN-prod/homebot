@@ -57,7 +57,8 @@ export function createTeams(db) {
     },
     // archived: false brings it back
     async archive(who, body) {
-      await asAdmin(who, async (c) => changed(await c.query('update teams set archived = case when $2 then now() end where id = $1', [id(body.id, noTeam), body.archived !== false])));
+      await asAdmin(who, async (c) => changed(await c.query('update teams set archived = case when $2 then now() end where id = $1', [id(body.id, noTeam), body.archived !== false])
+        .catch((e) => { throw e.code === 'HB001' ? fail(409, e.message) : e; })));
     },
     // adds, or changes the role of someone already in it
     async setMember(who, body) {

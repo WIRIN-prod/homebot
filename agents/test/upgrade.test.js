@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { createDb } from '../db.js';
+import { createDb, migrate } from '../db.js';
 import { hostWorkspace } from '../host-workspace.js';
 import { moveIn } from '../mover.js';
 import { createStore } from '../store.js';
@@ -139,7 +139,13 @@ test('a made-up one-person Homebot upgrades, goes back and upgrades again, also 
   const [saved] = fs.readdirSync(path.join(m.state, 'backups')).sort().reverse();
   if (process.env.HOMEBOT_DB_CONTAINER) assert.ok(fs.statSync(path.join(m.state, 'backups', saved, 'database.dump')).size > 1000);
 
-  await back(o);
+  // someone else was here: their commands are shown before anything runs on the server
+  const [{ org_id }] = await q('select org_id from memberships limit 1');
+  await sql(at, "insert into users (org_id, email, removed) values ($1, 'gone@example.test', now())", [org_id]);
+  await q(`insert into pipelines (org_id, id, user_id, body) select org_id, 'app', user_id, '{"steps":[{"name":"ship","command":"echo theirs"}]}' from memberships limit 1`);
+  await assert.rejects(back(o), /--commands-read/);
+  assert.match(said.join('\n'), /pipeline step "ship": "echo theirs"/);
+  await back({ ...o, confirmed: true });
   assert.equal((await q('select host_workspace from orgs'))[0].host_workspace, true);
   const after = await dump();
   // as it was, but that everything now says whose it is
@@ -178,6 +184,13 @@ test('the host workspace is kept only for an upgraded one-person install, and is
   assert.equal(await crowded.ask(), false);
   await sql(crowded.at, 'update orgs set host_workspace = true');
   assert.equal(await crowded.ask(), false, 'never with two people, whatever is stored');
+  assert.equal((await sql(crowded.at, 'select host_workspace from orgs'))[0].host_workspace, false, 'and it does not come back by itself');
+  assert.deepEqual(crowded.recorded, ['host.off']);
+
+  // switched off for the version before; the next start switches it on again
+  await sql(crowded.at, 'alter table chats disable row level security; alter table items disable row level security');
+  await migrate(crowded.at);
+  assert.deepEqual(await sql(crowded.at, "select relrowsecurity from pg_class where relname in ('chats', 'items')"), [{ relrowsecurity: true }, { relrowsecurity: true }]);
 });
 
 test('while the host workspace is on, nobody else is let in', { skip: !url }, async (t) => {

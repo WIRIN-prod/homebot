@@ -498,7 +498,9 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       const none = fail(404, 'No such person.');
       if (!UUID.test(id)) throw none;
       await asAdmin(session, async (c) => {
-        if (!(await c.query('update users set removed = null, suspended = false where id = $1 and suspended', [id])).rowCount) throw none;
+        const done = await c.query('update users set removed = null, suspended = false where id = $1 and suspended', [id])
+          .catch((e) => { throw e.code === 'HB001' ? fail(409, e.message) : e; });
+        if (!done.rowCount) throw none;
       }, true);
     },
     // throws unless this is someone in your organisation who is there, or (removed) who has been removed

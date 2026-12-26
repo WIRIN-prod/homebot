@@ -10,7 +10,7 @@ import { Writable } from 'node:stream';
 import { createAccess } from '../access.js';
 import { checkAudit } from '../audit-check.js';
 import { createAudit } from '../audit.js';
-import { backup, codeVersion, postgres, restore, seal, unseal, verify } from '../backup.js';
+import { backup, codeVersion, postgres, restore, seal, unseal, verify, withoutPassword } from '../backup.js';
 import { migrate } from '../db.js';
 import { createSecrets } from '../secrets.js';
 import { update } from '../update.js';
@@ -112,7 +112,8 @@ test('a filled Homebot comes back whole in an empty one: rows, files, secrets an
 
   const after = await rows(empty.at);
   assert.equal(after.audit.length, before.audit.length + 1, 'the restore is in the log'); // backup.create came after the snapshot
-  for (const added of ['audit', 'audit_chain']) { delete before[added]; delete after[added]; }
+  assert.deepEqual(after.auth_sessions, [], 'everyone signs in again');
+  for (const added of ['audit', 'audit_chain', 'auth_sessions']) { delete before[added]; delete after[added]; }
   assert.deepEqual(after, before);
   assert.deepEqual(await checkAudit(empty.at), []);
   for (const dir of ['uploads', 'volumes', '.claude']) assert.deepEqual(tree(path.join(b.home, dir === 'uploads' ? 'homebot-uploads' : dir)), tree(path.join(a.home, dir === 'uploads' ? 'homebot-uploads' : dir)), dir);
@@ -125,6 +126,12 @@ test('a filled Homebot comes back whole in an empty one: rows, files, secrets an
 
   await assert.rejects(restore(b, set), /empty Homebot only, and the database already has users/);
   await assert.rejects(restore(a, set), /empty Homebot only/);
+});
+
+test('the database password is not on the command line', () => {
+  const bare = withoutPassword('postgres://u:p%40ss@db:5432/homebot', { A: '1' });
+  assert.ok(!bare.url.includes('p%40ss') && !bare.url.includes('p@ss'));
+  assert.deepEqual(bare.env, { A: '1', PGPASSWORD: 'p@ss' });
 });
 
 test('a damaged set is refused before anything is written, and a full disk leaves the older sets', { skip }, async (t) => {
@@ -186,6 +193,9 @@ test('an update waits for chats, and one that fails halfway goes back to the ver
     run: (cmd, args, cwd) => {
       if (cmd === 'git' && args[0] !== 'fetch') return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
       ran.push([cmd, ...args].join(' '));
+      // one container that can write Homebot's folder, one that only reads it
+      if (args[0] === 'ps') return 'app1\nreader1\n';
+      if (args[0] === 'inspect') return `app1 ${JSON.stringify([{ RW: true, Source: path.join(fs.realpathSync(o.state), 'webapps') }])}\nreader1 ${JSON.stringify([{ RW: false, Source: fs.realpathSync(o.state) }])}\n`;
       return '';
     },
     busy: async () => busy.shift() || [],
@@ -207,10 +217,12 @@ test('an update waits for chats, and one that fails halfway goes back to the ver
   assert.ok(o.said.some((l) => /Waiting for working chats.*a chat/.test(l)));
   assert.equal(fs.readFileSync(path.join(o.repo, 'v'), 'utf8'), '1');
   const after = await rows(from.dbUrl);
-  for (const added of ['audit', 'audit_chain']) { delete before[added]; delete after[added]; }
+  assert.deepEqual(after.auth_sessions, [], 'everyone signs in again');
+  for (const added of ['audit', 'audit_chain', 'auth_sessions']) { delete before[added]; delete after[added]; }
   assert.deepEqual(after, before);
   assert.ok(ran.indexOf('systemctl --user stop homebot-agents homebot-workspaces') >= 0);
   assert.ok(ran.includes('systemctl --user start homebot-workspaces homebot-agents'));
+  assert.ok(ran.indexOf('docker stop app1') >= 0 && ran.indexOf('docker start app1') > ran.indexOf('docker stop app1'), 'held still while the files are unpacked');
 
   migrating = false;
   await update(o, 'next');

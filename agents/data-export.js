@@ -8,6 +8,7 @@ import { LEFT_OUT } from './archive.js';
 import { createAudit, targetOf } from './audit.js';
 import { fail } from './check.js';
 import { daysOf } from './data-delete.js';
+import { copyOwn } from './safe-fs.js';
 
 // What a workspace may send into an export: no more than its files may hold, with some over, and never into the last of
 // this server's disk. The workspace says how much there is, so it is counted here.
@@ -20,6 +21,14 @@ export function intoFile(fd, most, free) {
     fs.writeSync(fd, part);
   };
 }
+// the most one export is built from, and how many of one person's are kept
+const MOST = 50 * 2 ** 30;
+const KEPT = 3;
+// an app's keys stay on the server, wherever they lie but in its own data
+const KEYS = new Set(['control.json', 'ask.json']);
+export const leftOut = (rel, name) => ['secrets.json', '.env', 'node_modules'].includes(name) || rel === '.tests' || (KEYS.has(name) && !/^(data|copies)\//.test(rel));
+// a team's things are in a person's export only while they are in the team
+const MINE = 'user_id = $2 and (team_id is null or team_id in (select team_id from team_members where org_id = $1 and user_id = $2))';
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const RECORDS = ['projects', 'open_chats', 'schedules', 'notices', 'settings', 'tickets', 'boards', 'workflows', 'workflow_drafts', 'ticket_drafts', 'pipelines', 'pipeline_runs'];
 const SECRET = 'select kind, owner, name, created, updated, used from secrets where org_id = $1'; // never the value or its key
@@ -35,9 +44,9 @@ const TABLES = {
   sign_in_methods: { person: 'select provider, subject, created from identities where org_id = $1 and user_id = $2', org: 'select user_id, provider, subject, created from identities where org_id = $1' },
   sessions: { person: 'select id, created, seen, expires, address, agent from auth_sessions where org_id = $1 and user_id = $2', org: 'select id, user_id, created, seen, expires, address, agent from auth_sessions where org_id = $1' },
   invitations: { person: "select id, email, role, created, expires, used from invitations where org_id = $1 and (invited_by = $2 or lower(email) = (select lower(email) from users where id = $2))", team: 'select id, email, role, team_role, created, expires, used from invitations where org_id = $1 and team_id = $2', org: 'select id, email, role, team_id, team_role, invited_by, created, expires, used from invitations where org_id = $1' },
-  ...Object.fromEntries(RECORDS.map((t) => [t, { person: `${owned(t)} and user_id = $2 order by pos`, team: `${owned(t)} and team_id = $2 order by pos`, org: `${owned(t)} order by pos` }])),
-  apps: { person: `${owned('apps')} and user_id = $2`, team: `${owned('apps')} and team_id = $2`, org: owned('apps') },
-  uploads: { person: `${owned('uploads')} and user_id = $2`, team: `${owned('uploads')} and team_id = $2`, org: owned('uploads') },
+  ...Object.fromEntries(RECORDS.map((t) => [t, { person: `${owned(t)} and ${MINE} order by pos`, team: `${owned(t)} and team_id = $2 order by pos`, org: `${owned(t)} order by pos` }])),
+  apps: { person: `${owned('apps')} and ${MINE}`, team: `${owned('apps')} and team_id = $2`, org: owned('apps') },
+  uploads: { person: `${owned('uploads')} and ${MINE}`, team: `${owned('uploads')} and team_id = $2`, org: owned('uploads') },
   secret_names: { person: `${SECRET} and kind = 'person' and owner = $2`, team: `${SECRET} and ((kind = 'team' and owner = $2) or (kind = 'project' and owner in (select id from projects where team_id = $2::uuid)) or (kind = 'app' and owner in (select id from apps where team_id = $2::uuid)))`, org: SECRET },
   usage: { person: `${owned('usage')} and user_id = $2 order by id`, team: `${owned('usage')} and team_id = $2 order by id`, org: `${owned('usage')} order by id` },
   budgets: { person: `${owned('budgets')} and user_id = $2`, team: `${owned('budgets')} and team_id = $2`, org: owned('budgets') },
@@ -45,7 +54,7 @@ const TABLES = {
   space_rules: { team: `${owned('space_rules')} and team_id = $2`, org: owned('space_rules') },
   audit: { person: 'select id, at, actor, user_id, team_id, action, target, result, address from audit where org_id = $1 and user_id = $2 order by id', team: 'select id, at, actor, user_id, team_id, action, target, result, address from audit where org_id = $1 and team_id = $2 order by id', org: 'select id, at, actor, user_id, team_id, action, target, result, address from audit where org_id = $1 order by id' },
 };
-const CHATS = { person: 'user_id = $2', team: 'team_id = $2', org: 'true' };
+const CHATS = { person: MINE, team: 'team_id = $2', org: 'true' };
 
 const readme = (kind, id, missing) => `# Homebot export
 
@@ -73,6 +82,13 @@ export function createExports({ db, dir, spaces, uploads, webapps, record = crea
 
   async function collect(x, into) {
     const { org_id: org, kind, target } = x, missing = [];
+    let room = MOST;
+    const free = () => { const s = fs.statfsSync(into); return s.bavail * s.bsize; };
+    // a file's pieces, counted against the export's room and the disk's
+    const counted = (fd, most = room) => {
+      const put = intoFile(fd, Math.min(most, room), free);
+      return (part) => { put(part); room -= part.length; };
+    };
     const write = (name, list) => fs.appendFileSync(path.join(into, 'data', `${name}.jsonl`), list.map((r) => `${JSON.stringify(r)}\n`).join(''), { mode: 0o600 });
     fs.mkdirSync(path.join(into, 'data'), { recursive: true, mode: 0o700 });
     for (const [name, of] of Object.entries(TABLES)) {
@@ -94,11 +110,20 @@ export function createExports({ db, dir, spaces, uploads, webapps, record = crea
     for (const app of await rows(`select id from apps where org_id = $1 and ${kind === 'org' ? 'true' : `${CHATS[kind]}`}`, kind === 'org' ? [org] : [org, target])) {
       const from = path.join(webapps, app.id);
       if (!fs.existsSync(from)) { missing.push(`the app ${app.id}, which is still on Prefect or gone`); continue; }
-      // the app writes its own folder: a link is copied as a link, and anything that is not a file is left
-      await fs.promises.cp(from, path.join(into, 'apps', app.id), { recursive: true, verbatimSymlinks: true, filter: (at) => {
-        const s = fs.lstatSync(at), name = path.basename(at);
-        return name !== 'secrets.json' && name !== '.env' && name !== 'node_modules' && (s.isFile() || s.isDirectory() || s.isSymbolicLink());
-      } });
+      const to = path.join(into, 'apps', app.id), unread = [];
+      try {
+        await copyOwn(from, to, { skip: leftOut, write: counted, left: (rel) => unread.push(rel) });
+      } catch (e) { console.error(`export: ${e.message}`); missing.push(`part of the app ${app.id}: ${e.message}`); }
+      if (unread.length) missing.push(`${unread.length} file(s) of the app ${app.id} that could not be read`);
+      // the webhook token starts the app without signing in
+      try {
+        const manifest = path.join(to, 'app.json');
+        if (fs.lstatSync(manifest).isFile()) {
+          let kept;
+          try { const { hook, ...rest } = JSON.parse(fs.readFileSync(manifest, 'utf8')); kept = rest; } catch { kept = {}; }
+          fs.writeFileSync(manifest, `${JSON.stringify(kept, null, 2)}\n`);
+        }
+      } catch (e) { if (e.code !== 'ENOENT') throw e; }
     }
 
     if (spaces.isolated) {
@@ -112,12 +137,19 @@ export function createExports({ db, dir, spaces, uploads, webapps, record = crea
           if (!await spaces.exists(who, team)) continue;
           const space = spaces.of(who, team), most = (await space.diskLimit?.() ?? 10 * 2 ** 30) + 2 ** 30;
           const fd = fs.openSync(file, 'w', 0o600);
-          try { await space.archive(intoFile(fd, most, () => { const s = fs.statfsSync(into); return s.bavail * s.bsize; })); } finally { fs.closeSync(fd); }
+          try { await space.archive(counted(fd, most)); } finally { fs.closeSync(fd); }
         } catch (e) { fs.rmSync(file, { force: true }); console.error(`export: ${e.message}`); missing.push(`the workspace ${name}: ${e.message}`); }
       }
     }
     fs.writeFileSync(path.join(into, 'README.md'), readme(kind, target, missing), { mode: 0o600 });
     return missing;
+  }
+
+  async function drop(x) {
+    const old = await rows(`delete from exports where org_id = $1 and user_id = $2 and id <> $3 and state <> 'queued' and ((kind = $4 and target = $5)
+      or id not in (select id from exports where org_id = $1 and user_id = $2 and state = 'ready' order by created desc limit ${KEPT})) returning id`,
+    [x.org_id, x.user_id, x.id, x.kind, x.target]);
+    for (const { id } of old) fs.rmSync(fileOf(id), { force: true });
   }
 
   async function build(x) {
@@ -131,6 +163,8 @@ export function createExports({ db, dir, spaces, uploads, webapps, record = crea
       const done = await rows("update exports set state = 'ready', size = $2, problem = $3, expires = $4 where id = $1 returning id",
         [x.id, fs.statSync(fileOf(x.id)).size, missing.length ? `Some things are missing; README.md in the export says which.` : '', new Date(now() + daysOf(org.retention).exports * 86_400_000)]);
       if (!done.length) fs.rmSync(fileOf(x.id), { force: true }); // deleted while it was made
+      // the same thing made before is replaced, and only the newest few of anyone's are kept
+      else await drop(x);
     } catch (e) {
       console.error(`export: ${e.message}`);
       fs.rmSync(fileOf(x.id), { force: true });
@@ -146,10 +180,9 @@ export function createExports({ db, dir, spaces, uploads, webapps, record = crea
       if (!UUID.test(target)) throw fail(400, 'Choose what to export.');
       const there = { person: "select 1 from users where org_id = $1 and id = $2 and email <> ''", team: 'select 1 from teams where org_id = $1 and id = $2', org: 'select 1 from orgs where id = $1 and id = $2' };
       if (!(await rows(there[kind], [who.org, target])).length) throw fail(404, `No such ${kind}.`);
-      const x = await db.as(who, async (c) => {
-        if ((await c.query("select 1 from exports where state = 'queued'")).rows.length) throw fail(409, 'An export of yours is still being made.');
-        return (await c.query('insert into exports (org_id, user_id, kind, target) values ($1, $2, $3, $4) returning *', [who.org, who.user, kind, target])).rows[0];
-      });
+      // the index on queued ones lets one through, however many ask at once
+      const x = await db.as(who, async (c) => (await c.query('insert into exports (org_id, user_id, kind, target) values ($1, $2, $3, $4) returning *', [who.org, who.user, kind, target])).rows[0])
+        .catch((e) => { throw e.code === '23505' ? fail(409, 'An export of yours is still being made.') : e; });
       chain = chain.then(() => build(x));
       return x.id;
     },
@@ -162,7 +195,7 @@ export function createExports({ db, dir, spaces, uploads, webapps, record = crea
     async file(who, id) {
       const [x] = UUID.test(id) ? await db.as(who, async (c) => (await c.query("select * from exports where id = $1 and state = 'ready' and expires > $2", [id, new Date(now())])).rows) : [];
       if (!x || !fs.existsSync(fileOf(x.id))) throw fail(404, 'That export is not there any more.');
-      return { file: fileOf(x.id), size: Number(x.size), name: `homebot-${x.kind}-${x.created.toISOString().slice(0, 10)}.tar.gz` };
+      return { kind: x.kind, target: x.target, file: fileOf(x.id), size: Number(x.size), name: `homebot-${x.kind}-${x.created.toISOString().slice(0, 10)}.tar.gz` };
     },
     // at the service's start: what was half made is made again by asking again
     async restarted() {

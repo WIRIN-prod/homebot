@@ -21,6 +21,8 @@ const REMOVE = (name) => `docker exec ${process.env.PREFECT_WORKER || 'homebot-a
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 const readJson = (file) => { try { return JSON.parse(read(file)); } catch { return null; } };
 const listed = (folder) => { try { return fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => !f.isDirectory()).map((f) => path.relative(folder, path.join(f.parentPath, f.name))).sort(); } catch { return []; } };
+// the app chose its file names: nothing in one reaches the terminal as a control code
+export const printable = (name) => name.replace(/[\x00-\x1f\x7f-\x9f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 const secretsIn = (code) => [...code.matchAll(/Secret\.a?load\(\s*(?:name\s*=\s*)?["']([a-z0-9-]+)["']/g)].map((m) => m[1]);
 
 export async function moveApp(id, {
@@ -107,7 +109,7 @@ export async function moveApp(id, {
         `- Settings copied: ${Object.keys(p.settings).join(', ') || 'none'}.`,
         `- Secrets copied: ${p.names.filter((n) => n !== ASK_SECRET && !p.missing.includes(n)).join(', ') || 'none'}.${p.missing.length ? ` Not set, so not copied: ${p.missing.join(', ')}.` : ''}`,
         ...(p.asks ? [`- ${ASK_SECRET} is not copied: the app gets a key of its own under that name, ask_url becomes its own address, and Claude is switched on for it (20 questions a day unless you change it).`] : []),
-        ...(p.left.length ? [`- Files NOT carried over: ${p.left.join(', ')}.`] : []),
+        ...(p.left.length ? [`- Files NOT carried over: ${p.left.map(printable).join(', ')}.`] : []),
         '- It can no longer reach devices on your home network unless you allow them on its page, under Access.',
         'Nothing was changed.'].join('\n'));
     }

@@ -166,3 +166,10 @@ test('a fork and a side chat of a step keep its blocked tools', async (t) => {
   await wait();
   for (const side of [false, true]) assert.deepEqual((await ws.fork(s.id, { side })).setup, { block: ['Bash'] });
 });
+
+test('clearing named chats leaves open sessions that have no owner recorded', (t) => {
+  const { ws } = setup(t);
+  ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
+  ws.purge({ projects: new Set(), gone: ['claude:another'] });
+  assert.equal(ws.view().sessions.length, 1);
+});
