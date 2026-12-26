@@ -177,6 +177,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
   const keep = async (args, how) => { if (how === 'create') fresh(args.id); else need(args.id); return summary(await box[how](args)); };
 
   return {
+    box, // for what ends an app's keys when someone loses it (removal.js)
     old,
     isOld,
     ids: () => [...box.list().map((m) => m.id), ...oldIds()],

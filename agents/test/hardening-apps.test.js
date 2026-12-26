@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { createAppApi } from '../app-api.js';
 import { createAppSecrets } from '../app-secrets.js';
 import { createAskServer, taskKey } from '../ask.js';
 import { createRuns, unfit } from '../app-runs.js';
@@ -165,4 +166,9 @@ test('a stored app secret is removed only by name, never for being absent from t
   } finally {
     if (was === undefined) delete process.env.HOMEBOT_SECRETS_RUN; else process.env.HOMEBOT_SECRETS_RUN = was;
   }
+});
+
+test('the app platform hands on its box, which the server rekeys through', () => {
+  const box = {};
+  assert.equal(createAppApi({ box, old: {} }).box, box);
 });
