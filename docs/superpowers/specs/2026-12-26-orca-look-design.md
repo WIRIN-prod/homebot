@@ -6,7 +6,7 @@ Read: [`stablyai/orca`](https://github.com/stablyai/orca) at `67dc64523a5dd3db79
 Paths below are in that repository. Short names: **main.css** = `src/renderer/src/assets/main.css`, **ui/** = `src/renderer/src/components/ui/`.
 
 - Candidate stylesheet: [`2026-12-26-orca-look.css`](2026-12-26-orca-look.css)
-- Pictures: [`../../screenshots/orca-look/`](../../screenshots/orca-look/), named `<screen>-<desktop|phone>-<light|dark>-<before|after>.png`, made by `test/look-shots.mjs`
+- Pictures: [`../../screenshots/orca-look/`](../../screenshots/orca-look/), named `<screen>-<desktop|phone>-<light|dark>-<before|after>.png`, made by `test/look-shots.mjs`; retaken 2026-12-27 on the app with parts 4 to 10 in it
 
 ## In short
 
@@ -89,7 +89,7 @@ Where we leave Orca's values, and why:
 
 Kept from today: the agents' own hues and the code colours (adjusted only for contrast), layout, sizes and fonts.
 
-Two things to look at in the pictures. Inputs and outline buttons have a clearer grey edge than in Orca (the 3:1 rule). And because the look has no brand colour, things Homebot paints with `primary`, such as the "running" dot and usage bars, turn black or white; part 4 gives states their own shapes.
+Two things to look at in the pictures. Inputs and outline buttons have a clearer grey edge than in Orca (the 3:1 rule). And because the look has no brand colour, things Homebot paints with `primary`, such as usage bars and the selected phone tab, turn black or white; states already have their own shapes (part 4).
 
 For part 2: in the dark version `--input` is also the fill behind fields. The message box needs `dark:has-disabled:bg-card` in `app/ui/composer.js`, or it turns solid grey while Send is disabled; the candidate stylesheet does this with one extra rule, so the pictures show the intended result.
 
