@@ -1,6 +1,6 @@
 # Orca's look, and our version of it: "Graphite"
 
-Ticket #172 (part 1 of #153), 2026-12-26. **Not approved yet.** No product code changes.
+Ticket #172 (part 1 of #153), 2026-12-26. **Approved by the owner on 2026-12-27** ("Design approved", no changes asked). No product code changes.
 
 Read: [`stablyai/orca`](https://github.com/stablyai/orca) at `67dc64523a5dd3db79a866c5ddc324258e2eb0d4` (2026-12-26). Its source was only read, never run; the running app was not looked at.
 Paths below are in that repository. Short names: **main.css** = `src/renderer/src/assets/main.css`, **ui/** = `src/renderer/src/components/ui/`.
