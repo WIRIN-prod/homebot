@@ -58,7 +58,7 @@ export async function migrate(url, dir = MIGRATIONS) {
 const measured = (operation, work) => (current() ? span(`db ${operation}`, { 'db.system.name': 'postgresql', 'db.operation.name': operation }, work, { kind: 'client' }) : work());
 
 export function createDb(url) {
-  let pool = null, made = null;
+  let pool = null, writes = null, made = null;
   // migrates on first use, and again on the next one if that failed
   const ready = () => made ||= (async () => {
     await migrate(url);
@@ -67,10 +67,30 @@ export function createDb(url) {
     own.password = appPassword(decodeURIComponent(own.password));
     // every request asks who is asking: 4 connections held 200 people up (test/bench.sh). The wait is also for a free one
     // jit off: compiling a short query took longer than running it (half a second a search)
-    pool = new pg.Pool({ connectionString: own.href, max: 16, connectionTimeoutMillis: 10_000, query_timeout: 30_000, options: '-c jit=off' });
-    pool.on('error', (e) => console.error(`database: ${e.message}`)); // an idle connection that drops is not fatal
+    const open = (max) => {
+      const it = new pg.Pool({ connectionString: own.href, max, connectionTimeoutMillis: 10_000, query_timeout: 30_000, options: '-c jit=off' });
+      it.on('error', (e) => console.error(`database: ${e.message}`)); // an idle connection that drops is not fatal
+      return it;
+    };
+    pool = open(16);
+    // whose things are, as the service writes it: every permission check waits for this, so it must not wait behind them
+    writes = open(4); // one for each of the queues that write (tables.js, workspace.js)
   })().catch((e) => { made = null; throw e; });
   const connect = async () => { await ready(); return pool.connect(); };
+  const asService = async (from, work) => {
+    await ready();
+    const client = await from().connect();
+    let broken;
+    try {
+      await client.query("begin; select set_config('homebot.service', 'on', true)"); // one round trip
+      const result = await work(client);
+      await client.query('commit');
+      return result;
+    } catch (e) {
+      await client.query('rollback').catch((lost) => { broken = lost; });
+      throw e;
+    } finally { client.release(broken); }
+  };
   return {
     ready,
     connect,
@@ -102,21 +122,9 @@ export function createDb(url) {
       } finally { client.release(broken); }
     },
     // for what the service does for nobody in particular (the copy of the chats, saving its memory): every owned row
-    async service(work) { return measured('TRANSACTION', () => this.serviceNow(work)); },
-    async serviceNow(work) {
-      const client = await connect();
-      let broken;
-      try {
-        await client.query('begin');
-        await client.query("select set_config('homebot.service', 'on', true)");
-        const result = await work(client);
-        await client.query('commit');
-        return result;
-      } catch (e) {
-        await client.query('rollback').catch((lost) => { broken = lost; });
-        throw e;
-      } finally { client.release(broken); }
-    },
-    close: async () => { await pool?.end(); },
+    async service(work) { return measured('TRANSACTION', () => asService(() => pool, work)); },
+    // the same, on the connections kept for it
+    async serviceKept(work) { return measured('TRANSACTION', () => asService(() => writes, work)); },
+    close: async () => { await Promise.all([pool?.end(), writes?.end()]); },
   };
 }

@@ -31,9 +31,9 @@ export function createStore(db) { // db.js
     // whose a chat is, said when it starts: copying it later keeps this
     // `from`: handing over, who it was. Otherwise a chat that is somebody's stays theirs
     async own(key, { by, team, work, project, lead }, { provider, cwd, title, created }, from = null) {
-      const rows = await query(`insert into chats (key, provider, cwd, title, created, version, user_id, team_id, work, project, project_team) values ($1, $2, $3, $4, $5, '', $6, $7, $8, $9, $10)
+      const rows = await db.serviceKept(async (c) => (await c.query(`insert into chats (key, provider, cwd, title, created, version, user_id, team_id, work, project, project_team) values ($1, $2, $3, $4, $5, '', $6, $7, $8, $9, $10)
         on conflict (key) do update set user_id = $6, team_id = $7, work = coalesce($8, chats.work), project = $9, project_team = $10
-        where chats.user_id is null or chats.user_id = $6 or chats.user_id = $11 returning key`, [key, provider, clean(cwd), clean(title), Math.round(created) || 0, by || null, team || null, work || null, project || null, lead || null, from]);
+        where chats.user_id is null or chats.user_id = $6 or chats.user_id = $11 returning key`, [key, provider, clean(cwd), clean(title), Math.round(created) || 0, by || null, team || null, work || null, project || null, lead || null, from])).rows);
       if (!rows.length) throw new Error(`${key} is somebody else’s chat: its owner was not changed.`);
     },
     async owners() { return (await query('select key, user_id, team_id, work, project, project_team from chats where user_id is not null')).map((r) => [r.key, { by: r.user_id, ...(r.team_id ? { team: r.team_id } : {}), ...(r.work ? { work: r.work } : {}), ...(r.project ? { project: r.project, lead: r.project_team } : {}) }]); },
@@ -52,8 +52,10 @@ export function createStore(db) { // db.js
       const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
       // the copy is plain text to Postgres here, so a NUL in a message cannot stop the search
       const ask = who ? (sql, values) => db.as(who, async (c) => (await c.query(sql, values)).rows) : query;
+      // for words in ASCII, "C" folds the same letters and reads a million messages three times as fast (test/bench.sh)
+      const fold = /^[\x20-\x7e]*$/.test(q) ? 'collate "C"' : '';
       const rows = await ask(`select i.chat, i.body::text as body, c.title, c.cwd, c.provider, c.created from items i join chats c on c.key = i.chat
-        where i.body::text ilike $1 ${others ? 'and c.user_id is distinct from $2' : ''} order by c.created desc, i.seq limit 600`, others ? [like, who.user] : [like]);
+        where i.body::text ${fold} ilike $1 ${others ? 'and c.user_id is distinct from $2' : ''} order by c.created desc, i.seq limit 600`, others ? [like, who.user] : [like]);
       const seen = new Map();
       for (const r of rows) {
         if (seen.has(r.chat)) continue;

@@ -24,13 +24,25 @@ const EVERYTHING_OF = `select (select role from memberships where user_id = $1) 
   -- nobody else and no team: the screens leave out what only several people need
   not exists (select 1 from users where id <> $1 and removed is null) and not exists (select 1 from teams) as alone`;
 
+// only what decides who may read one chat: every open stream asks every few seconds, and the lists above grow with the chats
+const EVERYTHING_OF_ONE_CHAT = `select (select role from memberships where user_id = $1) as org,
+  (select row_to_json(f) from homebot_first_owner() f) as first,
+  (select json_agg(t) from homebot_teams() t) as teams,
+  (select json_agg(id) from open_chats where id = $3) as sessions,
+  (select json_agg(key) from chats where key = $2) as chats,
+  (select json_agg(c.key) from chats c join projects p on p.org_id = c.org_id and p.id = c.project and p.team_id = c.project_team
+    join homebot_teams() h on h.team_id = p.team_id and h.role = 'admin' where c.key = $2) as led`;
+
 export function createAccess({ db, workspace, stored = () => false, saved = async () => {}, appOwners = null }) {
-  return async (who) => {
+  // `chat`: the answer is good for reading that one chat and nothing else
+  return async (who, chat = null) => {
     if (!who) return EVERYTHING;
-    await saved(); // so the database holds what memory holds
+    await saved(); // so the database holds whose each thing is, as memory does
     await appOwners?.adopt();
     // one statement, so one round trip: this is asked for every request and every open stream
-    const row = await db.as(who, async (c) => (await c.query(EVERYTHING_OF, [who.user])).rows[0]);
+    // named: planned once for each connection. Planning it took longer than running it
+    const ask = chat ? { name: 'access-chat', text: EVERYTHING_OF_ONE_CHAT, values: [who.user, chat, workspace.sessionOf(chat)?.id || ''] } : { name: 'access', text: EVERYTHING_OF, values: [who.user] };
+    const row = await db.as(who, async (c) => (await c.query(ask)).rows[0]);
     const found = {
       org: row.org, first: row.first, alone: row.alone,
       teams: new Map((row.teams || []).map((r) => [r.team_id, r.role])),

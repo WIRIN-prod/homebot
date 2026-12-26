@@ -310,6 +310,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     chatOwner: (chat) => api.sessionOf(chat) || chats.get(chat) || {},
     stored: (chat) => recorded.has(chat),
     saved: async () => { if (tables && !tables.holds?.('workspace.json')) save(); await recording; await tables?.saved(); }, // only what changed is written
+    // the same, but only for whose things are: what a permission check waits for
+    filed: async () => { if (tables && !tables.holds?.('workspace.json')) save(); await recording; await tables?.filed(); },
     ownSchedule(id, by) { const sc = state.schedules.find((x) => x.id === id); if (sc) { sc.by = by; save(); } },
     // how many of their chats are answering or waiting for them: what stopFor would end
     running: (user) => state.sessions.filter((s) => s.by === user && s.chat && (['working', 'needs'].includes(hub.state(s.chat).state) || hub.background?.(s.chat))).length,

@@ -96,7 +96,8 @@ test('a folder that brings Claude settings, hooks or servers is trusted first', 
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const dir = path.join(home, 'code'), own = path.join(dir, '.claude');
   fs.mkdirSync(own, { recursive: true });
-  const found = () => claudeUntrusted(dir, home).length > 0;
+  // only this folder: what is above the temporary one is this machine's, and is rightly found too
+  const found = () => claudeUntrusted(dir, home).includes(fs.realpathSync(dir));
   const write = (name, value) => fs.writeFileSync(path.join(own, name), JSON.stringify(value));
   write('CLAUDE.md', 'notes');
   write('settings.json', { permissions: { deny: ['Bash(rm *)'] } });

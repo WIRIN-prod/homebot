@@ -25,6 +25,7 @@ watch_pid=
 cleanup() { [ -z "$watch_pid" ] || kill "$watch_pid" 2>/dev/null || true; compose logs --no-color app > "$OUT/app.log" 2>&1 || true; compose down -v --remove-orphans >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+mkdir -p agents/node_modules tmuxlab/node_modules # what compose.yml covers must be there
 compose build -q net reader
 compose up -d net db app terminals reader caddy
 # every few seconds: what each container takes, and stop everything if this machine runs short

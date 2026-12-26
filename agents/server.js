@@ -122,7 +122,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   const addressOf = (req) => String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim();
   const projectTeam = (id) => id && workspace.projects().find((p) => p.id === id)?.team;
   // with accounts, the database says who may see what: without it nothing owned is served
-  const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.saved, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
+  const access = !auth ? async () => EVERYTHING : db ? createAccess({ db, workspace, stored: workspace.stored, saved: workspace.filed, appOwners }) : async () => { throw fail(503, 'Who may see this cannot be checked without the database.'); };
   const secrets = auth && db ? createSecrets({ db, access, record, file: keyFile, env: masterKey }) : null;
   if (keyFile || masterKey) auth?.keepIn?.(secrets?.own); // without a master key to make or use, two-step keys stay in their column
   // where commands, files and git are: each one's workspace, or this server (the host workspace, host-workspace.js)
@@ -1232,8 +1232,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     // what goes on for as long as the stream does is not part of the request that opened it
     traced(undefined, () => {
     const timer = !who && setInterval(ping, streamCheck);
-    // shortcut: asked again for every open stream every few seconds; answer once per person and tick if many are open
-    const still = async () => may(await roleOf(who), 'see') && opens(await access(who), id);
+    const still = async () => { const me = await access(who, id); return may(me.role, 'see') && opens(me, id); };
     const release = who ? live.hold(who, () => res.end(), { ping, chat: id, still }) : () => clearInterval(timer);
     res.on('close', () => { release(); stop(); });
     });

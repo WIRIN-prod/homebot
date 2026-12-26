@@ -216,3 +216,25 @@ test('many changes at once are written together, and the last one is what is kep
   assert.equal(s.tables.holds('workspace.json'), true);
   assert.deepEqual(await s.sql("select body->>'label' as label from projects where id = 'many'"), [{ label: 'name 49' }]);
 });
+
+test('a permission check waits only for a change of whose things are', { skip: !url }, async (t) => {
+  const s = await setup(t);
+  await s.tables.load('workspace.json');
+  const state = { projects: [{ id: 'p', label: 'one', cwd: s.dir }], sessions: [], schedules: [] };
+  const keep = s.tables.keeper('workspace.json'), save = () => keep(state, () => {});
+  save();
+  await s.tables.saved();
+  const soon = (work) => Promise.race([work.then(() => true), new Promise((ok) => setTimeout(ok, 300, false))]);
+  // while the projects cannot be written, a new name is not waited for and a new open chat is
+  await s.db.service(async (c) => {
+    await c.query('lock table projects in exclusive mode');
+    state.projects[0].label = 'two'; save();
+    assert.equal(await soon(s.tables.filed()), true);
+    state.sessions = [{ id: 's1', project: 'p' }]; save();
+    assert.equal(await soon(s.tables.filed()), false);
+  });
+  await s.tables.saved();
+  for (let n = 0; n < 50; n++) s.tables.keepNotices([{ id: n + 1, title: `notice ${n}` }]);
+  await s.tables.saved();
+  assert.deepEqual(await s.sql("select body->>'title' as title from notices"), [{ title: 'notice 49' }]);
+});

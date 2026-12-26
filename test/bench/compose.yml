@@ -7,6 +7,8 @@ x-code: &code
   image: homebot-bench-deps
   network_mode: service:net # everything talks over 127.0.0.1, as on a real server
   cpu_shares: 256 # the live Homebot goes first
+  # a checkout's own packages were built for this machine: the image's are used instead
+  tmpfs: [/src/agents/node_modules, /src/tmuxlab/node_modules]
   oom_score_adj: 500
   volumes:
     - ../../agents:/src/agents:ro
