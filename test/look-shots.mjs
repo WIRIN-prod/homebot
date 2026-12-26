@@ -19,24 +19,10 @@ git('init', '-q', '-b', 'main'); git('add', '.'); git('commit', '-qm', 'First co
 git('remote', 'add', 'origin', 'https://github.com/example/board-repo.git'); // only read by the stand-in gh
 writeFileSync(`${REPO}/README.md`, '# Garden shop\n\nSeeds and tools.\n');
 
-// the terminal's colours are in the app's bundle, not in CSS: swapped in the served script for the "after" pictures
-const terminalTheme = (dark) => {
-  const block = CSS.split(`\n:root[data-look="graphite"]${dark ? '.dark' : ''} {`)[1].split('\n}')[0];
-  const term = Object.fromEntries([...block.matchAll(/--term-([\w-]+):\s*(#\w+)/g)].map((m) => [m[1].replace(/-(\w)/g, (_, c) => c.toUpperCase()), m[2]]));
-  return { ...term, cursorAccent: term.background, selectionBackground: term.selection };
-};
-
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
 async function open(viewport, mode, after, extra) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport, colorScheme: mode, ...extra });
   await context.addInitScript((m) => localStorage.setItem('homebot-theme', m), mode);
-  if (after) await context.route('**/_next/static/**/*.js', async (route) => {
-    const response = await route.fetch();
-    const theme = terminalTheme(mode === 'dark');
-    const body = (await response.text()).replace(/\{[^{}]*brightBlack:[^{}]*\}/g, (object) =>
-      object.replace(/(\w+):(["'])#[0-9a-fA-F]{6}\2/g, (all, key, q) => (theme[key] ? `${key}:${q}${theme[key]}${q}` : all)));
-    await route.fulfill({ response, body });
-  });
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   await page.goto(BASE, { waitUntil: 'networkidle' });
@@ -78,7 +64,7 @@ for (const [size, [viewport, extra]] of Object.entries(SIZES)) for (const mode o
     await page.goto(BASE + path(size));
     if (after) {
       await page.evaluate(() => { document.documentElement.dataset.look = 'graphite'; });
-      await page.addStyleTag({ content: `${CSS}\n.term-pane { background: var(--term-background) !important; }` });
+      await page.addStyleTag({ content: CSS });
     }
     await page.waitForTimeout(screen === 'terminal' ? 3000 : 2000);
     await page.screenshot({ path: `${OUT}${screen}-${size}-${mode}-${after ? 'after' : 'before'}.png`, animations: 'disabled' });

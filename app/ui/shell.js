@@ -110,6 +110,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const [hidden, setHidden] = useState(false);
   const [moves, setMoves] = useState(0);
   const [theme, setTheme] = useState(null);
+  const [look, setLook] = useState(null); // null until read, so it cannot undo what app/layout.js set
   const [recent, setRecent] = useState([]);
   const [dialog, setDialog] = useState(null);
   const [tabs, setTabs] = useState(null);
@@ -164,7 +165,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
 
   useEffect(() => {
     try { claim(localStorage, user); } catch {} // before anything kept here is read
-    try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
+    try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setLook(localStorage.getItem('homebot-look') === 'graphite' ? 'graphite' : 'vscode'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     try { setTabs(loadTabs(localStorage.getItem('homebot-tabs'))); } catch { setTabs([]); }
     try { setPanel(localStorage.getItem('homebot-panel') || ''); } catch { setPanel(''); }
     // a phone opened cold on a screen (a notification, a shared link) gets its tab under it, so Back lands there and not out of the app
@@ -196,6 +197,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   }, []);
 
   useEffect(()=>{if(!theme)return;document.documentElement.classList.toggle('dark',theme==='dark');try{localStorage.setItem('homebot-theme',theme)}catch{}},[theme]);
+  useEffect(()=>{if(!look)return;if(look==='graphite')document.documentElement.dataset.look=look;else delete document.documentElement.dataset.look;try{localStorage.setItem('homebot-look',look)}catch{}},[look]);
   useEffect(()=>{
     setNavChildren({}); setNavExpanded({});
     fetch(inSpace(`/api/files?path=&hidden=${hidden}`,space),{cache:'no-store'}).then(r=>r.json()).then(data=>setRootEntries(data.entries||[])).catch(()=>setRootEntries([]));
@@ -487,13 +489,13 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,
   };
   const settingsScreen = route.set && <SettingsScreen id={route.set} onBack={() => history.back()} history={pastChats}
-    notify={agentList} theme={theme} onTheme={toggleTheme}/>;
+    notify={agentList} theme={theme} onTheme={toggleTheme} look={look} onLook={setLook}/>;
 
   return <SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
     {narrow ? <PhoneShell route={route} navigate={navigate} tabs={phoneTabs} onBack={() => history.back()}
       screen={showFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{filesPane}</div> : side ? <div className="flex min-h-0 flex-1 flex-col">{sidePane}</div> : route.project ? projectScreen : route.set ? settingsScreen : null}
       screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${route.set}`}/> : <>
-    <SideBar initialTab={appId ? 'apps' : 'chats'} moves={moves} atHome={atHome} onHome={() => navigate(HOME)} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} notify={agentList} theme={theme} onTheme={toggleTheme} onLock={logout} onSearch={openSearch} onCustomize={customize} onAdmin={admin.length ? () => customize(admin[0]) : null}
+    <SideBar initialTab={appId ? 'apps' : 'chats'} moves={moves} atHome={atHome} onHome={() => navigate(HOME)} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} notify={agentList} theme={theme} onTheme={toggleTheme} look={look} onLook={setLook} onLock={logout} onSearch={openSearch} onCustomize={customize} onAdmin={admin.length ? () => customize(admin[0]) : null}
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={chatList}
       files={filesList}

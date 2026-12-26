@@ -85,7 +85,7 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
   const askWindow = win?.panes?.some(asks) ? win : data?.windows.find((w) => w.panes?.some(asks));
   const asking = askWindow?.panes.find(asks);
 
-  return <section className="term-pane flex size-full min-h-0 min-w-0 flex-col bg-neutral-900" aria-label={`Terminal ${session}`}>
+  return <section className="term-pane flex size-full min-h-0 min-w-0 flex-col bg-(--term-pane)" aria-label={`Terminal ${session}`}>
     <header className="term-head flex h-12 shrink-0 md:h-10 items-center gap-2 border-b bg-background px-2">
       {nav}
       {onShowFiles && <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>}

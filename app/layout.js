@@ -16,8 +16,13 @@ export const viewport = {
   themeColor: [{ media: '(prefers-color-scheme: light)', color: '#ffffff' }, { media: '(prefers-color-scheme: dark)', color: '#1f1f1f' }],
 };
 
-// before the first paint, so a dark theme never flashes white
-const THEME = "try{document.documentElement.classList.toggle('dark',localStorage.getItem('homebot-theme')!=='light')}catch(e){}";
+// Before the first paint, so a dark theme never flashes white; also the sign-in screen. The browser's bar follows the
+// chosen look, not the device: a theme-color of our own, ahead of the ones above, so theirs are left as React made them.
+const THEME = `try{const d=document.documentElement;
+try{d.classList.toggle('dark',localStorage.getItem('homebot-theme')!=='light');if(localStorage.getItem('homebot-look')==='graphite')d.dataset.look='graphite'}catch(e){}
+const m=document.createElement('meta');m.name='theme-color';document.head.prepend(m);
+const bar=()=>{const c=getComputedStyle(d).getPropertyValue('--background').trim();if(c)m.content=c};
+bar();addEventListener('load',bar);new MutationObserver(bar).observe(d,{attributeFilter:['class','data-look']})}catch(e){}`;
 
 export default function RootLayout({ children }) {
   return <html lang="en" className="dark" suppressHydrationWarning>

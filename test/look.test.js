@@ -1,9 +1,9 @@
-// The candidate look's text and control edges against WCAG AA. LOOK_TABLE=1 prints every ratio.
+// The Graphite look's text and control edges against WCAG AA. LOOK_TABLE=1 prints every ratio.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const css = readFileSync(new URL('../docs/superpowers/specs/2026-12-26-orca-look.css', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
 const block = (selector) => Object.fromEntries([...css.split(`\n${selector} {`)[1].split('\n}')[0].matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 const lum = (hex) => {
   assert.match(hex, /^#[0-9a-f]{6}$/i, `not a solid colour: ${hex}`);
@@ -26,7 +26,7 @@ const pairs = (dark) => [
 ];
 
 for (const [name, selector, dark] of [['light', ':root[data-look="graphite"]', false], ['dark', ':root[data-look="graphite"].dark', true]]) {
-  test(`the ${name} candidate look is readable`, () => {
+  test(`the ${name} Graphite look is readable`, () => {
     const v = block(selector);
     const measured = pairs(dark).map(([fg, bg, min]) => ({ fg, bg, min, got: ratio(v[fg], v[bg]) }));
     if (process.env.LOOK_TABLE) console.log(`TABLE ${name} ${JSON.stringify(measured)}`);
@@ -38,12 +38,11 @@ for (const [name, selector, dark] of [['light', ':root[data-look="graphite"]', f
   });
 }
 
-test('the candidate sets every colour the app has', () => {
-  const app = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
-  const sizes = ['row', 'tabs', 'status']; // layout, not the look
+test('Graphite sets every colour the VS Code look has', () => {
+  const sizes = ['row', 'tabs', 'status', 'radius']; // not colours
   for (const [ours, theirs] of [[':root[data-look="graphite"]', ':root'], [':root[data-look="graphite"].dark', '.dark']]) {
-    const want = [...app.split(`\n${theirs} {`)[1].split('\n}')[0].matchAll(/--([\w-]+):/g)].map((m) => m[1]).filter((n) => !sizes.includes(n));
-    const have = block(ours);
-    assert.deepEqual(want.filter((n) => !(n in have) && n !== 'radius'), [], theirs);
+    const want = Object.keys(block(theirs)).filter((n) => !sizes.includes(n));
+    assert.ok(want.includes('background'), theirs);
+    assert.deepEqual(want.filter((n) => !(n in block(ours))), [], theirs);
   }
 });

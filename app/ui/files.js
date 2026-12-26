@@ -2,7 +2,7 @@
 
 // Browsing and reading the library.
 import { said } from '@/lib/said';
-import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
@@ -60,8 +60,20 @@ function CodeViewer({ content, filename }) {
   return <pre className="source-code"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }}/></pre>;
 }
 
+// light or dark and the look, from <html>: a diagram already on the screen is drawn again when either changes
+const watchLook = (changed) => { const o = new MutationObserver(changed); o.observe(document.documentElement, { attributeFilter: ['class', 'data-look'] }); return () => o.disconnect(); };
+const lookNow = () => `${document.documentElement.classList.contains('dark') ? 'dark' : 'light'} ${document.documentElement.dataset.look || ''}`;
+// Mermaid's own greys for VS Code; Graphite hands it the look's variables (solid colours only: it cannot read the others)
+function mermaidTheme() {
+  const dark = document.documentElement.classList.contains('dark');
+  if (!document.documentElement.dataset.look) return { theme: dark ? 'dark' : 'neutral' };
+  const css = getComputedStyle(document.documentElement), v = (name) => css.getPropertyValue(`--${name}`).trim();
+  return { theme: 'base', themeVariables: { darkMode: dark, background: v('card'), primaryColor: v('secondary'), primaryTextColor: v('foreground'), primaryBorderColor: v('input'), secondaryColor: v('muted'), tertiaryColor: v('card'), lineColor: v('muted-foreground') } };
+}
+
 // strict: a diagram the model sent, whose source is checked too; your own files rely on the page's policy and the drawing check
-export function MermaidBlock({ source, theme, strict = false }) {
+export function MermaidBlock({ source, strict = false }) {
+  const look = useSyncExternalStore(watchLook, lookNow, () => 'dark ');
   const node = useRef(null);
   const rawId = useId();
   const [error, setError] = useState('');
@@ -76,7 +88,7 @@ export function MermaidBlock({ source, theme, strict = false }) {
           startOnLoad: false,
           securityLevel: 'strict',
           suppressErrorRendering: true,
-          theme: theme === 'dark' ? 'dark' : 'neutral',
+          ...mermaidTheme(),
           flowchart: { htmlLabels: false, useMaxWidth: true },
           sequence: { useMaxWidth: true },
         });
@@ -89,7 +101,7 @@ export function MermaidBlock({ source, theme, strict = false }) {
       } catch (e) { if (!cancelled) setError(e.message || 'This diagram could not be rendered.'); }
     })();
     return () => { cancelled = true; if (node.current) node.current.replaceChildren(); };
-  }, [source, theme, rawId, strict]);
+  }, [source, look, rawId, strict]);
   return <div className="mermaid-wrap">{error?<><div className="p-3 text-xs text-destructive">Diagram source could not be rendered: {error}</div><CodeViewer content={source} filename="diagram.mmd"/></>:<div ref={node} className="mermaid-diagram"/>}</div>;
 }
 
@@ -162,7 +174,7 @@ export const Preview = memo(function Preview({ file, onOpenFile, theme }) {
       return <img src={inSpace(`/api/asset?path=${encodeURIComponent(target)}`, file.space || '')} alt={alt} loading="lazy" {...props}/>;
     },
     table({children,...props}){return <div className="table-wrap"><table {...props}>{children}</table></div>},
-    pre({children,...props}){const child=Array.isArray(children)?children[0]:children;const classes=child?.props?.className||'';if(/language-mermaid/.test(classes)){const source=String(child.props.children||'').replace(/\n$/,'');return <MermaidBlock source={source} theme={theme}/>};return <pre {...props}>{children}</pre>},
+    pre({children,...props}){const child=Array.isArray(children)?children[0]:children;const classes=child?.props?.className||'';if(/language-mermaid/.test(classes)){const source=String(child.props.children||'').replace(/\n$/,'');return <MermaidBlock source={source}/>};return <pre {...props}>{children}</pre>},
   }}>{file.content}</ReactMarkdown></div>;
 }, (a, b) => a.file === b.file && a.theme === b.theme);
 
