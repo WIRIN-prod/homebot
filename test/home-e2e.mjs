@@ -56,7 +56,7 @@ try {
     await page.goto(BASE);
     const home = page.locator('.home');
     await home.locator('.home-project', { hasText: 'Repo' }).getByText('1 uncommitted').waitFor();
-    for (const name of ['Now', 'Projects', 'Recent chats', 'Usage left']) await home.getByRole('region', { name }).waitFor();
+    for (const name of ['Projects', 'Recent chats', 'Usage left']) await home.getByRole('region', { name }).waitFor();
     await page.screenshot({ path: `${SHOTS}/home.png` });
   });
   await check('a project on Home starts a new chat there, with its git details', async () => {
@@ -366,6 +366,42 @@ try {
     await page.screenshot({ path: `${SHOTS}/home-scheduled.png` });
     await item.getByRole('button', { name: /^Cancel/ }).click();
     await item.waitFor({ state: 'detached' });
+  });
+  await check('Home and Overview list the same rows, and opening a finished ticket clears its bold', async () => {
+    const c = await open({ width: 1400, height: 860 });
+    try {
+      // tickets added to what the service says: running a real one is board-e2e's job
+      await c.route('**/agents/api/workspace', async (route) => {
+        const res = await route.fetch(), w = await res.json();
+        const t = (id, name, state, extra = {}) => ({ id, name, state, line: 'A line', ...extra });
+        await route.fulfill({ response: res, json: { ...w, tickets: [t('t_q', '#1 Questions', 'needs'), t('t_bad', '#2 Broken', 'needs', { failed: true }), t('t_done', '#3 Banner', 'finished', { finished: Date.now() - 60_000 }), t('t_run', '#4 Search', 'running')] } });
+      });
+      const rows = async (scope) => {
+        await c.locator(`${scope} .ticket-row`, { hasText: '#3 Banner' }).waitFor();
+        const got = {};
+        for (const name of ['Needs you', 'Finished', 'Running']) got[name] = await c.locator(`${scope} section[aria-label="${name}"] .session-open`).evaluateAll((list) => list.map((b) => b.getAttribute('title') || b.querySelector('.truncate')?.firstChild?.textContent || b.textContent));
+        return got;
+      };
+      const bold = (scope) => c.locator(`${scope} .ticket-row`, { hasText: '#3 Banner' }).locator('.unread').count();
+      const overview = '.phone-pager section[aria-label=Overview]';
+      await c.goto(BASE);
+      const desktop = await rows('.home');
+      assert.equal(await bold('.home'), 1);
+      await c.screenshot({ path: `${SHOTS}/inbox.png` });
+      await c.setViewportSize({ width: 390, height: 780 });
+      await c.goto(`${BASE}/?tab=overview`);
+      assert.deepEqual(await rows(overview), desktop);
+      await c.screenshot({ path: `${SHOTS}/inbox-phone.png` });
+      await c.locator(`${overview} .ticket-row`, { hasText: '#3 Banner' }).locator('.session-open').click();
+      await c.waitForURL(/ticket=t_done/);
+      await c.goBack();
+      await c.waitForURL((u) => !u.search.includes('ticket='));
+      await c.locator(`${overview} .ticket-row`, { hasText: '#3 Banner' }).locator('.unread').waitFor({ state: 'detached' });
+      await c.setViewportSize({ width: 1400, height: 860 });
+      await c.goto(BASE);
+      await rows('.home');
+      assert.equal(await bold('.home'), 0, 'read at both sizes');
+    } finally { await c.context().close(); }
   });
   await check('text and a picture shared from the phone open a new chat with them in the box', async () => {
     const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';

@@ -73,14 +73,15 @@ export function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
   </WaitingRow>;
 }
 
-export function ChatRows({ sessions, active, now, onOpen, onEdit, onFlag }) {
+// unread: given for the rows of the Finished list, which are bold until opened
+export function ChatRows({ sessions, active, now, unread, onOpen, onEdit, onFlag }) {
   const flags = (s) => onFlag && <>
     <DropdownMenuItem onClick={() => onFlag(s, { pinned: !s.pinned }, s.pinned ? 'Unpinned' : 'Pinned')}>{s.pinned ? <PinOff/> : <Pin/>}{s.pinned ? 'Unpin' : 'Pin to top'}</DropdownMenuItem>
     <DropdownMenuItem onClick={() => onFlag(s, { settled: !s.settled, snooze: 0 }, s.settled ? 'Brought back' : 'Settled')}><CheckCheck/>{s.settled ? 'Bring back' : 'Settle'}</DropdownMenuItem>
     <DropdownMenuItem onClick={() => onFlag(s, { snooze: s.snooze > now ? 0 : now + 3_600_000 }, s.snooze > now ? 'Woken' : 'Snoozed for an hour')}><AlarmClock/>{s.snooze > now ? 'Wake now' : 'Snooze 1 hour'}</DropdownMenuItem>
   </>;
   return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} title={s.cwd} active={active === s.id} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} pinned={s.pinned} extra={flags(s)}
-    state={s.state === 'working' ? 'running' : s.state === 'done' ? 'finished' : ''} says={`${PROVIDERS[s.provider]} ${s.state === 'working' ? 'working' : s.state === 'done' ? 'done' : 'idle'}:`} time={ago(s.updated, now)}
+    bold={unread} state={s.state === 'working' ? 'running' : s.state === 'done' || unread !== undefined ? 'finished' : ''} says={`${PROVIDERS[s.provider]} ${s.state === 'working' ? 'working' : s.state === 'done' || unread !== undefined ? 'done' : 'idle'}:`} time={ago(s.updated, now)}
     onOpen={() => onOpen(s.id)} onRename={s.ticket || s.readOnly ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}>
     {s.line || (s.state === 'working' ? 'Working' : PROVIDERS[s.provider])}
   </SessionRow>);

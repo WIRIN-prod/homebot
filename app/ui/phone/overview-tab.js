@@ -2,17 +2,15 @@
 
 // The phone's first tab: what is left of each plan, and every open session by what it is doing.
 import { useState } from 'react';
-import { Ticket } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { SidebarMenu } from '@/components/ui/sidebar';
 import { Meters, useUsage } from '../usage';
-import { ChatRows, Waiting } from '../projects';
-import { SessionList, terminalState } from '../sessions';
-import { WaitingRow } from '../session-row';
+import Inbox from '../inbox';
+import { terminalState } from '../sessions';
 import UsageSheet from './usage-sheet';
 import UsageHistory from '../usage-history';
 import { METERED, PROVIDERS } from '../../../lib/chat';
 import { overviewGroups } from '../../../lib/overview';
+import { loadSeen } from '../../../lib/seen';
 import { useWhy } from '../me';
 
 const Label = ({ children }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{children}</h2>;
@@ -25,7 +23,7 @@ export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat
   const usage = meters.filter(([, u]) => u.got && !u.got.error);
   const answered = meters.every(([, u]) => u.got);
   const now = Date.now();
-  const groups = overviewGroups({ ...workspace, terminals: terminals.sessions }, (t) => terminalState(t).group);
+  const groups = overviewGroups({ ...workspace, terminals: terminals.sessions }, (t) => terminalState(t).group, { seen: loadSeen(), now });
   const noTerminal = useWhy('terminal');
   const quiet = workspace.loaded && (noTerminal || !terminals.error) && !groups.length; // said also under the usage, so the tab never looks unfinished
   return <div className="flex min-h-0 flex-1 flex-col">
@@ -39,16 +37,7 @@ export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat
         </button>}
       </section>}
       {!noTerminal && terminals.error && <Alert role="status" className="mx-2.5 mt-2 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
-      {groups.map((g) => <section key={g.key}>
-        <Label>{g.label}</Label>
-        <SidebarMenu>
-          {g.key === 'needs' ? g.chats.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)
-            : <ChatRows sessions={g.chats} now={now} onOpen={onOpenChat} onEdit={onEditChat}/>}
-          {g.tickets.map((t) => <WaitingRow key={t.id} name={t.name} icon={Ticket} onOpen={() => onOpenTicket(t.id)} says={<><span className="sr-only">needs you: </span>Ticket</>} command={t.line}/>)}
-          <SessionList sessions={g.terminals} onOpen={onOpenTerm} onGo={onGo}
-            onRename={(s) => onEditTerm({ type: 'rename', name: s.name, project: s.project })} onClose={(s) => onEditTerm({ type: 'close', name: s.name })}/>
-        </SidebarMenu>
-      </section>)}
+      <Inbox groups={groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>
       {quiet && <p className="p-8 text-center text-sm text-muted-foreground">Nothing is open.</p>}
     </div>
     <UsageSheet open={sheet} onClose={() => setSheet(false)} providers={usage.map(([p]) => p)}/>

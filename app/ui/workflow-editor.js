@@ -42,7 +42,7 @@ function StepNode({ data }) {
   const { node, state, selected, columnName } = data;
   return <div className={`w-48 rounded border bg-card px-3 py-2 text-card-foreground ${selected ? 'ring-2 ring-ring' : ''}`}>
     <Handle type="target" position={Position.Left}/>
-    <div className="flex items-center gap-2"><StatusDot state={DOT[state] || ''}/><span className="truncate text-sm font-medium">{node.name}</span>{node.gate && <Hand className="size-3 text-muted-foreground" aria-label="Waits for your OK"/>}</div>
+    <div className="flex items-center gap-2"><StatusDot state={DOT[state] || ''} said/><span className="truncate text-sm font-medium">{node.name}</span>{node.gate && <Hand className="size-3 text-muted-foreground" aria-label="Waits for your OK"/>}</div>
     <div className="truncate text-xs text-muted-foreground">{node.model || PROVIDERS[node.provider]}{node.effort ? ` ${node.effort}` : ''} · {node.mode}{columnName ? ` · ${columnName}` : ''}</div>
     <Handle type="source" position={Position.Right}/>
     <Handle id="back" type="source" position={Position.Bottom} isConnectable={false} className="opacity-0"/>

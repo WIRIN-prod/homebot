@@ -194,7 +194,7 @@ function Card({ board, t, all, onOpen, onDrag }) {
       <span className="flex-1"/>
       <Agents list={t.agents}/>
       {t.author === 'ai' && <Bot className="size-3.5 text-muted-foreground" aria-label="Added by the AI"/>}
-      {t.state !== 'idle' && <StatusDot state={DOT[t.needs ? 'needs' : t.state]}/>}
+      {t.state !== 'idle' && <StatusDot state={DOT[t.needs ? 'needs' : t.state]} said/>}
     </div>
     <span className="line-clamp-2 text-sm">{t.title}</span>
     {parent && <span className="truncate text-xs text-muted-foreground">in {typeOf(board, parent).name} #{parent.n}</span>}

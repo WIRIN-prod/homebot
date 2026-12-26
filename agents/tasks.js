@@ -914,7 +914,13 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   };
 
     const NO_REACH = 'Whoever started it can no longer work in this project.';
-  const standing = () => state.tasks.filter((t) => t.steps).map((t) => ({ told: !t.stopped && toldAlready(t), id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t), state: needsYou(t) || stateOf(t) === 'failed' ? 'needs' : 'idle' }));
+  // a stopped one needs you while its card is in Needs you; you know you stopped it, so it gets no notice from here
+  const standing = () => state.tasks.filter((t) => t.steps).map((t) => {
+    const st = stateOf(t), needs = needsYou(t) || st === 'failed' || (st === 'stopped' && columnOf(t) === firstOf(t, 'needs')?.id);
+    return { told: t.stopped || toldAlready(t), id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t),
+      state: needs ? 'needs' : st === 'running' ? 'running' : st === 'done' ? 'finished' : 'idle',
+      ...(st === 'failed' || st === 'stopped' ? { failed: true } : {}), ...(st === 'done' ? { finished: t.finished } : {}) };
+  });
   const needy = (list) => new Set(list.filter((x) => x.state === 'needs').map((x) => x.id));
   let needing = needy(indexed(standing)); // what already waited when the service started is not news
 

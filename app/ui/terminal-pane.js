@@ -82,7 +82,7 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
           {tabs.map((name) => {
             const s = sessions.find((x) => x.name === name), on = name === session;
             return <span className="term-tab flex shrink-0 items-center" key={name} ref={on ? (el) => el?.scrollIntoView({ inline: 'nearest', block: 'nearest' }) : undefined}>
-              <TabsTrigger value={name} title={s?.windows.find((w) => w.active)?.cwd || name}><StatusDot state={dotOf(s?.windows)}/>{name}</TabsTrigger>
+              <TabsTrigger value={name} title={s?.windows.find((w) => w.active)?.cwd || name}><StatusDot state={dotOf(s?.windows)} said/>{name}</TabsTrigger>
               {on && <Button variant="ghost" size="icon-xs" onClick={() => onCloseTab(name)} aria-label={`Close tab ${name}`}><X/></Button>}
             </span>;
           })}
@@ -93,7 +93,7 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
     </header>
     {data?.windows.length > 1 && <Tabs value={String(win?.index)} onValueChange={(index) => viewName && show(Number(index))} className="shrink-0 border-b bg-background px-2 py-1">
       <TabsList variant="line" className="window-tabs max-w-full justify-start overflow-x-auto no-scrollbar" aria-label="Windows">
-        {data.windows.map((w) => <TabsTrigger key={w.index} value={String(w.index)} title={w.cwd}><StatusDot state={dotOf([w])}/><span className="text-muted-foreground">{w.index}</span>{w.name}</TabsTrigger>)}
+        {data.windows.map((w) => <TabsTrigger key={w.index} value={String(w.index)} title={w.cwd}><StatusDot state={dotOf([w])} said/><span className="text-muted-foreground">{w.index}</span>{w.name}</TabsTrigger>)}
       </TabsList>
     </Tabs>}
     {sleeps && <>

@@ -352,7 +352,7 @@ await check('no bar when usage is unknown', async () => {
   } finally { await c.close(); }
 });
 
-await check('Overview shows usage, a waiting request with Allow, and a finished chat under Idle', async () => {
+await check('Overview shows usage, a waiting request with Allow, and a finished chat under Finished', async () => {
   const asker = await chatIn('pocket', 'overview asker');
   await post(`/agents/api/sessions/${asker.id}/send`, { text: 'run' });
   const finished = await chatIn('pocket', 'overview finished');
@@ -365,7 +365,7 @@ await check('Overview shows usage, a waiting request with Allow, and a finished 
     await row.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 10000 });
     await tab.locator('.chat-row', { hasText: 'overview finished' }).waitFor();
     await tab.locator('.usage-window', { hasText: '5 hours' }).waitFor();
-    assert.deepEqual(await tab.locator('h2').allTextContents(), ['Usage', 'Needs you', 'Idle']);
+    assert.deepEqual(await tab.locator('h2').allTextContents(), ['Usage', 'Needs you', 'Finished', 'Idle']);
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
     await p.waitForTimeout(300);
     // a finger finds 44px on every control, and the card's menu does not lie over its Allow
@@ -418,11 +418,11 @@ await check('Overview lists working chats and terminals too, needs you first, an
     await p.goto(`${BASE}/?tab=overview`);
     const tab = p.locator('.phone-pager section[aria-label=Overview]');
     const group = (name) => tab.locator('section', { has: p.locator('h2', { hasText: name }) });
-    await group('Working').locator('.chat-row', { hasText: 'overview worker' }).waitFor({ timeout: 10000 });
-    assert.match(await group('Working').locator('.chat-row', { hasText: 'overview worker' }).textContent(), /Claude working:/);
+    await group('Running').locator('.chat-row', { hasText: 'overview worker' }).waitFor({ timeout: 10000 });
+    assert.match(await group('Running').locator('.chat-row', { hasText: 'overview worker' }).textContent(), /Claude working:/);
     await group('Needs you').locator('.waiting-card', { hasText: 'overview second asker' }).waitFor();
     await group('Idle').locator('.session-row', { hasText: 'phterm' }).waitFor();
-    assert.deepEqual((await tab.locator('h2').allTextContents()).slice(1), ['Needs you', 'Working', 'Idle']);
+    assert.deepEqual((await tab.locator('h2').allTextContents()).slice(1), ['Needs you', 'Finished', 'Running', 'Idle']);
     assert.equal(await tab.getByText('#7 Banner · Plan').count(), 0, 'a finished step stays out');
     assert.equal(await tab.getByRole('button', { name: 'Actions for #7 Banner · Build' }).count(), 0, "a ticket's chat is not closed from here");
     for (const [row, url] of [['overview worker', `s=${worker.id}`], ['#7 Banner · Build', 's=s_live'], ['phterm', 'term=phterm'], ['#8 Questions', 'ticket=t_y']]) {
