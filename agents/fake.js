@@ -214,7 +214,7 @@ export function fakeProvider(name, kept = null) {
           else {
             if (!step(text)) for (const title of ['Build the first part', 'Build the second part']) await use('ticket_create', { title });
             // its review sends the work back once
-            if (/^You are the "Review"/.test(text) && !/checked this before/.test(text)) await use('ticket_report', { changes: true, notes: '- `banner.js`: the banner is blue, it should be green' });
+            if (/^You are the "Review"/.test(text) && !/checked this before|sent this ticket back/.test(text)) await use('ticket_report', { changes: true, notes: '- `banner.js`: the banner is blue, it should be green' });
             else await use('ticket_report', { notes: step(text) ? `Did my part. ${/^You are the "Publish"/.test(text) ? 'https://github.com/example/board-repo/pull/12' : ''}` : '1. first part\n2. second part' });
           }
           say('Done with my part.'); emit({ type: 'state', state: 'idle' }); return;

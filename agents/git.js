@@ -1,5 +1,6 @@
 // What git says about a session's folder, and the one thing Homebot changes there: the branch.
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -92,6 +93,7 @@ export async function openPulls(cwd, run = ghRun) {
   try { return JSON.parse(await run(cwd, ['pr', 'list', '--state', 'open', '--limit', '20', '--json', 'number,title,url,headRefName,isDraft'])); } catch { return null; }
 }
 
+const FAILED = ['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'];
 const METHODS = { squash: 'squashMergeAllowed', rebase: 'rebaseMergeAllowed', merge: 'mergeCommitAllowed' };
 // all a merge dialog shows: the pull request, where it goes, its checks and what GitHub says, and the ways this repository merges
 export async function prDetail(cwd, pr = '', run = ghRun) {
@@ -110,7 +112,7 @@ export async function prDetail(cwd, pr = '', run = ghRun) {
   for (const c of got.statusCheckRollup || []) {
     const end = String(c.conclusion || c.state || '').toUpperCase(); // check runs say conclusion, older statuses say state
     if (['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(end)) checks.passed++;
-    else if (['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(end)) checks.failed++;
+    else if (FAILED.includes(end)) checks.failed++;
     else checks.pending++;
   }
   return {
@@ -122,6 +124,50 @@ export async function prDetail(cwd, pr = '', run = ghRun) {
 }
 // what GitHub's merge state means, in plain words; CLEAN and UNKNOWN need none
 const blocked = { BEHIND: 'The branch is behind its target.', BLOCKED: 'The target branch\'s rules block it (reviews or required checks).', DIRTY: 'It has conflicts with its target.', DRAFT: 'It is a draft.', UNSTABLE: 'Some checks are failing.', HAS_HOOKS: '' };
+
+// ---- what a finished ticket can be sent back with: the failing checks and the review comments of its pull request
+
+const ITEM_MAX = 4000;
+const FEEDBACK = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+  reviewThreads(last: 100) { pageInfo { hasPreviousPage } nodes { id isResolved path line originalLine comments(first: 50) { totalCount nodes { author { login } body } } } }
+  latestOpinionatedReviews(first: 50) { nodes { id state body url author { login } } } } } }`;
+const webLink = (url) => (/^https:\/\/\S{1,1900}$/.test(url || '') ? url : '');
+// `mark` is taken before the cut: an edit anywhere in it is a different item
+function item(id, kind, text, more = {}) {
+  const full = { author: '', file: '', line: null, link: '', ...more }, cut = text.length > ITEM_MAX || !!more.more;
+  delete full.more;
+  return { id: id.slice(0, 300), kind, ...full, author: full.author.slice(0, 200), file: full.file.slice(0, 4000),
+    mark: crypto.createHash('sha256').update(JSON.stringify([kind, text, full])).digest('hex'), text: cut ? `${text.slice(0, ITEM_MAX)}\n… (cut)` : text, cut };
+}
+
+export async function prFeedback(cwd, pr, run = ghRun) {
+  let got, more;
+  try {
+    got = JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,url,state,headRefName,isCrossRepository,statusCheckRollup']));
+    const [, owner, name] = got.url.match(/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\//);
+    more = JSON.parse(await run(cwd, ['api', 'graphql', '-f', `query=${FEEDBACK}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${Number(got.number)}`])).data.repository.pullRequest;
+  } catch (e) { throw fail(409, `GitHub could not be read: ${e.message.slice(0, 500)}`); }
+  const items = [];
+  for (const c of got.statusCheckRollup || []) {
+    const end = String(c.conclusion || c.state || '').toUpperCase();
+    if (!FAILED.includes(end)) continue;
+    const name = [c.workflowName, c.name || c.context].filter(Boolean).join(' / ').slice(0, 300);
+    items.push(item(`check:${name}`, 'check', name, { link: webLink(c.detailsUrl || c.targetUrl) }));
+  }
+  for (const t of more.reviewThreads.nodes) {
+    if (t.isResolved) continue;
+    const said = t.comments.nodes;
+    items.push(item(t.id, 'comment', said.map((c) => `${c.author?.login || 'unknown'}: ${c.body}`).join('\n\n'),
+      { author: said[0]?.author?.login || 'unknown', file: t.path || '', line: t.line || t.originalLine || null, more: t.comments.totalCount > said.length }));
+  }
+  for (const r of more.latestOpinionatedReviews.nodes) {
+    if (r.state === 'CHANGES_REQUESTED' && r.body.trim()) items.push(item(r.id, 'review', r.body, { author: r.author?.login || 'unknown', link: webLink(r.url) }));
+  }
+  // two checks may share a name
+  const seen = new Map();
+  for (const x of items) { const n = seen.get(x.id) || 0; seen.set(x.id, n + 1); if (n) x.id = `${x.id}#${n + 1}`; }
+  return { number: got.number, url: got.url, state: got.state, branch: got.headRefName, fork: !!got.isCrossRepository, more: !!more.reviewThreads.pageInfo.hasPreviousPage, items: items.slice(0, 300) };
+}
 
 // GitHub decides; what it says when it refuses is passed on as it is
 export async function mergePullRequest(cwd, { pr = '', method = 'squash', deleteBranch = false, sha = '', base = '' } = {}, run = ghRun) {

@@ -73,7 +73,7 @@ agents_stop() { [ -f "$STAGE/agents.pid" ] && kill "$(cat "$STAGE/agents.pid")" 
 agents_start() { # stand-in agents: no model, no cost
   agents_stop
   manager_start
-  rm -f "$STAGE/workspace.json" "$STAGE/gh.log" "$STAGE/gh-merged" "$STAGE/gh-number"
+  rm -f "$STAGE/workspace.json" "$STAGE/gh.log" "$STAGE/gh-merged" "$STAGE/gh-number" "$STAGE/gh-head" "$STAGE/gh-checks" "$STAGE/gh-review"
   stand_in_gh
   PATH="$STAGE/bin:$PATH" AGENTS_FAKE=1 DATABASE_URL="postgres://homebot:$DB_PASSWORD@127.0.0.1:$DB_PORT/homebot" AGENTS_STATE="$STAGE/workspace.json" AGENTS_SEED=/nonexistent AGENTS_UPLOADS="$STAGE/uploads" TMUXLAB_UPSTREAM=127.0.0.1:7682 nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
   echo $! > "$STAGE/agents.pid"
@@ -98,12 +98,15 @@ stand_in_gh() {
 echo "\$*" >> "$STAGE/gh.log"
 n=\$(cat "$STAGE/gh-number" 2>/dev/null || echo 12)
 state=OPEN; [ -f "$STAGE/gh-merged" ] && state=MERGED
+head=\$(cat "$STAGE/gh-head" 2>/dev/null || echo homebot/banner)
+checks=\$(cat "$STAGE/gh-checks" 2>/dev/null || echo '[{"conclusion":"SUCCESS"},{"conclusion":"SUCCESS"}]')
 case "\$1 \$2" in
-  "pr view") printf '{"number":%s,"title":"A coloured banner","url":"https://github.com/example/board-repo/pull/%s","state":"%s","isDraft":false,"baseRefName":"main","headRefName":"homebot/banner","headRefOid":"%s","isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"","statusCheckRollup":[{"conclusion":"SUCCESS"},{"conclusion":"SUCCESS"}]}\n' "\$n" "\$n" "\$state" 0123456789abcdef0123456789abcdef01234567 ;;
+  "pr view") printf '{"number":%s,"title":"A coloured banner","url":"https://github.com/example/board-repo/pull/%s","state":"%s","isDraft":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"","statusCheckRollup":%s}\n' "\$n" "\$n" "\$state" "\$head" 0123456789abcdef0123456789abcdef01234567 "\$checks" ;;
   "repo view") echo '{"squashMergeAllowed":true,"rebaseMergeAllowed":true,"mergeCommitAllowed":false,"deleteBranchOnMerge":false}' ;;
   "pr list") printf '[{"number":%s,"title":"A coloured banner","url":"https://github.com/example/board-repo/pull/%s","headRefName":"homebot/banner","isDraft":true}]\n' "\$n" "\$n" ;;
   "pr merge") [ "\$state" = OPEN ] || { echo 'Pull request is already merged' >&2; exit 1; }; touch "$STAGE/gh-merged" ;;
   "api -X") ;;
+  "api graphql") cat "$STAGE/gh-review" ;;
   *) echo "stand-in gh: \$*" >&2; exit 1 ;;
 esac
 GH

@@ -53,6 +53,8 @@ function answers(root) {
     pullRequest: z.object({ number: int, title: str(), state: str(100), url: pullUrl, baseRefName: str(1000), headRefName: str(1000), isCrossRepository: z.boolean() }).nullable(),
     openPulls: z.array(z.object({ number: int, title: str(), url: pullUrl, headRefName: str(1000), isDraft: z.boolean() })).max(20).nullable(),
     prDetail: detail,
+    prFeedback: z.object({ number: int, url: pullUrl, state: str(100), branch: str(1000), fork: z.boolean(), more: z.boolean(),
+      items: z.array(z.object({ id: str(320), mark: str(64), kind: z.enum(['check', 'comment', 'review']), author: str(200), file: str(4000), line: int.nullable(), link: str(2000), text: str(5000), cut: z.boolean() })).max(300) }),
     mergePullRequest: detail.extend({ deleted: z.boolean() }),
     addWorktree: inRoot,
     setUp: z.object({ ok: z.boolean(), text: str() }),
@@ -89,11 +91,11 @@ function answers(root) {
 }
 
 // these may be asked again when the connection is lost; a change may not, since it might have happened
-const READS = ['worktrees', 'repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'screen', 'claudeHistory', 'claudeSetup', 'signedIn', 'openCodeGuard', 'pipeHead', 'pipeUnsaved', 'pipeStatus', 'pipeTail'];
+const READS = ['worktrees', 'repo', 'changes', 'findFiles', 'latestBuild', 'diffOf', 'pullRequest', 'openPulls', 'prDetail', 'prFeedback', 'screen', 'claudeHistory', 'claudeSetup', 'signedIn', 'openCodeGuard', 'pipeHead', 'pipeUnsaved', 'pipeStatus', 'pipeTail'];
 // a long chat is bigger than anything else a workspace answers with
 const BIG = { archive: { line: 1_000_000, total: Infinity }, claudeHistory: { line: 64_000_000, total: 64_000_000 }, library: { line: 32_000_000, total: 32_000_000 }, setup: { line: 32_000_000, total: 32_000_000 } };
 // these reach GitHub or make commits, so they get the owner's token and name
-const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell', 'joinWorktree', 'checkBranch', 'pipeCheckout', 'pipeBring', 'pipeStart'];
+const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'prFeedback', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell', 'joinWorktree', 'checkBranch', 'pipeCheckout', 'pipeBring', 'pipeStart'];
 
 // these start something that goes on running and writing
 const NEW_WORK = ['shell', 'run', 'checkBranch', 'runCheck', 'setUp', 'pipeStart'];

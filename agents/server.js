@@ -1167,7 +1167,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       const b = await input(), mine = await me();
       myWork(mine, tasks.projectOf(params.id), true, 'ticket');
       // what sets a run going makes it theirs, so that removing them stops it
-      if (who && ['move', 'approve', 'answer', 'continue'].includes(action)) {
+      if (who && ['move', 'approve', 'answer', 'continue', 'sendback'].includes(action)) {
         tasks.mayDrive(params.id, who.user); // before anything of the ticket changes
         tasks.startedBy(params.id, who.user);
       }
@@ -1178,6 +1178,13 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     act('approve', (id, b) => tasks.approve(id, String(b.step || '')));
     act('answer', async (id, b) => ({ task: await tasks.answer(id, String(b.step || ''), b.answers) }));
     act('continue', async (id, b) => ({ task: await tasks.resume(id, b.note ?? '') }));
+    act('sendback', async (id, b) => ({ task: await tasks.sendBack(id, b) }));
+    // read with the owner's GitHub sign-in, in the folder the run works in: whoever may send it back
+    get('/api/tasks/:id/feedback', 'work', async ({ res, me, who, params }) => {
+      myWork(await me(), tasks.projectOf(params.id), true, 'ticket');
+      if (who) tasks.mayDrive(params.id, who.user);
+      send(res, 200, await tasks.feedback(params.id));
+    });
     act('stop', (id) => { tasks.stop(id); return {}; });
     act('remove', (id) => { tasks.remove(id); return {}; });
   }

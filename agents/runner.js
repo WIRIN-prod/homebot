@@ -264,7 +264,7 @@ async function setup(home, what, method, ...args) {
 // ---- what can be asked. `cwd` is which argument names a folder ----
 
 const OPS = {
-  ...Object.fromEntries(['repo', 'diffOf', 'commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullBranch',
+  ...Object.fromEntries(['repo', 'diffOf', 'commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'prFeedback', 'pullBranch',
     'openPulls', 'pullRequest', 'pushBranch', 'switchBranch', 'addWorktree', 'worktrees', 'removeWorktree'].map((name) => [name, { fn: git[name], cwd: 0 }])),
   joinWorktree: { fn: git.joinWorktree, cwd: 0, also: 1 },
   closeWorktree: { fn: git.closeWorktree, cwd: 0 }, // the second may be gone already, and it says so

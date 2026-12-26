@@ -45,7 +45,8 @@ function FileDiff({ file, open, comments, onComment, onRemove }) {
 }
 
 // ticket: read and comment only. onComment returns why it did not take the comments, which are then kept; leave it out to only read.
-export default function ReviewSheet({ cwd, open, info, ticket, onClose, onComment, onChanged }) {
+// `into`: where a ticket's comments go.
+export default function ReviewSheet({ cwd, open, info, ticket, into = 'the note', onClose, onComment, onChanged }) {
   const [source, setSource] = useState(ticket ? 'branch' : 'uncommitted');
   const [data, setData] = useState(undefined);
   const [error, setError] = useState('');
@@ -85,7 +86,7 @@ export default function ReviewSheet({ cwd, open, info, ticket, onClose, onCommen
       </div>
       <div className="flex flex-col gap-2 border-t p-4 empty:hidden">
         {ticket && comments.length > 0 && <Problem>{error}</Problem>}
-        {onComment && comments.length > 0 && <Button onClick={() => { const why = onComment(commentsText(comments)); if (why) return setError(why); setComments([]); onClose(); }}><MessageSquarePlus data-icon="inline-start"/>Add {comments.length} {comments.length === 1 ? 'comment' : 'comments'} to {ticket ? 'the note' : 'my message'}</Button>}
+        {onComment && comments.length > 0 && <Button onClick={() => { const why = onComment(commentsText(comments), comments); if (why) return setError(why); setComments([]); onClose(); }}><MessageSquarePlus data-icon="inline-start"/>Add {comments.length} {comments.length === 1 ? 'comment' : 'comments'} to {ticket ? into : 'my message'}</Button>}
         {!ticket && source === 'uncommitted' && info.dirty > 0 && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); run('commit', async () => { try { await agentApi('git/commit', { cwd, message, state: data.state }); } catch (e) { await load(); throw e; } setMessage(''); onChanged(); await load(); }); }}>
           <Input value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Commit message" aria-label="Commit message"/>
           <Button type="button" variant="outline" size="icon-sm" disabled={!!busy} aria-label="Write the message for me" title="Write the message for me" onClick={() => run('suggest', async () => setMessage((await agentApi('git/message', { cwd })).message))}>{busy === 'suggest' ? <Spinner/> : <Sparkles/>}</Button>
