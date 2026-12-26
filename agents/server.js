@@ -225,6 +225,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     return me;
   };
   if (auth) {
+    // a schedule's check command: asked again whether its person may run commands, and run in their workspace
+    workspace.checker?.(async (sc, ms) => {
+      const user = sc.by || workspace.firstUser(), me = acting && await acting(user);
+      if (!me?.can('terminal')) throw fail(403, 'Whoever set this may no longer run commands, so its check was not run.');
+      const org = spaces.isolated && (await db.query('select homebot_org_of($1) as id', [user]))[0]?.id;
+      await record({ action: 'command.run', actor: 'run', user, ref: sc.id, team: projectTeam(sc.project), target: targetOf({ project: sc.project }) });
+      return placeFor(org ? { org, user } : null, me, sc.cwd, true).runCheck(sc.cwd, sc.check, ms);
+    });
     // work starting by itself: a refusal is recorded, and so is each start in Auto mode
     workspace.placing?.(async (user) => { const me = acting && await acting(user); return (p) => !!me?.ownProject(p); });
     workspace.guard?.(async (s) => {
@@ -1144,10 +1152,11 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       workspace.removeSchedule(id);
       return send(res, 200, {});
     }
-    const chat = String(b.chat || ''), project = String(b.project || '');
+    const chat = String(b.chat || ''), project = String(b.project || ''), check = b.check || '';
+    if (check && !mine.can('terminal')) throw refused('terminal');
     if (chat) myChat(mine, chat, true);
     else if (!w.projects.some((p) => p.id === project && mine.useProject(p))) throw fail(400, 'Choose a project that has a folder.');
-    const schedule = await workspace.addSchedule({ by: who?.user, project, provider: String(b.provider || ''), chat, text: b.text, at: b.at, repeat: b.repeat, mode: b.mode });
+    const schedule = await workspace.addSchedule({ by: who?.user, project, provider: String(b.provider || ''), chat, text: b.text, at: b.at, repeat: b.repeat, zone: b.zone, check, mode: b.mode });
     if (who) workspace.ownSchedule(schedule.id, who.user);
     send(res, 200, { schedule });
   });

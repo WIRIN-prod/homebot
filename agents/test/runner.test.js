@@ -177,3 +177,11 @@ test('each request keeps its own token and name, also while another runs', async
   assert.deepEqual([ana.output, bo.output], ['ana ana', 'bo bo']);
   assert.equal(process.env.GH_TOKEN === 'ana' || process.env.GH_TOKEN === 'bo', false);
 });
+
+test('a schedule’s check runs in the workspace, and is ended when its time is up', async (t) => {
+  const { root, at } = await setup(t);
+  assert.equal((await at().runCheck(root, 'touch here', 10_000)).passed, true);
+  assert.ok(fs.existsSync(path.join(root, 'here')));
+  assert.deepEqual((({ passed, timedOut }) => [passed, timedOut])(await at().runCheck(root, 'sleep 30', 300)), [false, true]);
+  await assert.rejects(at().runCheck(os.tmpdir(), 'true', 1000), /outside the workspace/);
+});

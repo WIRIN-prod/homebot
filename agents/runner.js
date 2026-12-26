@@ -11,7 +11,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { archive } from './archive.js';
-import { checkBranch } from './branch-check.js';
+import { checkBranch, runTests } from './branch-check.js';
 import { latestBuild } from './build.js';
 import { environ, fail, isFolder, requestEnv } from './check.js';
 import { changes, findFiles, saveUpload } from './folder.js';
@@ -331,6 +331,10 @@ export function createRunner({ root = os.homedir(), keyFile = KEY, jobs = path.j
       const [cwd, command, tested, ms] = given, stop = new AbortController();
       const watch = setInterval(() => { if (gone()) stop.abort(); }, 200);
       try { return await checkBranch(inside(cwd), String(command || ''), { signal: stop.signal, tested: String(tested || ''), ms: ms || undefined }); } finally { clearInterval(watch); }
+    }
+    if (op === 'runCheck') {
+      const [cwd, command, ms] = given;
+      return runTests(String(command || ''), inside(cwd), { ms: Math.min(Number(ms) || 60_000, 60_000) });
     }
     if (op.startsWith('pipe')) { const found = await pipeline(op, given); if (found !== MISSING) return found; }
     if (!Object.hasOwn(OPS, op)) throw fail(400, 'Not something a workspace does.');

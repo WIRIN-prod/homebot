@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { checkBranch } from './branch-check.js';
+import { checkBranch, runTests } from './branch-check.js';
 import { latestBuild } from './build.js';
 import { fail } from './check.js';
 import { changes, findFiles } from './folder.js';
@@ -19,6 +19,7 @@ import { messages, prove, same, terminalKey, UPLOADS, within } from './runner.js
 import { run, screen, shell } from './terminal.js';
 
 export const host = { ...git, changes, findFiles, latestBuild, run, screen, shell, checkBranch, ...pipelineGit,
+  runCheck: (cwd, command, ms) => runTests(command, cwd, { ms }),
   pipeStart: (id, step, spec) => job.start(job.runDir(id), step, spec), pipeStatus: (id, step) => job.status(job.runDir(id), step),
   pipeStop: (id, step) => job.stop(job.runDir(id), step), pipeTail: (id, step, size) => job.tail(job.runDir(id), step, size),
   pipeForget: (id) => fs.rmSync(job.runDir(id), { recursive: true, force: true }) };
@@ -56,6 +57,7 @@ function answers(root) {
     joinWorktree: z.object({ state: z.enum(['joined', 'nothing', 'conflict']), files: z.array(relative).max(10_000).optional() }),
     closeWorktree: z.object({ closed: z.boolean(), why: str().optional() }),
     checkBranch: z.object({ ok: z.boolean(), broken: z.boolean().optional(), text: str(200_000), tested: str(2000) }),
+    runCheck: z.object({ passed: z.boolean(), timedOut: z.boolean(), output: str() }),
     pipeHead: str(100), pipeBring: str(2000), pipeUnsaved: z.array(str(5000)).max(500),
     pipeCheckout: z.object({ sha: str(100).regex(/^[0-9a-f]+$/), dir: inRoot }).nullable(),
     forget: nothing, archive: z.object({ bytes: int.nonnegative() }),
@@ -90,7 +92,7 @@ const BIG = { archive: { line: 1_000_000, total: Infinity }, claudeHistory: { li
 const SIGNED = ['commitAll', 'createPullRequest', 'prDetail', 'mergePullRequest', 'pullRequest', 'openPulls', 'pushBranch', 'pullBranch', 'run', 'shell', 'joinWorktree', 'checkBranch', 'pipeCheckout', 'pipeBring', 'pipeStart'];
 
 // these start something that goes on running and writing
-const NEW_WORK = ['shell', 'run', 'checkBranch', 'pipeStart'];
+const NEW_WORK = ['shell', 'run', 'checkBranch', 'runCheck', 'pipeStart'];
 
 // ---- the service's side of a runner ----
 
@@ -159,6 +161,7 @@ export function remote({ connect, peek = () => connect(), key, root, env = async
   // a project's tests can take a quarter of an hour
   space.checkBranch = (cwd, command = '', { signal, tested = '', ms } = {}) => call('checkBranch', [cwd, command, tested, ms], { ms: (ms || 900_000) + 300_000, signal });
   // asked again under the same job, the runner goes on telling about the command it already started, from the start
+  space.runCheck = (cwd, command, ms) => call('runCheck', [cwd, command, ms], { ms: ms + 30_000 }); // not SIGNED: no GitHub token
   space.shell = (command, cwd, ms = 60_000, onOutput) => {
     let told = 0;
     const out = () => { // one for each try

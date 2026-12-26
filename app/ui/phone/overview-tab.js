@@ -8,16 +8,20 @@ import Inbox from '../inbox';
 import { terminalState } from '../sessions';
 import UsageSheet from './usage-sheet';
 import UsageHistory from '../usage-history';
-import { METERED, PROVIDERS } from '../../../lib/chat';
+import { latestByProject, METERED, PROVIDERS } from '../../../lib/chat';
 import { overviewGroups } from '../../../lib/overview';
 import { loadSeen } from '../../../lib/seen';
 import { useWhy } from '../me';
+import ScheduleDialog, { ScheduleList } from '../schedule-dialog';
+import { useChats } from '../projects';
 
 const Label = ({ children }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{children}</h2>;
 
 // onEditChat, onEditTerm: rename or close from a row's menu (Shell's dialogs)
 export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onOpenTicket }) {
   const [sheet, setSheet] = useState(false);
+  const [later, setLater] = useState(null);
+  const { chats } = useChats(workspace.sessions.map((s) => s.chat).filter(Boolean));
   const meters = METERED.map((p) => [p, useUsage(p)]); // a fixed list, so the hooks keep their order
   // a provider that answers: loaded and not an error (Codex signed out, an older agent service)
   const usage = meters.filter(([, u]) => u.got && !u.got.error);
@@ -39,7 +43,12 @@ export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat
       {!noTerminal && terminals.error && <Alert role="status" className="mx-2.5 mt-2 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
       <Inbox groups={groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>
       {quiet && <p className="p-8 text-center text-sm text-muted-foreground">Nothing is open.</p>}
+      <section className="overview-scheduled">
+        <Label>Scheduled</Label>
+        <ScheduleList workspace={workspace} onLater={() => setLater({})}/>
+      </section>
     </div>
+    <ScheduleDialog dialog={later} projects={workspace.projects} latest={latestByProject(workspace.projects, chats || [])} ready={workspace.ready} onDone={(made) => { setLater(null); if (made) workspace.refresh(); }}/>
     <UsageSheet open={sheet} onClose={() => setSheet(false)} providers={usage.map(([p]) => p)}/>
   </div>;
 }

@@ -2,7 +2,7 @@
 
 // The first screen: what needs you, has finished or is running, where each project stands, recent chats and what is left of your plans.
 import { useEffect, useState } from 'react';
-import { Download, ExternalLink, EyeOff, Folder, Plus, Star, X } from 'lucide-react';
+import { Download, ExternalLink, EyeOff, Folder, Plus, Star } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Progress, ProgressLabel } from '@/components/ui/progress';
@@ -13,7 +13,7 @@ import Inbox from './inbox';
 import { Problem } from './forms';
 import Welcome from './welcome';
 import { terminalState } from './sessions';
-import ScheduleDialog from './schedule-dialog';
+import ScheduleDialog, { ScheduleList } from './schedule-dialog';
 import UsageHistory from './usage-history';
 import { useUsage, windowsOf } from './usage';
 import { agentApi, ago, isClutter, latestByProject, METERED, projectFor, PROVIDERS, relOf, resetsIn, shownProjects } from '../../lib/chat';
@@ -170,20 +170,8 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
               {folders.map((p) => <Project key={p.id} project={p} latest={latest.get(p.id)} past={pastOf(p)} onArrange={onArrange} onReopen={onReopen} now={now} hostRoot={hostRoot} onLater={setLater} onStart={onNewChat} onFiles={onFiles} onOpen={openChatFor} onSay={onSay}/>)}
             </SidebarMenu>
           </Section>
-          <Section className="home-scheduled" title="Scheduled" empty={loaded && !schedules.length && 'Nothing is scheduled. Use Run later on a project.'}>
-            <ul className="flex flex-col">
-              {[...schedules].sort((a, b) => a.at - b.at).map((sc) => <li key={sc.id} className="scheduled flex items-start gap-3 px-3.5 py-1.5">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">{sc.chat ? `Continue ${sc.title}` : `New ${PROVIDERS[sc.provider]} chat in ${sc.title}`}</span>
-                  <span className="block truncate text-xs text-muted-foreground" title={sc.text}>{sc.text}</span>
-                  <span className={cn('block text-xs', sc.failed ? 'text-destructive' : 'text-muted-foreground')}>
-                    {sc.failed ? `Gave up: ${sc.error}` : `${new Date(sc.at).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}${sc.repeat === 'daily' ? ', every day' : ''}${sc.error ? `. Last try failed: ${sc.error}` : ''}`}
-                  </span>
-                </span>
-                <Button variant="ghost" size="icon-xs" aria-label={`Cancel: ${sc.text.slice(0, 40)}`} title="Cancel" onClick={() => agentApi('schedules', { remove: sc.id }).then(workspace.refresh, workspace.refresh)}><X/></Button>
-              </li>)}
-            </ul>
-            <div className="px-3.5"><Button variant="outline" size="sm" onClick={() => setLater({})}>Run later</Button></div>
+          <Section className="home-scheduled" title="Scheduled">
+            <ScheduleList workspace={workspace} onLater={() => setLater({})}/>
           </Section>
           <Section className="home-recent" title="Recent chats" empty={loaded && chats && !quiet.length && 'No other open chats. Past ones are under each project.'}>
             <SidebarMenu>

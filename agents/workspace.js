@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { QUICK_MAX, quickProblem } from '../lib/quick.js';
+import { runTests } from './branch-check.js';
 import { CHAT_RE, EFFORT_RE, fail, isFolder, modeFits, MODEL_RE } from './check.js';
 
 const ID_RE = /^[\w.-]{1,64}$/;
@@ -18,6 +19,26 @@ function withQuick(list, { id, label, kind, text }) {
   return id ? list.map((c) => (c.id === id ? made : c)) : [...list, made];
 }
 const withoutQuick = (list, id) => { if (!list.some((c) => c.id === id)) throw fail(404, 'That command is not there any more.'); return list.filter((c) => c.id !== id); };
+// ---- repeats by the calendar, in the time zone of whoever set them ----
+const clockIn = (zone) => new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+const knownZone = (zone) => { try { return typeof zone === 'string' && !!zone && !!clockIn(zone); } catch { return false; } };
+// what the clock and calendar there read at `t`, written as if it were UTC
+function wall(t, zone) {
+  const p = Object.fromEntries(clockIn(zone).formatToParts(t).map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+}
+const instant = (read, zone) => read - (wall(read - (wall(read, zone) - read), zone) - (read - (wall(read, zone) - read)));
+const weekend = (read) => [0, 6].includes(new Date(read).getUTCDay());
+// the first time after `after`, on a later date than `sc.at`, that falls on one of its days, at its time of day.
+// The day and time are kept on the schedule, so a retry or a change of the clocks does not move later runs
+function nextDay(sc, after) {
+  let date = Math.floor(wall(sc.at, sc.zone) / 86_400_000) * 86_400_000, at;
+  do {
+    date += 86_400_000;
+    at = instant(date + sc.clock, sc.zone);
+  } while (at <= after || (sc.repeat === 'weekly' ? new Date(date).getUTCDay() !== sc.weekday : weekend(date)));
+  return at;
+}
 const title = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
 export const asStored = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.test ? { test: p.test.trim() } : {}), ...(p.commands?.length ? { commands: p.commands } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}), ...(p.by ? { by: p.by } : {}), ...(p.team ? { team: p.team } : {}) });
 // where the app runs is a link you will be sent to, so only a web address
@@ -48,7 +69,7 @@ function read(file, seed) {
 
 // tables: where it is kept once there are accounts (tables.js), and `initial` what they hold. owners: whose each chat is,
 // and record(key, owner, chat) to keep that
-export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000, tables = null, initial = null, owners = [], record = null, first = '', appOwner = () => undefined, away = false }) {
+export function createWorkspace({ hub, file, seed = '', notices = null, now = Date.now, every = 30_000, tables = null, initial = null, owners = [], record = null, first = '', appOwner = () => undefined, away = false, checkMs = 60_000 }) {
   const state = initial || read(file, seed);
   const busy = new Set(); // sessions whose first message is on its way
   const chats = new Map(owners), recorded = new Set(chats.keys());
@@ -92,6 +113,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   let permit = null; // guard
   let afford = null; // budget
   let line = null; // queue
+  let check = (sc, ms) => runTests(sc.check, sc.cwd, { ms }); // a schedule's check command; with accounts the server says where
   const get = (id) => { const s = state.sessions.find((x) => x.id === id); if (!s) throw fail(404, 'That session is closed.'); return s; };
   const projectId = (id) => { if (id && !state.projects.some((p) => p.id === id)) throw fail(400, 'No such project.'); return id || ''; };
   let usable = null; // placing
@@ -221,21 +243,38 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   // ---- messages set for later ----
   const DAY = 86_400_000, HOUR = 3_600_000;
   const running = new Set();
+  // the next one, not every one that was missed. A one-off stays where it is
+  function advance(sc) {
+    delete sc.moved;
+    if (sc.repeat === 'daily') sc.at += DAY * Math.ceil((now() - sc.at + 1) / DAY);
+    else if (sc.repeat !== 'once') sc.at = nextDay(sc, now());
+  }
   async function runSchedule(sc) {
     running.add(sc.id);
     try {
       // `into`: the chat it writes to, which its author may since have lost
       await permit?.(sc.chat ? { ...sc, into: sc.chat } : sc); // before anything is opened for it
       await afford?.(sc);
+      // a retry or a late start must not land a weekday message on a weekend
+      if (sc.repeat === 'weekdays' && weekend(wall(now(), sc.zone))) { sc.at = nextDay(sc, now()); return; }
+      if (sc.check) {
+        const result = await check(sc, checkMs);
+        if (!state.schedules.includes(sc) || sc.failed) return; // cancelled or stopped while it ran
+        if (!result.passed) {
+          sc.skipped = { at: now(), why: result.timedOut ? `the check did not finish in ${Math.round(checkMs / 1000)} seconds` : 'the check command failed' };
+          sc.tries = 0; delete sc.error; advance(sc);
+          return;
+        }
+      }
       let s = sc.chat && state.sessions.find((x) => x.chat === sc.chat);
       if (sc.chat) s ||= await api.reopen(sc.chat);
       else s = api.createSession({ provider: sc.provider, cwd: sc.cwd, project: sc.project, mode: sc.mode, name: sc.text, by: sc.by });
       if (sc.by) api.own(s.id, sc.by);
       if (['working', 'needs'].includes(hub.state(s.chat).state)) { sc.at = now() + 600_000; save(); return; } // it is in the middle of something
       await api.send(s.id, { text: sc.text, background: true });
-      sc.last = now(); sc.tries = 0; delete sc.error;
-      if (sc.repeat === 'daily') sc.at += DAY * Math.ceil((now() - sc.at + 1) / DAY); // the next one, not every day that was missed
-      else state.schedules = state.schedules.filter((x) => x !== sc);
+      sc.last = now(); sc.tries = 0; delete sc.error; delete sc.skipped;
+      if (sc.repeat === 'once') state.schedules = state.schedules.filter((x) => x !== sc);
+      else advance(sc);
     } catch (e) {
       if (e.budget) { sc.error = e.message; sc.at = now() + HOUR; return; } // waits for room, however long
       sc.error = e.message; sc.tries = (sc.tries || 0) + 1;
@@ -245,7 +284,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   const tick = () => Promise.all([
     ...state.sessions.filter((s) => s.resume && s.resume.at <= now() && !busy.has(s.id)).map((s) => carryOn(s, false)),
     ...state.sessions.filter((s) => line && s.waiting && !line.has(`chat:${s.id}`) && (!s.waiting.error || (s.waiting.at && s.waiting.at <= now()))).map(deliver),
-    ...state.schedules.filter((sc) => sc.at <= now() && !sc.failed && !running.has(sc.id)).map(runSchedule),
+    ...state.schedules.filter((sc) => sc.at <= now() && !sc.failed && !(sc.skipped && sc.repeat === 'once') && !running.has(sc.id)).map(runSchedule),
     ...Object.keys(state.limits || {}).filter((p) => state.limits[p].at <= now() && !checking.has(p)).map(checkReset),
   ]);
   if (every) setInterval(tick, every).unref();
@@ -265,6 +304,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     },
     // fn(schedule) throws where a budget has no room, before anything is opened for it
     budget(fn) { afford = fn; },
+    // with accounts: fn(schedule, ms) runs its check where that person's commands run, and throws when they may not
+    checker(fn) { check = fn; },
     // with accounts: fn(user) says which projects a chat of that person's may be filed under
     placing(fn) { usable = fn; },
     // with accounts: fn({ by, project, mode }) throws when that person may not have an agent work there
@@ -286,14 +327,22 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       save();
     },
     // `chat` carries on that conversation; without it a new one starts in the project
-    async addSchedule({ project: id, provider, chat = '', text, at, repeat, mode = 'ask', by = '' }) {
+    async addSchedule({ project: id, provider, chat = '', text, at, repeat, zone, check: command = '', mode = 'ask', by = '' }) {
       // each person's own count
       const full = () => { if (state.schedules.filter((x) => (x.by || '') === by).length >= 50) throw fail(400, 'That is a lot of scheduled messages. Cancel some first.'); };
       full();
       if (typeof text !== 'string' || !text.trim() || text.length > 4000) throw fail(400, 'Write the message to send, up to 4000 characters.');
-      if (!['once', 'daily'].includes(repeat)) throw fail(400, 'Choose once or daily.');
+      if (!['once', 'daily', 'weekdays', 'weekly'].includes(repeat)) throw fail(400, 'Choose once, every day, weekdays or every week.');
+      const calendar = repeat === 'weekdays' || repeat === 'weekly';
+      if (calendar && !knownZone(zone)) throw fail(400, 'Your time zone is not known, so the days cannot be worked out.');
+      if (typeof command !== 'string' || command.length > 500 || /[\r\n\0]/.test(command)) throw fail(400, 'A check command is one line, up to 500 characters.');
       if (!Number.isFinite(at) || at < now() - 60_000 || at > now() + 366 * DAY) throw fail(400, 'Choose a time within the next year.');
-      const sc = { id: `r_${crypto.randomBytes(5).toString('hex')}`, text: text.trim(), at: Math.round(at), repeat, created: now(), ...(by ? { by } : {}) };
+      const sc = { id: `r_${crypto.randomBytes(5).toString('hex')}`, text: text.trim(), at: Math.round(at), repeat, created: now(), ...(command.trim() ? { check: command.trim() } : {}), ...(by ? { by } : {}) };
+      if (calendar) {
+        const read = wall(sc.at, zone);
+        Object.assign(sc, { zone, clock: ((read % DAY) + DAY) % DAY }, repeat === 'weekly' ? { weekday: new Date(read).getUTCDay() } : {});
+        if (repeat === 'weekdays' && weekend(read)) Object.assign(sc, { at: nextDay(sc, sc.at), moved: true });
+      }
       if (chat) {
         if (!CHAT_RE.test(chat)) throw fail(400, 'Bad request.');
         const found = await hub.info(chat);

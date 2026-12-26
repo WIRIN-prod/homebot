@@ -1,23 +1,55 @@
 'use client';
 
-// Run later: a message sent at a time you choose, once or every day, to a new chat or the project's latest one.
+// Run later: a message sent at a time you choose, once or on repeat, to a new chat or the project's latest one.
 import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Problem, useLast } from './forms';
 import useAutoConfirm from './auto-confirm';
+import { useWhy } from './me';
 import OpencodeSetup from './opencode-setup';
+import { cn } from 'cn';
 import { agentApi, modesFor, PROVIDERS, startAgent } from '../../lib/chat';
 
 const pad = (n) => String(n).padStart(2, '0');
 // what a datetime-local box holds: the next whole hour, local time
 const nextHour = () => { const d = new Date(Date.now() + 3_600_000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`; };
+const REPEATS = { once: 'Once', daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week' };
 const pick = (items) => ({ items, content: <SelectContent><SelectGroup>{items.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectGroup></SelectContent> });
+
+const timeOf = (at) => new Date(at).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const nextOf = (sc) => {
+  const skipped = sc.skipped && `Skipped ${timeOf(sc.skipped.at)}: ${sc.skipped.why}`;
+  if (sc.failed) return `Gave up: ${sc.error}`;
+  if (sc.repeat === 'once' && skipped) return skipped;
+  return [`${timeOf(sc.at)}${sc.repeat === 'once' ? '' : `, ${REPEATS[sc.repeat].toLowerCase()}`}${sc.moved ? ' (moved from the weekend)' : ''}`, skipped, sc.error && `Last try failed: ${sc.error}`].filter(Boolean).join('. ');
+};
+
+// what is waiting to be sent: the same list on Home and the phone's Overview
+export function ScheduleList({ workspace, onLater }) {
+  const { schedules = [], loaded } = workspace;
+  return <>
+    {loaded && !schedules.length && <p className="px-3.5 py-1 text-muted-foreground">Nothing is scheduled.</p>}
+    <ul className="flex flex-col">
+      {[...schedules].sort((a, b) => a.at - b.at).map((sc) => <li key={sc.id} className="scheduled flex items-start gap-3 px-3.5 py-1.5">
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-semibold">{sc.chat ? `Continue ${sc.title}` : `New ${PROVIDERS[sc.provider]} chat in ${sc.title}`}</span>
+          <span className="block truncate text-xs text-muted-foreground" title={sc.text}>{sc.text}</span>
+          <span className={cn('block text-xs', sc.failed ? 'text-destructive' : 'text-muted-foreground')}>{nextOf(sc)}</span>
+          {sc.check && <span className="block text-xs text-muted-foreground wrap-anywhere">Sends only if <code className="font-mono">{sc.check}</code> succeeds</span>}
+        </span>
+        <Button variant="ghost" size="icon-xs" aria-label={`Cancel: ${sc.text.slice(0, 40)}`} title="Cancel" onClick={() => agentApi('schedules', { remove: sc.id }).then(workspace.refresh, workspace.refresh)}><X/></Button>
+      </li>)}
+    </ul>
+    <div className="px-3.5"><Button variant="outline" size="sm" onClick={onLater}>Run later</Button></div>
+  </>;
+}
 
 // dialog: { project } to start from one, or null. latest: each project's newest chat, by project id
 export default function ScheduleDialog({ dialog, projects, latest, ready, onDone }) {
@@ -31,12 +63,14 @@ export default function ScheduleDialog({ dialog, projects, latest, ready, onDone
   const [text, setText] = useState('');
   const [when, setWhen] = useState(nextHour);
   const [repeat, setRepeat] = useState('once');
+  const [check, setCheck] = useState('');
+  const noTerminal = useWhy('terminal');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!dialog) return;
     const first = dialog.project || folders[0]?.id || '';
-    setProject(first); setTarget(latest.get(first) ? 'latest' : 'new'); setText(''); setWhen(nextHour()); setRepeat('once'); setError(''); setBusy(false);
+    setProject(first); setTarget(latest.get(first) ? 'latest' : 'new'); setText(''); setWhen(nextHour()); setRepeat('once'); setCheck(''); setError(''); setBusy(false);
     setProvider(startAgent('', ready)); setMode('ask');
   }, [dialog]); // eslint-disable-line react-hooks/exhaustive-deps
   const chat = latest.get(project);
@@ -47,7 +81,7 @@ export default function ScheduleDialog({ dialog, projects, latest, ready, onDone
     e.preventDefault();
     setBusy(true); setError('');
     try {
-      await agentApi('schedules', { project, text, at: new Date(when).getTime(), repeat, ...(target === 'latest' && chat ? { chat: chat.id } : { provider, mode }) });
+      await agentApi('schedules', { project, text, at: new Date(when).getTime(), repeat, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, check, ...(target === 'latest' && chat ? { chat: chat.id } : { provider, mode }) });
       onDone(true);
     } catch (err) { setError(err.message); setBusy(false); }
   }
@@ -88,12 +122,17 @@ export default function ScheduleDialog({ dialog, projects, latest, ready, onDone
             <Field><FieldLabel htmlFor="later-when">When</FieldLabel><Input id="later-when" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} required/></Field>
             <Field>
               <FieldLabel>Repeat</FieldLabel>
-              <Select value={repeat} onValueChange={setRepeat} items={[{ value: 'once', label: 'Once' }, { value: 'daily', label: 'Every day' }]}>
+              <Select value={repeat} onValueChange={setRepeat} items={Object.entries(REPEATS).map(([value, label]) => ({ value, label }))}>
                 <SelectTrigger className="w-full" aria-label="Repeat"><SelectValue/></SelectTrigger>
-                <SelectContent><SelectGroup><SelectItem value="once">Once</SelectItem><SelectItem value="daily">Every day</SelectItem></SelectGroup></SelectContent>
+                <SelectContent><SelectGroup>{Object.entries(REPEATS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent>
               </Select>
             </Field>
           </div>
+          <Field>
+            <FieldLabel htmlFor="later-check">Check command (optional)</FieldLabel>
+            <Input id="later-check" value={check} onChange={(e) => setCheck(e.target.value)} maxLength={500} disabled={!!noTerminal} autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-describedby="later-check-help"/>
+            <FieldDescription id="later-check-help">{noTerminal || 'Sends only if this command succeeds. It runs in the project’s folder, for up to 60 seconds.'}</FieldDescription>
+          </Field>
           <Problem>{error}</Problem>
           <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" disabled={busy || !project}>Schedule</Button></DialogFooter>
         </FieldGroup>

@@ -367,6 +367,31 @@ try {
     await item.getByRole('button', { name: /^Cancel/ }).click();
     await item.waitFor({ state: 'detached' });
   });
+  await check('a weekday or weekly repeat with a check command can be set at both sizes', async () => {
+    for (const [viewport, repeat, extra] of [[{ width: 1400, height: 860 }, 'Weekdays', {}], [{ width: 390, height: 780 }, 'Every week', { hasTouch: true, isMobile: true }]]) {
+      const c = await open(viewport, extra);
+      try {
+        const phone = viewport.width < 768, list = c.locator(phone ? '.phone-pager .overview-scheduled' : '.home-scheduled');
+        await c.goto(phone ? `${BASE}/?tab=overview` : BASE);
+        await list.getByRole('button', { name: 'Run later' }).click();
+        const dialog = c.getByRole('dialog', { name: 'Run later' });
+        await dialog.getByRole('button', { name: 'A new chat' }).click();
+        await dialog.getByLabel('Message').fill('triage the new issues');
+        await dialog.getByRole('combobox', { name: 'Repeat' }).click();
+        await c.getByRole('option', { name: repeat }).click();
+        await dialog.getByLabel('Check command (optional)').fill('gh issue list | grep .');
+        await c.screenshot({ path: `${SHOTS}/schedule-dialog-${viewport.width}.png` });
+        await dialog.getByRole('button', { name: 'Schedule' }).click();
+        const item = list.locator('.scheduled', { hasText: 'triage the new issues' });
+        await item.getByText(repeat.toLowerCase()).waitFor();
+        await item.getByText('gh issue list | grep .').waitFor();
+        await item.scrollIntoViewIfNeeded();
+        await c.screenshot({ path: `${SHOTS}/schedule-list-${viewport.width}.png` });
+        await item.getByRole('button', { name: /^Cancel/ }).click();
+        await item.waitFor({ state: 'detached' });
+      } finally { await c.context().close(); }
+    }
+  });
   await check('Home and Overview list the same rows, and opening a finished ticket clears its bold', async () => {
     const c = await open({ width: 1400, height: 860 });
     try {
