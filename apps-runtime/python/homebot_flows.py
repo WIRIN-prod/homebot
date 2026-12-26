@@ -4,6 +4,7 @@ The runner starts this beside the page when app.json says "flows". app.json and 
 they change, so a new schedule, setting or secret needs no restart.
 """
 import asyncio
+import base64
 import fcntl
 import hashlib
 import hmac
@@ -12,6 +13,7 @@ import inspect
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -40,6 +42,7 @@ os.environ.update(
 )
 
 import httpx  # noqa: E402
+from cryptography.fernet import Fernet  # noqa: E402  (as Prefect encrypts its blocks)
 from prefect._vendor.croniter import croniter  # noqa: E402  (what Prefect reads a schedule with)
 
 import homebot  # noqa: E402
@@ -84,6 +87,34 @@ def manifest():
     return m
 
 
+def encryption_key():
+    """The key of the app's secrets in Prefect, made from one that is not in the data folder. None without one."""
+    key = homebot._read("control.json").get("key")
+    return base64.urlsafe_b64encode(hmac.new(key.encode(), b"prefect", hashlib.sha256).digest()).decode() if key else None
+
+
+def seal(database, key):
+    """Blocks written under the key Prefect kept beside them are encrypted again with ours, and that key is removed."""
+    if not database.exists():
+        return
+    db = sqlite3.connect(database)
+    try:
+        with db:  # all of it, or none
+            kept = db.execute("select value from configuration where key = 'ENCRYPTION_KEY'").fetchone()
+            if not kept:
+                return
+            old, new = Fernet(json.loads(kept[0])["fernet_key"]), Fernet(key)
+            for block, data in db.execute("select id, data from block_document").fetchall():
+                value = json.loads(data)
+                if isinstance(value, str):
+                    value = new.encrypt(old.decrypt(value.encode())).decode()
+                    db.execute("update block_document set data = ? where id = ?", (json.dumps(value), block))
+            db.execute("delete from configuration where key = 'ENCRYPTION_KEY'")
+        db.execute("vacuum")  # so the old key is not left in a free page
+    finally:
+        db.close()
+
+
 def sync_secrets():
     """A value typed in Homebot goes into the app's own Prefect once. What the app saves later stays until another is typed."""
     from prefect.blocks.system import Secret
@@ -91,9 +122,11 @@ def sync_secrets():
     record = DATA / "seeded.json"
     seeded = json.loads(record.read_text()) if record.exists() else {}
     typed = {n: v for n, v in homebot._read("secrets.json").items() if isinstance(v, str) and v}
-    now = {n: hashlib.sha256(v.encode()).hexdigest() for n, v in typed.items()}
+    key = (encryption_key() or "").encode()
+    now = {n: hmac.new(key, v.encode(), hashlib.sha256).hexdigest() for n, v in typed.items()}
     for name, value in typed.items():
-        if seeded.get(name) != now[name]:
+        # an unkeyed digest is one written before: the same value is not typed anew, so what the app saved since stays
+        if seeded.get(name) not in (now[name], hashlib.sha256(value.encode()).hexdigest()):
             Secret(value=value).save(name, overwrite=True)
     for name in seeded.keys() - typed.keys():
         r = httpx.get(f"{API}/block_types/slug/secret/block_documents/name/{name}", timeout=30)
@@ -335,7 +368,12 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = "starting"
 
-    server = subprocess.Popen(["prefect", "server", "start", "--host", "127.0.0.1", "--port", "4200"], stdout=subprocess.DEVNULL)
+    env = dict(os.environ)
+    sealed = encryption_key()
+    if sealed:
+        seal(DATA / "prefect" / "prefect.db", sealed)
+        env["PREFECT_SERVER_ENCRYPTION_KEY"] = sealed
+    server = subprocess.Popen(["prefect", "server", "start", "--host", "127.0.0.1", "--port", "4200"], stdout=subprocess.DEVNULL, env=env)
     try:
         while True:
             if server.poll() is not None:

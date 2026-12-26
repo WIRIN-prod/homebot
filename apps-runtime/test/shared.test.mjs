@@ -569,3 +569,15 @@ test('node records hide secrets before they cut, read them once a value, and tak
   assert.ok(!JSON.stringify(run.record).includes('s3c'));
   await assert.rejects(runState('../failed'), /no run with that id/);
 });
+
+test('a node step that starts after its request ended leaves a run that is closed, not one saved for ever', async () => {
+  const config = tmp();
+  writeFileSync(join(config, 'ask.json'), JSON.stringify({ url: 'http://127.0.0.1:9', app: 'a', key: 'k' }));
+  Object.assign(process.env, { HOMEBOT_CONFIG: config, HOMEBOT_DATA: tmp() });
+  const { Run } = await import(`../node/record.js?late`);
+  const run = new Run('page', 'GET /x');
+  run.end();
+  run.addStep('late', {});
+  assert.equal(run.record.status, 'ok');
+  assert.ok(run.record.ended);
+});

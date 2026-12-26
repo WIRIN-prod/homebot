@@ -28,7 +28,7 @@ function oneApp(dir) {
   fs.writeFileSync(path.join(app, 'app.json'), JSON.stringify({ id: 'todo', version: 1, port: 18500 }));
   fs.writeFileSync(diskFile(dir, 'todo'), JSON.stringify({ 'api-key': `${MARK}-app` }), { mode: 0o600 });
   let changed = null;
-  const box = createAppBox({ dir, prefix: 't', ask: '', askKey: '', exec: async (cmd, args) => { ran.push(args); return { code: 0, out: '' }; }, changed: (id) => changed?.(id) });
+  const box = createAppBox({ dir, prefix: 't', ask: '', askKey: '', exec: async (cmd, args) => { ran.push(args); return { code: 0, out: '' }; }, changed: (id, how) => changed?.(id, how) });
   return { box, ran, keep: (fn) => { changed = fn; } };
 }
 
@@ -37,7 +37,7 @@ test('apps’ secrets move into the store, follow a replaced one, and move back'
   const dir = s.folder('webapps'), { box, ran, keep } = oneApp(dir), org = s.admin.who.org;
   await s.sql("insert into apps (id, org_id, user_id) values ('todo', $1, $2)", [org, s.admin.id]);
   const keeping = createAppSecrets({ store: s.server.secrets.own, dir, orgOf: () => org });
-  keep((id) => keeping.persist(id));
+  keep((id, how) => keeping.persist(id, how));
   s.server.secrets.onChange((_, secret) => secret.kind === 'app' && keeping.apply(secret.owner));
 
   assert.equal(await keeping.start('todo'), true, 'its container has to be made again');

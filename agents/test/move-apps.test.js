@@ -96,7 +96,7 @@ const moved = (s, { paused = false, runs = 1 } = {}) => {
   assert.equal(m.claude, true);
   assert.deepEqual(m.schedules, { run: { cron: '0 9 * * *', timezone: 'Asia/Kolkata' } });
   assert.deepEqual(m.settings.run, { city: 'Pune', ask_url: `${ASK}/ask/digest` });
-  assert.deepEqual(s.file('secrets.json'), { 'made-up-login': 'login-value', 'made-up-token': 'renewed-value', 'homebot-ask-key': notifyKey(KEY, 'digest') });
+  assert.deepEqual(s.file('secrets.json'), { 'made-up-login': 'login-value', 'made-up-token': 'renewed-value', 'homebot-ask-key': notifyKey(KEY, 'digest', m.keyId) });
   assert.equal(s.world.deployment, null);
   assert.ok(!fs.existsSync(s.folder));
   assert.equal(s.world.newRuns, runs);
@@ -212,7 +212,7 @@ test('a changed ASK_KEY reaches the secret a moved app asks with', async () => {
   const s = setup();
   await s.move();
   createAppBox({ dir: s.webapps, ask: ASK, askKey: 'another-ask-key-0123456789' });
-  assert.equal(s.file('secrets.json')['homebot-ask-key'], notifyKey('another-ask-key-0123456789', 'digest'));
+  assert.equal(s.file('secrets.json')['homebot-ask-key'], notifyKey('another-ask-key-0123456789', 'digest', s.file('app.json').keyId));
 });
 
 test('the command refuses to run without the agent service’s settings', () => {

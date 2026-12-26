@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import sqlite3
 import signal
 import subprocess
 import sys
@@ -283,11 +284,34 @@ class Flows(unittest.TestCase):
     def test_6_a_secret_the_app_renews_is_kept_until_a_new_one_is_typed(self):
         self.assertEqual(self.app.run("renew")["state"], "COMPLETED")
         self.assertEqual(self.token(), "renewed")
+        said = self.app.run("broken")["message"]
+        self.assertIn("it broke with", said)
+        self.assertNotIn("renewed", said, "a value the app saved itself is hidden too")
         self.app.stop()
         type(self).app = Instance(self.root, 8100).ready()
         self.assertEqual(self.token(), "renewed", "kept through a restart")
         self.configure("secrets.json", {"token": "typed-2"})
         time.sleep(3)
+        self.assertEqual(self.token(), "typed-2")
+
+    def test_6b_secrets_kept_under_prefects_own_key_move_to_one_outside_the_data(self):
+        def kept():
+            db = sqlite3.connect(self.root / "data" / ".homebot" / "prefect" / "prefect.db")
+            try:
+                return db.execute("select count(*) from configuration where key = 'ENCRYPTION_KEY'").fetchone()[0]
+            finally:
+                db.close()
+
+        self.assertEqual(kept(), 0)
+        self.app.stop()
+        shutil.rmtree(self.root / "data" / ".homebot")
+        self.configure("control.json", {})  # as before: Prefect makes a key and keeps it beside the blocks
+        old = Instance(self.root, 8100).ready()
+        old.stop()
+        self.assertEqual(kept(), 1)
+        self.configure("control.json", {"key": "flows-key"})
+        type(self).app = Instance(self.root, 8100).ready()
+        self.assertEqual(kept(), 0)
         self.assertEqual(self.token(), "typed-2")
 
     def test_7_a_run_cut_off_by_a_restart_does_not_block_the_next(self):

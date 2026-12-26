@@ -26,8 +26,8 @@ done
 for server in $(sed -n 's/^# ExtServers: \[\(.*\)\]$/\1/p' /etc/resolv.conf); do
   case $server in *[!0-9.]*) ;; *) for protocol in tcp udp; do out -p "$protocol" -d "$server" --dport 53 -j ACCEPT; done ;; esac
 done
-# private, Tailscale, link-local, multicast and reserved
-for to in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4 ${HOMEBOT_SHUT:-}; do
+# private, Tailscale, link-local, multicast, reserved and a cloud's platform address
+for to in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4 168.63.129.16 ${HOMEBOT_SHUT:-}; do
   out -d "$to" -j REJECT
 done
 if [ -n "${HOMEBOT_ONLY+set}" ]; then

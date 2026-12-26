@@ -64,7 +64,7 @@ import { createSpaceRules } from './space-rules.js';
 import { allowed, may, OPEN, PERMISSIONS, reason, roleFor, SERVER_WIDE } from './permissions.js';
 import { createAudit, ROUTES, targetOf } from './audit.js';
 import { createAuditLog, filtersOf } from './audit-log.js';
-import { accessLost, createLive, handOver, owned, stopPerson, stopTeams } from './removal.js';
+import { accessLost, createLive, handOver, owned, stopPerson, stopTeams, appKeysLost } from './removal.js';
 import { terminalProxy } from './terminal-proxy.js';
 import { createMail, siteAddress, storedMail } from './mail.js';
 import { COOKIE_NAME, IDENTITY_HEADER, signIdentity } from '../lib/auth.js';
@@ -445,7 +445,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   // removing, suspending and restoring people, and what becomes of what they owned. auth.js refuses anyone but an administrator.
   // what a role change stops or lets go on again, as removing does
   // ends what they left running in team workspaces they can no longer run things in
-  const losing = (who, id, change) => accessLost({ db, spaces, projects: () => workspace.projects() }, who, id, change);
+  const losing = (who, id, change) => appKeysLost({ db, owners: appOwners, box: apps?.box, notices }, who, id,
+    () => accessLost({ db, spaces, projects: () => workspace.projects() }, who, id, change));
   const setRole = (who, id, role) => losing(who, id, () => newRole(who, id, role));
   async function newRole(who, id, role) {
     const was = await auth.setRole(who, id, role);
@@ -681,11 +682,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     });
     const change = (at, permission, what, members) => post(at, permission, async ({ req, res, who }) => {
       const b = await body(req);
-      const done = members ? await losing(who, String(b.person), () => teams[what](who, b)) : await teams[what](who, b);
+      // an archived team's members lose it too
+      const leaving = what === 'archive' && b.archived !== false ? (await teams.list(who)).teams.find((t) => t.id === b.id)?.members.map((m) => m.id) || [] : [];
+      const change = leaving.reduce((next, person) => () => losing(who, person, next), () => teams[what](who, b));
+      const done = members ? await losing(who, String(b.person), change) : await change();
       if (members) live.cut((it) => it.user === b.person); // what they may read changed: their streams are checked anew
       // an archived team's members lead and run nothing any more
       if (what === 'archive' && b.archived !== false) {
-        const gone = new Set((await teams.list(who)).teams.find((t) => t.id === b.id)?.members.map((m) => m.id));
+        const gone = new Set(leaving);
         live.cut((it) => gone.has(it.user));
         if (spaces.isolated) await stopTeams(spaces, who, workspace.projects().filter((p) => p.team === b.id));
       }
@@ -872,7 +876,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     // only inside Homebot's own frame: as a page of its own it could leave for another address
     if (kind === 'page' && req.headers['sec-fetch-dest'] === 'document') { res.writeHead(403); return res.end('Open this page inside Homebot.'); }
     const q = url.searchParams, space = await spaceNamed(who, await me(), q.get('space') || '');
-    const ask = { kind, path: q.get('path') || '', hidden: q.get('hidden') || '', q: (q.get('q') || '').slice(0, 200), ...(req.headers.range ? { range: String(req.headers.range).slice(0, 100) } : {}) };
+    const ask = { kind, path: q.get('path') || '', hidden: q.get('hidden') || '', q: (q.get('q') || '').slice(0, 200), ...(req.headers.range ? { range: String(req.headers.range).slice(0, 100) } : {}), ...(q.get('online') === '1' ? { online: true } : {}) };
     libraryReply(res, { kind, download: q.get('download') ?? undefined, online: q.get('online') }, space ? await space.library(ask) : await browse(library, ask));
   });
   // an upload goes where the chat it is for runs: a team project's board chat has the project's workspace
@@ -1398,12 +1402,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const phone = ownersOnly(notify, { workspace: { chatOwner: (chat) => workspace.chatOwner(chat), view: () => workspace.view() }, owner: async () => kept.tables?.owner(), appOwner: (id) => owners?.of(id) });
   // an app is on the platform, or an old one until ticket 15 has moved it over. The stage sets HOMEBOT_WEBAPPS, so it never reads the live apps.
   let appSecrets = null; // set once there is a database; told of every secrets file an app's box writes
-  const changed = (id) => appSecrets?.persist(id);
+  const changed = (id, how) => appSecrets?.persist(id, how);
+  const restore = (id) => appSecrets?.apply(id);
   const queue = createQueue(); // one for the whole service (queue.js)
   let owners = null;
   // a build waits its turn as its app's owner's, or its team's
   const slot = (id) => { const of = owners?.of(id); return queue.slot({ id: `build:${id}:${crypto.randomUUID()}`, kind: 'builds', person: of?.user || kept.first || '', team: of?.team || '', first: true }); };
-  const real = createAppBox({ notices, changed, slot });
+  const real = createAppBox({ notices, changed, restore, slot });
   const apps = fake ? fakeApps({ demo: true, notices, changed }) : createAppApi({ box: real, old: createApps({ notices }) });
   // whose each app and upload is: in the database, so there is nobody to keep them from without one
   // (the stage's gate test makes real containers beside the stand-ins: they need an owner too)
@@ -1456,6 +1461,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     notices.add({ kind: 'failed', title: `App failed: ${app}`, text, url: `/?app=${encodeURIComponent(app)}`, app });
     if (!fake) phone({ kind: 'failed', title: app, text, app }).catch(() => {}); // ntfy out of reach must not stop the service
   };
+  if (!fake) apps.old.dropOldKey().then((found) => found && console.log('Removed the old homebot-task-key from Prefect. Change ASK_KEY now (docs/guide.md).'), () => {}); // tried again at the next start
   apps.old.watch(({ app, run }) => appFailed(app, run.message), fake ? 1000 : undefined);
   const box = fake ? apps.box : real;
   const watch = () => box.watch({ onFailed: ({ app, message }) => appFailed(app, message), onStopped: ({ app, why }) => appFailed(app, why) }, fake ? 1000 : undefined);
@@ -1522,6 +1528,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       catch (e) { console.error(`secrets: ${id}: ${e.message}`); }
     }
     appSecrets = keeping;
+    for (const { id } of box.list()) await box.rewrite(id).catch((e) => console.error(`secrets: ${id}: ${e.message}`));
   }
   if (server.data) {
     const { exports, deletions } = server.data;
@@ -1549,7 +1556,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
     return of ? { by: of.user, ...(of.team ? { team: of.team, shared: true } : {}) } : { by: kept.first };
   };
-  const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, legacy: () => apps.ids().some(apps.isOld), apps: { notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: async (prompt, model, system, app) => helpers.ask(prompt, { model, system, timeout: 240_000, for: DATABASE_URL ? { ...await accountFor(app), app } : undefined }) });
+  const stopAsk = fake ? () => {} : listenAsk({ tasks, pipelines, legacy: () => apps.ids().some(apps.isOld), apps: { keyId: (id) => box.keyId(id), notify: apps.notify, useClaude: (id) => box.useClaude(id), record: (id, report) => box.record(id, report) }, run: async (prompt, model, system, app) => helpers.ask(prompt, { model, system, timeout: 240_000, for: DATABASE_URL ? { ...await accountFor(app), app } : undefined }) });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopAsk(); hub.close(); opencode?.close(); spaced?.close();
     // what was last said is written before the service goes, if the database still answers
     Promise.race([Promise.all([kept.tables?.saved(), server.spend?.saved()]), new Promise((ok) => setTimeout(ok, 5000))]).finally(() => process.exit(0)); });

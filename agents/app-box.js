@@ -119,6 +119,7 @@ export function createAppBox({
   exec = null, engine = exec ? appOps({ exec, dir, prefix, net, image, memory, flowMemory, cpus, pids, ask, interfaces }) : managedApps(),
   fetcher = globalThis.fetch,
   changed = null, // told when an app's secrets file was written (app-secrets.js)
+  restore = null, // writes a secrets file that is not there from the store, or throws
 } = {}) {
   dir = path.resolve(dir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -131,10 +132,11 @@ export function createAppBox({
   const graphFile = (id, version) => path.join(appDir(id), 'graphs', `${Number(version)}.json`);
   // where the app reaches Homebot, and the key that opens only its own notifications and questions
   const writeAsk = (id) => {
-    writeJson(appFile(id, 'ask.json'), ask && askKey ? { url: ask, app: id, key: notifyKey(askKey, id) } : {});
+    const keyId = manifest(id)?.keyId;
+    writeJson(appFile(id, 'ask.json'), ask && askKey ? { url: ask, app: id, key: notifyKey(askKey, id, keyId) } : {});
     // an app moved from the old ones asks with that key under a secret's name (move-apps.js), so a new ASK_KEY reaches it too
     const name = readJson(appFile(id, 'app.json'))?.askSecret, secrets = name && askKey && readJson(secretsFile(id));
-    if (secrets) writeJson(secretsFile(id), { ...secrets, [name]: notifyKey(askKey, id) });
+    if (secrets) writeJson(secretsFile(id), { ...secrets, [name]: notifyKey(askKey, id, keyId) });
   };
   const known = new Map(); // app id: its container's address, kept briefly since every request for a page asks
 
@@ -225,6 +227,17 @@ export function createAppBox({
     return null;
   }
 
+  // Package code runs while it is installed and can write beside the app's own files: only packages may be new there.
+  function added(code, files) {
+    const walk = (folder, prefix) => fs.readdirSync(folder, { withFileTypes: true }).flatMap((e) => {
+      const name = `${prefix}${e.name}`;
+      if (['packages', 'node_modules', 'package-lock.json'].includes(name)) return [];
+      if (e.isDirectory()) return walk(path.join(folder, e.name), `${name}/`);
+      return e.isFile() && Object.hasOwn(files, name) && fs.statSync(path.join(folder, e.name)).size === Buffer.byteLength(files[name]) ? [] : [name];
+    });
+    return walk(code, '');
+  }
+
   // a call into an app, which carries the trace id; the app cannot reach the collector, so its part is measured here
   const toApp = (url, init) => span('app.request', {}, () => {
     const trace = traceparent();
@@ -279,6 +292,8 @@ export function createAppBox({
         writeJson(path.join(box, 'secrets.json'), Object.fromEntries(Object.keys(secrets).map((k) => [k, 'test-placeholder'])));
         const broken = await install(id, hash, files);
         if (broken) return { passed, output: hide(broken) };
+        const extra = added(code, files);
+        if (extra.length) return { passed, output: `Installing the packages changed or added files beside them, so this was not kept: ${extra.slice(0, 10).join(', ').slice(0, 500)}` };
         await launch(id, 'test', { config: box, flows, hash });
         const url = await healthy(id, 'test', flows);
         if (!url) return { passed, output: `The app did not become healthy. Its log:\n${await logs(id, 'test')}` };
@@ -494,7 +509,8 @@ export function createAppBox({
     let names = [];
     try { names = fs.readdirSync(path.join(dir, '.trash')); } catch {}
     const at = (name) => Number(name.slice(name.lastIndexOf('-') + 1));
-    const out = new Map();
+    // removed apps' folders may be deleted with their data, so their ports are also listed on their own
+    const out = new Map(readJson(path.join(dir, '.ports.json')) || []);
     for (const name of names.sort((a, b) => at(a) - at(b))) {
       const port = readJson(path.join(dir, '.trash', name, 'app.json'))?.port;
       if (port) { out.delete(port); out.set(port, at(name)); }
@@ -515,12 +531,14 @@ export function createAppBox({
       const box = path.join(dir, '.tests', hashOf(id, files));
       if (!fs.existsSync(path.join(box, 'passed'))) throw fail(409, 'These exact files have not passed the test yet.');
       await ready();
+      // a file that is gone (memory emptied) comes back from the store before anything is written over it
+      if (old && !fs.existsSync(secretsFile(id))) await restore?.(id);
       const versions = path.join(target, 'versions');
       fs.mkdirSync(path.join(target, 'data'), { recursive: true, mode: 0o700 });
       fs.mkdirSync(versions, { recursive: true });
       const version = Math.max(0, ...fs.readdirSync(versions).map(Number).filter(Number.isInteger)) + 1;
       const { dropped, ...before } = roused(old || {});
-      const m = { created: Date.now(), ...before, settings: withSaved(settings, old?.settings), flowNames: readJson(path.join(box, 'passed')) || [], id, name: String(name || old?.name || id).slice(0, 60), description: String(description ?? old?.description ?? '').slice(0, 500), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now(), flows: hasFlows(files), ...seed.fields };
+      const m = { created: Date.now(), ...(old ? {} : { keyId: crypto.randomBytes(16).toString('hex') }), ...before, settings: withSaved(settings, old?.settings), flowNames: readJson(path.join(box, 'passed')) || [], id, name: String(name || old?.name || id).slice(0, 60), description: String(description ?? old?.description ?? '').slice(0, 500), backend: 'server.js' in files ? 'server.js' : 'main.py', secrets, version, updated: Date.now(), flows: hasFlows(files), ...seed.fields };
       if (schedules) m.schedules = Object.fromEntries(Object.entries(schedules).map(([flow, s]) => [flow, checkSchedule(flow, s)]));
       if (webhook) m.webhook = webhook;
       // what the new code no longer has is dropped; the app's screen names what was saved
@@ -532,7 +550,7 @@ export function createAppBox({
       if (fs.existsSync(path.join(box, 'graph.json'))) fs.copyFileSync(path.join(box, 'graph.json'), graphFile(id, version));
       if (!fs.existsSync(secretsFile(id))) {
         writeJson(secretsFile(id), seed.values || {});
-        await changed?.(id); // before the container is made, which mounts the file where it ends up
+        await changed?.(id, { fresh: !old }); // before the container is made, which mounts the file where it ends up
       }
       // no await between reading the other apps' ports and writing this one's, so no two apps get the same
       const taken = new Set(ids().filter((other) => other !== id).map((other) => manifest(other).port));
@@ -806,6 +824,8 @@ export function createAppBox({
       await docker('netremove', { id, testing: true }).catch(() => {});
       used.delete(id); failed.delete(id);
       fs.rmSync(path.dirname(memoryFile(dir, id)), { recursive: true, force: true });
+      const { port } = manifest(id), gone = retired();
+      if (port) { gone.delete(port); gone.set(port, Date.now()); writeJson(path.join(dir, '.ports.json'), [...gone]); }
       fs.renameSync(appDir(id), path.join(trashIn(dir), `${id}-${Date.now()}`));
     }),
     // for an app that was never in use (half made by a move): nothing of it is kept, its copy of the secrets least of all
@@ -842,11 +862,30 @@ export function createAppBox({
       if (!SECRET_RE.test(name || '')) throw fail(400, 'A secret’s name is lowercase letters, digits and dashes.');
       if (typeof value !== 'string' || value.length > 20_000) throw fail(400, 'Give the secret’s value.');
       const file = secretsFile(id);
-      const all = readJson(file) || {};
-      if (value) all[name] = value; else delete all[name];
-      writeJson(file, all);
-      return changed?.(id);
+      const write = () => {
+        const at = secretsFile(id), all = readJson(at) || {};
+        if (value) all[name] = value; else delete all[name];
+        writeJson(at, all);
+        return changed?.(id, value ? {} : { removed: name });
+      };
+      return fs.existsSync(file) || !restore ? write() : Promise.resolve(restore(id)).then(write);
     },
+    // Whoever saw the app's keys may have lost their right to it: its Homebot key and its webhook address are replaced.
+    // Returns whether it had a webhook, which whoever calls it has to be given anew.
+    async rekey(id) {
+      let hooked = false;
+      await edit(id, (m) => {
+        m.keyId = crypto.randomBytes(16).toString('hex');
+        hooked = !!m.hook;
+        if (hooked) m.hook = crypto.randomBytes(32).toString('base64url');
+      });
+      writeAsk(id);
+      if (manifest(id).askSecret) await changed?.(id);
+      return hooked;
+    },
+    keyId: (id) => (ID_RE.test(id || '') ? manifest(id)?.keyId : undefined),
+    // after the store has written the secrets files again: an app that asks with a secret gets today's key in it
+    async rewrite(id) { writeAsk(id); if (manifest(id)?.askSecret) await changed?.(id); },
     // a new container, for when the secrets file it mounts was made again
     remount: (id) => locked(id, async () => { const m = manifest(id); if (m && !m.asleep && !m.stopped) await relaunch(id); }),
     async get(id) {
@@ -877,11 +916,18 @@ export function createAppBox({
     files(id) {
       const root = appFile(id, path.join('versions', String(mustHave(id).version)));
       const out = {};
+      let count = 0, total = 0;
       const walk = (folder, prefix) => {
         for (const e of fs.readdirSync(folder, { withFileTypes: true })) {
           if (!prefix && (e.name === 'packages' || e.name === 'node_modules')) continue;
           if (e.isDirectory()) walk(path.join(folder, e.name), `${prefix}${e.name}/`);
-          else if (e.isFile() && e.name !== 'package-lock.json') out[`${prefix}${e.name}`] = fs.readFileSync(path.join(folder, e.name), 'utf8');
+          else if (e.isFile() && e.name !== 'package-lock.json') {
+            const file = path.join(folder, e.name), { size } = fs.statSync(file);
+            if (size > FILE || count >= FILES || total + size > TOTAL) continue;
+            count += 1;
+            total += size;
+            out[`${prefix}${e.name}`] = fs.readFileSync(file, 'utf8');
+          }
         }
       };
       walk(root, '');

@@ -131,7 +131,9 @@
 					header_up -Connection
 					header_up -Upgrade
 				}
-				reverse_proxy {$PREFECT_UPSTREAM:127.0.0.1:4200}
+				reverse_proxy {$PREFECT_UPSTREAM:127.0.0.1:4200} {
+					stream_timeout 5m # as for apps: access is asked about only when a connection opens
+				}
 			}
 		}
 
@@ -190,7 +192,7 @@
 		}
 		reverse_proxy {http.request.header.X-Homebot-Upstream} {
 			header_up -X-Homebot-Upstream
-			stream_timeout 1h # a WebSocket opened before a sign-out or an expiry does not outlive it for long
+			stream_timeout 5m # a WebSocket opened before a sign-out or an expiry does not outlive it for long
 			header_down -Set-Cookie
 			header_down -Clear-Site-Data
 			header_down -Strict-Transport-Security

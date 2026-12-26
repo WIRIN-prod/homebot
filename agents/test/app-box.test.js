@@ -318,7 +318,7 @@ test('each app is given a key of its own, mounted as a file', async () => {
   await make(box, 'todo', flowFiles);
   await make(box, 'other', flowFiles);
   const read = (id) => JSON.parse(fs.readFileSync(path.join(dir, id, 'ask.json')));
-  assert.deepEqual(read('todo'), { url: 'http://172.30.0.1:7692', app: 'todo', key: notifyKey('k'.repeat(20), 'todo') });
+  assert.deepEqual(read('todo'), { url: 'http://172.30.0.1:7692', app: 'todo', key: notifyKey('k'.repeat(20), 'todo', box.keyId('todo')) });
   assert.notEqual(read('other').key, read('todo').key);
   assert.equal(fs.statSync(path.join(dir, 'todo', 'ask.json')).mode & 0o777, 0o600);
   const line = started(ran);
@@ -326,7 +326,7 @@ test('each app is given a key of its own, mounted as a file', async () => {
   assert.ok(!line.includes(read('other').key) && !line.includes('k'.repeat(20)), 'never on a command line');
   // a changed ASK_KEY reaches the apps when the service starts
   createAppBox({ dir, askKey: 'z'.repeat(20), ask: 'http://172.30.0.1:7692' });
-  assert.equal(read('todo').key, notifyKey('z'.repeat(20), 'todo'));
+  assert.equal(read('todo').key, notifyKey('z'.repeat(20), 'todo', box.keyId('todo')));
 });
 
 test('a webhook reaches its app with the right token only, and answers as before', async () => {
@@ -739,4 +739,75 @@ test('the calls to an app’s flows carry the app’s own key, which its contain
   assert.ok(ran.findLast((a) => a[0] === 'run').join(' ').includes(`${dir}/todo/control.json:/homebot/control.json:ro`));
   await box.runFlow('todo', 'run');
   assert.deepEqual(sent.at(-1), ['/run/run', `Bearer ${key}`]);
+});
+
+test('rekey ends an app’s keys: a new Homebot key and a new webhook address; a remade app never has the old key', async () => {
+  const { box, dir } = setup({ askKey: 'k'.repeat(20) });
+  const key = () => JSON.parse(fs.readFileSync(path.join(dir, 'todo', 'ask.json'))).key;
+  await make(box);
+  await box.setHook('todo', true);
+  const first = key(), hook = box.find({ id: 'todo' }).hook;
+  assert.equal(await box.rekey('todo'), true);
+  assert.notEqual(key(), first);
+  assert.equal(key(), notifyKey('k'.repeat(20), 'todo', box.keyId('todo')));
+  assert.notEqual(box.find({ id: 'todo' }).hook, hook);
+  const second = key();
+  await box.remove('todo');
+  await make(box);
+  assert.notEqual(key(), second);
+  assert.equal(box.keyId('../x'), undefined);
+});
+
+test('a removed app’s port stays listed when its folder is deleted', async () => {
+  const { box, dir } = setup({ ports: [18500, 18501] });
+  await make(box);
+  assert.equal(box.find({ id: 'todo' }).port, 18500);
+  await box.remove('todo');
+  fs.rmSync(path.join(dir, '.trash'), { recursive: true, force: true });
+  await make(box, 'next');
+  assert.equal(box.find({ id: 'next' }).port, 18501);
+});
+
+test('an app’s files are read within the limits its own files have, and an install may add packages only', async () => {
+  const { box, dir } = setup();
+  await make(box);
+  const at = path.join(dir, 'todo', 'versions', '1');
+  fs.writeFileSync(path.join(at, 'huge'), '');
+  fs.truncateSync(path.join(at, 'huge'), 3_000_000);
+  assert.deepEqual(Object.keys(box.files('todo')).sort(), Object.keys(files).sort());
+
+  const stand = setup();
+  const exec = async (cmd, args) => {
+    if (args.includes('--rm')) fs.writeFileSync(path.join(args[args.indexOf('-w') - 1].split(':')[0], 'extra.py'), 'x');
+    return stand.exec(cmd, args);
+  };
+  const other = createAppBox({ dir: stand.dir, prefix: 't', exec, fetcher: stand.fetcher, wait: 0, poll: 1, interfaces: stand.interfaces, ask: '' });
+  const result = await other.test({ id: 'todo', files });
+  assert.equal(result.passed, false);
+  assert.match(result.output, /beside them[\s\S]*extra\.py/);
+});
+
+test('a secrets file that is gone is brought back before anything is written, or nothing is', async () => {
+  let fail = false;
+  const removed = [];
+  const { box, dir } = setup({ changed: (id, how) => removed.push(how?.removed), restore: async (id) => {
+    if (fail) throw new Error('no master key');
+    fs.writeFileSync(path.join(dir, id, 'secrets.json'), JSON.stringify({ kept: 'value-kept' }));
+  } });
+  await make(box);
+  fs.rmSync(path.join(dir, 'todo', 'secrets.json'));
+  fail = true;
+  await assert.rejects(box.setSecret('todo', 'new', 'value-new'), /no master key/);
+  assert.equal(fs.existsSync(path.join(dir, 'todo', 'secrets.json')), false);
+  fail = false;
+  await box.setSecret('todo', 'new', 'value-new');
+  assert.deepEqual(box.secretNames('todo'), ['kept', 'new']);
+  await box.setSecret('todo', 'kept', '');
+  assert.equal(removed.at(-1), 'kept');
+});
+
+test('a link-local address and a cloud’s platform address are never opened', async () => {
+  const { box } = setup();
+  await make(box);
+  for (const address of ['169.254.169.254', '168.63.129.16']) await assert.rejects(box.setDevices('todo', [{ address, port: 80 }]), /cannot be opened/);
 });

@@ -17,6 +17,8 @@ const inKeychain = () => { try { execFileSync('security', ['find-generic-passwor
 // what Claude needs to start and sign in; the service's own keys and settings stay behind
 const CHILD_ENV = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TZ|LANG|LC_\w+|XDG_\w+|(HTTPS?|NO|ALL)_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR)|ANTHROPIC_\w+|CLAUDE_\w+|AWS_\w+|GOOGLE_\w+|GCLOUD_\w+|CLOUD_ML_REGION|VERTEX_\w+)$/i;
 const SIGN_IN = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport'];
+// The CLI attaches the file an "@path" names. A prompt here holds other people's text (an app's, a diff), so no "@" starts one.
+export const noMentions = (text) => String(text).replaceAll('@', '@\u200B');
 const only = (vars) => Object.fromEntries(Object.entries(vars || {}).filter(([k]) => CHILD_ENV.test(k)));
 
 // `spaced`: the agents in workspaces (space-agents.js); each question then uses the account of whoever it is for
@@ -51,7 +53,7 @@ export function createHelpers({ opencode = null, spaced = null, env = process.en
         else resolve(answer.text);
       });
     child.stdin.on('error', () => {}); // it ended before reading; the callback above says why
-    child.stdin.end(prompt); // never an argument: one that starts with "-" would be read as an option
+    child.stdin.end(noMentions(prompt)); // never an argument: one that starts with "-" would be read as an option
   });
 
   // OpenCode's generate.text does not know the providers in your config files, so the question goes to a session that is
@@ -93,7 +95,7 @@ export function createHelpers({ opencode = null, spaced = null, env = process.en
       const done = await budget?.(owner);
       try {
         if (spaced) {
-          try { return await spaced.askClaude(prompt, { model, system, timeout, owner }); }
+          try { return await spaced.askClaude(noMentions(prompt), { model, system, timeout, owner }); }
           catch (e) {
             if (e.status !== 409 && e.status !== 403) throw e; // no Claude account: theirs for OpenCode may do
             return await spaced.withOpencode(owner, (oc, kind) => withOpencode(prompt, model, system, timeout || 120_000, owner, oc, kind)).catch(() => { throw e; });

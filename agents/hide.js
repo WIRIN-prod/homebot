@@ -18,6 +18,9 @@ export const hidePatterns = (text, mark = HIDDEN) => PATTERNS.reduce((t, re) => 
 const known = new Set();
 let knownHider = hider([]);
 export function remember(value) {
+  // Everyone's text is searched for these, whoever's the value is: a short or everyday one would rewrite other people's.
+  const plain = String(value).trim();
+  if (plain.length < 8 || /^[a-z\s]{0,15}$/i.test(plain)) return;
   if (!known.has(value)) { known.add(value); knownHider = hider([...known]); }
 }
 // for what an agent reads and may write back, such as code: only values we know, never a guess by its look

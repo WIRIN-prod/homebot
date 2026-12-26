@@ -21,10 +21,13 @@ export function createAppSecrets({ store, dir, orgOf }) {
   const owned = async (org, id) => Object.fromEntries(await Promise.all((await store.names(org, 'app', id)).map(async (name) => [name, await store.get(org, { kind: 'app', owner: id, name })])));
 
   // the file has just been written: the store takes what it holds, and only the copy in memory is left
-  async function persist(id) {
+  // Nothing is removed for being absent from the file, which may be gone or new: only `removed`, or, for an app just
+  // made (`fresh`), what an earlier app of the same name left.
+  async function persist(id, { removed, fresh } = {}) {
     const org = orgOf(id), values = org && read(secretsFileOf(dir, id));
     if (!values) return;
-    for (const name of await store.names(org, 'app', id)) if (!values[name]) await store.drop(org, { kind: 'app', owner: id, name });
+    const gone = fresh ? (await store.names(org, 'app', id)).filter((name) => !values[name]) : removed ? [removed] : [];
+    for (const name of gone) await store.drop(org, { kind: 'app', owner: id, name });
     for (const [name, value] of Object.entries(values)) if (value) await store.put(org, { kind: 'app', owner: id, name }, String(value));
     // checked before the plain copy goes
     const kept = await owned(org, id);

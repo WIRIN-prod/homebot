@@ -55,6 +55,11 @@ real_rename = tf.rename
 tf.rename = lambda shown, wanted: (renamed.append(wanted), real_rename(shown, wanted))[1]
 state = tf.run(task="t_1", homebot=base, return_state=True)
 assert state.is_completed(), state
+try:
+    Secret.load("homebot-run-t-1")
+    raise AssertionError("the run's key outlived the run")
+except ValueError:
+    pass
 with get_client(sync_client=True) as c:
     runs = c.read_task_runs(flow_run_filter=None)
     names = sorted(r.name for r in runs)

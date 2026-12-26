@@ -486,7 +486,7 @@ What this note settles beyond the ticket titles, so no part is left between two 
   schedule and a ticket's run carry whoever last set them going (`by`, `startedBy` in the files); older ones have none.
   A terminal's WebSocket already goes through the agent service (`agents/terminal-proxy.js`), which closes it with the
   session; #120 changes where it leads. Still to come: an app's own open WebSocket is not closed at once (Caddy ends it
-  within an hour).
+  within five minutes, as for Prefect).
 - #109: `agents/access.js` (who sees and writes projects, chats, scheduled messages and notices), `agents/tables.js` and
   migration 008. The service still works from memory and writes each change to `projects`, `open_chats`, `schedules`,
   `notices` and `settings` (usage-limit waits); until there is an account it keeps to `workspace.json`, which
@@ -531,7 +531,7 @@ What this note settles beyond the ticket titles, so no part is left between two 
   (`actingAs` in `access.js`). Chat streams and terminals are asked again every 5 seconds whether their session and
   right still hold. The ask endpoint's shared key opens `/ask` only while an app not yet moved off Prefect exists, and
   `/task/*` only for runs started before runs had keys. Still to come: an app's own open WebSocket is not closed at
-  once (Caddy ends it within an hour).
+  once (Caddy ends it within five minutes, as for Prefect).
 - #114: `agents/audit.js` (the list of every agent service route and what it is recorded as; a route missing from it
   cannot be registered), migration 012 and `agents/audit-check.js`. The row is written **before** the change, as
   `allowed`, and a second row says `failed` or `refused` if it then was; signing in writes its row once the password,

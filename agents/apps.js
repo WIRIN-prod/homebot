@@ -220,6 +220,12 @@ export function createApps({
       const trash = trashIn(dir);
       if (fs.existsSync(from)) fs.renameSync(from, path.join(trash, `${id}-${Date.now()}`));
     },
+    // Removes the block older versions filled with ASK_KEY itself, which every app of the shared worker could read
+    async dropOldKey() {
+      const old = (await pf('/block_documents/filter', { block_types: { slug: { any_: ['secret'] } }, limit: 200 })).find((d) => d.name === 'homebot-task-key');
+      if (old) await pf(`/block_documents/${old.id}`, undefined, 'DELETE');
+      return !!old;
+    },
     // secrets are Prefect Secret blocks; only the task flow's key is written now
     async setSecret(name, value) {
       if (!SECRET_RE.test(name || '')) throw fail(400, 'A secret’s name is lowercase letters, digits and dashes.');
@@ -261,7 +267,7 @@ export function createApps({
         d = await find();
         if (!d) throw fail(502, 'The task flow was deployed but Prefect does not list it.');
       }
-      // never ASK_KEY itself: apps can read this. shortcut: a block stays for each ticket and run; remove them when they pile up
+      // never ASK_KEY itself: apps can read this. The flow removes it when the run ends (task-flow.py).
       await api_.setSecret(`homebot-run-${parameters.task.replace('_', '-')}`, runKey(key, parameters.task, run));
       const trace = traceparent(); // the flow sends it back with each call about its steps
       const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters: trace ? { ...parameters, traceparent: trace } : parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message: 'Task' } });

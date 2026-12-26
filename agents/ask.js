@@ -8,8 +8,9 @@ import http from 'node:http';
 
 const MODELS = new Set(['haiku', 'sonnet', 'opus']);
 const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
-// an app's own key: made from ASK_KEY, but it opens only /notify/, /ask/ and /record/<that app>
-export const notifyKey = (key, app) => crypto.createHmac('sha256', key).update(`notify:${app}`).digest('hex');
+// an app's own key: made from ASK_KEY, but it opens only /notify/, /ask/ and /record/<that app>.
+// `id` is the app's random value (app-box.js), replaced to end the key; an app made before has none.
+export const notifyKey = (key, app, id = '') => crypto.createHmac('sha256', key).update(`notify:${app}${id ? `:${id}` : ''}`).digest('hex');
 // the task flow's key: it opens only /task/*
 export const taskKey = (key) => crypto.createHmac('sha256', key).update('task-flow').digest('hex');
 // one run's key: it opens /task/* for that ticket or pipeline run, until it is started again
@@ -30,19 +31,23 @@ export function createAskServer({ key, run, tasks = null, pipelines = null, apps
     if (req.method !== 'POST' || (req.url !== '/ask' && !task && !own)) return reply(res, 404, { error: 'Not found.' });
     const given = String(req.headers.authorization || ''), opens = (k) => same(given, `Bearer ${k}`);
     // a task call says in its body which run it is for, so its key is checked once that is read
-    if (!task && !(own ? opens(notifyKey(key, own)) : legacy() && opens(key))) return reply(res, 401, { error: 'Wrong key.' });
+    if (!task && !(own ? opens(notifyKey(key, own, apps.keyId?.(own))) : legacy() && opens(key))) return reply(res, 401, { error: 'Wrong key.' });
     let raw = '';
     req.setEncoding('utf8'); // a character can arrive in two pieces
     req.on('data', (c) => { raw += c; if (raw.length > 400_000) req.destroy(); });
-    req.on('end', async () => {
+    req.on('end', () => answer().catch(() => { if (!res.headersSent) reply(res, 500, { error: 'That could not be done.' }); }));
+    async function answer() {
       let b; try { b = JSON.parse(raw); } catch {}
       if (!b || typeof b !== 'object' || Array.isArray(b)) return reply(res, 400, { error: 'Send a JSON object.' });
-      const walked = task && (pipelines && String(b.task).startsWith('p_') ? pipelines : tasks);
+      // text only: anything else is not turned into text to see what it says
+      const id = typeof b.task === 'string' ? b.task : '';
+      const walked = task && (pipelines && id.startsWith('p_') ? pipelines : tasks);
       if (task) {
         let run;
-        try { run = walked.runId?.(String(b.task)); } catch {} // no such run: the same answer as a wrong key
+        try { run = walked.runId?.(id); } catch {} // no such run: the same answer as a wrong key
         // ASK_KEY and the flow's old shared key open only a run that started before runs had keys of their own
-        if (!(run ? opens(runKey(key, b.task, run)) : opens(key) || opens(taskKey(key)))) return reply(res, 401, { error: 'Wrong key.' });
+        if (!(run ? opens(runKey(key, id, run)) : opens(key) || opens(taskKey(key)))) return reply(res, 401, { error: 'Wrong key.' });
+        if (!id || (task !== 'order' && typeof b.step !== 'string')) return reply(res, 400, { error: 'Send task and step as text.' });
       }
       if (report) { // what ran in an app (app-runs.js)
         try { apps.record(report, b); return reply(res, 200, { ok: true }); }
@@ -67,7 +72,7 @@ export function createAskServer({ key, run, tasks = null, pipelines = null, apps
       }
       try { reply(res, 200, { text: await run(b.prompt, model, b.system, asking || undefined) }); }
       catch (e) { reply(res, e.setup ? 409 : 502, { error: e.setup ? e.message : `No answer from the model: ${String(e.message).slice(0, 200)}` }); }
-    });
+    }
   });
 }
 

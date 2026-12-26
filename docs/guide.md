@@ -225,7 +225,9 @@ Caddy has to be told every address. In the project folder, after setting `HOMEBO
 sed -i '/^HOMEBOT_APP_SITES=/d' .env && node --env-file=.env scripts/app-sites.mjs >> .env && docker compose up -d caddy
 ```
 
-Do it again when `HOMEBOT_SITES` or the ports change; adding an app needs nothing. The agent service reads `HOMEBOT_SITES` and `HOMEBOT_APP_PORTS` too, so put the same values in `~/.config/homebot/agents.env`.
+**A domain of their own for apps.** By default apps share Homebot's host name, on another port or a name under it. Browsers keep one set of cookies for a host name, so an app's script can set cookies that Homebot receives. If other people make apps, give them a separate domain: set `HOMEBOT_APP_DOMAIN` (for example `homebot-apps.local:18443`) in `.env` and `agents.env`, point `*.` that domain at the server, run the command above again and restart the agent service. Apps are then reached only as `<app>.<that domain>`; the port links stop. It must not be Homebot's name, above it or below it, and preferably not under the same registered domain.
+
+Do it again when `HOMEBOT_SITES`, the domain or the ports change; adding an app needs nothing. The agent service reads `HOMEBOT_SITES` and `HOMEBOT_APP_PORTS` too, so put the same values in `~/.config/homebot/agents.env`.
 
 An old link to `/apps/<app>/` leads to the app's plain link.
 
@@ -327,7 +329,7 @@ Do this once, when updating from a Homebot with the old Apps. Restarting the age
    - It does not move an app whose page calls `homebot.call`: have an agent make that one again under a new name. Such a page does not open in the meantime.
    - A moved app reaches no device on your home network until you allow it under [Access](#access).
 6. **Look at the app** on the Apps screen. Renew an expired sign-in or key there, then turn it on if it was paused.
-7. **Remove the old secrets** from the shared Prefect once you will not go back. The move command prints the commands. Never remove `homebot-task-key` or `homebot-run-…`: they are the Board's.
+7. **Remove the old secrets** from the shared Prefect once you will not go back. The move command prints the commands. Never remove a `homebot-run-…` block while its ticket or run is going: it is the Board's, and goes when the run ends. Homebot removes the old `homebot-task-key` block itself when it starts; if your install had one, change `ASK_KEY` once no run is in progress, since apps of the shared worker could read it.
 8. **Android:** build the app again (`android/build.sh`) and install it.
 
 **Going back**, for one moved app:
@@ -626,7 +628,7 @@ node --env-file="$HOME/.config/homebot/agents.env" agents/audit-check.js
 
 **Going back to the version before:** stop the agent service, then `node --env-file="$HOME/.config/homebot/agents.env" agents/move-back.js`. It writes `workspace.json` from the database, puts apps' secrets back into their folders (it needs the master key; restart those apps afterwards) and lets the older version read the copied chats again.
 
-**Suspending and removing people:** under **People**, an administrator can **Suspend** someone (until **Restore**) or **Remove** them. Either signs them out, closes their chat streams and terminal connections, stops the agents and tickets they set going, and stops their scheduled messages. Removing asks what becomes of their open chats, schedules and tickets: keep them with the organisation, hand them to someone, or delete them; what is kept stays listed there until you hand it over or delete it. Chats and tickets from before this have no recorded owner. A terminal's tmux session, and what runs in it, stays on the server, and an app page already open may keep a WebSocket for up to an hour. Scheduled messages that are handed over stay off: the new owner cancels each and schedules it again to use it. The last administrator cannot be removed.
+**Suspending and removing people:** under **People**, an administrator can **Suspend** someone (until **Restore**) or **Remove** them. Either signs them out, closes their chat streams and terminal connections, stops the agents and tickets they set going, and stops their scheduled messages. Removing asks what becomes of their open chats, schedules and tickets: keep them with the organisation, hand them to someone, or delete them; what is kept stays listed there until you hand it over or delete it. Chats and tickets from before this have no recorded owner. A terminal's tmux session, and what runs in it, stays on the server, and an app or Prefect page already open may keep a WebSocket for up to five minutes. Scheduled messages that are handed over stay off: the new owner cancels each and schedules it again to use it. The last administrator cannot be removed.
 
 **A team’s projects:** only its team’s administrator, or the organisation’s, can move one to another team, make it private or remove it, and its stored secrets have to be removed before it changes hands. A removed project’s name can be used again only by the same team or person.
 

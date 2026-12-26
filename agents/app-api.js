@@ -101,7 +101,7 @@ An app unused for 30 minutes sleeps (it is stopped) and starts again on the next
 count on anything in memory or on a timer of your own: keep it in data_dir, and use a schedule for work at a time.
 After creating or changing one, give the user its link from the answer.`;
 
-export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', now = Date.now }) {
+export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', appDomain = process.env.HOMEBOT_APP_DOMAIN || '', now = Date.now }) {
   const onBox = (id) => (ID_RE.test(id || '') ? box.find({ id }) : null);
   const oldIds = () => old.ids().filter((id) => !onBox(id));
   const isOld = (id) => !onBox(id) && oldIds().includes(id);
@@ -114,7 +114,8 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
   // the two addresses, on Homebot's first one; the screens work them out from the address they are on instead
   function links(m) {
     const home = new URL(sites.split(/[\s,]+/).filter(Boolean)[0]);
-    return { link: `https://${home.hostname}:${m.port}/`, nameLink: `https://${m.id}.${home.host}/`, page: `/?app=${m.id}` };
+    const apart = appDomain && `https://${m.id}.${appDomain}/`;
+    return { link: apart || `https://${home.hostname}:${m.port}/`, nameLink: apart || `https://${m.id}.${home.host}/`, page: `/?app=${m.id}`, ...(appDomain ? { domain: appDomain } : {}) };
   }
   const running = async (id) => { try { return (await box.get(id)).running; } catch { return false; } };
 
@@ -123,7 +124,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const [last] = box.runs(id, { limit: 1 });
     const [up, next] = await Promise.all([running(id), box.upcoming(id)]);
     return { id, name: m.name, description: m.description || '', cron: schedule?.cron || '', timezone: schedule?.timezone || '', flow: flow || '', active: !m.paused, paused: !!m.paused, asleep: !!m.asleep,
-      secrets: m.secrets || [], missing: (m.secrets || []).filter((s) => !box.secretNames(id).includes(s)), ui: box.hasPage(id), port: m.port, running: up,
+      secrets: m.secrets || [], missing: (m.secrets || []).filter((s) => !box.secretNames(id).includes(s)), ui: box.hasPage(id), port: m.port, ...(appDomain ? { domain: appDomain } : {}), running: up,
       starting: box.waking(id), stopped: m.stopped || '', wakeFailed: m.wakeFailed || '', hooked: !!m.hook, schedules: Object.values(m.schedules || {}).map((s) => s.cron).filter(Boolean), last: last && brief(last), next: next[0]?.at || 0 };
   }
 

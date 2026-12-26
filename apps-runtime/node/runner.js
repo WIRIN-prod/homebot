@@ -55,6 +55,8 @@ function uiFile(req, res, path) {
 }
 
 const BODY = 10_000_000; // the most a request may carry, as at Caddy
+const BODIES = 64_000_000; // and all the requests being answered together, well under the container's memory
+let held = 0;
 
 async function body(req) {
   const parts = [];
@@ -63,6 +65,9 @@ async function body(req) {
   if (Number(req.headers['content-length']) > BODY) throw tooLarge();
   for await (const part of req) {
     if ((size += part.length) > BODY) throw tooLarge();
+    req.held = size;
+    held += part.length;
+    if (held > BODIES) throw new HttpError(503, 'The app is receiving too much at once. Try again in a moment.');
     parts.push(part);
   }
   const raw = Buffer.concat(parts);
@@ -141,5 +146,5 @@ createServer((req, res) => {
     const message = hideSecrets(status === 500 ? `${e?.name ?? 'Error'}: ${e?.message ?? e}` : String(e.message));
     if (res.headersSent) res.destroy();
     else send(res, status, { error: message.slice(0, 2000), request: trace });
-  });
+  }).finally(() => { held -= req.held || 0; });
 }).listen(Number(process.env.HOMEBOT_PORT || 8000), '0.0.0.0');

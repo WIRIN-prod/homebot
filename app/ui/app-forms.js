@@ -16,6 +16,8 @@ import { sayCron } from '../../lib/canvas';
 
 // the app's own addresses, on the host name Homebot is open at: a port of its own, and <app>.<name> where there is a name
 export function addresses(app) {
+  // a domain of the apps' own (HOMEBOT_APP_DOMAIN): their only address
+  if (app.domain) return { port: `https://${app.id}.${app.domain}/`, name: '' };
   const { hostname, host } = window.location;
   return { port: `https://${hostname}:${app.port}/`, name: /^[\d.]+$|^\[/.test(hostname) ? '' : `https://${app.id}.${host}/` };
 }

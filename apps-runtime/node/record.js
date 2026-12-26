@@ -90,7 +90,9 @@ export class Run {
       return false;
     }
     this.record = { run: crypto.randomUUID(), trigger: this.trigger, name: this.name, version: Number(process.env.HOMEBOT_VERSION) || 0, status: 'running', started: Date.now(), steps: [] };
-    open.add(this);
+    // a step that starts after its request has ended: nothing will end this run again, so it is kept closed
+    if (this.done) Object.assign(this.record, { status: 'ok', ended: Date.now() });
+    else open.add(this);
     beating ??= setInterval(() => open.forEach((run) => run.save()), BEAT).unref();
     return true;
   }
@@ -114,6 +116,7 @@ export class Run {
   }
 
   end() {
+    this.done = true;
     if (!this.record) return;
     if (this.record.status === 'running') this.record.status = 'ok';
     this.record.ended = Date.now();

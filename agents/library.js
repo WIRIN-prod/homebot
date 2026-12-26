@@ -4,7 +4,7 @@
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { pagePolicy, selfContained } from './page.js';
+import { offline, pagePolicy, selfContained } from './page.js';
 
 export const EXTENSIONS = new Set([
   '.md', '.mdx', '.mdoc', '.txt', '.rst', '.adoc', '.markdown',
@@ -176,12 +176,13 @@ const KINDS = {
     return { status: 200, ext, size: stat.size, start: 0, end: stat.size - 1, body: stat.size ? { file: target, start: 0, end: stat.size - 1 } : Buffer.alloc(0) };
   },
 
-  async page(folder, { path: at = '' }) {
+  async page(folder, { path: at = '', online }) {
     const { target } = await resolveInside(folder, at);
     if (!['.html', '.htm'].includes(path.extname(target).toLowerCase())) return refuse(415, 'That is not a web page.');
     const stat = await fs.stat(target);
     if (!stat.isFile() || stat.size > 5 * 1024 * 1024) return refuse(413, 'This page is too large to show. Download it instead.');
-    const body = Buffer.from(await selfContained(await fs.readFile(target, 'utf8'), path.dirname(target)));
+    const html = await selfContained(await fs.readFile(target, 'utf8'), path.dirname(target));
+    const body = Buffer.from(online === true ? html : offline(html));
     return { status: 200, size: body.length, start: 0, end: body.length - 1, body };
   },
 };
@@ -204,6 +205,9 @@ const JSON_KINDS = ['files', 'read', 'search'];
 export function reply(res, { kind, download, online }, found) {
   const { status, body, ext = '', size = 0, start = 0, end = -1 } = found;
   const headers = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
+  // a stream that is not sent is let go of, or it holds its file or connection for ever
+  if (res.destroyed || JSON_KINDS.includes(kind) || (status !== 200 && status !== 206)) body?.destroy?.();
+  if (res.destroyed) return;
   const whole = (code, type, text) => { res.writeHead(code, { ...headers, 'content-type': type }); res.end(text); };
   if (JSON_KINDS.includes(kind)) return whole(status, 'application/json', JSON.stringify(status === 200 ? found.data : { error: found.error }));
   if (status === 416) { res.writeHead(416, { ...headers, 'content-range': `bytes */${size}` }); return res.end(); }

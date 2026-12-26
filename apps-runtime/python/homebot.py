@@ -154,6 +154,7 @@ def step(fn):
 
 def _hide_secrets(text):
     try:
+        record.load_saved()
         return record.hide(text)
     except Exception:
         return "The app failed, and its secrets file cannot be read."

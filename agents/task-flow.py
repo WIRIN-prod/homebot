@@ -70,9 +70,22 @@ def publish(name, report):
 
 @flow(name="homebot-task", log_prints=True, timeout_seconds=30 * 86400)  # a step may wait days for your answers
 def run(task: str, homebot: str, traceparent: str = ""):
-    key = Secret.load(f"homebot-run-{task.replace('_', '-')}").get()  # this run's own
-    started = {}
-    for s in call(homebot, key, "/task/order", {"task": task}, traceparent)["steps"]:
-        started[s["id"]] = step.submit(homebot, key, task, s["id"], s["name"], traceparent, wait_for=[started[a] for a in s["after"]])
-    for f in started.values():
-        f.result()
+    name = f"homebot-run-{task.replace('_', '-')}"
+    key = Secret.load(name).get()  # this run's own
+    try:
+        started = {}
+        for s in call(homebot, key, "/task/order", {"task": task}, traceparent)["steps"]:
+            started[s["id"]] = step.submit(homebot, key, task, s["id"], s["name"], traceparent, wait_for=[started[a] for a in s["after"]])
+        for f in started.values():
+            f.result()
+    finally:
+        forget(name, key)
+
+
+# the run is over, and apps in this worker can read blocks: its key goes, unless a later run has written its own
+def forget(name, key):
+    try:
+        if Secret.load(name).get() == key:
+            Secret.delete(name)
+    except Exception as e:
+        print(f"could not remove this run's key: {e}")

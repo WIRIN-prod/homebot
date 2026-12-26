@@ -47,7 +47,7 @@ export const leftOpen = (shut, interfaces) => hostAddresses(interfaces).some((a)
 export function homeAllowed(devices = [], { net = process.env.HOMEBOT_APP_NET || '10.213', interfaces = os.networkInterfaces } = {}) {
   if (!Array.isArray(devices) || devices.length > DEVICES) throw fail(400, `"devices" lists at most ${DEVICES} entries like {"address": "192.168.1.20", "port": 8123}.`);
   const never = new BlockList(), here = new Set(local(interfaces).map((a) => a.address)), ports = homebotPorts();
-  for (const [range, bits] of [['0.0.0.0', 8], ['127.0.0.0', 8], ['224.0.0.0', 3], [`${net}.0.0`, 16], [`${process.env.HOMEBOT_WORKSPACE_NET || '10.215'}.0.0`, 16]]) never.addSubnet(range, bits);
+  for (const [range, bits] of [['0.0.0.0', 8], ['127.0.0.0', 8], ['169.254.0.0', 16], ['168.63.129.16', 32], ['224.0.0.0', 3], [`${net}.0.0`, 16], [`${process.env.HOMEBOT_WORKSPACE_NET || '10.215'}.0.0`, 16]]) never.addSubnet(range, bits);
   for (const a of local(interfaces)) if (/^(docker|br-|veth)/.test(a.name)) never.addSubnet(a.address, Number(a.cidr.split('/')[1]));
   return devices.map((d) => {
     const { address, port } = d || {};

@@ -9,6 +9,7 @@ import { hider } from './hide.js';
 export const KEPT = 50, KEPT_ALL = 300; // per trigger (kind and name), and per app
 export const SILENT = 90_000; // a run that is going reports every 20 s; silent this long, it was cut off
 const STEPS = 50, TEXT = 2000, LOG = 4000, VALUE = 4000, ITEMS = 50, RECORD = 200_000;
+const BYTES = 20_000_000, BIG = 20_000; // the most an app's records take on disk; a record this large is counted at once
 const RUN = /^[A-Za-z0-9-]{1,64}$/, TRIGGERS = ['page', 'schedule', 'webhook', 'hand'], STATES = ['running', 'ok', 'failed'];
 
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 7)}… (cut)` : s);
@@ -55,11 +56,13 @@ const runOf = (file) => file.split('~')[3];
 function prune(dir) {
   const newest = filesIn(dir).sort((a, b) => startedOf(b).localeCompare(startedOf(a)));
   const counts = new Map();
-  let all = 0;
+  let all = 0, bytes = 0;
   for (const file of newest) {
     const trigger = file.slice(0, file.indexOf('~', file.indexOf('~') + 1));
     counts.set(trigger, (counts.get(trigger) || 0) + 1);
-    if (counts.get(trigger) > KEPT || ++all > KEPT_ALL) fs.rmSync(path.join(dir, file), { force: true });
+    let size = 0;
+    try { size = fs.statSync(path.join(dir, file)).size; } catch {}
+    if (counts.get(trigger) > KEPT || ++all > KEPT_ALL || (bytes += size) > BYTES) fs.rmSync(path.join(dir, file), { force: true });
   }
 }
 
@@ -69,11 +72,15 @@ export function unfit(graph, run) {
   if (!run.steps.length) return '';
   const path = graph.paths.find((p) => p.name === run.name);
   if (!path) return `${run.name} ran steps, but the canvas has no such trigger.`;
+  // the graph comes from the app's code: each node's way on is walked once, over a list per node
+  const next = new Map(), reached = new Map();
+  for (const e of path.edges) { if (!next.has(e.from)) next.set(e.from, []); next.get(e.from).push(e.to); }
   const reaches = (from, to) => {
-    const seen = new Set(), look = [from];
-    while (look.length) {
-      const at = look.pop();
-      for (const e of path.edges) if (e.from === at && !seen.has(e.to)) { seen.add(e.to); look.push(e.to); }
+    let seen = reached.get(from);
+    if (!seen) {
+      reached.set(from, seen = new Set());
+      const look = [from];
+      while (look.length) for (const on of next.get(look.pop()) || []) if (!seen.has(on)) { seen.add(on); look.push(on); }
     }
     return seen.has(to);
   };
@@ -94,6 +101,23 @@ export function createRuns({ now = Date.now } = {}) {
     if (r.status !== 'running' || now() - r.heard <= SILENT) return r;
     return { ...r, status: 'cut', steps: r.steps.map((s) => (s.status === 'running' ? { ...s, status: 'cut' } : s)) };
   };
+  // what a list shows of each file, so only a changed one is read and parsed again
+  const summaries = new Map();
+  const summary = (file) => {
+    let stat;
+    try { stat = fs.statSync(file); } catch { summaries.delete(file); return null; }
+    const stamp = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+    let kept = summaries.get(file);
+    if (kept?.stamp !== stamp) {
+      const r = readJson(file);
+      if (!r) return null;
+      const { run, trigger, name, version, status, started, ended, error, heard, steps } = r;
+      kept = { stamp, record: { run, trigger, name, version, status, started, ended, error, heard, steps: steps.map((s) => ({ status: s.status })) } };
+      summaries.set(file, kept);
+      if (summaries.size > 3000) summaries.delete(summaries.keys().next().value);
+    }
+    return kept.record;
+  };
   return {
     // the same report twice, or an older one, changes nothing
     save(dir, report, secrets = []) {
@@ -103,14 +127,15 @@ export function createRuns({ now = Date.now } = {}) {
       const hash = crypto.createHash('sha256').update(record.name).digest('hex').slice(0, 8);
       const file = old || `${record.trigger}~${hash}~${String(Math.floor(record.started)).padStart(15, '0')}~${record.run}.json`;
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(path.join(dir, `${file}.new`), JSON.stringify(record), { mode: 0o600 });
+      const body = JSON.stringify(record);
+      fs.writeFileSync(path.join(dir, `${file}.new`), body, { mode: 0o600 });
       fs.renameSync(path.join(dir, `${file}.new`), path.join(dir, file));
-      if (!old) prune(dir);
+      if (!old || body.length > BIG) prune(dir);
       return record;
     },
     // newest first, the steps only counted; `since` and `limit` are read off the file names, so older runs cost nothing
     list: (dir, { since = 0, limit = KEPT_ALL } = {}) => filesIn(dir).filter((f) => Number(startedOf(f)) >= since).sort((a, b) => startedOf(b).localeCompare(startedOf(a))).slice(0, limit)
-      .map((f) => readJson(path.join(dir, f))).filter(Boolean).map(closed)
+      .map((f) => summary(path.join(dir, f))).filter(Boolean).map(closed)
       .map(({ run, trigger, name, version, status, started, ended, error, steps }) => ({ run, trigger, name, version, status, started, ...(ended ? { ended } : {}), ...(error ? { error } : {}),
         steps: steps.length, failedSteps: steps.filter((s) => s.status === 'failed' || s.status === 'cut').length })),
     get(dir, run) {

@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 
 const TOKEN_MS = 60_000;
+const PER_SESSION = 20, TOKENS = 1000; // links under way at once; the oldest makes room
 const APP_COOKIE = (id) => `__Host-homebot_app_${id}`;
 
 const cookieOf = (headers, name) => (headers.cookie || '').split(';').map((s) => s.trim()).find((s) => s.startsWith(`${name}=`))?.slice(name.length + 1) || '';
@@ -28,7 +29,13 @@ const starting = () => {
 };
 const noApp = () => page(404, 'No such app', 'There is no app at this address.');
 
-export function createGate({ box, key, auth, may = async () => true, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', now = Date.now, hold = 2000 }) {
+export function createGate({ box, key, auth, may = async () => true, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', appDomain = process.env.HOMEBOT_APP_DOMAIN || '', now = Date.now, hold = 2000 }) {
+  // apps under a domain of their own share no cookie jar with Homebot: then only <app>.<domain> is an app's address
+  const apart = appDomain ? new URL(`https://${appDomain}`) : null;
+  const under = (a, b) => a === b || a.endsWith(`.${b}`);
+  if (apart && sites.split(/[\s,]+/).filter(Boolean).some((s) => under(new URL(s).hostname, apart.hostname) || under(apart.hostname, new URL(s).hostname))) {
+    throw new Error('HOMEBOT_APP_DOMAIN must not be a name Homebot itself answers on, nor one above or below it.');
+  }
   const secret = crypto.createHmac('sha256', key || '').update('app cookies').digest();
   const sign = (...parts) => crypto.createHmac('sha256', secret).update(parts.join('\n')).digest('base64url');
   const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -45,6 +52,11 @@ export function createGate({ box, key, auth, may = async () => true, sites = pro
   // the app an address belongs to: a port of the app's own, or <app>.<Homebot name>
   function appAt(host) {
     let at; try { at = new URL(`https://${host}`); } catch { return null; }
+    if (apart) {
+      const id = at.hostname.endsWith(`.${apart.hostname}`) ? at.hostname.slice(0, -apart.hostname.length - 1) : '';
+      const app = id && box.find({ id });
+      return app ? { app, by: 'name', home: new URL(sites.split(/[\s,]+/).filter(Boolean)[0]).origin } : null;
+    }
     const byPort = box.find({ port: Number(at.port || 443) });
     if (byPort) return { app: byPort, by: 'port', home: origin(at.hostname, homePort(at.hostname)) };
     const dot = at.hostname.indexOf('.');
@@ -103,8 +115,12 @@ export function createGate({ box, key, auth, may = async () => true, sites = pro
       if (!who) return page(401, 'Sign in required', 'Sign in to Homebot, then open the app again.');
       if (app.anyone !== true && !await may(who.id, app.id)) return noApp(); // not theirs: as if it were not there
       const home = new URL(`https://${headers['x-forwarded-host']}`);
-      const back = query.get('by') === 'port' ? origin(home.hostname, app.port) : origin(`${app.id}.${home.hostname}`, home.port);
-      for (const [t, e] of tokens) if (e.until < now()) tokens.delete(t);
+      const back = apart ? origin(`${app.id}.${apart.hostname}`, apart.port)
+        : query.get('by') === 'port' ? origin(home.hostname, app.port) : origin(`${app.id}.${home.hostname}`, home.port);
+      // kept in the order made, so the old ones are at the front
+      for (const [t, e] of tokens) { if (e.until >= now() && tokens.size < TOKENS) break; tokens.delete(t); }
+      const theirs = [...tokens].filter(([, e]) => e.sid === who.id);
+      for (const [t] of theirs.slice(0, Math.max(0, theirs.length - PER_SESSION + 1))) tokens.delete(t);
       const token = crypto.randomBytes(32).toString('base64url');
       tokens.set(token, { app: app.id, sid: who.id, exp: who.expires, until: now() + TOKEN_MS });
       return to(`${back}/_homebot/enter?${new URLSearchParams({ token, to: local(query.get('to')) })}`);

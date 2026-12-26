@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import uuid
+import urllib.request
 from urllib.parse import quote
 
 STEPS, TEXT, LOG, VALUE, ITEMS, WAITING = 50, 2000, 4000, 4000, 50, 200
@@ -30,6 +31,20 @@ def configure(read_file, data_dir):
     """homebot.py hands over how it reads app.json and the like, and the folder that is kept."""
     global _read, _outbox
     _read, _outbox = read_file, data_dir / ".homebot" / "outbox"
+
+
+def load_saved():
+    """Adds the values the app keeps in its Prefect Secret blocks, for a process that never loaded them itself."""
+    body = {"block_types": {"slug": {"any_": ["secret"]}}, "include_secrets": True, "limit": 200}
+    try:
+        asked = urllib.request.Request("http://127.0.0.1:4200/api/block_documents/filter", json.dumps(body).encode(), {"content-type": "application/json"})
+        with urllib.request.urlopen(asked, timeout=2) as answer:
+            for block in json.load(answer):
+                value = (block.get("data") or {}).get("value")
+                if isinstance(value, str):
+                    learned.add(value)
+    except Exception:
+        pass  # an app without flows has no Prefect
 
 
 def hiding():
