@@ -65,8 +65,10 @@ async function addStep(name, cwd, st, splitOf) {
   const label = stepLabel(st);
   let where;
   if (st.split && splitOf !== undefined) {
+    // tmux expands a format in -c against the current window, not the one being split: ask for that one's folder
+    const from = cwd || (await tmux('display-message', '-p', '-t', tgt(name, splitOf), '#{pane_current_path}')).replace(/\n$/, '');
     where = (await tmux('split-window', st.split === 'down' ? '-v' : '-h', '-P', '-F', '#{window_index}.#{pane_index}',
-      '-t', tgt(name, splitOf), '-c', cwd ? lit(cwd) : '#{pane_current_path}')).trim();
+      '-t', tgt(name, splitOf), '-c', lit(from))).trim();
   } else {
     where = (await tmux('new-window', '-P', '-F', '#{window_index}', '-t', `=${sess(name)}:`,
       ...(cwd ? ['-c', lit(cwd)] : []), ...(label ? ['-n', lit(label)] : []))).trim();

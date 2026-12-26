@@ -101,6 +101,11 @@ test('a watch link stays with the session it was made for', async () => {
 const odd = () => { const d = path.join(home, 'a#(touch ran)#{host}'); fs.mkdirSync(d, { recursive: true }); return d; };
 const nothingRan = async () => { await wait(500); assert.ok(![home, odd(), process.cwd()].some((d) => fs.existsSync(path.join(d, 'ran')))); };
 const cwds = (session) => T('list-panes', '-s', '-t', `=${session}`, '-F', '#{pane_current_path}').trim().split('\n');
+// a new pane reports the server's folder until its shell has changed into its own
+const settled = async (session, want) => {
+  for (let i = 0; i < 100 && cwds(session).join('\n') !== want.join('\n'); i++) await wait(50);
+  assert.deepEqual(cwds(session), want);
+};
 
 test('a # in a folder or window name is only a character', async () => {
   const dir = odd();
@@ -108,20 +113,32 @@ test('a # in a folder or window name is only a character', async () => {
   await api('/api/sessions/hash/windows', 'POST', { cwd: dir });
   await api('/api/windows/hash/0/split', 'POST', {});
   await api('/api/windows/hash/1/rename', 'POST', { to: '#(touch ran)' });
-  assert.deepEqual(cwds('hash'), [dir, dir, dir]);
+  await settled('hash', [dir, dir, dir]);
   assert.deepEqual(T('list-windows', '-t', '=hash', '-F', '#{window_name}').trim().split('\n'), ['#{host}', '#(touch ran)']);
 
   const pane = T('list-panes', '-t', '=hash', '-F', '#{pane_id}').split('\n')[0];
   const cli = spawnSync(process.execPath, ['bin/tmuxlab.mjs', 'split', '--cwd', dir], { env: { ...env, TMUX_PANE: pane } });
   assert.equal(cli.status, 0, String(cli.stderr));
-  assert.equal(T('display-message', '-p', '-t', String(cli.stdout).trim(), '#{pane_current_path}').trim(), dir);
+  const made = () => T('display-message', '-p', '-t', String(cli.stdout).trim(), '#{pane_current_path}').trim();
+  await until(() => made() === dir);
+  assert.equal(made(), dir);
 
   fs.writeFileSync(path.join(home, 'snapshot.json'), JSON.stringify({ boot: 'earlier', at: 1, sessions: [{ name: 'back', windows: [
     { index: 0, name: '#(touch ran)', panes: [{ cwd: dir, cmd: 'bash', tl: '' }, { cwd: dir, cmd: 'bash', tl: '' }] }] }] }));
   const { restore } = await import('../lib/restore.js');
   await restore({ run: false });
-  assert.deepEqual(cwds('back'), [dir, dir]);
+  await settled('back', [dir, dir]);
   await nothingRan();
+});
+
+test('a split starts in the folder of the window being split, not the current one', async () => {
+  const one = path.join(home, 'one'), two = path.join(home, 'two');
+  for (const d of [one, two]) fs.mkdirSync(d);
+  await api('/api/sessions', 'POST', { name: 'two', cwd: one });
+  await api('/api/sessions/two/windows', 'POST', { cwd: two }); // now the current window
+  await settled('two', [one, two]);
+  await api('/api/windows/two/0/split', 'POST', {});
+  await settled('two', [one, one, two]);
 });
 
 test('tabs and newlines in a folder name do not add panes', async () => {
@@ -129,6 +146,7 @@ test('tabs and newlines in a folder name do not add panes', async () => {
   fs.mkdirSync(dir);
   await api('/api/sessions', 'POST', { name: 'tabs', cwd: dir });
   const { listPanes } = await import('../lib/tmux.js');
+  await until(async () => (await listPanes()).some((r) => r.session_name === 'tabs' && r.pane_current_path === dir));
   const rows = await listPanes();
   assert.equal(rows.length, T('list-panes', '-a', '-F', 'p').trim().split('\n').length);
   assert.equal(rows.find((r) => r.session_name === 'tabs').pane_current_path, dir);
