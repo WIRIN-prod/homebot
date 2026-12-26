@@ -280,6 +280,77 @@ await check('the live view shows steps and the tickets inside as nodes; a node o
   await page.getByRole('button', { name: 'Back to the board' }).click();
 });
 
+await check('a ticket’s Changes reads the whole branch; on a stopped one, line comments go into Continue’s note and reach the next step', async () => {
+  const column = (await post('/agents/api/tasks')).board.columns.find((c) => c.role === 'work').id;
+  const made = (await post('/agents/api/tasks', { project: 'board', type: 'story', title: 'Read me back', column })).task;
+  const now = async () => (await post('/agents/api/tasks')).tasks.find((x) => x.id === made.id);
+  // the same sign-in, at a phone's size
+  const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark', storageState: await context.storageState() })).newPage();
+  phone.setDefaultTimeout(8000);
+  phone.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await page.goto(`${BASE}/?s=${made.id}`);
+    await page.locator('.ticket-questions').waitFor({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByRole('button', { name: 'Continue' }).waitFor();
+    const { cwd } = await now();
+    writeFileSync(`${cwd}/seen.txt`, 'first\nsecond\n');
+    for (const args of [['add', 'seen.txt'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seen']]) execFileSync('git', args, { cwd });
+    await phone.goto(`${BASE}/?tab=board&ticket=${made.id}`);
+    for (const [p, size, line] of [[page, 'desktop', 'first'], [phone, 'phone', 'second']]) {
+      const note = p.locator('#tk-note');
+      await note.fill('Mind the tests.');
+      await p.getByRole('button', { name: 'Changes', exact: true }).click();
+      const review = p.locator('.review');
+      assert.match(await review.getByRole('combobox', { name: 'What to review' }).innerText(), /Whole branch/);
+      await review.locator('.review-line', { hasText: line }).click();
+      for (const name of ['Commit all', 'Push', 'Open pull request']) assert.equal(await review.getByRole('button', { name }).count(), 0, name);
+      await review.getByRole('textbox', { name: 'Your comment on this line' }).fill(`rename the ${line} one`);
+      await review.getByRole('button', { name: 'Add', exact: true }).click();
+      await p.screenshot({ path: `${SHOTS}/ticket-changes-${size}.png` });
+      await review.getByRole('button', { name: 'Add 1 comment to the note' }).click();
+      await review.waitFor({ state: 'detached' });
+      assert.match(await note.inputValue(), new RegExp(`^Mind the tests\\.\n\nIn seen\\.txt line \\d: \`${line}\`\nrename the ${line} one$`));
+    }
+    // comments that do not fit are refused and kept, the note left as it was
+    await page.locator('#tk-note').fill('n'.repeat(3990));
+    await page.getByRole('button', { name: 'Changes', exact: true }).click();
+    const review = page.locator('.review');
+    await review.locator('.review-line', { hasText: 'first' }).click();
+    await review.getByRole('textbox', { name: 'Your comment on this line' }).fill('too much');
+    await review.getByRole('button', { name: 'Add', exact: true }).click();
+    await review.getByRole('button', { name: 'Add 1 comment to the note' }).click();
+    await review.getByText('The note holds 4,000 characters', { exact: false }).waitFor();
+    await review.locator('.review-comment', { hasText: 'too much' }).waitFor();
+    await page.keyboard.press('Escape');
+    await review.waitFor({ state: 'detached' });
+    assert.equal((await page.locator('#tk-note').inputValue()).length, 3990);
+    await page.locator('#tk-note').fill('In seen.txt line 1: rename the first one');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.locator('.ticket-questions').waitFor({ timeout: 15_000 });
+    // running again: only to read
+    await page.getByRole('button', { name: 'Changes', exact: true }).click();
+    await review.locator('.review-line', { hasText: 'first' }).waitFor();
+    assert.equal(await review.getByRole('button', { name: /Comment on/ }).count(), 0);
+    await page.keyboard.press('Escape');
+    await review.waitFor({ state: 'detached' });
+    await page.getByRole('group', { name: 'Live view of the run' }).getByRole('button', { name: /^Plan,/ }).click();
+    await page.getByRole('region', { name: 'Chat' }).getByText('The user says about this: In seen.txt line 1: rename the first one', { exact: false }).first().waitFor();
+    // a folder that is gone is said in words
+    await post(`/agents/api/tasks/${made.id}/stop`, {});
+    rmSync(cwd, { recursive: true, force: true });
+    await page.goto(`${BASE}/?s=${made.id}`);
+    await page.getByRole('button', { name: 'Changes', exact: true }).click();
+    await page.getByText('This ticket’s folder cannot be read.', { exact: false }).waitFor();
+  } finally {
+    await post(`/agents/api/tasks/${made.id}/stop`, {});
+    await post(`/agents/api/tasks/${made.id}/remove`, {});
+    await phone.context().close();
+    await page.goto(BASE);
+    await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  }
+});
+
 await check('a running epic with ten tickets inside shows what needs you and the live view without scrolling; a long description shows its first lines', async () => {
   const text = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of what done looks like.`).join('\n\n');
   const big = (await post('/agents/api/tasks', { project: 'board', type: 'epic', title: 'Ten at once', text })).task;

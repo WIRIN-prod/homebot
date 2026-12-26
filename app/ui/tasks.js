@@ -19,6 +19,8 @@ import StatusDot from './status-dot';
 import { when } from './apps';
 import { Preview } from './files';
 import MergeButton from './merge-pr';
+import ReviewSheet from './review';
+import { useGit } from './git-bar';
 import { useShowsAll } from './session-row';
 import { DOT, Field, NONE, Pick, Toggle, useTheme, WorkflowEditor } from './workflow-editor';
 import { AGENT_ICON } from './projects';
@@ -28,6 +30,7 @@ import Pipelines from './pipelines';
 import { mayLeave } from '../../lib/unsaved';
 import { MAX_ROUNDS, roundsNow, ticketGraph } from '../../lib/live';
 import { agentApi, PROVIDERS, movable } from '../../lib/chat';
+import { addNote, NOTE_MAX } from '../../lib/diff';
 import { useWhy } from './me';
 import { OwnCost } from './costs';
 
@@ -348,15 +351,25 @@ function Description({ text, started }) {
 }
 
 // it stopped: carry on where it was, with a word of advice if you like
-function Resume({ t, onSend }) {
+function Resume({ t, note, setNote, onSend }) {
   const why = (t.workflow?.nodes || []).filter((n) => t.steps?.[n.id]?.state === 'failed' && t.steps[n.id].line).map((n) => `${n.name}: ${t.steps[n.id].line}`);
-  const [note, setNote] = useState('');
   return <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3">
     <p className="text-sm">{t.line}</p>
     {why.map((w) => <p key={w} className="text-sm break-words text-destructive">{w}</p>)}
-    <Field id="tk-note" label="Anything it should know? (optional)"><Textarea id="tk-note" rows={2} maxLength={4000} value={note} onChange={(e) => setNote(e.target.value)}/></Field>
+    <Field id="tk-note" label="Anything it should know? (optional)"><Textarea id="tk-note" rows={2} maxLength={NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)}/></Field>
     <div><Button size="sm" onClick={() => onSend(note)}>Continue</Button></div>
   </div>;
+}
+
+// the ticket's branch against main, on the review sheet; mounted on the first press, and kept so typed comments stay
+function TicketChanges({ t, open, onClose, onComment }) {
+  const { info, error } = useGit(t.cwd, t.updated);
+  const no = useWhy('files');
+  if (info?.repo && !no) return <ReviewSheet ticket cwd={t.cwd} open={open} info={info} onClose={onClose} onComment={onComment}/>;
+  if (!open) return null;
+  const why = no || (info === undefined ? '' : error && !/does not exist/.test(error) ? error
+    : 'This ticket’s folder cannot be read. It may have been removed, or it is in a workspace you cannot open.');
+  return why ? <Problem>{why}</Problem> : <Rows n={1} className="h-8"/>;
 }
 
 function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSession, onAnswer, onChanged }) {
@@ -365,6 +378,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [sure, setSure] = useState(false);
+  const [note, setNote] = useState(''); // Continue's, which line comments are added to
+  const [changes, setChanges] = useState(); // undefined until first opened
   const load = useCallback(() => agentApi(`tasks/${id}`).then(setT, (e) => setError(e.message)), [id]);
   useEffect(() => { setT(null); setEdit(null); load(); const i = setInterval(load, 5000); return () => clearInterval(i); }, [load]);
   // a session that waits for you: the one asking for permission first, as that can be answered here
@@ -385,6 +400,13 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const parent = t.parent && tickets.find((x) => x.id === t.parent);
   const childTypes = board.types.filter((x) => x.parents.includes(t.type));
   const set = (k) => (v) => setEdit({ ...edit, [k]: v });
+  const resumable = t.state === 'failed' || t.state === 'stopped';
+  // says why when the comments do not fit, so the sheet keeps them
+  const addToNote = (text) => {
+    const next = addNote(note, text);
+    if (next.length > NOTE_MAX) return `The note holds ${NOTE_MAX.toLocaleString('en')} characters, and with these comments it would be ${next.length.toLocaleString('en')}. Shorten the note or remove a comment.`;
+    setNote(next);
+  };
   // tickets this run gave up on while it carries on with the others
   const lost = t.state === 'running' ? t.inside.filter((k) => k.work?.state === 'failed' && k.column !== done) : [];
   const reported = t.steps ? t.workflow.nodes.filter((n) => t.steps[n.id]?.notes || t.steps[n.id]?.rounds?.length) : [];
@@ -396,6 +418,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       {t.author === 'ai' && <Badge variant="outline"><Bot/>Added by the AI</Badge>}
       {['running', 'failed', 'stopped'].includes(t.state) && <Badge variant={t.state === 'failed' ? 'destructive' : 'secondary'}>{board.columns.find((c) => c.id === t.column)?.name} · {t.state}</Badge>}
       <span className="flex-1"/>
+      {t.branch && t.cwd && <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => setChanges(true)}>Changes</Button>}
       {t.pr && <a className="text-xs text-primary underline" href={t.pr} target="_blank" rel="noreferrer noopener">{t.merged ? 'Pull request (merged)' : 'Pull request'}</a>}
       {t.pr && !t.merged && t.cwd && <MergeButton cwd={t.cwd} pr={t.pr} onMerged={() => { onChanged('merge'); load(); }}/>}
       {!t.steps && firstWork && <div className="w-60 max-w-full"><Pick label="Workflow it runs" value={t.chosen || NONE} onChange={(w) => act('edit', { fields: { workflow: fromPick(w) } })} items={workflowItems(board, workflows, t.type)}/></div>}
@@ -436,7 +459,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
     {needy && !permit && <div className="ticket-needs flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm break-words">Needs you: {needy.live.line}</p><Button size="sm" onClick={() => onSession(needy.session)}>Open chat</Button></div>}
     {fixes.map((n) => { const s = t.steps[n.id]; return <div key={n.id} className="ticket-fix flex flex-wrap items-center gap-2 rounded-xl border p-3"><p className="min-w-0 flex-1 text-sm break-words">{t.workflow.nodes.find((x) => x.id === n.back)?.name} is fixing what {n.name} found, round {roundsNow(s)} of {MAX_ROUNDS}{s.live?.line ? ` · ${s.live.line}` : ''}</p><Button size="sm" className="max-md:h-11" onClick={() => onSession(s.session)}>Open chat</Button></div>; })}
     {gated.map((n) => <div key={n.id} className="ticket-gate flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm">{n.name} waits for your OK to start.</p><Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button></div>)}
-    {(t.state === 'failed' || t.state === 'stopped') && <Resume t={t} onSend={(note) => act('continue', { note })}/>}
+    {changes !== undefined && t.branch && t.cwd && <TicketChanges t={t} open={changes} onClose={() => setChanges(false)} onComment={resumable ? addToNote : undefined}/>}
+    {resumable && <Resume t={t} note={note} setNote={setNote} onSend={(note) => act('continue', { note }).then((ok) => ok && setNote(''))}/>}
     {lost.length > 0 && <p className="ticket-lost rounded-xl border border-l-2 border-l-destructive p-3 text-sm">Could not be built: {lost.map((k, i) => <span key={k.id}>{i > 0 && ', '}<button type="button" className="underline max-md:min-h-11 max-md:px-1" onClick={() => onOpen(k.id)}>#{k.n} {k.title}</button></span>)}</p>}
     <Problem>{error || t.error}</Problem>
     {(t.steps || t.children > 0) && <section className="ticket-run flex flex-col gap-2">

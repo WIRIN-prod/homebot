@@ -140,6 +140,16 @@ try {
     await review.waitFor({ state: 'detached' });
     assert.match(await box(page).inputValue(), /a\.txt line 1.*\nuse a better word/);
     await box(page).fill('');
+    // the chat's sheet still commits; undone after, for the checks that follow
+    for (const [key, value] of [['user.name', 't'], ['user.email', 't@example.invalid']]) git('config', key, value); // the server commits with the repository's own name
+    await page.locator('.chat-pane .git-bar').getByRole('button', { name: /uncommitted/ }).click();
+    await review.getByRole('textbox', { name: 'Commit message' }).fill('from the chat');
+    await review.getByRole('button', { name: 'Commit all' }).click();
+    await page.locator('.chat-pane .git-bar .git-changes', { hasText: 'Nothing uncommitted' }).waitFor();
+    assert.equal(git('log', '-1', '--format=%s'), 'from the chat');
+    git('reset', '-q', 'HEAD~1');
+    await page.keyboard.press('Escape');
+    await review.waitFor({ state: 'detached' });
   });
   await check('commands also work inside a chat', async () => {
     await page.locator('.chat-pane').getByRole('textbox', { name: 'Message' }).fill('/mcp');
