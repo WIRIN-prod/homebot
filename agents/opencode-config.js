@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { applyEdits, createScanner, findNodeAtLocation, modify, parse, parseTree, printParseErrorCode } from 'jsonc-parser';
 import { z } from 'zod';
-import { fail } from './check.js';
+import { fail, inside } from './check.js';
 
 export const MASK = '••••••••';
 const PARSE = { allowTrailingComma: true };
@@ -21,20 +21,23 @@ const checker = z.fromJSONSchema(local(SCHEMA));
 // ---- what counts as a secret ----
 const SECRET_NAME = /key|token|secret|passw|passphrase|^auth$|authorization|credential|cookie/i;
 const SECRET_MAPS = /^(headers|env|environment)$/i; // every value in these
-const KEYLIKE = /\b(?:sk|pk|rk|gsk|xai|ghp|gho|github_pat)[-_][\w-]*?[A-Za-z0-9]{16,}|\bAIza[\w-]{20,}|\bBearer\s+[\w.=-]{8,}/;
+const KEYLIKE = /\b(?:sk|pk|rk|gsk|xai|ghp|gho|github_pat)[-_][\w-]{0,200}?[A-Za-z0-9]{16}|\bAIza[\w-]{20,}|\bBearer\s+[\w.=-]{8,}/;
 const URL_USER = /^([a-z][\w+.-]*:\/\/)[^/?#\s]*@/i;
-const URL_QUERY = /([?&#;][^=&#\s]*(?:key|token|secret|passw|auth|sig|credential)[^=&#\s]*=)[^&#\s]+/gi;
+// linear: each name is matched once and tested after; a value runs on over ; and ? until the next name=
+const URL_QUERY = /([?&#;][^?&#;=\s]*=)([^&#;?\s]*(?:[;?](?![^?&#;=\s]*=)[^&#;?\s]*)*)/g;
+const QUERY_NAME = /key|token|secret|passw|auth|sig|credential/i;
 const FLAG = /^-.*(key|token|secret|passw|auth|header|cookie|credential)/i;
-const ASSIGNED = /^([\w-]*(?:authorization|key|token|secret|passw|cookie)[\w-]*\s*[:=]\s*)(.+)$/i;
+const ASSIGNED = /^([\w-]+)(\s*[:=]\s*)(.+)$/;
+const ASSIGNED_NAME = /authorization|key|token|secret|passw|cookie/i;
 // under these the property names are the user's own, so a provider called "key-gateway" is not a secret
 const NAMED = /^(providers?|mcp|mcp\.servers|agents?|commands?|.*\.models)$/;
-const onlyReferences = (v) => /^\s*(bearer|basic|token)?\s*$/i.test(v.replace(/\{(env|file):[^}]*\}/g, ''));
+const onlyReferences = (v) => /^\s*(?:(?:bearer|basic|token)\s*)?$/i.test(v.replace(/\{(env|file):[^{}]*\}/g, ''));
 
 export function hidden(value, secret, previous) {
   if (!value || onlyReferences(value)) return value;
   if (secret || KEYLIKE.test(value) || (previous !== undefined && FLAG.test(previous) && !previous.includes('='))) return MASK;
-  let out = value.replace(URL_USER, `$1${MASK}@`).replace(URL_QUERY, `$1${MASK}`);
-  if (previous !== undefined) out = out.replace(ASSIGNED, (all, name, rest) => (onlyReferences(rest) ? all : name + MASK));
+  let out = value.replace(URL_USER, `$1${MASK}@`).replace(URL_QUERY, (all, name, given) => (given && QUERY_NAME.test(name) ? name + MASK : all));
+  if (previous !== undefined) out = out.replace(ASSIGNED, (all, name, is, rest) => (!ASSIGNED_NAME.test(name) || onlyReferences(rest) ? all : name + is + MASK));
   return out;
 }
 
@@ -95,7 +98,7 @@ export function mask(text) {
     }
   }
   for (const c of comments(text)) {
-    const risky = broken || KEYLIKE.test(c.text) || /:\/\/[^\s/]*@/.test(c.text) || /(key|token|secret|passw|auth|cookie|credential)[\w-]*["']?\s*[:=]/i.test(c.text)
+    const risky = broken || KEYLIKE.test(c.text) || /:\/\/[^\s/]*@/.test(c.text) || /(key|token|secret|passw|auth|cookie|credential)[\w-]{0,80}["']?\s{0,80}[:=]/i.test(c.text)
       || maps.some((m) => c.offset > m.offset && c.offset < m.offset + m.length) || real.some((v) => v.length >= 6 && c.text.includes(v));
     if (risky) changes.push({ offset: c.offset, length: c.length, with: stand(c) });
   }
@@ -207,6 +210,16 @@ const real = (file) => {
   catch { try { return path.resolve(path.dirname(file), fs.readlinkSync(file)); } catch { return file; } } // a link to a file not yet written
 };
 const contents = (file) => { try { return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { if (e.code === 'ENOENT') return null; throw fail(500, `${file} cannot be read (${e.code}).`); } };
+const MOST = 1 << 20; // of a config file
+// a project's file may be a link, as long as it stays in the project; only a plain file of a sensible size is read
+function guarded(scope, file) {
+  const target = real(file);
+  const found = fs.statSync(target, { throwIfNoEntry: false });
+  if (!found) return null;
+  if (scope && !inside(String(scope), target)) throw fail(409, `${file} is a link to a file outside the project. Edit it where it points.`);
+  if (!found.isFile() || found.size > MOST) throw fail(409, `${file} is not a plain file of at most 1 MB, so it is not read.`);
+  return contents(target);
+}
 const formatting = (text) => ({ formattingOptions: { insertSpaces: !/^\t/m.test(text), tabSize: 2, eol: text.includes('\r\n') ? '\r\n' : '\n' } });
 const values = (text) => (text?.trim() && !read(text).errors.length ? parse(text, [], PARSE) : {});
 const revisionOf = (text) => (text === null ? 'new' : crypto.createHash('sha256').update(text).digest('hex'));
@@ -247,15 +260,16 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
 
   function show(scope, folders = []) {
     const { file, places } = locate(scope, folders);
-    const text = contents(real(file));
+    const text = guarded(scope, file);
     const wrong = text === null ? '' : problem(text);
     return { file, others: others(scope, file, places), exists: text !== null, text: text === null ? '' : mask(text), revision: revisionOf(text), undo: undoable(real(file), text),
       problem: wrong, warnings: text === null || wrong ? [] : deprecated(parse(text, [], PARSE)) };
   }
 
   // no await from reading to renaming, so two saves cannot cross
-  function write(file, text, current) {
+  function write(file, text, current, scope) {
     const target = real(file);
+    if (scope && !inside(String(scope), target)) throw fail(409, `${file} is a link to a file outside the project. Edit it where it points.`);
     const wrong = problem(text);
     if (wrong) throw fail(400, wrong);
     fs.mkdirSync(backups, { recursive: true, mode: 0o700 });
@@ -279,7 +293,7 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
   // the file as it is, if it is still the one that was shown
   function opened(scope, revision, folders) {
     const { file } = locate(scope, folders);
-    const current = contents(real(file));
+    const current = guarded(scope, file);
     if (revision !== revisionOf(current)) throw fail(409, `${file} changed since it was opened. Open it again.`);
     return { file, current };
   }
@@ -297,20 +311,20 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
       if (typeof text !== 'string') throw fail(400, 'Bad request.');
       const { file, current } = opened(scope, revision, folders);
       const next = unmask(text, current || '');
-      write(file, next, current);
+      write(file, next, current, scope);
       return saved(scope, folders, current, next);
     },
     undo(scope, revision, folders = []) {
       const { file, current } = opened(scope, revision, folders);
       if (!undoable(real(file), current)) throw fail(409, 'There is nothing to undo: nothing was saved here, or the file was changed elsewhere since.');
-      const before = contents(backupOf(real(file)));
-      write(file, before, current);
+      const before = contents(backupOf(real(file))); // kept by this service, not the project
+      write(file, before, current, scope);
       return saved(scope, folders, current, before);
     },
     // what would be wrong with saving this text; nothing is written
     check(scope, text, folders = []) {
       if (typeof text !== 'string') throw fail(400, 'Bad request.');
-      const current = contents(real(locate(scope, folders).file));
+      const current = guarded(scope, locate(scope, folders).file);
       let whole = text;
       if (!read(text).errors.length) try { whole = unmask(text, current || ''); } catch (e) { return { problems: [e.message], revision: revisionOf(current) }; }
       return { problems: problems(whole), revision: revisionOf(current) };
@@ -329,21 +343,21 @@ export function createOpencodeConfig({ home = os.homedir(), env = process.env, b
     },
     // what the files say, secrets included: for this service's own use, never for an answer
     values(scope, folders = []) {
-      return values(contents(real(locate(scope, folders).file)));
+      return values(guarded(scope, locate(scope, folders).file));
     },
     // settings, for the forms: [path, value] pairs written together; no value removes one
     editMany(scope, changes, folders = []) {
       const fits = ([at]) => Array.isArray(at) && at.length && at.every((p) => typeof p === 'string' || Number.isInteger(p));
       if (!changes.every(fits)) throw fail(400, 'Bad request.');
       const { file } = locate(scope, folders);
-      const current = contents(real(file));
+      const current = guarded(scope, file);
       let text = current?.trim() ? current : '{}\n';
       if (read(text).errors.length) throw fail(409, `${file} is broken, so it was not changed. ${problem(text)}`);
       for (const [at, value] of changes) {
         try { text = value === undefined ? without(text, at) : applyEdits(text, modify(text, at, value, formatting(text))); }
         catch { throw fail(400, `${at.join('.')} cannot be set in this file.`); }
       }
-      write(file, unmask(text, current || ''), current);
+      write(file, unmask(text, current || ''), current, scope);
       return show(scope, folders);
     },
     edit(scope, at, value, folders = []) { return this.editMany(scope, [[at, value]], folders); },

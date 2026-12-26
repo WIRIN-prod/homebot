@@ -5,7 +5,8 @@ import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { appPorts } from '../agents/app-box.js';
 
-export function appSites(homebot, ports) {
+export function appSites(homebot, ports, domain = '') {
+  if (domain) { const at = new URL(`https://${domain}`); return `https://*.${at.hostname}:${at.port || 443}`; }
   const sites = [];
   for (const url of homebot.split(/[\s,]+/).filter(Boolean).map((s) => new URL(s))) {
     const host = url.hostname;
@@ -16,5 +17,5 @@ export function appSites(homebot, ports) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  console.log(`HOMEBOT_APP_SITES=${appSites(process.env.HOMEBOT_SITES || 'https://homebot.local:18443', appPorts())}`);
+  console.log(`HOMEBOT_APP_SITES=${appSites(process.env.HOMEBOT_SITES || 'https://homebot.local:18443', appPorts(), process.env.HOMEBOT_APP_DOMAIN)}`);
 }

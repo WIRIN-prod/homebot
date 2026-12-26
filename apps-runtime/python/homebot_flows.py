@@ -4,16 +4,21 @@ The runner starts this beside the page when app.json says "flows". app.json and 
 they change, so a new schedule, setting or secret needs no restart.
 """
 import asyncio
+import base64
 import fcntl
 import hashlib
+import hmac
 import importlib
 import inspect
 import json
 import os
+import re
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,6 +42,7 @@ os.environ.update(
 )
 
 import httpx  # noqa: E402
+from cryptography.fernet import Fernet  # noqa: E402  (as Prefect encrypts its blocks)
 from prefect._vendor.croniter import croniter  # noqa: E402  (what Prefect reads a schedule with)
 
 import homebot  # noqa: E402
@@ -81,6 +87,34 @@ def manifest():
     return m
 
 
+def encryption_key():
+    """The key of the app's secrets in Prefect, made from one that is not in the data folder. None without one."""
+    key = homebot._read("control.json").get("key")
+    return base64.urlsafe_b64encode(hmac.new(key.encode(), b"prefect", hashlib.sha256).digest()).decode() if key else None
+
+
+def seal(database, key):
+    """Blocks written under the key Prefect kept beside them are encrypted again with ours, and that key is removed."""
+    if not database.exists():
+        return
+    db = sqlite3.connect(database)
+    try:
+        with db:  # all of it, or none
+            kept = db.execute("select value from configuration where key = 'ENCRYPTION_KEY'").fetchone()
+            if not kept:
+                return
+            old, new = Fernet(json.loads(kept[0])["fernet_key"]), Fernet(key)
+            for block, data in db.execute("select id, data from block_document").fetchall():
+                value = json.loads(data)
+                if isinstance(value, str):
+                    value = new.encrypt(old.decrypt(value.encode())).decode()
+                    db.execute("update block_document set data = ? where id = ?", (json.dumps(value), block))
+            db.execute("delete from configuration where key = 'ENCRYPTION_KEY'")
+        db.execute("vacuum")  # so the old key is not left in a free page
+    finally:
+        db.close()
+
+
 def sync_secrets():
     """A value typed in Homebot goes into the app's own Prefect once. What the app saves later stays until another is typed."""
     from prefect.blocks.system import Secret
@@ -88,9 +122,11 @@ def sync_secrets():
     record = DATA / "seeded.json"
     seeded = json.loads(record.read_text()) if record.exists() else {}
     typed = {n: v for n, v in homebot._read("secrets.json").items() if isinstance(v, str) and v}
-    now = {n: hashlib.sha256(v.encode()).hexdigest() for n, v in typed.items()}
+    key = (encryption_key() or "").encode()
+    now = {n: hmac.new(key, v.encode(), hashlib.sha256).hexdigest() for n, v in typed.items()}
     for name, value in typed.items():
-        if seeded.get(name) != now[name]:
+        # an unkeyed digest is one written before: the same value is not typed anew, so what the app saved since stays
+        if seeded.get(name) not in (now[name], hashlib.sha256(value.encode()).hexdigest()):
             Secret(value=value).save(name, overwrite=True)
     for name in seeded.keys() - typed.keys():
         r = httpx.get(f"{API}/block_types/slug/secret/block_documents/name/{name}", timeout=30)
@@ -249,6 +285,18 @@ def busy():
     return {"busy": bool(going or api("POST", "/flow_runs/filter", {"flow_runs": due, "limit": 1}))}
 
 
+def refused(headers, open_to_all):
+    """Why a request to port 8001 is not taken, or None. Homebot and the app's backend hold the app's key."""
+    # an address, never a name: a web page cannot point a name of its own at this container
+    if not re.fullmatch(r"(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?", headers.get("host", "")):
+        return "Refused."
+    if open_to_all:
+        return None
+    key = homebot._read("control.json").get("key")
+    given = headers.get("authorization", "").encode()
+    return None if key and hmac.compare_digest(given, f"Bearer {key}".encode()) else "Refused: this needs the app's key."
+
+
 class Control(BaseHTTPRequestHandler):
     def answer(self, status, body):
         data = json.dumps(body).encode()
@@ -262,8 +310,14 @@ class Control(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         parts = url.path.strip("/").split("/")
-        raw = self.rfile.read(int(self.headers.get("content-length") or 0))
         try:
+            why = refused(self.headers, method == "GET" and parts == ["health"])
+            if why:
+                return self.answer(403, {"error": why})
+            length = int(self.headers.get("content-length") or 0)
+            if not 0 <= length <= homebot.BODY:
+                return self.answer(413, {"error": "The request is larger than 10 MB."})
+            raw = self.rfile.read(length)
             if method == "GET" and parts == ["health"]:
                 return self.answer(503 if state == "starting" else 200, {"state": state, "flows": sorted(flows)})
             if state != "ready":
@@ -275,7 +329,7 @@ class Control(BaseHTTPRequestHandler):
             if method == "GET" and parts == ["failed"]:
                 return self.answer(200, failed(float(query.get("since", 0))))
             if method == "GET" and parts[0] == "runs" and len(parts) == 2:
-                return self.answer(200, brief(api("GET", f"/flow_runs/{parts[1]}")))
+                return self.answer(200, brief(api("GET", f"/flow_runs/{uuid.UUID(parts[1])}")))
             if method == "POST" and parts == ["hook"]:
                 return self.answer(*hook(raw.decode("utf-8", "replace")))
             if method == "POST" and parts[0] == "run" and len(parts) == 2:
@@ -314,7 +368,12 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = "starting"
 
-    server = subprocess.Popen(["prefect", "server", "start", "--host", "127.0.0.1", "--port", "4200"], stdout=subprocess.DEVNULL)
+    env = dict(os.environ)
+    sealed = encryption_key()
+    if sealed:
+        seal(DATA / "prefect" / "prefect.db", sealed)
+        env["PREFECT_SERVER_ENCRYPTION_KEY"] = sealed
+    server = subprocess.Popen(["prefect", "server", "start", "--host", "127.0.0.1", "--port", "4200"], stdout=subprocess.DEVNULL, env=env)
     try:
         while True:
             if server.poll() is not None:

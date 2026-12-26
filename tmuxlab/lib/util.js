@@ -11,6 +11,8 @@ fs.mkdirSync(CONF, { recursive: true, mode: 0o700 });
 export const httpErr = (code, msg) => Object.assign(new Error(msg), { code });
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const NAME_RE = /^[\w.-]{1,64}$/;
+// tmux expands #{...} and #(command) in start folders and window names: ## is a plain #
+export const lit = (s) => String(s).replaceAll('#', '##');
 
 export function resolveCwd(p) {
   const d = !p ? os.homedir() : p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p;

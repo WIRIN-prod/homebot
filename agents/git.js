@@ -1,20 +1,26 @@
 // What git says about a session's folder, and the one thing Homebot changes there: the branch.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fail } from './check.js';
+import { gitEnv, safeGit } from '../tmuxlab/lib/git-safe.js';
+import { environ, fail } from './check.js';
 
 const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
-  execFile(command, args, { maxBuffer: 4_000_000, timeout: 15_000, ...options },
+  execFile(command, args, { maxBuffer: 4_000_000, timeout: 15_000, env: environ(), ...options },
     (error, out, err) => (error ? reject(new Error(String(err || error.message).trim())) : resolve(out)));
 });
-// a repository's own settings must not make reading it (or switching) run a program, or hide its new files
-const SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', '-c', 'status.showUntrackedFiles=normal'];
-const git = (cwd, ...args) => exec('git', ['-C', cwd, ...SAFE, ...args]);
+// how every git call here reads a repository (git-safe.js keeps it from running what that repository's config names)
+const SAFE = ['-c', 'core.quotePath=false', '-c', 'status.showUntrackedFiles=normal'];
+const run = async (cwd, args, { env, ...options } = {}) => {
+  const safe = await safeGit(cwd, [...SAFE, ...args], env || environ());
+  return exec('git', ['-C', cwd, ...safe.args], { ...options, env: safe.env });
+};
+const git = (cwd, ...args) => run(cwd, args);
 // rewriting a branch or a working folder can take a while
-const slow = (cwd, ...args) => exec('git', ['-C', cwd, ...SAFE, ...args], { timeout: 120_000 });
+const slow = (cwd, ...args) => run(cwd, args, { timeout: 120_000 });
 // talking to a remote can take a while, and must fail rather than wait for a password nobody can type
-const remote = (cwd, ...args) => exec('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args], { timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+const remote = (cwd, ...args) => run(cwd, args, { timeout: 60_000, env: { ...environ(), GIT_TERMINAL_PROMPT: '0' } });
 const maybe = (cwd, ...args) => git(cwd, ...args).catch(() => '');
 const lines = (text) => text.split('\n').filter(Boolean);
 
@@ -69,12 +75,14 @@ export async function switchBranch(cwd, branch) {
 }
 
 // gh with its arguments, never through a shell; it must fail rather than ask anything
-const ghRun = (cwd, args, timeout = 30_000) => exec('gh', args, { cwd, timeout, env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
+// gh runs git itself, so it gets the same settings
+const ghEnv = (cwd) => gitEnv(cwd, { ...environ(), GH_PROMPT_DISABLED: '1' });
+const ghRun = async (cwd, args, timeout = 30_000) => exec('gh', args, { cwd, timeout, env: await ghEnv(cwd) });
 // which: a pull request's link or number; none means the current branch's
 const PR_RE = /^(?:\d{1,7}|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d{1,7})$/;
 const which = (pr) => { if (pr && !PR_RE.test(String(pr))) throw fail(400, 'Bad pull request.'); return pr ? [String(pr)] : []; };
 export async function pullRequest(cwd, pr = '', run = ghRun) {
-  try { return JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,title,state,url,baseRefName'])); } catch { return null; } // none, no GitHub, or gh not signed in
+  try { return JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,title,state,url,baseRefName,headRefName,isCrossRepository'])); } catch { return null; } // none, no GitHub, or gh not signed in
 }
 
 // null when they cannot be read (no GitHub, gh not signed in), which is not the same as none
@@ -89,6 +97,11 @@ export async function prDetail(cwd, pr = '', run = ghRun) {
   try { got = JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,title,url,state,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision'])); }
   catch (e) { throw e.status ? e : fail(404, e.message.slice(0, 600) || 'No pull request.'); }
   const slug = got.url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\//)[1];
+  // a link can name any repository the token reaches: only the folder's own, or the one it is a fork of, is served
+  if (/^https:/.test(pr)) {
+    const own = await Promise.all(['origin', 'upstream'].map(async (name) => githubRepo(await maybe(cwd, 'remote', 'get-url', name)).toLowerCase()));
+    if (!own.includes(`https://github.com/${slug}`.toLowerCase())) throw fail(403, 'That pull request belongs to another repository than this folder’s.');
+  }
   let repo = {};
   try { repo = JSON.parse(await run(cwd, ['repo', 'view', slug, '--json', 'squashMergeAllowed,rebaseMergeAllowed,mergeCommitAllowed,deleteBranchOnMerge'])); } catch {}
   const checks = { passed: 0, failed: 0, pending: 0 };
@@ -109,11 +122,12 @@ export async function prDetail(cwd, pr = '', run = ghRun) {
 const blocked = { BEHIND: 'The branch is behind its target.', BLOCKED: 'The target branch\'s rules block it (reviews or required checks).', DIRTY: 'It has conflicts with its target.', DRAFT: 'It is a draft.', UNSTABLE: 'Some checks are failing.', HAS_HOOKS: '' };
 
 // GitHub decides; what it says when it refuses is passed on as it is
-export async function mergePullRequest(cwd, { pr = '', method = 'squash', deleteBranch = false, sha = '' } = {}, run = ghRun) {
+export async function mergePullRequest(cwd, { pr = '', method = 'squash', deleteBranch = false, sha = '', base = '' } = {}, run = ghRun) {
   const found = await prDetail(cwd, pr, run);
   if (found.state !== 'OPEN') throw fail(409, `This pull request is ${found.state.toLowerCase()}.`);
   if (!found.methods.includes(method)) throw fail(400, `This repository does not allow ${method} merges.`);
   if (sha && !/^[0-9a-f]{40}$/.test(sha)) throw fail(400, 'Bad commit.');
+  if (base && base !== found.base) throw fail(409, `This pull request now goes into ${found.base}, not ${base}. Look again, then merge.`);
   // the commit you saw: if the branch moved on since, GitHub refuses
   try { await run(cwd, ['pr', 'merge', found.url, `--${method}`, ...(sha ? ['--match-head-commit', sha] : [])], 60_000); } catch (e) { throw refused(e); }
   // the branch on GitHub only: gh's own --delete-branch would also switch this folder's branch
@@ -125,12 +139,17 @@ export async function mergePullRequest(cwd, { pr = '', method = 'squash', delete
 const refused = (e) => fail(409, e.message.slice(0, 600));
 
 // the current branch to origin: never forced, so a remote that moved on says no
-export async function pushBranch(cwd) {
+export async function pushBranch(cwd, confirmed) {
   const found = await repo(cwd);
   if (!found.repo) throw fail(400, 'This folder is not a git repository.');
   if (found.detached) throw fail(400, 'Switch to a branch first.');
   if (!lines(await maybe(cwd, 'remote')).includes('origin')) throw fail(400, 'This folder has no remote called origin to push to.');
-  try { await remote(cwd, 'push', ...(found.upstream ? [] : ['-u', 'origin', found.branch])); } catch (e) { throw refused(e); }
+  const set = async (key) => (await maybe(cwd, 'config', '--get', key)).trim();
+  const to = await set(`branch.${found.branch}.pushRemote`) || await set('remote.pushDefault') || await set(`branch.${found.branch}.remote`) || 'origin';
+  // the full name on both sides: no branch name can then read as an instruction to force
+  const ref = (await git(cwd, 'symbolic-ref', 'HEAD')).trim();
+  if (confirmed !== undefined && ref !== `refs/heads/${confirmed}`) throw fail(409, `The folder is now on ${ref.replace('refs/heads/', '')}, not the branch you confirmed. Look again, then push.`);
+  try { await remote(cwd, 'push', ...(found.upstream ? [] : ['-u']), '--', to, `${ref}:${ref}`); } catch (e) { throw refused(e); }
 }
 
 // only when it is a straight catch-up; anything else is for you to decide
@@ -143,41 +162,65 @@ export async function pullBranch(cwd) {
 // ---- reviewing and committing what changed
 
 const MAX_DIFF = 400_000;
-// git exits 1 for "there are differences" with --no-index, so the output counts either way
-const keep = (cwd, args) => new Promise((resolve) => execFile('git', ['-C', cwd, ...SAFE, ...args],
-  { maxBuffer: 8_000_000, timeout: 15_000 }, (_e, out) => resolve(out || '')));
+// the output even when git stopped short, and whether it did
+const keep = async (cwd, args) => {
+  const safe = await safeGit(cwd, [...SAFE, ...args], environ());
+  return new Promise((resolve) => execFile('git', ['-C', cwd, ...safe.args], { env: safe.env, maxBuffer: 8_000_000, timeout: 15_000 }, (error, out) => resolve({ out: out || '', failed: !!error })));
+};
 
+// what a commit would be compared with: the empty tree before the first one
+const headOf = async (cwd) => (await maybe(cwd, 'rev-parse', '--verify', '--quiet', 'HEAD')).trim() || '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+// the tree Commit all would commit now, made in a copy of the index so that looking stages nothing
+async function snapshot(cwd) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homebot-index-'));
+  try {
+    const real = await gitPath(cwd, 'index'), index = path.join(dir, 'index');
+    // with its own time, or git would take a file written just after it for unchanged
+    if (fs.existsSync(real)) { const { atime, mtime } = fs.statSync(real); fs.copyFileSync(real, index); fs.utimesSync(index, atime, mtime); }
+    const env = { ...environ(), GIT_INDEX_FILE: index };
+    await run(cwd, ['add', '-A'], { env, timeout: 120_000 });
+    return (await run(cwd, ['write-tree'], { env })).trim();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+const SHOWN = ['--no-color', '--src-prefix=a/', '--dst-prefix=b/'];
 // source: 'uncommitted' (with new files), 'branch' (everything since the main branch) or 'commit' (one, by hash)
+// uncommitted also says every changed file (the text may be cut short) and the state to send with the commit
 export async function diffOf(cwd, source = 'uncommitted', sha = '') {
   const found = await repo(cwd);
   if (!found.repo) throw fail(400, 'This folder is not a git repository.');
-  let text = '';
+  let got, more = {};
   if (source === 'uncommitted') {
-    text = await keep(cwd, ['diff', 'HEAD', '--no-color']);
-    for (const f of lines(await maybe(cwd, 'ls-files', '--others', '--exclude-standard')).slice(0, 30)) text += await keep(cwd, ['diff', '--no-index', '--no-color', '--', '/dev/null', f]);
+    const head = await headOf(cwd), tree = await snapshot(cwd);
+    got = await keep(cwd, ['diff', ...SHOWN, head, tree]);
+    more = { files: (await git(cwd, 'diff', '--name-only', '-z', head, tree)).split('\0').filter(Boolean), state: `${head}:${tree}` };
   } else if (source === 'branch') {
-    text = await keep(cwd, ['diff', '--no-color', `${await baseOf(cwd, found.main)}...HEAD`]);
+    got = await keep(cwd, ['diff', ...SHOWN, `${await baseOf(cwd, found.main)}...HEAD`]);
   } else if (source === 'commit') {
     if (!/^[0-9a-f]{4,40}$/.test(sha)) throw fail(400, 'Bad commit.');
-    text = await keep(cwd, ['show', '--no-color', '--format=', sha]);
+    got = await keep(cwd, ['show', ...SHOWN, '--format=', sha]);
   } else throw fail(400, 'Bad source.');
-  return { diff: text.length > MAX_DIFF ? `${text.slice(0, MAX_DIFF)}\n… (cut)` : text, cut: text.length > MAX_DIFF };
+  const long = got.out.length > MAX_DIFF;
+  return { diff: long ? `${got.out.slice(0, MAX_DIFF)}\n… (cut)` : got.out, cut: long || got.failed, ...more };
 }
 
-export async function commitAll(cwd, message) {
+// reviewed: the state diffOf gave; the commit is refused when the folder has changed since
+export async function commitAll(cwd, message, reviewed) {
   const found = await repo(cwd);
   if (!found.repo) throw fail(400, 'This folder is not a git repository.');
   if (typeof message !== 'string' || !message.trim() || message.length > 4000) throw fail(400, 'Write a commit message.');
   if (!found.dirty) throw fail(400, 'Nothing to commit.');
-  try { await git(cwd, 'add', '-A'); await git(cwd, 'commit', '-m', message.trim()); } catch (e) { throw refused(e); }
+  try { await slow(cwd, 'add', '-A'); } catch (e) { throw refused(e); }
+  // compared after staging: what is in the index is what gets committed, whatever is written meanwhile
+  if (reviewed !== undefined && reviewed !== `${await headOf(cwd)}:${(await git(cwd, 'write-tree')).trim()}`) throw fail(409, 'The files changed after you reviewed them. Look again, then commit.');
+  try { await git(cwd, 'commit', '-m', message.trim()); } catch (e) { throw refused(e); }
 }
 
 // a one-line message from the changes: the model when it answers, else a plain count
-export async function suggestMessage(cwd, ask) {
-  const found = await repo(cwd);
+export async function suggestMessage(cwd, ask, on = { repo, diffOf }) { // `on`: where the folder is, when not on this server
+  const found = await on.repo(cwd);
   if (!found.repo || !found.dirty) throw fail(400, 'Nothing to commit.');
-  const { diff } = await diffOf(cwd, 'uncommitted');
-  const files = [...diff.matchAll(/^diff --git a\/(.+?) b\//gm)].map((m) => m[1]);
+  const { diff, files = [] } = await on.diffOf(cwd, 'uncommitted');
   const plain = `Update ${files.length || found.dirty} file${(files.length || found.dirty) === 1 ? '' : 's'}`;
   try {
     const said = (await ask(`Write one git commit message line, imperative mood, at most 70 characters, no quotes, for this change:\n\n${diff.slice(0, 12_000)}`, { model: 'haiku', timeout: 45_000 })).trim().split('\n')[0].replace(/^["'`]+|["'`]+$/g, '');
@@ -185,9 +228,9 @@ export async function suggestMessage(cwd, ask) {
   } catch (e) { if (e.setup) throw e; return plain; } // with neither agent set up, say what to do
 }
 
-export async function createPullRequest(cwd) {
-  await pushBranch(cwd);
-  try { return (await exec('gh', ['pr', 'create', '--fill'], { cwd, timeout: 60_000, env: { ...process.env, GH_PROMPT_DISABLED: '1' } })).trim().split('\n').pop(); }
+export async function createPullRequest(cwd, branch) {
+  await pushBranch(cwd, branch);
+  try { return (await ghRun(cwd, ['pr', 'create', '--fill'], 60_000)).trim().split('\n').pop(); }
   catch (e) { throw refused(e); }
 }
 
@@ -249,7 +292,7 @@ export function joinWorktree(parent, dir, message) {
     if ((await git(dir, 'status', '--porcelain')).trim()) await commitAll(dir, message);
     if (clashed.length) {
       // only marker lines this branch added; --check exits non-zero when it finds any
-      const found = await keep(dir, ['diff', '--check', `${branch}...HEAD`, '--', ...clashed]);
+      const { out: found } = await keep(dir, ['diff', '--check', `${branch}...HEAD`, '--', ...clashed]);
       const files = [...new Set([...found.matchAll(/^(.+):\d+: leftover conflict marker$/gm)].map((m) => m[1]))];
       if (files.length) return { state: 'conflict', files };
     }

@@ -5,13 +5,12 @@ services:
     build: .
     container_name: ${READER_NAME:-homebot-reader}
     environment:
-      DOCS_ROOT: /docs
       AGENT_HOME: ${AGENT_HOME:-${HOME:-}} # what ~ means in a chat
-      HOST_DOCS_ROOT: ${DOCS_DIR:-/home/w1}
+      HOST_DOCS_ROOT: ${DOCS_DIR:-/home/w1} # only its name, for the paths on screen: the agent service reads the files
       DOCS_PASSWORD: ${DOCS_PASSWORD:?Add DOCS_PASSWORD to .env}
       AUTH_SECRET: ${AUTH_SECRET:?Add AUTH_SECRET to .env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${READER_OTLP_ENDPOINT:-} # http://traces:4318 with the tracing profile; empty is off
     volumes:
-      - "${DOCS_DIR:-/home/w1}:/docs:ro"
       - "${APK_DIR:-./dist}:/apk:ro" # the Android app, if android/build.sh has made one
     ports:
       - "127.0.0.1:${READER_PORT:-13000}:3000" # only Caddy, on this machine
@@ -23,7 +22,8 @@ services:
       retries: 3
       start_period: 35s
 
-  # a copy of the chats, for the agent service on this machine (see agents/store.js)
+  # accounts and a copy of the chats, for the agent service on this machine (see agents/db.js). POSTGRES_USER owns the
+  # tables; the service makes its own weaker user, homebot_app, from that one's password.
   db:
     image: postgres:17-alpine
     container_name: ${DB_NAME:-homebot-db}
@@ -50,7 +50,6 @@ services:
       HOMEBOT_SITES: ${HOMEBOT_SITES:-https://homebot.local:18443}
       HOMEBOT_APP_SITES: ${HOMEBOT_APP_SITES:-https://*.homebot.local:18443}
       READER_PORT: ${READER_PORT:-13000}
-      TMUXLAB_UPSTREAM: ${TMUXLAB_UPSTREAM:-127.0.0.1:7681}
       TMUXLAB_KEY: ${TMUXLAB_KEY:?Add TMUXLAB_KEY to .env}
       AGENTS_PORT: ${AGENTS_PORT:-7690}
       AGENTS_KEY: ${AGENTS_KEY:?Add AGENTS_KEY to .env}
@@ -61,6 +60,16 @@ services:
     depends_on:
       reader:
         condition: service_healthy
+    restart: unless-stopped
+
+  # to try tracing: docker compose --profile tracing up -d, then http://127.0.0.1:16686 (docs/guide.md)
+  traces:
+    image: jaegertracing/jaeger:2.11.0
+    container_name: ${TRACES_NAME:-homebot-traces}
+    profiles: [tracing]
+    ports: # this machine only: the viewer has no sign-in
+      - "127.0.0.1:${TRACES_UI_PORT:-16686}:16686"
+      - "127.0.0.1:${TRACES_PORT:-4318}:4318"
     restart: unless-stopped
 
 volumes:

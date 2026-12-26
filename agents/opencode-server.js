@@ -2,7 +2,6 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,9 +44,6 @@ export const childEnv = (env, password, bridge = '') => ({
   OPENCODE_PASSWORD: password, OPENCODE_DISABLE_FREE_MODELS: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
 });
 
-const freePort = () => new Promise((ok, no) => {
-  const s = net.createServer().once('error', no).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); });
-});
 const sleep = (ms, signal) => new Promise((ok) => {
   const t = setTimeout(ok, ms);
   signal?.addEventListener('abort', () => { clearTimeout(t); ok(); }, { once: true });
@@ -141,16 +137,23 @@ export function createOpencode({ env = process.env, home = env.HOME || os.homedi
     const { signal } = again; // aborted by restart() and close()
     if (crashes) await sleep(Math.min(60_000, pause * 2 ** (crashes - 1)), signal);
     lockFolders();
-    const port = await freePort(), password = crypto.randomBytes(32).toString('base64url');
+    const password = crypto.randomBytes(32).toString('base64url');
     const events = new AbortController();
     if (signal.aborted) throw fail(503, 'OpenCode was stopped.'); // from here to `child = proc` nothing waits
     // the child takes the umask at spawn: what OpenCode writes is readable by this user only
     const mask = process.umask(0o077);
     let proc;
-    // output is dropped, never copied into Homebot's log: it can repeat a key
-    try { proc = spawn(binary, ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--log-level', 'fatal'], { cwd: home, env: childEnv(env, password, bridge), stdio: 'ignore' }); }
+    // it picks its own port and says which down a pipe only this service reads, so nothing else can be waiting there.
+    // The rest of its output is dropped, never copied into Homebot's log: it can repeat a key
+    try { proc = spawn(binary, ['serve', '--hostname', '127.0.0.1', '--port', '0', '--log-level', 'fatal'], { cwd: home, env: childEnv(env, password, bridge), stdio: ['ignore', 'pipe', 'ignore'] }); }
     finally { process.umask(mask); }
     child = proc;
+    let base = '', said = '';
+    proc.stdout?.setEncoding('utf8').on('data', (data) => { // read to the end, or the child would block
+      if (base) return;
+      said = (said + data).slice(-4096);
+      base = said.match(/^server listening on (http:\/\/127\.0\.0\.1:\d+)\s*$/m)?.[1] || '';
+    });
     let gone = '', since = 0;
     const exited = new Promise((ok) => {
       const end = (why) => {
@@ -174,10 +177,10 @@ export function createOpencode({ env = process.env, home = env.HOME || os.homedi
     proc.exited = exited;
     try {
       const headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` };
-      const base = `http://127.0.0.1:${port}`, until = Date.now() + readyWait;
+      const until = Date.now() + readyWait;
       for (;;) {
         if (gone) throw new Error(gone);
-        const up = await fetch(`${base}/api/info`, { headers, signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false);
+        const up = base && await fetch(`${base}/api/info`, { headers, signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false);
         if (up && !gone) break;
         if (Date.now() > until) throw new Error('OpenCode did not answer after starting.');
         await sleep(100);

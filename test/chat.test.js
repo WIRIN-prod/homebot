@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentStats, applyEvent, bashBlock, homebotCommand, libraryPath, linkTarget, METERED, modelGroups, modesFor, needsAutoOk, PROVIDERS, splitBash, startAgent, switchSteps } from '../lib/chat.js';
+import { agentStats, applyEvent, bashBlock, homebotCommand, libraryPath, linkTarget, METERED, modelGroups, modesFor, hasOpencodeAuto, needsAutoOk, PROVIDERS, splitBash, startAgent, switchSteps } from '../lib/chat.js';
 
 test('live events build up the conversation', () => {
   let v = applyEvent(null, { type: 'snapshot', items: [{ id: 'a', kind: 'user', text: 'hi' }], asks: [], state: 'idle', mode: 'ask' });
@@ -107,4 +107,9 @@ test('a workflow’s Claude steps move to OpenCode in one go', () => {
   assert.equal(b.mode, 'read');
   assert.deepEqual(c, wf.nodes[2]);
   assert.equal(wf.nodes[0].provider, 'claude', 'the workflow given is not changed');
+});
+
+test('a workflow with an OpenCode step in Auto is one to confirm when saved', () => {
+  assert.equal(hasOpencodeAuto({ nodes: [{ provider: 'claude', mode: 'auto' }, { provider: 'opencode', mode: 'auto' }] }), true);
+  assert.equal(hasOpencodeAuto({ nodes: [{ provider: 'claude', mode: 'auto' }, { provider: 'opencode', mode: 'read' }] }), false);
 });

@@ -80,8 +80,9 @@ const api = http.createServer(async (req, res) => {
 // ---- the pretend Prefect: a flow run walks the ticket's steps over the service's own ask endpoint, as agents/task-flow.py does ----
 const ASK_KEY = secret('ask');
 let askPort;
+const flowKeys = new Map(); // each run has a key of its own, kept as a Secret block
 async function walk(task) {
-  const ask = (what, b) => fetch(`http://127.0.0.1:${askPort}/task/${what}`, { method: 'POST', headers: { authorization: `Bearer ${ASK_KEY}` }, body: JSON.stringify(b) }).then((r) => r.json());
+  const ask = (what, b) => fetch(`http://127.0.0.1:${askPort}/task/${what}`, { method: 'POST', headers: { authorization: `Bearer ${flowKeys.get(task.replace('_', '-'))}` }, body: JSON.stringify(b) }).then((r) => r.json());
   for (const { id: step } of (await ask('order', { task })).steps) {
     let s = await ask('start', { task, step });
     while (['waiting', 'running'].includes(s.state)) { await sleep(300); s = await ask('status', { task, step }); }
@@ -92,6 +93,8 @@ const prefect = http.createServer(async (req, res) => {
   let body = ''; for await (const c of req) body += c;
   const b = body ? JSON.parse(body) : {};
   const out = (data) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(data)); };
+  const named = /homebot-run-([\w-]+)/.exec(body);
+  if (named && b.data) flowKeys.set(named[1], b.data.value);
   if (req.url === '/deployments/filter') return out(b.deployments?.tags?.all_?.[0] === 'homebot-task' ? [{ id: 'd1' }] : []);
   if (req.url === '/block_types/slug/secret') return out({ id: 't' });
   if (req.url === '/block_schemas/filter') return out([{ id: 's' }]);
@@ -111,7 +114,7 @@ let service = null;
 async function startService() {
   const out = fs.openSync(log, 'a');
   service = spawn(process.execPath, [path.join(ROOT, 'agents/server.js')], { cwd: HOME, stdio: ['ignore', out, out], env: {
-    HOME, PATH: PATHS, TMUX_TMPDIR: HOME, AGENTS_PORT: '7691', AGENTS_KEY: 'stage-agents-key-0123', AGENTS_SEED: '/nonexistent',
+    HOME, PATH: PATHS, TMUX_TMPDIR: HOME, AGENTS_PORT: '7691', AGENTS_KEY: 'stage-agents-key-0123', AUTH_SECRET: 'stage-secret-0123456789', AGENTS_SEED: '/nonexistent',
     AGENTS_UPLOADS: path.join(HOME, 'uploads'), DATABASE_URL: 'postgres://homebot:stage-db-password@127.0.0.1:15434/homebot',
     ASK_BIND: '127.0.0.1', ASK_PORT: String(askPort), ASK_KEY, PREFECT_API: `http://127.0.0.1:${prefectPort}` } });
   fs.closeSync(out);
@@ -125,6 +128,9 @@ async function stopService() {
 }
 
 fs.mkdirSync(CWD, { recursive: true });
+// a Homebot that was in use before keeps the host workspace, which this test works in
+fs.mkdirSync(path.join(HOME, '.config/homebot'), { recursive: true });
+fs.writeFileSync(path.join(HOME, '.config/homebot/workspace.json'), '{"projects":[],"sessions":[]}');
 fs.writeFileSync(path.join(HOME, '.gitconfig'), '[user]\n\tname = Test\n\temail = test@example.invalid\n');
 fs.writeFileSync(path.join(CWD, 'README.md'), '# Project\n');
 for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'start']]) execFileSync('git', args, { cwd: CWD });
@@ -162,7 +168,7 @@ async function open(options) {
   p.on('pageerror', (e) => errors.push(e.message));
   p.on('console', (m) => answers.push(['console', m.text()]));
   await p.goto(BASE);
-  assert.equal(await p.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
+  assert.equal(await p.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
   return p;
 }
 const get = (p, url) => p.evaluate((u) => fetch(u).then((r) => r.json()), url);
@@ -370,7 +376,7 @@ try {
     for (const name of ['homebot-stage-reader', 'homebot-stage-caddy']) look(`${name} log`, execFileSync('sh', ['-c', `docker logs ${name} 2>&1`], { maxBuffer: 1e8 }));
     const walkFiles = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)) : []);
     const files = ['.config', 'uploads', '.local/share/opencode/log', '.claude', '.codex'].flatMap((d) => walkFiles(path.join(HOME, d)));
-    assert.ok(files.some((f) => f.endsWith('tasks.json')) && files.some((f) => f.includes('opencode/log/')), 'state files and OpenCode’s log were there to search');
+    assert.ok(files.some((f) => f.includes('opencode/log/')), 'OpenCode’s log was there to search'); // the board is in the database, searched below
     for (const file of [...files, ...walkFiles(CWD)]) look(file, fs.readFileSync(file));
     const dump = execFileSync('docker', ['exec', 'homebot-stage-db', 'pg_dump', '-U', 'homebot', 'homebot'], { maxBuffer: 1e8 }).toString();
     assert.ok(dump.includes('writeit'), 'the chats were in the database');

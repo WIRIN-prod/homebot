@@ -29,7 +29,10 @@ http.createServer((req, res) => {
   res.end('{}');
   if (req.url === '/drop') { streams.forEach((s) => s.end()); streams = []; }
   if (req.url === '/crash') setTimeout(() => process.exit(1), 20);
-}).listen(Number(args[args.indexOf('--port') + 1]), args[args.indexOf('--hostname') + 1]);
+}).listen(Number(args[args.indexOf('--port') + 1]), args[args.indexOf('--hostname') + 1], function () {
+  fs.writeFileSync(process.env.HOME + '/port', String(this.address().port));
+  console.log('server listening on http://127.0.0.1:' + this.address().port);
+});
 `;
 
 // a registry that serves the stand-in as this machine's package
@@ -49,8 +52,8 @@ async function setup(t, { env = {}, hash } = {}) {
   const seen = () => JSON.parse(fs.readFileSync(path.join(home, 'seen.json'), 'utf8'));
   // asks the stand-in something, with what it was started with
   const poke = (what) => {
-    const { args, env: got } = seen();
-    return fetch(`http://127.0.0.1:${args[args.indexOf('--port') + 1]}${what}`, { headers: { authorization: `Basic ${Buffer.from(`opencode:${got.OPENCODE_PASSWORD}`).toString('base64')}` } });
+    const { env: got } = seen();
+    return fetch(`http://127.0.0.1:${fs.readFileSync(path.join(home, 'port'), 'utf8')}${what}`, { headers: { authorization: `Basic ${Buffer.from(`opencode:${got.OPENCODE_PASSWORD}`).toString('base64')}` } });
   };
   return { home, opencode, asked, seen, poke };
 }

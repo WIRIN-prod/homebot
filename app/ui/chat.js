@@ -38,8 +38,9 @@ import OpencodeSetup from './opencode-setup';
 import { PhoneHeader } from './phone/phone-shell';
 import FiveHourBar from './phone/usage-bar';
 import UsageSheet from './phone/usage-sheet';
-import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash } from '../../lib/chat';
+import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash, backInBox } from '../../lib/chat';
 import { appFacts } from '../../lib/app-state';
+import { useWhy } from './me';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'], opencode: [AGENT_ICON.opencode, 'text-opencode'] };
 // sending always takes you to the bottom, wherever you were reading
@@ -109,7 +110,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
       {text && <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="chat-text rounded-2xl rounded-br-md bg-bubble! px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>}
       <div className="msg-actions flex justify-end">
         <Action label="Copy message" onClick={() => copy(text)}><Copy/></Action>
-        {onEdit && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
+        {onEdit && !item.answers && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
         {onRestore && <Action label="Restore files to before this" onClick={() => onRestore(item)}><History/></Action>}
       </div>
     </MessageContent></Message>;
@@ -214,8 +215,9 @@ function Older({ onLoad }) {
   return <Button ref={here} variant="ghost" size="sm" className="older-messages self-center" disabled={busy} onClick={() => load.current()}>{busy ? 'Loading…' : 'Show older messages'}</Button>;
 }
 
-export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, hello, phone, project, onTicket }) {
+export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, hello, phone, project, onTicket, reading }) {
   const [view, setView] = useState(null);
+  const why = useWhy('chat');
   const [started, setStarted] = useState('');
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
@@ -238,9 +240,9 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   // settings are shown as soon as they are picked; the session list catches up
   const [picked, setPicked] = useState({});
   const current = session && { ...session, ...picked };
-  const [past, setPast] = useState(null); // a past chat's title, folder, and whether its original is gone
+  const [past, setPast] = useState(reading || null); // a past chat's title, folder, and whether its original is gone
   useEffect(() => {
-    if (session || !chatId) return;
+    if (session || !chatId || reading) return;
     let stale = false;
     agentApi('chats').then((d) => { if (!stale) setPast(d.chats.find((c) => c.id === chatId) || null); }, () => {});
     return () => { stale = true; };
@@ -287,10 +289,13 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     }
   };
   const working = !!sending || view?.state === 'working' || !!view?.asks.length || restarting;
+  const posting = useRef(null); // the message on its way
   const stop = async () => {
     if (!id) return;
+    // Stop must not overtake it. Only briefly: one that waits for its agent to start can still be stopped
+    await Promise.race([posting.current, new Promise((ok) => setTimeout(ok, 2000))]);
     const result = await act(`chats/${id}/stop`, {});
-    if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => splitAnswer(q.text).text) }); // back into the box
+    if (result?.queued?.length) setRestore({ messages: backInBox(result.queued) }); // back into the box
   };
   const commands = useCommands({ provider, cwd, project, onCustomize, onDone: () => setCatalogRound((n) => n + 1),
     models: catalog?.models, model: current?.model || '', onSet: (fields) => change(fields),
@@ -306,10 +311,10 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     const shown = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
     if (!working) setSending(shown);
     setSent((n) => n + 1);
-    const sent = await act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}), ...(answers ? { answers } : {}) });
+    const sent = await (posting.current = act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}), ...(answers ? { answers } : {}) }));
     if (!sent) { setSending(''); return false; }
     setStarted(sent.chat);
-    if (view) setSending(''); // already listening: the message arrives as an event
+    if (view || sent.waiting) setSending(''); // already listening: the message arrives as an event. Waiting: it shows below
     refresh();
     return true;
   }
@@ -417,6 +422,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       <Button variant={aside ? 'secondary' : 'ghost'} size="icon-sm" onClick={() => showPanel(!aside)} aria-pressed={aside} aria-label="Session panel" title="Tasks, plan, changes and context"><PanelRight/></Button>
       {session && <ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onReload={reloadSkills} onRestart={restart}/>}
     </header>}
+    {view?.account && <p className="chat-account shrink-0 border-b px-3 py-1 text-xs text-muted-foreground">Account: {view.account}</p>}
     {offline && <Marker variant="separator" className="px-4 py-1" role="status"><MarkerContent>Reconnecting…</MarkerContent></Marker>}
     <div className="flex min-h-0 flex-1">
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -449,7 +455,11 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     </ElementContext>
     </div>
     <div className="mx-auto flex w-full max-w-[792px] shrink-0 flex-col gap-2 p-3 pt-0">
-      {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => answerAsk(ask, reply)}/>)}
+      {!(session || past)?.readOnly && view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => answerAsk(ask, reply)}/>)}
+      {session?.waiting && <Alert className="chat-waiting flex flex-wrap items-center gap-2" role="status">
+        <AlertDescription className="min-w-48 flex-1">{session.waiting.why}<span className="block truncate text-muted-foreground">{session.waiting.text}</span></AlertDescription>
+        <Button size="sm" variant="outline" className="max-md:h-11" onClick={async () => { if (await act(`sessions/${session.id}/unwait`, {})) refresh(); }}>Cancel</Button>
+      </Alert>}
       {session?.resume && <Alert className="chat-resume flex flex-wrap items-center gap-2">
         <AlertDescription className="min-w-48 flex-1">Usage limit reached. This chat continues by itself in {resetsIn(session.resume.at, Date.now())}, at {new Date(session.resume.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.</AlertDescription>
         <div className="flex gap-2">
@@ -463,14 +473,17 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(splitAnswer(q.text).text).text}</span>
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
-      {!side && cwd && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
-      {session && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setCatalogRound((n) => n + 1)} onCustomize={onCustomize}/>}
-      {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider !== 'codex' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
+      {!side && cwd && !session?.readOnly && !past?.readOnly && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
+      {session && !session.readOnly && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setCatalogRound((n) => n + 1)} onCustomize={onCustomize}/>}
+      {session?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">{why || 'Shared with your team. You can read this chat, not write in it.'}</p>
+        : session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider !== 'codex' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, model: !!hello, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}
             {running > 0 && <button type="button" className="tasks-running shrink-0 cursor-pointer text-xs text-link hover:underline" onClick={() => showPanel(true)}>{running} {running === 1 ? 'task' : 'tasks'} running</button>}
           </> }}/>
+        : reading ? <p className="self-center text-center text-sm text-muted-foreground">Read only. That you opened this chat is in the audit log.</p>
+        : past?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">{why || 'You can read this chat, not write in it.'}</p>
         : past?.archived ? <p className="self-center text-center text-sm text-muted-foreground">The original chat was deleted. This copy can only be read.</p>
         : <Button variant="outline" className="self-center" onClick={onReopen}><RotateCcw data-icon="inline-start"/>Reopen as session</Button>}
     </div>

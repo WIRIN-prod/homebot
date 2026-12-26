@@ -17,7 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Problem } from './forms';
 import StatusDot from './status-dot';
 import useAutoConfirm from './auto-confirm';
-import { agentApi, modesFor, PROVIDERS, STEP_SETUP, switchSteps } from '../../lib/chat';
+import { agentApi, modesFor, PROVIDERS, STEP_SETUP, switchSteps, hasOpencodeAuto } from '../../lib/chat';
 
 export const DOT = { needs: 'asking', gated: 'asking', asking: 'asking', running: 'running', done: 'finished', failed: 'failed', stopped: 'failed', waiting: '', idle: '' };
 export const NONE = '-';
@@ -205,13 +205,13 @@ function StepForm({ wf, node, board, options, onChange, onRemove }) {
 // ---------- the editor ----------
 
 // the draft of one workflow, shared with the chat: your changes go to the service, the chat's proposals come back
-function useDraft(id, saved, start) {
+function useDraft(id, on, saved, start) {
   const [wf, setWf] = useState(start || saved);
   const [draft, setDraft] = useState(null);
   const [problem, setProblem] = useState('');
   const rev = useRef(0), mine = useRef(null), timer = useRef(null), line = useRef(Promise.resolve()), was = useRef(saved);
   was.current = saved;
-  const url = `workflows/${id}/draft`;
+  const url = `workflows/${id}/draft${on}`;
   const take = useCallback((d, base) => { rev.current = d.rev; setDraft(d); const next = d.workflow || base || was.current; if (next) setWf(next); }, []);
   // what you changed and the service does not have yet; one request at a time
   const push = useCallback(() => {
@@ -235,10 +235,16 @@ function useDraft(id, saved, start) {
     let stale = false;
     const look = async () => {
       if (mine.current) return;
-      try { const d = await agentApi(url); if (!stale && !mine.current && d.rev > rev.current) take(d); return d; } catch (e) { if (!stale) setProblem(e.message); }
+      try {
+        const d = await agentApi(url);
+        if (!stale && !mine.current && d.rev > rev.current) take(d);
+        else if (!rev.current && !d.workflow) rev.current = d.rev; // you typed before it loaded, and there is no draft to overwrite
+        return d;
+      } catch (e) { if (!stale) setProblem(e.message); }
     };
     // a new copy replaces a draft left under its id, and is sent at once: the chat beside it reads it from there
     const first = start ? agentApi(url).then(async (d) => { if (stale) return null; rev.current = d.rev; change(start); await push(); return null; }, (e) => { setProblem(e.message); }) : look();
+    if (!start) line.current = line.current.then(() => first); // nothing is sent before the draft's number is known
     first.then((d) => { if (!stale && d) setDraft((old) => old || d); });
     const t = setInterval(() => { if (!document.hidden) look(); }, 1500);
     return () => { stale = true; clearInterval(t); push(); };
@@ -247,12 +253,12 @@ function useDraft(id, saved, start) {
   return { wf, draft, problem, setProblem, change, push, take, undo: () => tell({ undo: true }), drop: () => tell({ drop: true }) };
 }
 
-function Chat({ id, push, draw, refresh }) {
+function Chat({ id, on, push, draw, refresh }) {
   const [session, setSession] = useState('');
   const [error, setError] = useState('');
   const open = useCallback(async (again) => {
-    try { await push(); const r = await agentApi(`workflows/${id}/chat`, { again }); await refresh(); setSession(r.session.id); setError(''); } catch (e) { setError(e.message); }
-  }, [id, push, refresh]);
+    try { await push(); const r = await agentApi(`workflows/${id}/chat${on}`, { again }); await refresh(); setSession(r.session.id); setError(''); } catch (e) { setError(e.message); }
+  }, [id, on, push, refresh]);
   useEffect(() => { open(false); }, [open]);
   // your last edit goes out as soon as you turn to the chat, so the chat reads it before you send
   return <section className="flex min-h-0 flex-1 flex-col" aria-label="Workflow chat" onFocusCapture={() => push()}>
@@ -263,8 +269,9 @@ function Chat({ id, push, draw, refresh }) {
   </section>;
 }
 
-function One({ id, saved, start, workflows, board, options, narrow, onPick, onCopy, onSaved, drawChat, refresh }) {
-  const { wf, draft, problem, setProblem, change, push, take, undo, drop } = useDraft(id, saved, start);
+function One({ id, scope, saved, start, workflows, board, options, narrow, onPick, onCopy, onSaved, drawChat, refresh }) {
+  const on = `?board=${scope}`;
+  const { wf, draft, problem, setProblem, change, push, take, undo, drop } = useDraft(id, on, saved, start);
   const [selected, setSelected] = useState('');
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState('graph');
@@ -273,11 +280,12 @@ function One({ id, saved, start, workflows, board, options, narrow, onPick, onCo
   const stuck = options?.helper === 'opencode' && wf.nodes.some((n) => n.provider === 'claude');
   const switchAll = () => { const next = switchSteps(wf, 'claude', 'opencode'); guard('opencode', next.nodes.some((n) => n.provider === 'opencode' && n.mode === 'auto') ? 'auto' : 'read', () => change(next)); };
   const node = wf.nodes.find((n) => n.id === selected);
-  const save = async () => {
+  const save = () => guard('opencode', hasOpencodeAuto(wf) ? 'auto' : 'read', store);
+  const store = async () => {
     setSaving(true);
-    try { await push(); onSaved(await agentApi('tasks/workflows', { workflow: wf }), id); take(await agentApi(`workflows/${id}/draft`), wf); setProblem(''); } catch (e) { setProblem(e.message); } finally { setSaving(false); }
+    try { await push(); onSaved(await agentApi('tasks/workflows', { workflow: wf, scope }), id); take(await agentApi(`workflows/${id}/draft${on}`), wf); setProblem(''); } catch (e) { setProblem(e.message); } finally { setSaving(false); }
   };
-  const remove = async () => { try { onSaved(await agentApi('tasks/workflows', { remove: id }), ''); } catch (e) { setProblem(e.message); } };
+  const remove = async () => { try { onSaved(await agentApi('tasks/workflows', { remove: id, scope }), ''); } catch (e) { setProblem(e.message); } };
   const add = () => {
     let i = wf.nodes.length + 1; while (wf.nodes.some((n) => n.id === `step-${i}`)) i++;
     const last = wf.nodes.at(-1);
@@ -312,7 +320,7 @@ function One({ id, saved, start, workflows, board, options, narrow, onPick, onCo
     <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={add}><Plus/>Add step</Button>
       {saved && <Button variant="ghost" onClick={remove}><Trash2/>Remove workflow</Button>}</div>
   </div>;
-  const chat = !draft ? <div className="p-3"><Skeleton className="h-24"/></div> : <Chat id={id} push={push} draw={drawChat} refresh={refresh}/>;
+  const chat = !draft ? <div className="p-3"><Skeleton className="h-24"/></div> : <Chat id={id} on={on} push={push} draw={drawChat} refresh={refresh}/>;
   if (!narrow) return <div className="flex h-full min-h-0 gap-3">{graph}<aside className="flex w-96 min-h-0 shrink-0 flex-col rounded border">{chat}</aside></div>;
   return <div className="flex h-full min-h-0 flex-col gap-3">
     <div className="grid shrink-0 grid-cols-2 gap-1" role="tablist">{[['graph', 'Graph'], ['chat', 'Chat']].map(([k, label]) => <Button key={k} role="tab" aria-selected={tab === k} variant={tab === k ? 'secondary' : 'ghost'} onClick={() => setTab(k)}>{label}{k === 'graph' && tab === 'chat' && draft?.note ? ' · changed' : ''}</Button>)}</div>
@@ -321,10 +329,11 @@ function One({ id, saved, start, workflows, board, options, narrow, onPick, onCo
 }
 
 // drawChat(session id) gives the chat pane for it
-export function WorkflowEditor({ workflows, board, narrow, onSaved, drawChat, refresh }) {
+// scope: whose board these are (a team’s or a person’s id, or '' for the owner’s)
+export function WorkflowEditor({ workflows, board, scope = '', narrow, onSaved, drawChat, refresh }) {
   const [at, setAt] = useState({ id: workflows[0].id }); // start: a copy that is not saved yet
   const [options, setOptions] = useState(null);
-  useEffect(() => { agentApi('workflows/options').then(setOptions, (e) => setOptions({ agents: Object.keys(PROVIDERS).map((provider) => ({ provider, models: [], skills: [], error: e.message })), columns: [] })); }, []);
+  useEffect(() => { agentApi(`workflows/options?board=${scope}`).then(setOptions, (e) => setOptions({ agents: Object.keys(PROVIDERS).map((provider) => ({ provider, models: [], skills: [], error: e.message })), columns: [] })); }, [scope]);
   const copy = (wf) => {
     const base = wf.id.slice(0, 26); let i = 2; while (workflows.some((w) => w.id === `${base}-${i}`)) i++;
     const id = `${base}-${i}`;
@@ -332,6 +341,6 @@ export function WorkflowEditor({ workflows, board, narrow, onSaved, drawChat, re
   };
   const saved = workflows.find((w) => w.id === at.id);
   if (!saved && !at.start) return null;
-  return <One key={at.id} id={at.id} saved={saved} start={at.start} workflows={workflows} board={board} options={options} narrow={narrow} drawChat={drawChat} refresh={refresh}
-    onPick={(id) => setAt({ id })} onCopy={copy} onSaved={(d, id) => { onSaved(d); setAt({ id: id || d.workflows[0].id }); }}/>;
+  return <One key={at.id} id={at.id} scope={scope} saved={saved} start={at.start} workflows={workflows} board={board} options={options} narrow={narrow} drawChat={drawChat} refresh={refresh}
+    onPick={(id) => setAt({ id })} onCopy={copy} onSaved={(d, id) => { onSaved(d); setAt({ id: id || d.boards[scope].workflows[0].id }); }}/>;
 }

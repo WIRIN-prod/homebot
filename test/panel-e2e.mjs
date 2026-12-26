@@ -16,7 +16,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
   page.on('pageerror', (e) => errors.push(`${size}: ${e.message}`));
   page.on('dialog', (d) => d.accept());
   await page.goto(BASE);
-  await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   const pane = page.locator('.app-pane'), canvas = page.locator('.app-canvas'), panel = page.locator('.app-panel');
   const api = (p, body) => page.evaluate(([p, body]) => fetch(`/agents/api/${p}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}).then((r) => r.json()), [p, body]);
   const open = async (id) => { await page.goto(`${BASE}/?app=${id}`); await canvas.locator('.canvas-node').first().waitFor(); };
@@ -88,7 +88,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
     await panel.getByRole('alert').filter({ hasText: '“limit” of “list_books” must be a number' }).waitFor();
     await field.fill(size === 'phone' ? '4' : '3');
     await panel.getByRole('button', { name: 'Save settings' }).click();
-    await page.waitForFunction(async (n) => (await (await fetch('/agents/api/apps/reading')).json()).settings.list_books.limit === n, size === 'phone' ? 4 : 3);
+    await page.waitForFunction(async (n) => (await (await fetch('/agents/api/apps/reading')).json()).settings?.list_books?.limit === n, size === 'phone' ? 4 : 3);
     assert.equal((await api('apps/reading')).version, before);
     await page.screenshot({ path: `${SHOTS}/panel-settings-${size}.png` });
   });
@@ -107,7 +107,7 @@ await check('a change by the agent changes the app and its open canvas', async (
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 860 } });
   const watching = await context.newPage(), page = await context.newPage();
   await page.goto(BASE);
-  await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await watching.goto(`${BASE}/?app=weather`);
   await watching.locator('.canvas-step').first().waitFor();
   await page.goto(`${BASE}/?app=weather`);

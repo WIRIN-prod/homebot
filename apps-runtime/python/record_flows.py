@@ -24,7 +24,7 @@ def _outcome(engine, part):
         if hasattr(engine, "_homebot_output"):
             part["output"] = record.shown(engine._homebot_output)
     else:
-        part.update(status="failed", error=str(state.message or state.name)[:20_000])
+        part.update(status="failed", error=record._safe(str(state.message or state.name))[:20_000])
 
 
 @contextlib.contextmanager

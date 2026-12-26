@@ -1,6 +1,7 @@
 'use client';
 
 // The Chats and History lists, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
+import { said } from '@/lib/said';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
 import { cn } from 'cn';
@@ -13,6 +14,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } from '@/components/ui/sidebar';
 import { same } from '../../lib/same';
 import SessionRow, { WaitingRow } from './session-row';
@@ -21,11 +23,13 @@ import { agentApi, ago, isClutter, newProject, projectFor, PROVIDERS, relOf, sho
 import { hostPath } from '../../lib/terminal/api';
 import { SessionList, terminalState } from './sessions';
 import { wantsHiddenUpdates } from './agents';
+import { setMe } from './me';
+import { useWhy } from './me';
 
 export function useWorkspace() {
   const [state, setState] = useState({ projects: [], sessions: [], steps: [], tickets: [], notices: [], loaded: false, error: '' });
   const refresh = useCallback(async () => {
-    try { const next = { steps: [], tickets: [], notices: [], ...(await agentApi('workspace')), loaded: true, error: '' }; setState((old) => same(old, next)); }
+    try { const next = { steps: [], tickets: [], notices: [], ...(await agentApi('workspace')), loaded: true, error: '' }; setMe(next.me); setState((old) => same(old, next)); }
     catch (e) { setState((old) => same(old, { ...old, error: e.message })); }
   }, []);
   useEffect(() => {
@@ -61,13 +65,11 @@ export function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
     if (!await onAnswer(s, ask.id, decision)) setSent('');
   };
   return <WaitingRow className="chat-row" name={s.name} title={s.cwd} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} onOpen={() => onOpen(s.id)}
-    onRename={s.ticket ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}
+    onRename={s.ticket || s.readOnly ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}
     says={<><span className="sr-only">needs you: </span>{wants(ask, PROVIDERS[s.provider])}</>}
-    command={ask?.kind === 'question' ? s.line : ask?.detail}>
-    {answerable && <>
-      <Button size="xs" disabled={sent === ask.id} onClick={() => answer('allow')}>{ask.yes || 'Allow'}</Button>
-      <Button size="xs" variant="ghost" disabled={sent === ask.id} onClick={() => answer('deny')}>{ask.no || 'Deny'}</Button>
-    </>}
+    command={ask?.kind === 'question' ? s.line : ask?.detail}
+    allow={answerable && <Button size="xs" disabled={sent === ask.id} onClick={() => answer('allow')}>{ask.yes || 'Allow'}</Button>}>
+    {answerable && <Button size="xs" variant="ghost" disabled={sent === ask.id} onClick={() => answer('deny')}>{ask.no || 'Deny'}</Button>}
   </WaitingRow>;
 }
 
@@ -79,7 +81,7 @@ export function ChatRows({ sessions, active, now, onOpen, onEdit, onFlag }) {
   </>;
   return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} title={s.cwd} active={active === s.id} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} pinned={s.pinned} extra={flags(s)}
     state={s.state === 'working' ? 'running' : s.state === 'done' ? 'finished' : ''} says={`${PROVIDERS[s.provider]} ${s.state === 'working' ? 'working' : s.state === 'done' ? 'done' : 'idle'}:`} time={ago(s.updated, now)}
-    onOpen={() => onOpen(s.id)} onRename={s.ticket ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}>
+    onOpen={() => onOpen(s.id)} onRename={s.ticket || s.readOnly ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}>
     {s.line || (s.state === 'working' ? 'Working' : PROVIDERS[s.provider])}
   </SessionRow>);
 }
@@ -125,6 +127,7 @@ const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)) || 
 
 // sessions under their projects, open and closed; what is waiting for you is on top
 export function ChatList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject, onMemory, onArrange, onFlag, onAnswer }) {
+  const noTerminal = useWhy('terminal');
   const { projects, loaded, error } = workspace;
   const sessions = workspace.sessions.filter((s) => !s.side); // side chats live in their own sheet
   const [folded, setFolded] = useState({}); // what you chose; otherwise a project with something open is open
@@ -186,7 +189,7 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
 
   return <>
     {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
-    {terminals.error && <Alert role="status" className="mx-2.5 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
+    {!noTerminal && terminals.error && <Alert role="status" className="mx-2.5 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
     {!loaded && !error && <SidebarMenu><SidebarMenuSkeleton/><SidebarMenuSkeleton/></SidebarMenu>}
     {waiting.chats.length + waiting.shells.length > 0 && <Group label="Waiting for you">
       {waiting.chats.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
@@ -277,13 +280,14 @@ export function ChatDialog({ dialog, projects, onDone }) {
   const shown = useLast(dialog);
   const [name, setName] = useState('');
   const [project, setProject] = useState('');
+  const [shared, setShared] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { if (dialog) { setName(dialog.session.name); setProject(dialog.session.project); setError(''); } }, [dialog]);
+  useEffect(() => { if (dialog) { setName(dialog.session.name); setProject(dialog.session.project); setShared(!!dialog.session.shared); setError(''); } }, [dialog]);
   const closing = shown?.type === 'close';
   async function submit(e) {
     e?.preventDefault();
     try {
-      await agentApi(`sessions/${dialog.session.id}${closing ? '/close' : ''}`, closing ? {} : { name, project });
+      await agentApi(`sessions/${dialog.session.id}${closing ? '/close' : ''}`, closing ? {} : { name, project, ...(dialog.session.canShare && project === dialog.session.project ? { shared } : {}) });
       onDone({ closed: closing ? dialog.session.id : '' });
     } catch (err) { setError(err.message); }
   }
@@ -302,6 +306,7 @@ export function ChatDialog({ dialog, projects, onDone }) {
         <FieldGroup>
           <Field><FieldLabel htmlFor="chat-name">Name</FieldLabel><Input id="chat-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required autoFocus/></Field>
           <Field><FieldLabel htmlFor="chat-project">Project</FieldLabel><ProjectSelect id="chat-project" value={project} onChange={setProject} projects={projects}/></Field>
+          {shown?.session.canShare && project === shown.session.project && <Field orientation="horizontal"><FieldLabel htmlFor="chat-shared">Share with the team, to read</FieldLabel><Switch id="chat-shared" checked={shared} onCheckedChange={setShared}/></Field>}
           <Problem>{error}</Problem>
           <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit">Save</Button></DialogFooter>
         </FieldGroup>
@@ -321,7 +326,7 @@ function FolderBrowser({ hostRoot, folder, onPick }) {
       const r = await fetch(`/api/files?path=${encodeURIComponent(rel)}`, { cache: 'no-store' });
       const data = await r.json().catch(() => ({}));
       if (stale) return;
-      setEntries((data.entries || []).filter((x) => x.kind === 'folder')); setError(r.ok ? '' : data.error || 'Could not open this folder.');
+      setEntries((data.entries || []).filter((x) => x.kind === 'folder')); setError(r.ok ? '' : said(data, 'Could not open this folder.'));
     }, 150);
     return () => { stale = true; clearTimeout(timer); };
   }, [rel]);
@@ -337,12 +342,15 @@ function FolderBrowser({ hostRoot, folder, onPick }) {
 
 // dialog: { cwd } for a new one, { project } to change one, or null
 export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
+  const why = useWhy('chat');
   const [name, setName] = useState('');
   const [cwd, setCwd] = useState('');
   const [typed, setTyped] = useState(false);
   const [app, setApp] = useState('');
   const [build, setBuild] = useState('');
   const [test, setTest] = useState('');
+  const [team, setTeam] = useState('');
+  const [teams, setTeams] = useState([]);
   const [sure, setSure] = useState(false);
   const [error, setError] = useState('');
   const shown = useLast(dialog);
@@ -350,17 +358,19 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   useEffect(() => {
     if (!dialog) return;
     const start = dialog.project?.cwd ?? dialog.cwd ?? hostRoot;
-    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setTest(dialog.project?.test || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTyped(!!dialog.project); setSure(false); setError('');
+    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setTest(dialog.project?.test || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTeam(dialog.project?.team || ''); agentApi('teams').then((d) => setTeams(d.teams.filter((t) => !t.archived)), () => setTeams([])); setTyped(!!dialog.project); setSure(false); setError('');
   }, [dialog, hostRoot]);
   const label = typed ? name : folderName(cwd);
+  const who = [{ value: 'none', label: 'Only me' }, ...teams.map((t) => ({ value: t.id, label: t.name }))];
+  const owner = teams.length ? { team } : {}; // with no team to choose, it stays as it is
   async function save(list, result) {
     try { await agentApi('projects', { projects: list }); onDone(result); } catch (err) { setError(err.message); }
   }
   function submit(e) {
     e.preventDefault();
     const folder = cwd.trim().replace(/(.)\/+$/, '$1');
-    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim(), test: test.trim() } : p)), {});
-    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim(), test: test.trim() };
+    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim(), test: test.trim(), ...owner } : p)), {});
+    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim(), test: test.trim(), ...owner };
     return save([...projects, made], { made });
   }
   const at = editing ? projects.findIndex((p) => p.id === editing.id) : -1;
@@ -376,16 +386,22 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
             {dialog && <FolderBrowser hostRoot={hostRoot} folder={cwd} onPick={setCwd}/>}
           </Field>
           <Field><FieldLabel htmlFor="project-name">Name</FieldLabel><Input id="project-name" value={label} onChange={(e) => { setName(e.target.value); setTyped(true); }} maxLength={40} required/></Field>
+          {teams.length > 0 && <Field><FieldLabel htmlFor="project-team">Who sees it</FieldLabel>
+            <Select value={team || 'none'} onValueChange={(v) => setTeam(v === 'none' ? '' : v)} items={who}>
+              <SelectTrigger id="project-team" className="w-full"><SelectValue/></SelectTrigger>
+              <SelectContent><SelectGroup>{who.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectGroup></SelectContent>
+            </Select>
+          </Field>}
           <Field><FieldLabel htmlFor="project-app">Where the app runs</FieldLabel><Input id="project-app" type="url" value={app} onChange={(e) => setApp(e.target.value)} placeholder="https://" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-build">Where builds are saved</FieldLabel><Input id="project-build" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="dist, or the file itself" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-test">Test command</FieldLabel><Input id="project-test" value={test} onChange={(e) => setTest(e.target.value)} maxLength={500} placeholder="npm test" spellCheck={false} aria-describedby="project-test-hint"/><FieldDescription id="project-test-hint">Homebot runs it on a ticket’s branch before the pull request.</FieldDescription></Field>
-          <Problem>{error}</Problem>
+          <Problem>{error || why}</Problem>
           {editing && <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => move(-1)} disabled={at <= 0}>Move up</Button>
             <Button type="button" variant="outline" size="sm" onClick={() => move(1)} disabled={at < 0 || at >= projects.length - 1}>Move down</Button>
             <Button type="button" variant="destructive" size="sm" className="ml-auto" onClick={() => (sure ? save(projects.filter((p) => p.id !== editing.id), {}) : setSure(true))}>{sure ? 'Delete? Its sessions stay open' : 'Delete project'}</Button>
           </div>}
-          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit">{editing ? 'Save' : 'Create project'}</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" disabled={!!why}>{editing ? 'Save' : 'Create project'}</Button></DialogFooter>
         </FieldGroup>
       </form>
     </DialogContent>

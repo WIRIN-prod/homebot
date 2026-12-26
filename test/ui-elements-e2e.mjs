@@ -45,7 +45,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
   page.on('request', (r) => { if (!r.url().startsWith(BASE) && !r.url().startsWith('data:')) outside.push(r.url()); });
   await page.goto(BASE);
   const post = (path, body) => page.evaluate(([p, b]) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json().catch(() => ({}))), [path, body]);
-  await post('/api/auth/login', { password: 'stage-passphrase-0123' });
+  await post('/api/auth/login', { email: 'stage@example.test', password: 'stage-passphrase-0123' });
   const { session } = await post('/agents/api/sessions', { provider: 'claude', cwd: FOLDER });
   await page.goto(`${BASE}/?s=${session.id}`);
   const pane = page.locator('.chat-pane');
@@ -159,7 +159,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     assert.ok(await submit.isEnabled(), 'Send is ready once Name is filled');
     await submit.click();
     await form.getByText('Answered: Name: Robo').waitFor();
-    const reply = await pane.locator('.msg-agent', { hasText: 'You said: Name: Robo' }).innerText();
+    const reply = await pane.locator('.msg-agent', { hasText: 'Use git: Yes' }).innerText(); // the whole of it, not while it is still coming in
     for (const part of ['Name: Robo', 'Port: 3000', 'Use git: Yes']) assert.ok(reply.includes(part), `${part} in ${reply}`);
     assert.equal(await said('Name: Robo\nPort: 3000\nUse git: Yes'), 1);
     await form.scrollIntoViewIfNeeded();
@@ -196,7 +196,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     await choice.getByText('Answered: GitLab').waitFor();
     await pane.locator('.msg-agent', { hasText: 'You said: GitLab' }).waitFor();
   });
-  await check(`${label}: a tap while the agent works waits in the queue without its mark, and Stop puts the plain answer back in the box`, async () => {
+  await check(`${label}: a tap while the agent works waits in the queue without its mark, and Stop takes it back without putting it in the box`, async () => {
     await box.fill('ask choice and wait');
     await pane.getByLabel('Send', { exact: true }).click();
     const choice = pane.locator('.ui-choice').last();
@@ -208,10 +208,10 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     assert.ok(!(await pane.innerText()).includes('answer-to'), 'no mark anywhere in the chat');
     assert.ok(await choice.getByRole('button', { name: 'GitLab', exact: true }).isDisabled(), 'a queued answer does not answer again');
     await pane.getByLabel('Stop', { exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('.chat-pane textarea[aria-label=Message]')?.value === 'GitHub');
-    await box.fill('');
+    await queued.waitFor({ state: 'detached' });
     // the answer was taken back, so the question can be answered again with a tap
     await page.waitForFunction(() => { const b = [...document.querySelectorAll('.chat-pane .ui-choice')].pop()?.querySelectorAll('button'); return b && [...b].some((x) => x.textContent.trim() === 'GitLab' && !x.disabled); });
+    assert.equal(await box.inputValue(), '', 'a button’s words are not typed for you');
     await choice.getByRole('button', { name: 'GitLab', exact: true }).click();
     await choice.getByText('Answered: GitLab').waitFor();
   });

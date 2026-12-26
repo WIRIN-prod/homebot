@@ -19,7 +19,7 @@ Files
   libraries included (from a CDN, or written into ui/). No build step.
 - Packages: requirements.txt (Python; prefect, fastapi, uvicorn and httpx are there already) and package.json (Node.js),
   one name per line or the usual "dependencies".
-- At most 100 files, 2 MB each, 10 MB in all. Text only.
+- At most 100 files, 2 MB each, 10 MB in all. Text only. A request to the app may carry at most 10 MB.
 
 The page
 - Call your backend with relative addresses: fetch('api/items'). Keep your routes under /api/; /_homebot/ belongs to Homebot.
@@ -86,8 +86,9 @@ Homebot
 app_test builds the app, starts it on empty data and tries what you list in "calls". Always list calls that show it
 works, for example [{"method": "POST", "path": "/api/items", "body": {"text": "milk"}},
 {"path": "/api/items", "contains": "milk"}, {"flow": "run", "parameters": {"city": "Delhi"}}]. A call passes with a
-2xx answer (or "status"), holding "contains" when given; a flow must complete. A secret that is not set yet is missing
-in the test too, so do not list a call that needs it. Fix what the output says, then app_create.
+2xx answer (or "status"), holding "contains" when given; a flow must complete. A test never gets the real secrets (a
+saved one holds a placeholder there, others are missing) and cannot reach devices at home, so do not list a call that
+needs either. Fix what the output says, then app_create.
 
 The user reads name and description on the card that asks to create it: write both in plain words. Ask the user only
 what you cannot sensibly decide yourself. If it needs access they must allow (a device at home), say so in "access".
@@ -100,7 +101,7 @@ An app unused for 30 minutes sleeps (it is stopped) and starts again on the next
 count on anything in memory or on a timer of your own: keep it in data_dir, and use a schedule for work at a time.
 After creating or changing one, give the user its link from the answer.`;
 
-export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', now = Date.now }) {
+export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'https://homebot.local:18443', appDomain = process.env.HOMEBOT_APP_DOMAIN || '', now = Date.now }) {
   const onBox = (id) => (ID_RE.test(id || '') ? box.find({ id }) : null);
   const oldIds = () => old.ids().filter((id) => !onBox(id));
   const isOld = (id) => !onBox(id) && oldIds().includes(id);
@@ -113,7 +114,8 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
   // the two addresses, on Homebot's first one; the screens work them out from the address they are on instead
   function links(m) {
     const home = new URL(sites.split(/[\s,]+/).filter(Boolean)[0]);
-    return { link: `https://${home.hostname}:${m.port}/`, nameLink: `https://${m.id}.${home.host}/`, page: `/?app=${m.id}` };
+    const apart = appDomain && `https://${m.id}.${appDomain}/`;
+    return { link: apart || `https://${home.hostname}:${m.port}/`, nameLink: apart || `https://${m.id}.${home.host}/`, page: `/?app=${m.id}`, ...(appDomain ? { domain: appDomain } : {}) };
   }
   const running = async (id) => { try { return (await box.get(id)).running; } catch { return false; } };
 
@@ -122,7 +124,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const [last] = box.runs(id, { limit: 1 });
     const [up, next] = await Promise.all([running(id), box.upcoming(id)]);
     return { id, name: m.name, description: m.description || '', cron: schedule?.cron || '', timezone: schedule?.timezone || '', flow: flow || '', active: !m.paused, paused: !!m.paused, asleep: !!m.asleep,
-      secrets: m.secrets || [], missing: (m.secrets || []).filter((s) => !box.secretNames(id).includes(s)), ui: box.hasPage(id), port: m.port, running: up,
+      secrets: m.secrets || [], missing: (m.secrets || []).filter((s) => !box.secretNames(id).includes(s)), ui: box.hasPage(id), port: m.port, ...(appDomain ? { domain: appDomain } : {}), running: up,
       starting: box.waking(id), stopped: m.stopped || '', wakeFailed: m.wakeFailed || '', hooked: !!m.hook, schedules: Object.values(m.schedules || {}).map((s) => s.cron).filter(Boolean), last: last && brief(last), next: next[0]?.at || 0 };
   }
 
@@ -131,7 +133,9 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const ids = oldIds();
     if (!ids.length) return [];
     const listed = await old.list().catch(() => []);
-    return ids.map((id) => ({ ...(listed.find((a) => a.id === id) || { ...old.manifest(id), active: false }), id, notMoved: true }));
+    // an agent reads this list, and the webhook's token is not for its chat
+    const own = (id) => { const { hook, ...m } = old.manifest(id); return { ...m, active: false }; };
+    return ids.map((id) => ({ ...(listed.find((a) => a.id === id) || own(id)), id, notMoved: true }));
   }
 
   async function get(id, { agent = false } = {}) {
@@ -141,7 +145,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     const [up, next] = await Promise.all([running(id), box.upcoming(id)]);
     const incomplete = box.graph(id)?.incomplete;
     const { used, limit } = box.claudeUse(id);
-    return { ...rest, claudeUsed: used, claudeLimit: limit, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id), versions: box.versions(id),
+    return { ...rest, claudeUsed: used, claudeLimit: limit, ...(incomplete ? { canvasIncomplete: incomplete } : {}), ...(hook ? { hook: agent ? 'on' : hook } : {}), ...links(m), running: up, ui: box.hasPage(id), secretsSet: box.secretNames(id), files: box.files(id), versions: agent ? box.versions(id).map(({ chat, ...v }) => v) : box.versions(id), // a version's chat is not for agents
       runs: box.runs(id, { limit: 20 }).map(brief), upcoming: next.map((r) => due(id, r)) };
   }
 
@@ -173,7 +177,10 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
   const keep = async (args, how) => { if (how === 'create') fresh(args.id); else need(args.id); return summary(await box[how](args)); };
 
   return {
+    box, // for what ends an app's keys when someone loses it (removal.js)
     old,
+    isOld,
+    ids: () => [...box.list().map((m) => m.id), ...oldIds()],
     guide: () => GUIDE,
     test: async (args) => { fresh(args.id); return box.test(args); },
     create: (args) => keep(args, 'create'),
@@ -195,7 +202,7 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
       const set = box.secretNames(m.id);
       return [m.id, { set, missing: (m.secrets || []).filter((s) => !set.includes(s)) }];
     })),
-    setSecret: async (id, name, value) => { need(id); box.setSecret(id, name, value); },
+    setSecret: async (id, name, value) => { need(id); await box.setSecret(id, name, value); },
     pause: async (id, paused) => (isOld(id) ? old.pause(id, paused) : (need(id), box.pause(id, paused))),
     mute: async (id, muted) => (isOld(id) ? old.mute(id, muted) : (need(id), box.mute(id, muted))),
     hook: async (id, on) => { need(id); await box.setHook(id, on); },
@@ -213,12 +220,12 @@ export function createAppApi({ box, old, sites = process.env.HOMEBOT_SITES || 'h
     notify: (id, message) => (onBox(id) ? box : old).notify(id, message),
 
     // the dashboard: recent runs, what is due next, steps that ran and failed, and how many apps are up
-    async overview(window = 86400) {
+    async overview(window = 86400, visible = () => true) {
       const range = WINDOWS.includes(Number(window)) ? Number(window) : 86400;
-      const ids = box.list().map((m) => m.id);
+      const ids = box.list().map((m) => m.id).filter(visible);
       const records = ids.flatMap((id) => box.runs(id, { since: now() - range * 1000 }).map((r) => ({ app: id, ...r })));
       const [next, up] = await Promise.all([Promise.all(ids.map(async (id) => (await box.upcoming(id)).map((r) => due(id, r)))), Promise.all(ids.map(running))]);
-      const before = oldIds();
+      const before = oldIds().filter(visible);
       const was = before.length ? await old.overview(range).catch(() => null) : null;
       const theirs = (list = []) => list.filter((r) => before.includes(r.app));
       return { window: range,

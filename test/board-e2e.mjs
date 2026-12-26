@@ -21,13 +21,14 @@ const page = await context.newPage();
 page.setDefaultTimeout(5000);
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(BASE);
-assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
+assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
 const post = (path, body) => page.evaluate(([p, b]) => fetch(p, { method: b ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })), [path, body]);
 const check = async (name, fn) => {
   try { await fn(); console.log('ok -', name); }
-  catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.stack.split('\n').slice(0, 4).join(' | ')); await page.keyboard.press('Escape').catch(() => {}); }
+  catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.message); console.log(e.stack.split('\n').filter((l) => l.startsWith('    at ')).slice(0, 3).join('\n')); await page.keyboard.press('Escape').catch(() => {}); }
 };
 
+execFileSync('git', ['-C', REPO, 'remote', 'add', 'origin', 'https://github.com/example/board-repo.git']); // only read by the stand-in gh
 await post('/agents/api/projects', { projects: [{ id: 'board', label: 'Board repo', cwd: REPO }] });
 for (const t of (await post('/agents/api/tasks')).tasks) { if (t.state === 'running') await post(`/agents/api/tasks/${t.id}/stop`, {}); if (!t.nested) await post(`/agents/api/tasks/${t.id}/remove`, {}); }
 const epic = (await post('/agents/api/tasks', { project: 'board', type: 'epic', title: 'User accounts', text: 'People can sign up and sign in.' })).task;
@@ -198,6 +199,20 @@ await check('each step and sub-ticket has its own chat, reached from the ticket;
   await page.getByRole('button', { name: 'Back to the board' }).click();
 });
 
+await check('a request too tall for the ticket view has no Allow there, only Deny and its chat', async () => {
+  const { id } = (await post('/agents/api/tasks', { project: 'board', type: 'story', title: 'A step that asks for a tall command' })).task;
+  await page.goto(`${BASE}/?app=_tasks&ticket=${id}`);
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  const box = page.locator('.ask-detail');
+  await box.waitFor({ timeout: 30_000 });
+  const card = box.locator('..');
+  await card.getByRole('button', { name: 'Open chat' }).waitFor();
+  assert.equal(await card.getByRole('button', { name: 'Allow' }).count(), 0);
+  await card.getByRole('button', { name: 'Deny' }).waitFor();
+  await post(`/agents/api/tasks/${id}/stop`, {});
+  await post(`/agents/api/tasks/${id}/remove`, {});
+});
+
 await check('a fix in progress shows Implement working and Review waiting, on the ticket and its card, at both sizes; then Review checks again', async () => {
   const { id } = (await post('/agents/api/tasks', { project: 'board', type: 'story', title: 'A slow fix' })).task;
   const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();
@@ -222,7 +237,7 @@ await check('a fix in progress shows Implement working and Review waiting, on th
     await page.getByRole('button', { name: 'Back to the board' }).click();
     await board.locator('.ticket-card', { hasText: 'A slow fix' }).getByText(line).waitFor({ timeout: 8000 });
     await phone.goto(BASE);
-    await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+    await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
     await phone.goto(`${BASE}/?tab=board`);
     await phone.locator('.ticket-card', { hasText: 'A slow fix' }).getByText(line).waitFor({ timeout: 8000 });
     await phone.locator('.ticket-card', { hasText: 'A slow fix' }).click();
@@ -309,8 +324,12 @@ await check('a step is set with pickers; a value that is not offered any more is
   await bar.getByText('Saved.', { exact: false }).waitFor();
   await page.locator('.react-flow__node', { hasText: 'Implement' }).click();
   assert.match(await page.getByRole('combobox', { name: 'Model' }).first().innerText(), /sonnet \(not available now\)/);
-  await page.locator('#step-model').click();
-  await page.getByRole('option', { name: 'Fake Large' }).click();
+  // the menu sometimes does not stay open while the step's panel is still arriving: opened again then
+  for (let tries = 1; ; tries++) {
+    await page.locator('#step-model').click();
+    try { await page.getByRole('option', { name: 'Fake Large' }).click({ timeout: 3000 }); break; }
+    catch (e) { if (tries === 3) throw e; }
+  }
   await page.locator('#step-effort').click();
   await page.getByRole('option', { name: 'High' }).click();
   await page.getByRole('button', { name: 'Add skill' }).click();
@@ -500,7 +519,7 @@ await check('the phone has a Board tab listing every status, with headings that 
   const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
-  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await phone.goto(`${BASE}/?tab=board`);
   await phone.getByRole('navigation', { name: 'Tabs' }).getByRole('button', { name: 'Board', exact: true }).waitFor();
   const list = phone.getByRole('region', { name: 'Board' });
@@ -582,11 +601,10 @@ await check('the phone has a Board tab listing every status, with headings that 
 
 await check('phone: the git bar of a step\'s chat merges its open pull request', async () => {
   rmSync(`${STAGE}/gh-merged`, { force: true }); // GitHub has a fresh one open
-  execFileSync('git', ['-C', REPO, 'remote', 'add', 'origin', 'https://github.com/example/board-repo.git']); // only read by the stand-in gh
   const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage();
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
-  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await phone.goto(`${BASE}/?tab=board`);
   await phone.locator('.ticket-card', { hasText: 'A coloured banner' }).click();
   await phone.getByRole('group', { name: 'Live view of the run' }).getByRole('button', { name: /Review/ }).click(); // in the ticket's folder: a sub-ticket's goes once its work is joined
@@ -605,7 +623,7 @@ await check('on the phone: Talk it through is a Chat tab beside the Form, Add cr
   phone.setDefaultTimeout(5000);
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
-  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await phone.goto(`${BASE}/?tab=board`);
   await talkItThrough(phone, true);
   await addIt(phone);
@@ -617,6 +635,8 @@ const PIPE = `${STAGE}/docs/pipe-repo`;
 rmSync(PIPE, { recursive: true, force: true }); rmSync(`${PIPE}.git`, { recursive: true, force: true });
 execFileSync('git', ['clone', '-q', '--bare', REPO, `${PIPE}.git`]);
 execFileSync('git', ['clone', '-q', `${PIPE}.git`, PIPE]);
+// merging is offered only for the folder's own repository (or the one it was forked from): the one the stand-in gh names
+execFileSync('git', ['-C', PIPE, 'remote', 'add', 'upstream', 'https://github.com/example/board-repo.git']);
 for (const [k, v] of [['user.name', 't'], ['user.email', 't@t']]) execFileSync('git', ['-C', PIPE, 'config', k, v]); // the parts commit and are joined as in a project of your own
 await post('/agents/api/projects', { projects: [{ id: 'board', label: 'Board repo', cwd: REPO }, { id: 'pipe', label: 'Pipe repo', cwd: PIPE, test: 'echo tests ran' }] });
 const pipeline = async () => (await post('/agents/api/pipelines?project=pipe'));
@@ -673,7 +693,7 @@ await check('on the phone, by touch: a step is added, moved, saved and removed',
   phone.setDefaultTimeout(5000);
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
-  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await phone.goto(`${BASE}/?tab=board`);
   await openPipelines(phone);
   const checks = phone.getByRole('region', { name: 'Build and test' });
@@ -693,6 +713,8 @@ await check('on the phone, by touch: a step is added, moved, saved and removed',
   for (const name of ['Lint', 'Tests', 'Ship']) await phone.getByRole('button', { name: `Remove ${name}` }).tap();
   await phone.getByRole('button', { name: 'Save', exact: true }).tap();
   await phone.getByRole('button', { name: /Add its test command/ }).waitFor();
+  // the button shows as soon as the list is empty, before it is saved, and an empty pipeline says nothing when it is
+  for (let i = 0; i < 50 && (await names()).length; i++) await phone.waitForTimeout(100);
   assert.deepEqual(await names(), []);
 });
 
@@ -720,7 +742,7 @@ const phonePage = async (scheme) => {
   phone.setDefaultTimeout(8000);
   phone.on('pageerror', (e) => errors.push(e.message));
   await phone.goto(BASE);
-  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   return phone;
 };
 

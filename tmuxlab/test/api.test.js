@@ -106,10 +106,11 @@ test('presets round-trip and reject bad input', async () => {
 
 test('websocket terminal: auth, output, input', async () => {
   await api('/api/sessions', 'POST', { name: 'ws', cwd: home });
-  const bad = new WebSocket(`ws://127.0.0.1:${PORT}/ws?s=ws&token=wrong`);
+  const bad = new WebSocket(`ws://127.0.0.1:${PORT}/ws?s=ws&token=${TOKEN}`); // the URL takes tickets only
   await new Promise((res) => { bad.on('error', res); bad.on('close', res); });
 
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?s=ws&token=${TOKEN}&cols=100&rows=30`);
+  const { ticket } = (await api('/api/ws-ticket', 'POST')).body;
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?s=ws&ticket=${ticket}&cols=100&rows=30`);
   let out = '';
   ws.on('message', (d) => { out += d.toString(); });
   await new Promise((r) => ws.on('open', r));

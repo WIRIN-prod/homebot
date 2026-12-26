@@ -88,7 +88,7 @@ test('the other files that count for a project are listed', () => {
 
 test('the editor’s routes', async (t) => {
   const { config, now } = setup();
-  const server = createServer({ hub: {}, workspace: { view: () => ({ projects: [], sessions: [] }) }, key: 'test-key-0123456789', opencodeConfig: config });
+  const server = createServer({ hub: {}, workspace: { projects: () => [], sessions: () => [] }, key: 'test-key-0123456789', opencodeConfig: config });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
   const call = async (url, body) => {

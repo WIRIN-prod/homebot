@@ -70,3 +70,17 @@ test('an app’s folder gets the helper with its own key, again after ASK_KEY ch
   assert.match(kept, /^URL = "http:\/\/10\.0\.0\.1:7692\/notify\/gold"$/m);
   assert.ok(kept.includes(`KEY = "${notifyKey(KEY, 'gold')}"`)); assert.ok(!kept.includes(KEY));
 });
+
+test('an app’s failed runs are told ten times an hour at most', async (t) => {
+  let at = 1_000_000;
+  const { apps } = await setup({ now: () => at });
+  const failed = [], wait = () => new Promise((r) => setTimeout(r, 80));
+  t.after(apps.watch(({ app }) => failed.push(app), 10));
+  for (let i = 0; i < 12; i++) await apps.run('gold', { fail: true });
+  await wait();
+  assert.equal(failed.length, 10);
+  at += 3_600_000;
+  await apps.run('gold', { fail: true });
+  await wait();
+  assert.equal(failed.length, 11);
+});

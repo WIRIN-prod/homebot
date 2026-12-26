@@ -1,10 +1,11 @@
 // Dialogs: new session, changes, schedules, settings, find & copy, jump palette.
-import { $, $$, esc, S, api, act, W, toast, store, busy, home, winState, activeWin, activePane, findSess, cfg, saveMachines, touch, ask, whereText, icon, presetIcon, ago } from './core.js';
+import { $, $$, esc, S, api, act, W, toast, store, busy, home, winState, activeWin, activePane, findSess, cfg, saveMachines, touch, ask, whereText, icon, presetIcon, ago, openLink } from './core.js';
 import { canNotify, allowSystemNotifications } from './notify.js';
 import { refresh } from './wall.js';
 import { openTerm, addPane, setFont, setTheme, setUi, T, THEMES } from './term.js';
 import { start } from './main.js';
 import qrcode from '../vendor/qrcode.js';
+import { cleanPaste, httpUrl } from './safe.js';
 
 // ---------- new session / window ----------
 const dNew = $('#dlg-new');
@@ -158,7 +159,7 @@ $('#ch-pr').addEventListener('click', async (e) => {
   e.target.disabled = true;
   try {
     const { url } = await act('/api/git/pr', { path: chPath, title: title.trim() || undefined });
-    toast('Pull request ready', false, { action: 'Open', run: () => window.open(url, '_blank') });
+    toast('Pull request ready', false, { action: 'Open', run: () => httpUrl(url) && openLink(url) });
   } catch {} finally { e.target.disabled = false; }
 });
 $('#ch-wt').addEventListener('click', async () => {
@@ -179,7 +180,7 @@ export async function openFind(target, title) {
   $('#find-q').value = '';
   $('#find-pre').textContent = 'Loading history…';
   dFind.showModal();
-  try { fText = (await api(`${target}/capture?lines=3000`)).text.replace(/\s+$/, ''); } catch (e) { fText = e.message; }
+  try { fText = (await api(`${target}/capture?lines=3000`)).text.trimEnd(); } catch (e) { fText = e.message; }
   renderFind();
   const pre = $('#find-pre'); pre.scrollTop = pre.scrollHeight;
   if (!touch) $('#find-q').focus();
@@ -525,12 +526,12 @@ $('#bc-agents').addEventListener('click', () => bcPick((c) => c.dataset.agent ==
 $('#bc-all').addEventListener('click', () => bcPick(() => true));
 $('#bc-none').addEventListener('click', () => bcPick(() => false));
 $('#bc-form').addEventListener('submit', (e) => { e.preventDefault(); busy($('#bc-go'), async () => {
-  const text = $('#bc-text').value.replace(/\s+$/, '');
+  const text = $('#bc-text').value.trimEnd();
   const to = $$('#bc-list input:checked');
   if (!text) { $('#bc-err').textContent = 'Write a message first.'; return; }
   if (!to.length) { $('#bc-err').textContent = 'Pick at least one session.'; return; }
   // multi-line text goes as a bracketed paste, so agents read it as one prompt
-  const body = text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text;
+  const clean = cleanPaste(text), body = clean.includes('\n') ? `\x1b[200~${clean}\x1b[201~` : clean;
   const failed = [];
   await Promise.all(to.map(async (c) => {
     const t = W(c.value, c.dataset.w);
@@ -578,7 +579,7 @@ async function renderDevices() {
     $('#dev-list').innerHTML = devices.sort((a, b) => (b.seen || b.created) - (a.seen || a.created)).map((d) => `<li>
       <span class="dev-n"><b>${esc(d.name)}${d.id === self ? ' <span class="muted">(this device)</span>' : ''}</b>
       <span class="muted small">${d.role === 'view' ? `watch only · ${esc(d.session)} · ends ${new Date(d.exp).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : d.seen ? `last used ${ago(d.seen / 1000)}` : 'not used yet'}</span></span>
-      <button type="button" class="btn sm ghost danger" data-rm="${d.id}" data-self="${d.id === self}">Remove</button></li>`).join('') || '<li class="muted empty-row">No devices yet.</li>';
+      <button type="button" class="btn sm ghost danger" data-rm="${esc(d.id)}" data-self="${d.id === self}">Remove</button></li>`).join('') || '<li class="muted empty-row">No devices yet.</li>';
   } catch (e) { $('#dev-list').innerHTML = `<li class="muted empty-row">${esc(e.message)}</li>`; }
 }
 $('#dev-list').addEventListener('click', async (e) => {
@@ -614,7 +615,7 @@ export async function openSettings(tab = 'alerts') {
     const st = alertCfg = await api('/api/config/settings');
     $('#al-url').value = st.ntfy; $('#al-prompts').checked = st.alerts.prompts; $('#al-quiet').checked = st.alerts.quiet;
     $('#al-finished').checked = st.alerts.finished; $('#al-machine').checked = st.alerts.machine !== false; $('#al-secs').value = st.alerts.quietSeconds; $('#al-agents').value = st.agents.join(', ');
-    $('#al-sub').hidden = !st.ntfy; $('#al-sub').href = st.ntfy.replace(/^http:/, 'https:');
+    $('#al-sub').hidden = !st.ntfy; $('#al-sub').href = httpUrl(st.ntfy).replace(/^http:/, 'https:');
   } catch (e) { $('#set-err').textContent = e.message; }
 }
 function setTab(t) {

@@ -22,7 +22,7 @@ const api = (page, path, body) => page.evaluate(async ([path, body]) => {
   const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
   return r.status;
 }, [path, body]);
-const login = async (page) => { assert.equal(await api(page, '/api/auth/login', { password: 'stage-passphrase-0123' }), 200); await page.reload(); };
+const login = async (page) => { assert.equal(await api(page, '/api/auth/login', { email: 'stage@example.test', password: 'stage-passphrase-0123' }), 200); await page.reload(); };
 const pane = (page) => page.locator('.chat-pane');
 const side = (page) => page.locator('[data-sidebar="sidebar"]');
 const dialog = (page) => page.locator('[data-slot=dialog-content], [data-slot=alert-dialog-content]');
@@ -114,6 +114,8 @@ try {
     await said(page, 'You chose Blue.');
   });
   await check('Enter sends, Stop stops', async () => {
+    // the message is slow to arrive: a Stop pressed meanwhile must not get there first and stop nothing
+    await page.route('**/agents/api/sessions/*/send', async (route) => { await new Promise((ok) => setTimeout(ok, 700)); await route.continue(); }, { times: 1 });
     await pane(page).getByRole('textbox', { name: 'Message' }).fill('wait here');
     await page.keyboard.press('Enter');
     await pane(page).getByLabel('Stop', { exact: true }).click();

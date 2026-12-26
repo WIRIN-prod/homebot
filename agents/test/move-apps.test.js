@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAppBox } from '../app-box.js';
 import { notifyKey } from '../ask.js';
-import { moveApp } from '../move-apps.js';
+import { moveApp, printable } from '../move-apps.js';
 
 const ASK = 'http://172.30.0.1:7692', KEY = 'test-ask-key-0123456789';
 const main = `from prefect import flow
@@ -69,7 +69,7 @@ function setup({ paused = false, due = -1000, code = main, ui = null, settings =
       const file = args.find((a) => a.endsWith(':/homebot/app.json:ro')).split(':')[0];
       containers.set(name, { sick: world.sick, app: JSON.parse(fs.readFileSync(file, 'utf8')) });
     }
-    if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`${!c.sick} 0 10.0.0.2\n`) : { code: 1, out: 'No such object' }; }
+    if (verb === 'inspect') { const c = containers.get(last); return c ? ok(`${!c.sick} false 0 10.0.0.2\n`) : { code: 1, out: 'No such object' }; }
     if (verb === 'rm') for (const n of args.slice(2)) containers.delete(n);
     if (verb === 'rename') { containers.set(args[2], containers.get(args[1])); containers.delete(args[1]); }
     if (verb === 'exec') return ok(JSON.stringify({ graph: GRAPH }));
@@ -96,7 +96,7 @@ const moved = (s, { paused = false, runs = 1 } = {}) => {
   assert.equal(m.claude, true);
   assert.deepEqual(m.schedules, { run: { cron: '0 9 * * *', timezone: 'Asia/Kolkata' } });
   assert.deepEqual(m.settings.run, { city: 'Pune', ask_url: `${ASK}/ask/digest` });
-  assert.deepEqual(s.file('secrets.json'), { 'made-up-login': 'login-value', 'made-up-token': 'renewed-value', 'homebot-ask-key': notifyKey(KEY, 'digest') });
+  assert.deepEqual(s.file('secrets.json'), { 'made-up-login': 'login-value', 'made-up-token': 'renewed-value', 'homebot-ask-key': notifyKey(KEY, 'digest', m.keyId) });
   assert.equal(s.world.deployment, null);
   assert.ok(!fs.existsSync(s.folder));
   assert.equal(s.world.newRuns, runs);
@@ -212,7 +212,7 @@ test('a changed ASK_KEY reaches the secret a moved app asks with', async () => {
   const s = setup();
   await s.move();
   createAppBox({ dir: s.webapps, ask: ASK, askKey: 'another-ask-key-0123456789' });
-  assert.equal(s.file('secrets.json')['homebot-ask-key'], notifyKey('another-ask-key-0123456789', 'digest'));
+  assert.equal(s.file('secrets.json')['homebot-ask-key'], notifyKey('another-ask-key-0123456789', 'digest', s.file('app.json').keyId));
 });
 
 test('the command refuses to run without the agent service’s settings', () => {
@@ -220,4 +220,8 @@ test('the command refuses to run without the agent service’s settings', () => 
   const r = spawnSync('node', [new URL('../move-apps.js', import.meta.url).pathname, 'digest', '--check'], { env, encoding: 'utf8' });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /--env-file/);
+});
+
+test('a file name from an app is printed without its control codes', () => {
+  assert.equal(printable('a\x1b[2J\n\u009bb'), 'a\\x1b[2J\\x0a\\x9bb');
 });

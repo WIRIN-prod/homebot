@@ -7,6 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { createAppBox } from '../agents/app-box.js';
 import { createApps } from '../agents/apps.js';
+import { testManager } from './manager.mjs';
 import { createAskServer, notifyKey } from '../agents/ask.js';
 
 assert.match(process.env.HOMEBOT_APP_PREFIX || '', /stage/, 'run me with test/stage.sh move, never against live apps');
@@ -50,14 +51,15 @@ try {
   let box, old, asked = 0;
   const notices = [];
   askServer = createAskServer({ key: askKey, run: async () => { asked++; return 'four'; },
-    tasks: { order: async () => ({ steps: [{ id: 's1', name: 'Step', after: [] }] }), start: async () => ({ state: 'done' }), status: async () => ({ state: 'done' }) },
-    apps: { notify: (id, m) => (box?.find({ id }) ? box : old).notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } }); // notify goes where app-api.js sends it
+    tasks: { runId: () => 'r1', order: async () => ({ steps: [{ id: 's1', name: 'Step', after: [] }] }), start: async () => ({ state: 'done' }), status: async () => ({ state: 'done' }) },
+    apps: { keyId: (id) => box?.keyId(id), notify: (id, m) => (box?.find({ id }) ? box : old).notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } }); // notify goes where app-api.js sends it
   await new Promise((ok) => askServer.listen(0, `${subnet}.1`, ok));
   const askPort = askServer.address().port, ask = `http://${subnet}.1:${askPort}`;
 
+  await testManager({ ask, worker }); // the old apps' worker here is this test's own
   old = createApps({ dir: apps, api, worker, homebot: ask, key: askKey, notices: { add: (n) => notices.push(n) } });
   const boardFlow = async (when) => {
-    const { run: id } = await old.runTask({ task: 't1', homebot: ask }, askKey);
+    const { run: id } = await old.runTask({ task: 't1', homebot: ask }, askKey, 'r1');
     const end = await until(`the Board's flow ${when}`, async () => { const r = await pf(`/flow_runs/${id}`); return ['COMPLETED', 'FAILED', 'CRASHED'].includes(r.state_type) && r; });
     assert.equal(end.state_type, 'COMPLETED', `the Board's flow ${when}`);
     console.log(`ok  homebot-task runs ${when} the move`);
@@ -102,8 +104,9 @@ def run(city: str = "Delhi", ask_url: str = ""):
   createApps({ dir: apps, api, worker, homebot: ask, key: askKey }); // writes homebot.py, with the app's key for notify
   fs.writeFileSync(path.join(folder, 'prefect.yaml'), JSON.stringify({ name: 'digest', 'prefect-version': '3.0.0', pull: [{ 'prefect.deployments.steps.set_working_directory': { directory: '/apps/digest' } }],
     deployments: [{ name: 'digest', entrypoint: 'main.py:run', work_pool: { name: 'homebot' }, parameters, schedules: [{ cron, timezone: 'Asia/Kolkata', slug: 'main' }], tags: ['homebot-app'] }] }));
-  const deploy = () => docker('exec', '-w', '/apps/digest', worker, 'prefect', '--no-prompt', 'deploy', '--all');
-  deploy();
+  // not the blocking docker(): it would keep Node from seeing Prefect close an idle connection, which the next call would then use
+  const deploy = () => run('docker', ['exec', '-w', '/apps/digest', worker, 'prefect', '--no-prompt', 'deploy', '--all']);
+  await deploy();
   for (const [name, value] of [['made-up-login', 'open-sesame'], ['made-up-token', 'token'], ['homebot-ask-key', askKey]]) await old.setSecret(name, value);
   const { run: first } = await old.run('digest', parameters);
   await until('the old app', async () => (await pf(`/flow_runs/${first}`)).state_type === 'COMPLETED');
@@ -125,7 +128,7 @@ def run(city: str = "Delhi", ask_url: str = ""):
   console.log('ok  moved; the schedule that fell due ran once on the new side');
   const now = await box.get('digest');
   assert.deepEqual([now.paused, now.claude, now.hook, now.schedules.run, now.settings.run], [false, true, m.hook, { cron, timezone: 'Asia/Kolkata' }, { city: 'Pune', ask_url: `${ask}/ask/digest` }]);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(webapps, 'digest', 'secrets.json')))['homebot-ask-key'], notifyKey(askKey, 'digest'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(webapps, 'digest', 'secrets.json')))['homebot-ask-key'], notifyKey(askKey, 'digest', box.find({ id: 'digest' }).keyId));
   assert.equal((await pf('/deployments/filter', { deployments: { tags: { all_: ['homebot-app'] } } })).length, 0);
   assert.equal((await box.upcoming('digest'))[0].flow, 'run');
   assert.match((await cli()).stdout, /already moved/);
@@ -134,7 +137,7 @@ def run(city: str = "Delhi", ask_url: str = ""):
   // going back, as the guide says it
   await box.remove('digest');
   fs.renameSync(path.join(apps, '.trash', fs.readdirSync(path.join(apps, '.trash'))[0]), folder);
-  deploy();
+  await deploy();
   await old.pause('digest', true); // the Pause button on the old app's page
   const [back] = await pf('/deployments/filter', { deployments: { tags: { all_: ['homebot-app'] } } });
   assert.equal(back.paused, true);

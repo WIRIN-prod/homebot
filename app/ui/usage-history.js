@@ -6,7 +6,9 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Problem, Rows } from './forms';
+import Costs from './costs';
 import { agentApi, PROVIDERS } from '../../lib/chat';
+import { useWhy } from './me';
 
 const fmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 const AGENTS = [['claude', 'bg-sidebar-primary'], ['codex', 'bg-success'], ['opencode', 'bg-chart-3']];
@@ -15,6 +17,11 @@ const money = (n) => (n < 0.01 ? 'under $0.01' : `$${n.toFixed(2)}`);
 const costOf = (d) => (!d.opencode ? '' : !d.cost ? ', cost not known' : `, cost ${money(d.cost)}${d.unpriced ? ' plus some not known' : ''}`);
 
 export default function UsageHistory() {
+  const why = useWhy('cost.all'); // Token history is the whole server's, terminals included
+  return <div className="flex flex-wrap gap-2 px-4"><Costs/>{!why && <History/>}</div>;
+}
+
+function History() {
   const [open, setOpen] = useState(false);
   const [days, setDays] = useState(7);
   const [got, setGot] = useState(null);
@@ -28,7 +35,7 @@ export default function UsageHistory() {
   }, [open, days]);
   const top = Math.max(1, ...(got?.days || []).map(total));
   return <>
-    <Button variant="outline" size="sm" className="usage-history-open mx-4 w-fit" onClick={() => setOpen(true)}>Token history</Button>
+    <Button variant="outline" size="sm" className="usage-history-open w-fit" onClick={() => setOpen(true)}>Token history</Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-lg">
         <DialogHeader><DialogTitle>Token history</DialogTitle><DialogDescription>Tokens per day from the agents’ own records, cached reads left out. OpenCode’s cost is worked out from model prices.</DialogDescription></DialogHeader>

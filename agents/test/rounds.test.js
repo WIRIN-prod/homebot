@@ -13,12 +13,12 @@ const wait = (ms = 100) => new Promise((r) => setTimeout(r, ms));
 const until = async (f) => { for (let i = 0; i < 400; i++) { const v = await f(); if (v) return v; await wait(5); } throw new Error(`never: ${f}`); };
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rounds-'));
 
-function setup(t, { at = dir(), told = [], checkBranch } = {}) {
+function setup(t, { at = dir(), told = [], checkBranch, reach } = {}) {
   const hub = createHub({ claude: fakeProvider('claude') }, { idleMs: 30, cacheMs: 0 });
   const workspace = createWorkspace({ hub, file: path.join(at, 'workspace.json'), every: 0 });
   if (!workspace.view().projects.length) workspace.saveProjects([{ id: 'p', label: 'P', cwd: dir() }]);
   const addWorktree = async (cwd, name) => { const d = path.join(at, `wt-${name.replace(/\W+/g, '-')}`); fs.mkdirSync(d); return d; };
-  const tasks = createTasks({ workspace, hub, apps: { runTask: async () => ({ run: 'r' }) }, addWorktree, checkBranch, notify: (n) => told.push(n), file: path.join(at, 'tasks.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
+  const tasks = createTasks({ workspace, hub, apps: { runTask: async () => ({ run: 'r' }) }, addWorktree, checkBranch, reach, notify: (n) => told.push(n), file: path.join(at, 'tasks.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
   t.after(() => hub.close());
   return { tasks, hub, workspace, at, told };
 }
@@ -33,8 +33,8 @@ async function report(tasks, id, s, args) {
   await until(() => { const x = step(tasks, id, s); return x.chat !== chat || !['running', 'waiting'].includes(x.state); });
   return chat;
 }
-async function toReview(tasks, extra = {}) {
-  const t = await tasks.add({ project: 'p', title: 'Add dark mode', text: 'Make it dark.', ...extra });
+async function toReview(tasks, extra = {}, by = '') {
+  const t = await tasks.add({ project: 'p', title: 'Add dark mode', text: 'Make it dark.', ...extra }, 'you', by);
   await tasks.move(t.id, 'planning');
   for (const s of ['plan', 'implement']) { await tasks.start(t.id, s); await report(tasks, t.id, s, { notes: `${s} report` }); }
   await tasks.start(t.id, 'review');
@@ -226,6 +226,15 @@ test('nothing is published when the last look finds something, or cannot be done
   }
   await tasks.start(id, 'publish');
   await until(async () => (await tasks.status(id, 'publish')).state === 'running');
+});
+
+test('the publish step still starts when the run is also asked whether its starter may go on', async (t) => {
+  const { tasks } = setup(t, { checkBranch: async () => ({ ok: true, text: 'fine' }), reach: async () => true });
+  const id = await toReview(tasks, {}, 'someone');
+  await report(tasks, id, 'review', { notes: 'Ready.' });
+  await tasks.start(id, 'publish');
+  await until(async () => (await tasks.status(id, 'publish')).state === 'running');
+  await until(() => step(tasks, id, 'publish').chat);
 });
 
 test('stopping a ticket stops the check, and its answer no longer counts', async (t) => {

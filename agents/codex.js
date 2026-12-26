@@ -1,12 +1,14 @@
 // Codex through `codex app-server` (JSON-RPC over stdio), with the host's own `codex login`.
 import { spawn } from 'node:child_process';
 import os from 'node:os';
-import readline from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import { fingerprint } from './config.js';
 import { clip, imageFiles, terminalEnv } from './claude.js';
+import { tokens } from './spend.js';
 import { appUi, UI_NAMES } from './ui-tools.js';
 
 const POLICY = { ask: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' }, edits: { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, read: { approvalPolicy: 'on-request', sandbox: 'read-only' } };
+const LINE = 64_000_000; // of one message: a long chat's history is one
 const STATUS = { inProgress: 'running', completed: 'ok', failed: 'error', declined: 'error' };
 
 export function codexItem(i) {
@@ -26,14 +28,43 @@ export function codexItem(i) {
   return null;
 }
 
+// what an approval card says of one file: what is done to it, where it moves to, and the whole difference
+const wholeChange = (c) => {
+  const to = c.kind?.move_path ?? c.kind?.movePath;
+  return `${c.kind?.type || 'change'} ${c.path}${to ? ` → moved to ${to}` : ''}${c.diff ? `\n${c.diff}` : ''}`;
+};
+
+// each line a process writes; one longer than any message may be ends the process, which may be a workspace's
+export function lines(child, each, most = LINE) {
+  const text = new StringDecoder();
+  let held = [], size = 0;
+  const read = (data) => {
+    const [first, ...rest] = text.write(data).split('\n');
+    held.push(first);
+    size += first.length;
+    for (const next of rest) {
+      const line = held.join('');
+      held = [next];
+      size = next.length;
+      each(line);
+    }
+    if (size > most) { child.stdout.off('data', read); held = []; child.stdout.resume(); child.kill('SIGKILL'); }
+  };
+  child.stdout.on('data', read);
+}
+
 // one app-server process serves every Codex chat; it is started on first use and again if it dies
-function rpc() {
-  let child = null, ready = null, id = 0;
+// `launch()`: starts it, here or in a workspace. `ended` is told when it stops
+export function rpc(launch = () => spawn('codex', ['app-server'], { stdio: ['pipe', 'pipe', 'inherit'] })) {
+  let child = null, ready = null, id = 0, closed = false;
   const waiting = new Map(), threads = new Map(); // threadId -> { event, request }
+  const parents = new Map(); // a subagent's thread -> the one that started it
   const write = (o) => child?.stdin.write(`${JSON.stringify(o)}\n`);
   const raw = (method, params) => new Promise((ok, no) => { waiting.set(++id, { ok, no }); write({ id, method, params }); });
-  function start() {
-    child = spawn('codex', ['app-server'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  async function start() {
+    const made = await launch();
+    if (closed) { made.kill('SIGTERM'); throw new Error('Codex was stopped.'); }
+    child = made;
     const gone = (why) => {
       ready = null; child = null;
       for (const w of waiting.values()) w.no(new Error(why));
@@ -43,26 +74,37 @@ function rpc() {
     };
     child.on('error', (e) => gone(e.message));
     child.on('exit', () => gone('Codex stopped.'));
-    readline.createInterface({ input: child.stdout }).on('line', async (line) => {
+    const take = async (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
+      if (!m || typeof m !== 'object') return;
       if (m.method && m.id !== undefined) {
         const handler = threads.get(m.params?.threadId);
         try {
           const result = await handler?.request(m.method, m.params);
           write(result ? { id: m.id, result } : { id: m.id, error: { code: -32601, message: 'Not supported by Homebot.' } });
         } catch (e) { write({ id: m.id, error: { code: -32000, message: e.message } }); }
-      } else if (m.method) threads.get(m.params?.threadId)?.event(m.method, m.params);
+      } else if (m.method) {
+        const t = m.params?.thread;
+        if (m.method === 'thread/started' && t?.parentThreadId) parents.set(t.id, t.parentThreadId);
+        let at = m.params?.threadId;
+        // of a subagent only what it used is taken, by the chat it works for
+        if (m.method === 'thread/tokenUsage/updated') while (!threads.has(at) && parents.has(at)) at = parents.get(at);
+        threads.get(at)?.event(m.method, m.params);
+      }
       else {
         const w = waiting.get(m.id); waiting.delete(m.id);
         if (m.error) w?.no(new Error(m.error.message)); else w?.ok(m.result);
       }
-    });
-    return raw('initialize', { clientInfo: { name: 'homebot', title: 'Homebot', version: '1' }, capabilities: null }).then(() => write({ method: 'initialized' }));
+    };
+    lines(child, (line) => take(line).catch((e) => console.error(`codex: ${e.message}`)));
+    await raw('initialize', { clientInfo: { name: 'homebot', title: 'Homebot', version: '1' }, capabilities: null });
+    write({ method: 'initialized' });
   }
   return {
-    async call(method, params) { await (ready ||= start()); return raw(method, params); },
+    start() { return (ready ||= start().catch((e) => { ready = null; throw e; })); },
+    async call(method, params) { await this.start(); return raw(method, params); },
     threads,
-    close() { child?.kill(); },
+    close() { closed = true; child?.kill('SIGTERM'); },
   };
 }
 
@@ -127,23 +169,49 @@ export function codexProvider(server = rpc()) {
     },
     // setup: a board step's extra settings; Codex takes only its extra instructions (tasks.js checkSetup keeps no more for it)
     async open({ id, cwd, mode, model, effort, setup, terminal, emit, ask }) {
-      const params = { ...POLICY[mode], ...(model ? { model } : {}), ...(setup?.system ? { developerInstructions: setup.system } : {}),
-        ...(terminal ? { config: { mcp_servers: { homebot: homebotServer(terminal) } } } : {}) };
+      // where Codex's own sandbox cannot work (a plain hardened container), it is off and the workspace is the wall;
+      // then only what was read-only can be trusted to run without asking
+      const policy = server.sandbox === false ? { approvalPolicy: mode === 'read' ? 'untrusted' : POLICY[mode]?.approvalPolicy, sandbox: 'danger-full-access' } : POLICY[mode];
+      const tools = terminal && (server.tools ? await server.tools(terminal) : homebotServer(terminal));
+      const params = { ...policy, ...(model ? { model } : {}), ...(server.rules || setup?.system ? { developerInstructions: [server.rules, setup?.system].filter(Boolean).join('\n\n') } : {}),
+        ...(tools ? { config: { mcp_servers: { homebot: tools } } } : {}) };
       const opened = await (id ? server.call('thread/resume', { threadId: id, ...params, excludeTurns: true }) : server.call('thread/start', { cwd, ...params }))
         .catch((e) => { throw /active writer/.test(e.message) ? new Error('This conversation is open somewhere else, such as a terminal. Close it there first.') : e; });
       const threadId = opened.thread.id;
-      const seen = new Map(), asking = new AbortController();
-      let turnId = '', trouble = '', usage = null;
-      const item = (raw) => { const it = codexItem(raw); if (it) { seen.set(it.id, it); emit({ type: 'item', item: it }); } };
+      const changes = new Map(), asking = new AbortController(); // by item: each file change, whole
+      let turnId = '', trouble = '', usage = null, stopping = false;
+      const interrupt = () => server.call('turn/interrupt', { threadId, turnId }).catch(() => {});
+      // one row for each turn: what its requests, and its subagents', used
+      let answering = opened.model || model || '', inTurn = false, turn = null;
+      const totals = new Map(); // by thread: a total is said again, also on resume
+      const count = ({ threadId: at = threadId, tokenUsage: u }) => {
+        const all = u?.total?.totalTokens, l = u?.last;
+        if (!l || totals.get(at) === all) return;
+        totals.set(at, all);
+        if (!inTurn && at === threadId) return;
+        const cached = l.cachedInputTokens || 0, written = l.cacheWriteInputTokens || 0;
+        const add = tokens({ input: l.inputTokens - cached - written, cacheRead: cached, cacheWrite: written, output: l.outputTokens, reasoning: l.reasoningOutputTokens });
+        turn = { sum: Object.fromEntries(Object.entries(add).map(([k, v]) => [k, v + (turn?.sum[k] || 0)])), at: `${at}:${all}` };
+        if (!inTurn) flush(); // a subagent that went on after the turn
+      };
+      function flush() {
+        if (!turn) return;
+        emit({ type: 'usage', rows: [{ model: answering, ...turn.sum, source: `codex:${threadId}:${turn.at}` }] });
+        turn = null;
+      }
+      const ended = () => { inTurn = false; flush(); };
+      const item = (raw) => { if (raw.type === 'fileChange') changes.set(raw.id, raw.changes); const it = codexItem(raw); if (it) emit({ type: 'item', item: it }); };
       server.threads.set(threadId, {
-        closed: (why) => emit({ type: 'closed', error: why }),
+        closed: (why) => { ended(); emit({ type: 'closed', error: why }); },
         event(method, p) {
-          if (method === 'turn/started') { turnId = p.turn.id; trouble = ''; }
+          if (method === 'turn/started') { turnId = p.turn.id; trouble = ''; inTurn = true; if (stopping) interrupt(); } // stopped before it had begun
           if (method === 'error' && !p.willRetry) trouble = p.error?.message || '';
           if (method === 'item/started' || method === 'item/completed') item(p.item);
           if (method === 'item/agentMessage/delta') emit({ type: 'delta', id: p.itemId, text: p.delta });
-          if (method === 'thread/tokenUsage/updated') usage = p.tokenUsage;
+          if (method === 'model/rerouted' && p.toModel) answering = p.toModel;
+          if (method === 'thread/tokenUsage/updated') { if (!p.threadId || p.threadId === threadId) usage = p.tokenUsage; count(p); }
           if (method === 'turn/completed') {
+            ended();
             if (p.turn.status === 'interrupted') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: 'Stopped' } });
             if (p.turn.status === 'failed' && /^(usageLimitExceeded|rateLimitExceeded)$/.test(p.turn.error?.codexErrorInfo)) emit({ type: 'limit', resets: null });
             if (p.turn.status === 'failed') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: p.turn.error?.message || trouble || 'Codex could not finish.' } });
@@ -155,8 +223,9 @@ export function codexProvider(server = rpc()) {
             const { decision } = await ask({ kind: 'permission', title, detail, canAlways: true }, asking.signal);
             return { decision: { allow: 'accept', always: 'acceptForSession', deny: 'decline' }[decision] };
           };
-          if (method === 'item/commandExecution/requestApproval') return approve('Run this command?', clip(`${p.command || p.reason || ''}`));
-          if (method === 'item/fileChange/requestApproval') return approve('Change these files?', seen.get(p.itemId)?.summary || p.reason || '');
+          // what is approved is shown whole: a long one is answered in the chat, not from the list
+          if (method === 'item/commandExecution/requestApproval') return approve('Run this command?', `${p.command || p.reason || ''}`);
+          if (method === 'item/fileChange/requestApproval') return approve('Change these files?', [...(changes.get(p.itemId) || []).map(wholeChange), p.reason, p.grantRoot && `Allow writing anywhere under ${p.grantRoot}`].filter(Boolean).join('\n'));
           if (method === 'item/tool/requestUserInput') {
             const reply = await ask({ kind: 'question', title: 'Codex has a question', questions: p.questions.map((q) => ({ key: q.id, header: q.header, question: q.question, options: q.options || [], multiSelect: false })) }, asking.signal);
             return { answers: Object.fromEntries(Object.entries(reply.answers || {}).map(([k, v]) => [k, { answers: v }])) };
@@ -169,9 +238,11 @@ export function codexProvider(server = rpc()) {
       const compact = () => server.call('thread/compact/start', { threadId });
       return {
         send(text, files) {
+          stopping = false; turnId = '';
           emit({ type: 'state', state: 'working' });
           const failed = (e) => { emit({ type: 'item', item: { id: `n:${Date.now()}`, kind: 'note', text: e.message } }); emit({ type: 'state', state: 'idle' }); };
           if (text.trim() === '/compact') return void compact().then(() => emit({ type: 'state', state: 'idle' }), failed);
+          if (model) answering = model;
           server.call('turn/start', { threadId, summary: 'auto', ...(model ? { model } : {}), ...(effort ? { effort } : {}),
             input: [{ type: 'text', text, text_elements: [] }, ...imageFiles(files).map((p) => ({ type: 'localImage', path: p }))] }).catch(failed);
         },
@@ -187,8 +258,8 @@ export function codexProvider(server = rpc()) {
           if (action === 'reload') { await server.call('skills/list', { cwds: [cwd], forceReload: true }); return null; }
           throw Object.assign(new Error('That is not supported by Codex.'), { status: 400 });
         },
-        stop: () => server.call('turn/interrupt', { threadId, turnId }).catch(() => {}),
-        close() { asking.abort(); server.threads.delete(threadId); server.call('thread/unsubscribe', { threadId }).catch(() => {}); },
+        stop: () => { stopping = true; return interrupt(); },
+        close() { ended(); asking.abort(); server.threads.delete(threadId); server.call('thread/unsubscribe', { threadId }).catch(() => {}); },
       };
     },
     close: () => server.close?.(),

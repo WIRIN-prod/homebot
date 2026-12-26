@@ -10,6 +10,7 @@ import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } 
 import { MainFacts, PrLink, PullList, useGit, usePulls } from './git-bar';
 import { AGENT_ICON, ChatRows, ProjectMenu, useChats, Waiting } from './projects';
 import { Problem } from './forms';
+import Welcome from './welcome';
 import { SessionList, terminalState } from './sessions';
 import ScheduleDialog from './schedule-dialog';
 import UsageHistory from './usage-history';
@@ -26,7 +27,7 @@ const Section = ({ title, className, empty, children }) => <section className={c
 function useLastSaid(chat) {
   const [got, setGot] = useState(null);
   useEffect(() => {
-    if (!chat) return;
+    if (!chat || chat.byRank) return; // another's: asking would be reading it, and is recorded
     let stale = false;
     agentApi(`chats/${chat.id}/last`).then((d) => { if (!stale) setGot({ id: chat.id, text: d.text }); }, () => {}); // the title stands in
     return () => { stale = true; };
@@ -100,7 +101,7 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
         <Icon className="shrink-0 opacity-60" aria-label={PROVIDERS[c.provider]}/>
         <button type="button" className="min-w-0 flex-1 cursor-pointer truncate rounded-md text-left text-sm hover:underline focus-visible:shadow-(--glow)" onClick={() => onReopen(c.id, true)} title="View it">{c.title}</button>
         <span className="shrink-0 text-xs text-muted-foreground">{ago(c.updated, now)}</span>
-        <Button variant="outline" size="xs" disabled={!!c.archived} onClick={() => onReopen(c.id, false)} aria-label={`Restart ${c.title}`} title={c.archived ? 'It was deleted, so it can only be read' : 'Open it as a session again'}>Restart</Button>
+        <Button variant="outline" size="xs" disabled={!!c.archived || c.readOnly} onClick={() => onReopen(c.id, false)} aria-label={`Restart ${c.title}`} title={c.archived ? 'It was deleted, so it can only be read' : 'Open it as a session again'}>Restart</Button>
       </li>; })}
       {past.length > 20 && <li className="py-1 text-xs text-muted-foreground">{past.length - 20} older ones are under History.</li>}
     </ul>}
@@ -122,7 +123,7 @@ function Usage({ provider }) {
   </div>;
 }
 
-export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onFlag, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer }) {
+export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onFlag, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer, onAccount }) {
   const { projects, loaded, schedules = [] } = workspace;
   const [later, setLater] = useState(null);
   const sessions = workspace.sessions.filter((s) => !s.side);
@@ -146,7 +147,7 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   // favourites first, then in the order you chose
   const folders = shownProjects(projects, showHidden).filter((p) => p.cwd);
   const hiddenCount = projects.filter((p) => p.hidden && p.cwd).length;
-  const openChatFor = (chat) => { const s = open.get(chat.id); return s ? onOpenChat(s.id) : onReopen(chat.id, chat.archived); };
+  const openChatFor = (chat) => { const s = open.get(chat.id); return s ? onOpenChat(s.id) : onReopen(chat.id, chat.archived || chat.readOnly); };
   const nothing = loaded && !waiting.length && !asking.length && !running.length && !busy.length;
 
   return <section className="home pane-in flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
@@ -159,6 +160,7 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
       <div className="mx-auto grid w-full max-w-5xl gap-4 p-4 @3xl:grid-cols-[minmax(0,1fr)_16rem] @3xl:items-start">
         <div className="stagger flex min-w-0 flex-col gap-4">
           <Problem onRetry={workspace.refresh}>{workspace.error || failed}</Problem>
+          {loaded && chats && !chats.length && !sessions.length && <Welcome onAccount={onAccount} onNewChat={onNewChat}/>}
           <Section className="home-now" title="Now" empty={nothing && 'Nothing is waiting or running.'}>
             <SidebarMenu>
               {!loaded && <SidebarMenuSkeleton/>}

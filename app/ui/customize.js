@@ -17,10 +17,24 @@ import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Muted, Problem, Row, Rows, useLast } from './forms';
 import OpencodeSettings from './opencode-settings';
+import People from './people';
+import Teams from './teams';
+import Secrets from './secrets';
+import Account from './account';
+import Data from './data';
+import { Audit, MemberChats } from './audit';
+import Status from './status';
+import Organisation from './organisation';
+import Workspaces from './workspaces';
+import Costs from './costs';
+import SharedDefaults from './shared-defaults';
+import SpaceSwitch, { useSpace } from './space-switch';
 import { mayLeave } from '../../lib/unsaved';
 import Providers from './providers';
 import SignIn from './signin';
 import { agentApi, pairs, PROVIDERS, shortened, splitCommand } from '../../lib/chat';
+import { Refused, useMe, useSpaces, useWhy } from './me';
+import { areas } from '../../lib/admin';
 
 // loads when shown, and again after a change; one thing at a time
 function useSettings(path) {
@@ -168,10 +182,11 @@ function Servers({ onAsk }) {
 }
 
 function Skills() {
+  const why = useWhy('providers'); // it restarts every running chat
   const { data, error, busy, act } = useSettings('config/skills');
   const [reloaded, setReloaded] = useState(null);
   return <div className="flex flex-col gap-2">
-    <Button size="sm" variant="outline" className="self-start" disabled={!!busy} onClick={async () => { const r = await act('reload', 'config/reload', {}); if (r) setReloaded(r.chats); }}>{busy ? <Spinner data-icon="inline-start"/> : <RefreshCw data-icon="inline-start"/>}Reload in open chats</Button>
+    <Button size="sm" variant="outline" className="self-start" disabled={!!busy || !!why} title={why || undefined} onClick={async () => { const r = await act('reload', 'config/reload', {}); if (r) setReloaded(r.chats); }}>{busy ? <Spinner data-icon="inline-start"/> : <RefreshCw data-icon="inline-start"/>}Reload in open chats</Button>
     <Problem>{error}</Problem>
     {reloaded !== null && <Muted>{reloaded ? `Reloaded in ${reloaded} running ${reloaded === 1 ? 'chat' : 'chats'}.` : 'No chat is running; the next one reads them fresh.'}</Muted>}
     {!data && !error && <Rows/>}
@@ -194,6 +209,7 @@ function Plugins({ onAsk }) {
   const [source, setSource] = useState('');
   const [searching, setSearching] = useState(false);
   const [trouble, setTrouble] = useState('');
+  const everyone = useWhy('providers'), tools = useWhy('tools'), why = useSpaces() ? tools : everyone, off = !!busy || !!why;
   const run = (body) => act(`${body.action}:${body.id || ''}`, 'config/plugins', body);
   async function search(e) {
     e.preventDefault();
@@ -204,56 +220,78 @@ function Plugins({ onAsk }) {
   const have = new Set((data?.installed || []).map((p) => p.id));
   return <div className="flex flex-col gap-2">
     <Problem>{error || trouble}</Problem>
+    {why && <Muted>Plugins are for everyone here. {why}</Muted>}
     {!data && !error && <Rows/>}
     {data?.installed.map((p) => <Row key={`${p.id}:${p.scope}`} className="config-plugin">
       <div className="min-w-0 flex-1"><div className="truncate font-medium">{p.id}</div><div className="truncate text-xs text-muted-foreground">{p.version}{p.scope !== 'user' && ` · ${p.scope}: change it with claude plugin in that folder`}</div></div>
       {busy.endsWith(`:${p.id}`) && <Spinner/>}
       {p.scope === 'user' && <>
-        <Button variant="ghost" size="icon-sm" disabled={!!busy} onClick={() => run({ action: 'update', id: p.id })} aria-label={`Update ${p.id}`} title="Update"><RefreshCw/></Button>
-        <Button variant="ghost" size="icon-sm" disabled={!!busy} aria-label={`Remove ${p.id}`} title="Remove" onClick={() => onAsk({ title: `Remove ${p.id}?`, text: 'Its skills, commands and servers go with it.', action: 'Remove', run: () => run({ action: 'uninstall', id: p.id }) })}><Trash2/></Button>
-        <Switch checked={p.enabled} disabled={!!busy} onCheckedChange={(on) => run({ action: on ? 'enable' : 'disable', id: p.id })} aria-label={`Use ${p.id}`}/>
+        <Button variant="ghost" size="icon-sm" disabled={off} onClick={() => run({ action: 'update', id: p.id })} aria-label={`Update ${p.id}`} title="Update"><RefreshCw/></Button>
+        <Button variant="ghost" size="icon-sm" disabled={off} aria-label={`Remove ${p.id}`} title="Remove" onClick={() => onAsk({ title: `Remove ${p.id}?`, text: 'Its skills, commands and servers go with it.', action: 'Remove', run: () => run({ action: 'uninstall', id: p.id }) })}><Trash2/></Button>
+        <Switch checked={p.enabled} disabled={off} onCheckedChange={(on) => run({ action: on ? 'enable' : 'disable', id: p.id })} aria-label={`Use ${p.id}`}/>
       </>}
     </Row>)}
     <form onSubmit={search} className="mt-2 flex gap-2"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a plugin…" aria-label="Find a plugin"/><Button type="submit" variant="outline" disabled={searching}>{searching && <Spinner data-icon="inline-start"/>}Search</Button></form>
     {found?.length === 0 && <Muted>Nothing matches.</Muted>}
     {found?.map((p) => <Row key={p.id} className="config-found">
       <div className="min-w-0 flex-1"><div className="truncate font-medium">{p.id}</div><div className="line-clamp-2 text-xs text-muted-foreground">{p.description}</div></div>
-      {have.has(p.id) ? <Badge variant="secondary">installed</Badge> : <Button size="sm" variant="outline" disabled={!!busy} onClick={() => onAsk({ title: `Install ${p.id}?`, text: 'A plugin can run its own code on this server. Install only what you trust.', action: 'Install', run: () => run({ action: 'install', id: p.id }) })}>{busy === `install:${p.id}` && <Spinner data-icon="inline-start"/>}Install</Button>}
+      {have.has(p.id) ? <Badge variant="secondary">installed</Badge> : <Button size="sm" variant="outline" disabled={off} onClick={() => onAsk({ title: `Install ${p.id}?`, text: 'A plugin can run its own code on this server. Install only what you trust.', action: 'Install', run: () => run({ action: 'install', id: p.id }) })}>{busy === `install:${p.id}` && <Spinner data-icon="inline-start"/>}Install</Button>}
     </Row>)}
     {data && <>
       <p className="mt-4 text-sm font-semibold">Marketplaces</p>
       {data.marketplaces.map((m) => <Row key={m.name}>
         <div className="min-w-0 flex-1"><div className="truncate">{m.name}</div><div className="truncate text-xs text-muted-foreground">{m.source}</div></div>
-        <Button variant="ghost" size="icon-sm" disabled={!!busy} aria-label={`Remove marketplace ${m.name}`} title="Remove" onClick={() => onAsk({ title: `Remove ${m.name}?`, text: 'Plugins installed from it are removed too.', action: 'Remove', run: () => run({ action: 'marketplaceRemove', id: m.name }) })}><Trash2/></Button>
+        <Button variant="ghost" size="icon-sm" disabled={off} aria-label={`Remove marketplace ${m.name}`} title="Remove" onClick={() => onAsk({ title: `Remove ${m.name}?`, text: 'Plugins installed from it are removed too.', action: 'Remove', run: () => run({ action: 'marketplaceRemove', id: m.name }) })}><Trash2/></Button>
       </Row>)}
       <form onSubmit={async (e) => { e.preventDefault(); if (await run({ action: 'marketplaceAdd', source: source.trim() })) setSource(''); }} className="flex gap-2">
-        <Input value={source} onChange={(e) => setSource(e.target.value)} placeholder="owner/repo or git address" aria-label="Marketplace to add" required/><Button type="submit" variant="outline" disabled={!!busy}>{busy === 'marketplaceAdd:' && <Spinner data-icon="inline-start"/>}Add marketplace</Button>
+        <Input value={source} onChange={(e) => setSource(e.target.value)} placeholder="owner/repo or git address" aria-label="Marketplace to add" required/><Button type="submit" variant="outline" disabled={off}>{busy === 'marketplaceAdd:' && <Spinner data-icon="inline-start"/>}Add marketplace</Button>
       </form>
     </>}
     <Muted>Claude plugins only. Open chats pick up changes at your next message.</Muted>
   </div>;
 }
 
-const PANES = { mcp: ['MCP servers', Servers], skills: ['Skills', Skills], plugins: ['Plugins', Plugins], providers: ['Providers', Providers], opencode: ['OpenCode', OpencodeSettings] };
+// each tab's name, screen, and the permission it takes to show it
+const PANES = { mcp: ['MCP servers', Servers, 'tools'], skills: ['Skills', Skills, 'tools'], plugins: ['Plugins', Plugins, 'tools'], providers: ['Providers', Providers, 'providers'], opencode: ['OpenCode', OpencodeSettings, 'tools'], people: ['People', People, 'people'], teams: ['Teams', Teams, 'see'], organisation: ['Organisation', Organisation, 'people'], workspaces: ['Workspaces', Workspaces, 'team.members'], shared: ['Shared', SharedDefaults, 'tools'], secrets: ['Secrets', Secrets, 'secrets'], status: ['Status', Status, 'server'], members: ['Members’ chats', MemberChats, 'chats.others'], audit: ['Audit log', Audit, 'audit'], data: ['Data', Data, 'account'], security: ['Account', Account, 'account'] };
+export const useAreas = () => areas(Object.keys(PANES), useMe());
+
+// the tabs that show one workspace's own set-up
+const PER_SPACE = ['mcp', 'skills', 'plugins', 'providers', 'opencode'];
+
+// without workspaces what is set up is everyone's: MCP servers and OpenCode settings change for all only by an administrator
+function Pane({ tab, onAsk }) {
+  const [, Screen, permission] = PANES[tab];
+  const own = !!useSpaces(), space = useSpace();
+  const why = useWhy(permission === 'providers' && tab === 'plugins' && own ? 'tools' : permission), shared = useWhy('providers');
+  if (why) return <Refused>{why}</Refused>;
+  return <>{(tab === 'mcp' || tab === 'opencode') && shared && !own && <Muted>What is set up for all projects can be changed by an administrator only.</Muted>}<Screen key={space} onAsk={onAsk}/></>;
+}
 
 // the tabs without the dialog, for a phone's Settings screens; one tab shows without the tab list
-export function CustomizeTabs({ tab = 'mcp', only = Object.keys(PANES) }) {
+export function CustomizeTabs({ tab = 'mcp', only: given }) {
+  const { rest } = useAreas();
+  const only = given || rest;
   const [ask, setAsk] = useState(null);
   const [open, setOpen] = useState(only.includes(tab) ? tab : only[0]);
   return <>
+    {PER_SPACE.includes(open) && <SpaceSwitch className="mb-2 self-start" onChange={() => mayLeave()}/>}
     <Tabs value={open} onValueChange={(next) => mayLeave() && setOpen(next)} className="min-h-0 flex-1">
-      {only.length > 1 && <TabsList>{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
-      {only.map((key) => { const Pane = PANES[key][1]; return <TabsContent key={key} value={key} className="min-h-0 overflow-auto"><Pane onAsk={setAsk}/></TabsContent>; })}
+      {only.length > 1 && <TabsList className="max-w-full justify-start overflow-x-auto">{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
+      {only.map((key) => <TabsContent key={key} value={key} className="min-h-0 overflow-auto"><Pane tab={key} onAsk={setAsk}/></TabsContent>)}
     </Tabs>
     <Confirm ask={ask} onClose={() => setAsk(null)}/>
   </>;
 }
 
+// one dialog, two areas: Admin's screens when `tab` is one of them, or else Customize's
 export default function Customize({ open, onClose, tab = 'mcp' }) {
+  const { admin } = useAreas();
+  const inAdmin = admin.includes(tab);
   return <Dialog open={open} onOpenChange={(next) => !next && mayLeave() && onClose()}>
-    <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-2xl">
-      <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What the agents on this server can use.</DialogDescription></DialogHeader>
-      <CustomizeTabs tab={tab}/>
+    <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-3xl">
+      <DialogHeader><DialogTitle>{inAdmin ? 'Admin' : 'Customize'}</DialogTitle><DialogDescription>{inAdmin ? 'People, teams and how this Homebot is run.' : 'What the agents on this server can use, and how people sign in.'}</DialogDescription></DialogHeader>
+      {inAdmin && <Costs/>}
+      <CustomizeTabs key={inAdmin ? 'admin' : 'rest'} tab={tab} only={inAdmin ? admin : undefined}/>
     </DialogContent>
   </Dialog>;
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { pagePolicy, selfContained } from '../lib/page.js';
+import { pagePolicy, selfContained } from '../agents/page.js';
 
 async function site() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'page-'));
@@ -41,4 +41,22 @@ test('the page may run scripts but reaches nothing outside unless you allow it',
   assert.doesNotMatch(pagePolicy(false), /https:|allow-same-origin|connect-src/);
   assert.match(pagePolicy(true), /script-src[^;]*https:/);
   assert.doesNotMatch(pagePolicy(true), /allow-same-origin/);
+});
+
+test('stylesheets that take each other in stop, and only so deep', async () => {
+  const folder = await site();
+  await fs.writeFile(path.join(folder, 'self.css'), 'a{b:url(self.css)}');
+  await fs.writeFile(path.join(folder, 'one.css'), 'a{b:url(two.css) url(two.css)}');
+  await fs.writeFile(path.join(folder, 'two.css'), 'a{b:url(one.css) url(one.css)}');
+  const html = await selfContained('<link rel="stylesheet" href="self.css"><link rel="stylesheet" href="one.css">', folder);
+  assert.ok(html.includes(data('text/css', 'a{b:url(self.css)}')), html);
+  assert.ok(html.length < 2000);
+});
+
+test('long awkward input is handled quickly', { timeout: 10_000 }, async () => {
+  const folder = await site();
+  const started = Date.now();
+  for (const text of [`<style>url(${' '.repeat(200_000)}</style>`, `<style>${'url("'.repeat(100_000)}</style>`, `<style>${'url('.repeat(100_000)}</style>`,
+    '<img '.repeat(200_000), '<style>'.repeat(200_000), '<style '.repeat(200_000)]) await selfContained(text, folder);
+  assert.ok(Date.now() - started < 3000);
 });

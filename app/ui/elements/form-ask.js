@@ -7,17 +7,20 @@ import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { longDefault, oneLine } from '../../../lib/chat';
 import { AskStatus, list, need } from './index';
 
 const TYPES = ['text', 'number', 'select', 'toggle'];
 // only known, typed parts of each field
 function fieldsOf(data) {
   return list(data.fields).filter((f) => f && typeof f.name === 'string' && TYPES.includes(f.type)).map((f) => {
-    const options = f.type === 'select' ? list(f.options).filter((o) => typeof o === 'string') : [];
+    // what is sent is what shows: a label or an option is one line
+    const options = f.type === 'select' ? list(f.options).filter((o) => typeof o === 'string' && o === oneLine(o)) : [];
     const d = f.default;
     const start = f.type === 'toggle' ? d === true : f.type === 'number' ? (typeof d === 'number' ? String(d) : '')
       : f.type === 'select' ? (options.includes(d) ? d : '') : (typeof d === 'string' ? d : '');
-    return { name: f.name, label: typeof f.label === 'string' && f.label ? f.label : f.name, type: f.type, options, required: f.required === true, start };
+    return { name: f.name, label: oneLine(typeof f.label === 'string' && f.label ? f.label : f.name), type: f.type, options, required: f.required === true, start };
   });
 }
 // onAnswer(text) sends one "Label: value" line per filled field as your next message; null once the element is closed
@@ -53,6 +56,9 @@ export default function FormAsk({ data, answer, onAnswer }) {
             <SelectContent><SelectGroup>{items.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectGroup></SelectContent>
           </Select></Field>;
         }
+        // an input shows one line of one width: a longer default gets a box that grows to show all of it
+        if (f.type === 'text' && longDefault(f.start)) return <Field key={key}>{label}<Textarea id={key} maxLength={4000} required={f.required} rows={Math.min(200, value(f).split('\n').reduce((n, l) => n + Math.ceil((l.length || 1) / 30), 0))}
+          value={value(f)} disabled={off} onChange={(e) => set(f.name, e.target.value)}/></Field>;
         return <Field key={key}>{label}<Input id={key} type={f.type === 'number' ? 'number' : 'text'} inputMode={f.type === 'number' ? 'decimal' : undefined} maxLength={4000} required={f.required}
           value={value(f)} disabled={off} onChange={(e) => set(f.name, e.target.value)}/></Field>;
       })}

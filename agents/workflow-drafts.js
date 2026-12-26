@@ -35,66 +35,98 @@ function place(wf) {
 // what is different, in a few words
 export function changed(a, b) {
   const was = new Map((a?.nodes || []).map((n) => [n.id, n])), now = new Map(b.nodes.map((n) => [n.id, n]));
-  const plain = ({ x, y, ...n }) => JSON.stringify(n, Object.keys(n).sort());
+  const sorted = (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v);
+  const plain = ({ x, y, ...n }) => JSON.stringify(n, sorted); // every level: a subagent's tools count too
   const names = (list) => list.map((n) => n.name).join(', ');
   const added = b.nodes.filter((n) => !was.has(n.id)), gone = [...was.values()].filter((n) => !now.has(n.id)), edited = b.nodes.filter((n) => was.has(n.id) && plain(n) !== plain({ ...BLANK, ...was.get(n.id) }));
-  const links = (w) => JSON.stringify((w?.edges || []).map((e) => `${e.from}>${e.to}`).sort());
+  // links between steps that are on both sides: a new or removed step's own links are said by its name
+  const links = (w) => JSON.stringify((w?.edges || []).filter((e) => was.has(e.from) && was.has(e.to) && now.has(e.from) && now.has(e.to)).map((e) => `${e.from}>${e.to}`).sort());
   return [added.length && `added ${names(added)}`, gone.length && `removed ${names(gone)}`, edited.length && `changed ${names(edited)}`,
-    a?.name !== b.name && 'renamed it', (a?.worktree !== false) !== b.worktree && 'changed the worktree setting', !added.length && !gone.length && links(a) !== links(b) && 'changed the order'].filter(Boolean).join(', ') || 'no change';
+    a?.name !== b.name && 'renamed it', (a?.worktree !== false) !== b.worktree && 'changed the worktree setting', links(a) !== links(b) && 'changed the order'].filter(Boolean).join(', ') || 'no change';
 }
 
-export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file = path.join(os.homedir(), '.config', 'homebot', 'workflow-drafts.json'),
+export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file = path.join(os.homedir(), '.config', 'homebot', 'workflow-drafts.json'), initial = null, keep = null,
   helpers = { agent: () => (hub.providers.includes('claude') ? 'claude' : ''), ready: () => hub.providers } }) {
-  let state; // { drafts: { [workflow id]: { rev, at, workflow?, undo?, note?, session?, chats? } } }
-  try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+  // { drafts: { [key]: { rev, at, workflow?, undo?, note?, session?, chats? } } }. A draft is one person's, of one board:
+  // the key is the workflow's id for the owner on their own board, else `person|board|id` (workspace.personKey, boardOf)
+  let state = initial;
+  if (!state) try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
     state = { drafts: {} };
   }
-  const save = () => {
-    const old = Object.entries(state.drafts).sort(([, a], [, b]) => b.at - a.at).slice(KEPT);
-    for (const [id, d] of old) { close(d); delete state.drafts[id]; }
+  const writeFile = () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2), { mode: 0o600 });
     fs.renameSync(`${file}.tmp`, file);
   };
-  const saved = (id) => tasks.view().workflows.find((w) => w.id === id);
+  const save = () => {
+    // the newest are kept for each person on each board, so one's drafts drop nobody else's
+    const seen = new Map();
+    for (const [id, d] of Object.entries(state.drafts).sort(([, a], [, b]) => b.at - a.at)) {
+      const of = partsOf(id).slice(0, 2).join('|'), n = (seen.get(of) || 0) + 1;
+      seen.set(of, n);
+      if (n > KEPT) { close(d); delete state.drafts[id]; }
+    }
+    if (keep) keep(state, writeFile); else writeFile();
+  };
+  const NOBODY = { user: '', scope: '' };
+  // the id the caller named, checked before it is made part of a key
+  const keyOf = (id, { user, scope } = NOBODY) => {
+    if (typeof id !== 'string' || !STEP_ID.test(id)) throw fail(400, 'No such workflow.');
+    return user || scope ? `${user}|${scope}|${id}` : id;
+  };
+  const partsOf = (key) => (key.includes('|') ? key.split('|') : ['', '', key]);
+  const saved = (key) => { const [, scope, id] = partsOf(key); return tasks.boardView(scope).workflows.find((w) => w.id === id); };
   const sessionOf = (d) => workspace.view().sessions.find((s) => s.id === d?.session);
   const close = (d) => { if (sessionOf(d)) workspace.closeSession(d.session); };
   const past = (d) => [...(d.chats || []), ...(sessionOf(d)?.chat ? [sessionOf(d).chat] : [])].slice(-50);
-  const at = (id) => {
-    if (typeof id !== 'string' || !STEP_ID.test(id)) throw fail(400, 'No such workflow.');
-    return (Object.hasOwn(state.drafts, id) && state.drafts[id]) || { rev: 0, at: 0 };
+  const at = (key) => {
+    const id = typeof key === 'string' ? partsOf(key)[2] : '';
+    if (!STEP_ID.test(id)) throw fail(400, 'No such workflow.');
+    return (Object.hasOwn(state.drafts, key) && state.drafts[key]) || { rev: 0, at: 0 };
   };
   // every change to a draft goes through here, so `rev` tells the editor and the chat when theirs is an old one
-  const put = (id, more) => { const d = { ...at(id), note: '', undo: null, ...more, rev: at(id).rev + 1, at: Date.now() }; state.drafts[id] = d; save(); return d; };
+  const put = (key, more) => { const d = { ...at(key), note: '', undo: null, ...more, rev: at(key).rev + 1, at: Date.now() }; state.drafts[key] = d; save(); return d; };
   const fresh = (d, rev) => { if (rev !== d.rev) throw fail(409, 'The draft changed in the meantime.'); };
 
   const api = {
-    view(id) {
-      const d = at(id);
+    // `whose`: { user, scope }, the person asking and the board the workflow is on
+    view(id, whose) {
+      const key = keyOf(id, whose), d = at(key);
       return { id, rev: d.rev, workflow: d.workflow || null, note: d.note || '', canUndo: !!d.undo, session: sessionOf(d)?.id || '' };
     },
     // what you changed by hand; it may be half done, so it is only checked when you save it
-    edit(id, { workflow, rev }) {
-      const d = at(id);
+    edit(id, { workflow, rev }, whose) {
+      const key = keyOf(id, whose), d = at(key);
       fresh(d, rev);
       if (workflow?.id !== id || !Array.isArray(workflow.nodes) || !Array.isArray(workflow.edges) || JSON.stringify(workflow).length > 300_000) throw fail(400, 'Bad workflow.');
-      put(id, { workflow });
-      return api.view(id);
+      put(key, { workflow });
+      return api.view(id, whose);
     },
-    undo(id) {
-      const d = at(id);
+    undo(id, whose) {
+      const key = keyOf(id, whose), d = at(key);
       if (!d.undo) throw fail(409, 'There is nothing to undo.');
-      put(id, { workflow: d.undo });
-      return api.view(id);
+      put(key, { workflow: d.undo });
+      return api.view(id, whose);
     },
     // back to what is saved, or just saved
-    drop(id) { if (at(id).workflow) put(id, { workflow: null }); return api.view(id); },
-    // the workflow was removed; which chats were about it is kept, so they stay out of the chat history
-    forget(id) { const d = at(id), chats = past(d); close(d); if (d.at) { state.drafts[id] = { rev: d.rev + 1, at: Date.now(), chats }; save(); } },
+    drop(id, whose) { const key = keyOf(id, whose); if (at(key).workflow) put(key, { workflow: null }); return api.view(id, whose); },
+    // every draft of a deleted person or team
+    purge(id) {
+      for (const [key, d] of Object.entries(state.drafts)) if (partsOf(key).slice(0, 2).includes(id)) { close(d); delete state.drafts[key]; }
+      save();
+    },
+    // the workflow was removed, for everybody's draft of it; which chats were about it is kept, so they stay out of the chat history
+    forget(id, scope = '') {
+      for (const [key, d] of Object.entries(state.drafts)) {
+        const [, on, of] = partsOf(key);
+        if (on !== scope || of !== id) continue;
+        const chats = past(d); close(d); if (d.at) { state.drafts[key] = { rev: d.rev + 1, at: Date.now(), chats }; save(); }
+      }
+    },
     // the chat beside the editor: the one it has, or a new one
-    chat(id, { again = false } = {}) {
-      const d = at(id), open = sessionOf(d), wf = d.workflow || saved(id);
+    chat(id, { again = false } = {}, whose) {
+      const key = keyOf(id, whose), d = at(key), open = sessionOf(d), wf = d.workflow || saved(key);
       if (open && !again) return open;
       if (!wf) throw fail(404, 'No such workflow.');
       const provider = helpers.agent();
@@ -102,13 +134,13 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
       const chats = past(d);
       close(d);
       const session = workspace.createSession({ provider, cwd: home, name: `Workflow · ${wf.name || id}`, workflow: id });
-      state.drafts[id] = { ...d, session: session.id, at: Date.now(), chats };
+      state.drafts[key] = { ...d, session: session.id, at: Date.now(), chats };
       save();
       return session;
     },
-    owns: (chat) => Object.values(state.drafts).some((d) => d.chats?.includes(chat)) || workspace.view().sessions.some((s) => s.workflow && s.chat === chat),
+    owns: (chat) => Object.values(state.drafts).some((d) => d.chats?.includes(chat)) || !!workspace.sessionOf(chat)?.workflow,
     // what a step can be set to here, for the pickers and for the chat
-    async options() {
+    async options(scope = '') {
       const ready = helpers.ready();
       const about = (provider) => ({ setup: STEP_SETUP[provider], tools: TOOLS[provider] || [] });
       const agents = await Promise.all(hub.providers.map(async (provider) => {
@@ -121,20 +153,22 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
       }));
       const claude = agents.find((a) => a.provider === 'claude');
       // helper: what the chats and helpers run on; start: what a new step starts with
-      return { agents, helper: helpers.agent(), start: startAgent('', ready), columns: tasks.view().board.columns.filter((c) => c.role === 'work').map(({ id, name }) => ({ id, name })),
+      return { agents, helper: helpers.agent(), start: startAgent('', ready), columns: tasks.boardView(scope).board.columns.filter((c) => c.role === 'work').map(({ id, name }) => ({ id, name })),
         mcp: claudeMcpNames(home), subagentModels: [...new Set(['inherit', 'opus', 'sonnet', 'haiku', ...(claude?.models || []).map((m) => m.value).filter(Boolean)])] };
     },
     async tool(chat, name, a = {}) {
-      const id = workspace.view().sessions.find((s) => s.workflow && s.chat === chat.key)?.workflow;
-      if (!id) throw fail(400, 'This works only in the chat beside a workflow on the board.');
-      const now = () => at(id).workflow || saved(id);
+      const session = workspace.view().sessions.find((s) => s.workflow && s.chat === chat.key);
+      if (!session) throw fail(400, 'This works only in the chat beside a workflow on the board.');
+      const key = Object.keys(state.drafts).find((k) => state.drafts[k].session === session.id) || session.workflow;
+      const [, scope, id] = partsOf(key);
+      const now = () => at(key).workflow || saved(key);
       if (name === 'workflow_options') {
-        const o = await api.options();
+        const o = await api.options(scope);
         return JSON.stringify({ ...o, permissions: MODE_HELP, advanced: SETUP_HELP }, null, 1);
       }
-      if (name === 'workflow_get') return JSON.stringify({ rev: at(id).rev, unsavedChanges: !!at(id).workflow, workflow: now() }, null, 1);
+      if (name === 'workflow_get') return JSON.stringify({ rev: at(key).rev, unsavedChanges: !!at(key).workflow, workflow: now() }, null, 1);
       if (name !== 'workflow_propose') throw fail(400, 'Unknown workflow tool.');
-      const old = now(), stale = () => { if (a.rev !== at(id).rev) throw fail(409, `The user changed the draft since you read it (it is rev ${at(id).rev}). Call workflow_get again and make your change on that.`); };
+      const old = now(), stale = () => { if (a.rev !== at(key).rev) throw fail(409, `The user changed the draft since you read it (it is rev ${at(key).rev}). Call workflow_get again and make your change on that.`); };
       stale();
       if (!old) throw fail(404, 'This workflow is gone.');
       const given = a.workflow;
@@ -150,7 +184,7 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
         return { ...(prior ? BLANK : blank), ...kept, ...n, ...(auto ? { mode: 'auto' } : {}), x: prior?.x ?? 0, y: prior?.y ?? 0 };
       });
       let next = checkWorkflow({ id, name: given.name ?? old.name, worktree: given.worktree ?? old.worktree, nodes, edges: given.edges }, hub.providers);
-      const { agents, columns, mcp, subagentModels } = await api.options();
+      const { agents, columns, mcp, subagentModels } = await api.options(scope);
       // a tool name it adds must be one of that agent's; Claude's may also belong to an MCP server that is configured here (Homebot's own included)
       const toolKnown = (provider, x) => { const base = x.split('(')[0]; return TOOLS[provider].includes(base) || (provider === 'claude' && ['homebot', ...mcp].some((m) => base === `mcp__${m}` || base.startsWith(`mcp__${m}__`))); };
       for (const n of next.nodes) {
@@ -174,8 +208,8 @@ export function createDrafts({ workspace, hub, tasks, home = os.homedir(), file 
       if (next.nodes.some((n) => !was.has(n.id))) next = place(next);
       const note = changed(old, next);
       if (note === 'no change') return 'That is the same as the draft, so nothing changed.';
-      put(id, { workflow: next, undo: old, note });
-      return `The user now sees this as a draft (${note}), rev ${at(id).rev}. It counts only once they press Save. Tell them in a sentence or two what you changed.`;
+      put(key, { workflow: next, undo: old, note });
+      return `The user now sees this as a draft (${note}), rev ${at(key).rev}. It counts only once they press Save. Tell them in a sentence or two what you changed.`;
     },
   };
   return api;

@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONF } from '../lib/util.js';
+import { CONF, lit } from '../lib/util.js';
+import { cleanPaste, proves } from '../public/js/safe.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -26,8 +27,14 @@ const here = () => process.env.TMUX_PANE || die('not inside a tmux pane; name on
 const BASE = process.env.TMUXLAB_URL || `http://127.0.0.1:${process.env.PORT || 7681}`;
 const token = () => process.env.TMUXLAB_TOKEN || (() => { try { return fs.readFileSync(path.join(CONF, 'token'), 'utf8').trim(); } catch { return die(`no server token in ${CONF}; is tmuxlab set up for this user?`); } })();
 async function api(p, body) {
+  const key = token();
+  // the server shows it knows the token before the token is sent; without TMUXLAB_URL it must also be on this port
+  const port = process.env.TMUXLAB_URL ? undefined : +new URL(BASE).port;
+  let known;
+  try { known = await proves(BASE, key, { port }); } catch { die(`the tmuxlab server isn't answering at ${BASE} (set TMUXLAB_URL)`); }
+  if (!known) die(`what answers at ${BASE} did not prove it is your tmuxlab server, so the token was not sent (restart an old server, or set TMUXLAB_URL to its IP address, https or ts.net name)`);
   let r;
-  try { r = await fetch(BASE + p, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token()}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); }
+  try { r = await fetch(BASE + p, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); }
   catch { die(`the tmuxlab server isn't answering at ${BASE} (set TMUXLAB_URL)`); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) die(j.error || `server answered ${r.status}`);
@@ -38,8 +45,10 @@ const allPanes = async () => (await api('/api/sessions')).flatMap((s) => s.windo
   question: p.prompt?.question || null, last: p.status?.last || '' }))));
 
 // type text into a pane; several lines go in as one paste, so an agent reads one prompt
-function send(t, text, enter = true) {
-  tmux('send-keys', '-t', t, '-l', text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text);
+// Control characters are dropped: they act as keys in the other program, or end the paste early.
+function send(t, raw, enter = true) {
+  const text = cleanPaste(raw);
+  tmux('send-keys', '-t', t, '-l', '--', text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text);
   if (enter) { execFileSync('sleep', ['0.15']); tmux('send-keys', '-t', t, 'Enter'); }
 }
 
@@ -70,7 +79,7 @@ switch (cmd) {
   }
   case 'split': {
     const down = has('--down'), cwd = flag('--cwd'), run = rest().join(' ');
-    const id = tmux('split-window', '-d', down ? '-v' : '-h', '-P', '-F', '#{pane_id}', '-t', here(), ...(cwd ? ['-c', path.resolve(cwd)] : [])).trim();
+    const id = tmux('split-window', '-d', down ? '-v' : '-h', '-P', '-F', '#{pane_id}', '-t', here(), ...(cwd ? ['-c', lit(path.resolve(cwd))] : [])).trim();
     if (run) { tmux('set-option', '-p', '-t', id, '@tl_cmd', run); send(id, run); }
     console.log(id);
     break;
@@ -89,7 +98,7 @@ switch (cmd) {
   }
   case 'read': {
     const t = args.shift() || die('which pane?'), n = Math.max(1, +flag('--lines', 50) || 50);
-    process.stdout.write(tmux('capture-pane', '-p', '-J', '-t', paneId(t), '-S', `-${n}`).replace(/\s+$/, '').split('\n').slice(-n).join('\n') + '\n');
+    process.stdout.write(tmux('capture-pane', '-p', '-J', '-t', paneId(t), '-S', `-${n}`).trimEnd().split('\n').slice(-n).join('\n') + '\n');
     break;
   }
   case 'wait': {

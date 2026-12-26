@@ -3,13 +3,21 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { KEEPS } from './check.js';
-import { claudeMcp, fingerprint } from './config.js';
+import { denied, KEEPS } from './check.js';
+import { claudeMcp, createConfig, fingerprint } from './config.js';
+import { claudeUntrusted } from './opencode-trust.js';
+import { claudeCounts, claudeUsage, modelName } from './spend.js';
+import { readPlain } from './safe-fs.js';
 import { appUi, UI_NAMES } from './ui-tools.js';
 
 export const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}\n… (cut)` : s);
 const textOf = (content) => (typeof content === 'string' ? content : (content || []).map((c) => c.text || '').join('\n'));
 export const summarize = (input = {}, n = 300) => clip(String(input.command || input.file_path || input.notebook_path || input.path || input.pattern || input.url || input.query || input.description || JSON.stringify(input)), n);
+// what an approval card shows: every argument, nothing cut
+const whole = (args = {}) => {
+  const all = Object.entries(args);
+  return all.length === 1 && typeof all[0][1] === 'string' ? all[0][1] : all.map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v, null, 2)}`).join('\n');
+};
 const PERMISSION = { ask: 'default', edits: 'acceptEdits', read: 'plan', auto: 'auto' };
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 // what the model can look at directly; every file's path is also in the message text
@@ -47,6 +55,28 @@ export function stepOptions(setup, servers = () => ({})) {
   return o;
 }
 
+// the deny rules for Bash that reach a chat, from your settings, the folder's and a board step's blocked tools
+export function bashDenies(home, cwd, setup) {
+  const files = [...(setup?.ownSettings === false ? [] : [path.join(home, '.claude/settings.json')]),
+    path.join(cwd, '.claude/settings.json'), path.join(cwd, '.claude/settings.local.json'), '/etc/claude-code/managed-settings.json'];
+  const written = files.flatMap((f) => { try { return JSON.parse(readPlain(f)).permissions?.deny || []; } catch { return []; } });
+  return [...written, ...(setup?.block || [])].flatMap((t) => {
+    const m = String(t).match(/^Bash(?:\((.*)\))?$/s);
+    return m ? [{ action: 'shell', resource: (m[1] || '*').replace(/:\*$/, ' *'), effect: 'deny' }] : [];
+  });
+}
+
+// the project's own commands and skills, by reading their files: asking Claude for them would load the folder's hooks and MCP servers
+function projectCommands(home, cwd) {
+  const dir = path.join(cwd, '.claude/commands');
+  let files = [];
+  try { files = fs.readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.md')); } catch {}
+  return [...files.map((f) => ({ name: f.slice(0, -3).split(path.sep).join(':'), description: head(path.join(dir, f)) })),
+    ...createConfig({ home }).skills([cwd]).filter((s) => s.where === cwd)]
+    .map(({ name, description }) => ({ insert: `/${name} `, name: `/${name}`, description }));
+}
+const head = (file) => { try { return readPlain(file).match(/^---\n[\s\S]*?^description:[ \t]*(.*)$/m)?.[1].trim().slice(0, 300) || ''; } catch { return ''; } };
+
 // the chat beside the board's New ticket form. It may read the project to understand the ask, and must change nothing. Safest setup:
 // only the read tools exist (`tools`), so there is no Bash, Edit, Write or web to switch on; dontAsk refuses anything not listed in
 // allowedTools without asking; none of your own settings, hooks or MCP servers. Read is allowed by name rather than by a path rule, so
@@ -80,6 +110,8 @@ function extras(name, input = {}) {
   return appUi(ui, input);
 }
 
+// the tags the SDK stores its own messages under; other text that starts with < is what you typed
+const SDK_TAG = /^<(command-(name|message|args)|local-command-(stdout|stderr|caveat)|bash-(input|stdout|stderr)|task-notification|system-reminder|user-memory-input|ide_(opened_file|selection))[\s>]/;
 const COMPACTED = 'This session is being continued from a previous conversation';
 // slash commands and their output are stored as tagged text
 function command(text) {
@@ -175,7 +207,7 @@ export function claudeReader(emit) {
           compacted = false;
           return;
         }
-        if (c.text.startsWith('<')) { const said = command(c.text); if (said) item({ id: `u:${m.uuid}:${i}`, ...said }); return; }
+        if (SDK_TAG.test(c.text)) { const said = command(c.text); if (said) item({ id: `u:${m.uuid}:${i}`, ...said }); return; }
         if (m.isMeta || m.isSynthetic) return;
         item(c.text.startsWith('[Request interrupted') ? { id: `u:${m.uuid}:${i}`, kind: 'note', text: 'Stopped' } : { id: `u:${m.uuid}:${i}`, kind: 'user', text: c.text });
       });
@@ -201,9 +233,27 @@ export function memorySettings(home) {
 // commands that say they do not work through the SDK, were removed or renamed, are for server-launched sessions only, or change what only the terminal shows
 const HIDDEN_COMMANDS = new Set(['focus', 'fast', 'agents', 'extra-usage', '__remote-workflow', 'workflow-launch-exec', 'color', 'heapdump']);
 
-export function claudeProvider(sdk, { home = os.homedir() } = {}) {
+// shared defaults as the Agent SDK takes MCP servers
+const claudeServers = (mcp) => Object.fromEntries(Object.entries(mcp).map(([name, s]) => [name, s.url ? { type: 'http', url: s.url, headers: s.headers } : { type: 'stdio', ...s }]));
+
+// what a chat started in `cwd` takes from files: the Bash deny rules, the MCP servers to pick from, memory and commands
+export const claudeSetup = (home, cwd, setup) => {
+  const untrusted = claudeUntrusted(cwd, home)[0] || '';
+  return { untrusted, denies: bashDenies(home, cwd, setup), mcp: setup && Array.isArray(setup.mcp) ? claudeMcp(home, untrusted ? home : cwd) : {}, memory: memorySettings(home), commands: projectCommands(home, cwd) };
+};
+
+// `machine(cwd, setup, owner, noChat)`: where Claude runs when that is not this server (space-agents.js): the SDK options that
+// start it there, how it starts Homebot's tools, what its files there say, and `done` for when it is closed
+export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}) {
   const load = async () => sdk || (sdk = await import('@anthropic-ai/claude-agent-sdk'));
-  const base = (cwd) => ({ cwd, settingSources: ['user', 'project', 'local'], settings: memorySettings(home), systemPrompt: { type: 'preset', preset: 'claude_code' } });
+  const here = (cwd, setup) => ({
+    options: {}, done() {},
+    tools: (terminal, kind) => ({ type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv({ ...terminal, kind }) }),
+    denies: (command) => denied(bashDenies(home, cwd, setup), command),
+    mcp: () => claudeMcp(home, cwd), memory: memorySettings(home), commands: () => projectCommands(home, cwd),
+  });
+  const on = async (cwd, setup, owner, noChat) => (machine ? machine(cwd, setup, owner, noChat) : here(cwd, setup));
+  const base = (cwd, at) => ({ cwd, settingSources: ['user', 'project', 'local'], settings: at.memory, systemPrompt: { type: 'preset', preset: 'claude_code' }, ...at.options });
   // the history id of the message before `itemId`'s, '' when there is none
   const uuidOf = (itemId) => String(itemId).split(':')[1] || '';
   return {
@@ -249,33 +299,37 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       return [...items.values()];
     },
     // like the catalog: a process that is never sent a message, so asking costs nothing
-    async usage() {
+    async usage(owner) {
       const { query } = await load();
+      const at = await on(home, null, owner, true);
       let end;
       async function* silent() { await new Promise((r) => { end = r; }); }
-      const q = query({ prompt: silent(), options: { cwd: os.homedir(), settingSources: [] } });
+      const q = query({ prompt: silent(), options: { cwd: home, settingSources: [], ...at.options } });
       const timer = setTimeout(() => q.close?.(), 30_000);
       // the SDK marks this call experimental: if an update renames it, the bar says it can't read usage
       try { return claudeLimits(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })); }
-      finally { clearTimeout(timer); end?.(); q.close?.(); }
+      finally { clearTimeout(timer); end?.(); q.close?.(); at.done(); }
     },
     // asks a process that is never sent a message what it offers in this folder
-    async catalog(cwd) {
+    async catalog(cwd, owner) {
       const { query } = await load();
+      const at = await on(cwd, null, owner);
       let end;
       async function* silent() { await new Promise((r) => { end = r; }); }
-      const q = query({ prompt: silent(), options: base(cwd) });
+      // your settings only: nothing of the folder runs before a message is sent to it
+      const q = query({ prompt: silent(), options: { ...base(cwd, at), settingSources: ['user'] } });
       const timer = setTimeout(() => q.close?.(), 60_000);
       try {
         const [models, commands] = await Promise.all([q.supportedModels(), q.supportedCommands()]);
+        const listed = commands.filter((c) => !HIDDEN_COMMANDS.has(c.name)).map((c) => ({ insert: `/${c.name} `, name: `/${c.name}`, description: c.description || '',
+          ...(c.argumentHint ? { hint: c.argumentHint } : {}), ...(c.aliases?.length ? { aliases: c.aliases } : {}) }));
         return {
           // "Default" is a real model: name it, so the box says which one is answering
           models: models.map((m) => { const real = m.value === 'default' && models.find((x) => x.value !== 'default' && x.resolvedModel && x.resolvedModel === m.resolvedModel)?.displayName;
             return { value: m.value === 'default' ? '' : m.value, label: real ? `${real} (default)` : m.displayName, short: real || m.displayName, efforts: m.supportedEffortLevels || [] }; }),
-          commands: commands.filter((c) => !HIDDEN_COMMANDS.has(c.name)).map((c) => ({ insert: `/${c.name} `, name: `/${c.name}`, description: c.description || '',
-            ...(c.argumentHint ? { hint: c.argumentHint } : {}), ...(c.aliases?.length ? { aliases: c.aliases } : {}) })),
+          commands: [...listed, ...at.commands().filter((p) => !listed.some((c) => c.name === p.name))],
         };
-      } finally { clearTimeout(timer); end?.(); q.close?.(); }
+      } finally { clearTimeout(timer); end?.(); q.close?.(); at.done(); }
     },
     async fork(id, before, cwd) {
       const { forkSession, getSessionMessages } = await load();
@@ -289,8 +343,10 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       }
       return (await forkSession(id, { dir: cwd, ...(upTo ? { upToMessageId: upTo } : {}) })).sessionId;
     },
-    async open({ id, cwd, mode, model, effort, kind, setup, uploads, terminal, emit, ask }) {
+    async open({ id, cwd, mode, model, effort, kind, setup, uploads, terminal, owner, emit, ask }) {
       const { query } = await load();
+      const at = await on(cwd, setup, owner);
+      if (at.account) emit({ type: 'account', label: at.account, ...at.paid });
       const queue = []; let wake = null, closed = false;
       async function* input() {
         for (;;) {
@@ -300,22 +356,44 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         }
       }
       async function canUseTool(name, args, { suggestions, signal }) {
+        // the service asks about it itself, as the chat's mode says. Not in allowedTools, so your rules and Auto's check see it first
+        if (name === 'mcp__homebot__terminal_run') return { behavior: 'allow', updatedInput: args };
         if (name === 'AskUserQuestion') {
           const reply = await ask({ kind: 'question', title: 'Claude has a question', questions: args.questions.map((q) => ({ key: q.question, header: q.header, question: q.question, options: q.options || [], multiSelect: !!q.multiSelect })) }, signal);
           if (reply.decision === 'deny') return { behavior: 'deny', message: reply.message || 'The user did not answer.' };
           return { behavior: 'allow', updatedInput: { ...args, answers: Object.fromEntries(Object.entries(reply.answers || {}).map(([k, v]) => [k, v.join(', ')])) } };
         }
         const plan = name === 'ExitPlanMode';
-        const reply = await ask({ kind: 'permission', title: plan ? 'Go ahead with this plan?' : `Allow ${name}?`, detail: plan ? clip(args.plan || '') : summarize(args, 4000), canAlways: !!suggestions?.length, ...(plan ? { stay: true } : {}) }, signal);
+        const reply = await ask({ kind: 'permission', title: plan ? 'Go ahead with this plan?' : `Allow ${name}?`, detail: plan ? String(args.plan || '') : whole(args), canAlways: !!suggestions?.length, ...(plan ? { stay: true } : {}) }, signal);
         if (reply.decision === 'deny') return { behavior: 'deny', message: reply.message ? `The user said no: ${reply.message}` : 'The user said no.' };
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
-      const own = stepOptions(setup, () => claudeMcp(home, cwd));
-      const q = query({ prompt: input(), options: { ...base(cwd), ...own, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-        ...(terminal ? { mcpServers: { ...own.mcpServers, homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv({ ...terminal, kind }) } }, allowedTools: [...(own.allowedTools || []), ...allowed(['terminal_run', 'terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES])] } : {}),
+      const own = stepOptions(setup, at.mcp);
+      const options = { ...base(cwd, at), ...own };
+      if (at.untrusted) { // nothing of the folder is read as settings; the deny rules above still hold
+        options.settingSources = options.settingSources.filter((s) => s === 'user');
+        emit({ type: 'item', item: { id: 'trust', kind: 'note', text: `${at.untrusted} has its own Claude settings, hooks, MCP servers or skills, so they and its CLAUDE.md are left out. Check them, then trust the folder in Customize → OpenCode.` } });
+      }
+      const shared = at.given || { rules: '', mcp: {} }; // the organisation's and the team's, in a workspace
+      const q = query({ prompt: input(), options: { ...options, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+        ...(Object.keys(shared.mcp).length ? { mcpServers: { ...own.mcpServers, ...claudeServers(shared.mcp) } } : {}),
+        ...(shared.rules ? { systemPrompt: { ...options.systemPrompt, append: [options.systemPrompt.append, shared.rules].filter(Boolean).join('\n\n') } } : {}),
+        ...(terminal ? { mcpServers: { ...own.mcpServers, ...claudeServers(shared.mcp), homebot: at.tools(terminal, kind) }, allowedTools: [...(own.allowedTools || []), ...allowed(['terminal_read', 'app_guide', 'app_list', 'app_get', 'app_test', 'app_create', 'app_update', 'app_delete', 'app_run', 'app_logs', 'secret_list', 'ticket_list', 'ticket_create', 'ticket_update', 'ticket_report', 'ticket_ask', ...UI_NAMES])] } : {}),
         permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
         extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}), ...(kind === 'workflow' ? WORKFLOW_CHAT : kind === 'ticket' ? TICKET_CHAT : {}) } });
       const read = claudeReader(emit);
+      // what each turn used, for spend.js: the SDK's totals at its result, and what the replies said in case none comes
+      let session = id || '', first = true;
+      const seen = new Map(); // by reply id: a reply is told more than once
+      function used(result, uuid = [...seen.keys()].pop()) {
+        const by = {};
+        for (const { model, counts } of seen.values()) by[model] = by[model] ? Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, v + by[model][k]])) : counts;
+        const cumulative = claudeCounts(result?.modelUsage), main = [...seen.values()].findLast((x) => x.main)?.model;
+        seen.clear();
+        if (!Object.keys(cumulative).length && !Object.keys(by).length) return;
+        emit({ type: 'usage', session, claude: { id: uuid, cumulative, turn: main ? { [main]: claudeUsage(result?.usage) } : by, seen: by, first, resumed: !!id } });
+        if (Object.values(cumulative).some((c) => Object.values(c).some(Boolean))) first = false;
+      }
       // was this turn refused because the plan's limit is used up?
       let refused = null, limited = false;
       (async () => {
@@ -323,8 +401,10 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
           for await (const m of q) {
             if (m.type === 'rate_limit_event') { refused = m.rate_limit_info.status === 'rejected' ? m.rate_limit_info : null; continue; }
             if (m.type === 'assistant' && m.error === 'rate_limit' && !m.parent_tool_use_id) limited = true;
-            if (m.type === 'system' && m.subtype === 'init') emit({ type: 'id', id: m.session_id });
+            if (m.type === 'assistant' && m.message?.usage) seen.set(m.message.id, { model: modelName(m.message.model), counts: claudeUsage(m.message.usage), main: !m.parent_tool_use_id });
+            if (m.type === 'system' && m.subtype === 'init') { session = m.session_id; emit({ type: 'id', id: m.session_id }); }
             else if (m.type === 'result') {
+              used(m, m.uuid); // before `idle`: the turn's row is written as it ends
               if (m.is_error && m.subtype !== 'error_during_execution') emit({ type: 'item', item: { id: `r:${m.uuid}`, kind: 'note', text: clip(m.result || m.subtype, 500) } });
               if (m.is_error && (refused || limited || /hit your .{0,30}limit|usage limit reached/i.test(m.result || ''))) {
                 const at = refused?.resetsAt;
@@ -338,17 +418,25 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
               read(m);
             }
           }
+          used();
           if (!closed) emit({ type: 'closed' });
-        } catch (e) { if (!closed) emit({ type: 'closed', error: e.message }); }
+        } catch (e) { used(); if (!closed) emit({ type: 'closed', error: e.message }); }
       })();
+      let after = Promise.resolve(); // messages with pictures still being read go out in the order they were sent
       return {
+        denies: at.denies,
         send(text, files) {
           const uuid = crypto.randomUUID();
-          const images = imageFiles(files).map((f) => ({ type: 'image', source: { type: 'base64', media_type: IMAGES[path.extname(f).toLowerCase()], data: fs.readFileSync(f).toString('base64') } }));
+          const image = (f, data) => ({ type: 'image', source: { type: 'base64', media_type: IMAGES[path.extname(f).toLowerCase()], data } });
           emit({ type: 'item', item: { id: `u:${uuid}:0`, kind: 'user', text } }); // the SDK does not echo it; same id as in history
           emit({ type: 'state', state: 'working' });
-          queue.push({ type: 'user', uuid, message: { role: 'user', content: images.length ? [{ type: 'text', text }, ...images] : text }, parent_tool_use_id: null, session_id: id || '' });
-          wake?.();
+          const push = (images) => {
+            queue.push({ type: 'user', uuid, message: { role: 'user', content: images.length ? [{ type: 'text', text }, ...images] : text }, parent_tool_use_id: null, session_id: id || '' });
+            wake?.();
+          };
+          // in a workspace the pictures are there, and reading them takes a moment
+          if (!at.picture) push(imageFiles(files).map((f) => image(f, fs.readFileSync(f).toString('base64'))));
+          else after = after.then(() => Promise.all(imageFiles(files).map((f) => at.picture(f).then((d) => d && image(f, d), () => null)))).then((found) => push(found.filter(Boolean)));
         },
         async control(action, args) {
           if (action === 'context') {
@@ -366,7 +454,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         },
         setMode: (mode) => (kind === 'ticket' ? Promise.resolve() : q.setPermissionMode(PERMISSION[mode])), // the running turn follows it too; the ticket chat stays read-only
         stop: () => q.interrupt().catch(() => {}),
-        close() { closed = true; wake?.(); q.close?.(); },
+        close() { used(); closed = true; wake?.(); q.close?.(); at.done(); },
       };
     },
   };

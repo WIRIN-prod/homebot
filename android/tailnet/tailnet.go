@@ -1,10 +1,13 @@
 // Package tailnet lets the Homebot app join your tailnet by itself: no VPN and no Tailscale app needed.
 // The app reaches Homebot through a proxy on 127.0.0.1 that only goes to Homebot's own addresses,
-// so other apps on the phone cannot use it to reach the rest of your tailnet.
+// and only for who knows this run's secret, which other apps on the phone do not.
 package tailnet
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/net/netutil"
 	"tailscale.com/envknob"
 	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
@@ -26,6 +30,7 @@ var (
 	mu      sync.Mutex
 	srv     *tsnet.Server
 	port    int
+	secret  = rand.Text() // the proxy's password, new on every run
 	allowed = map[string]bool{}
 	ifaces  atomic.Value // string, see SetInterfaces
 	dial    func(ctx context.Context, network, address string) (net.Conn, error)
@@ -105,8 +110,17 @@ func Start(dir, sites string) (int, error) {
 		return 0, err
 	}
 	srv, dial, port = s, s.Dial, ln.Addr().(*net.TCPAddr).Port
-	go http.Serve(ln, http.HandlerFunc(proxy))
+	go server().Serve(netutil.LimitListener(ln, maxConns))
 	return port, nil
+}
+
+// Any app on the phone can reach the port, so what it can hold open before showing the secret is bounded. A tunnel
+// is taken over from the server and keeps none of these timeouts.
+const maxConns = 256
+
+func server() *http.Server {
+	return &http.Server{Handler: http.HandlerFunc(proxy), ReadTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second,
+		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10}
 }
 
 func status() (state, authURL string) {
@@ -141,8 +155,17 @@ func LoginURL() string {
 	return url
 }
 
+// Secret is the password the proxy asks for, with "homebot" as the user.
+func Secret() string { return secret }
+
 // proxy tunnels HTTPS (CONNECT) to Homebot's own addresses over the tailnet; it refuses everything else
 func proxy(w http.ResponseWriter, r *http.Request) {
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("homebot:"+secret))
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Proxy-Authorization")), []byte(want)) != 1 {
+		w.Header().Set("Proxy-Authenticate", `Basic realm="homebot"`)
+		http.Error(w, "Homebot's proxy is for Homebot", http.StatusProxyAuthRequired)
+		return
+	}
 	mu.Lock()
 	ok := allowed[r.Host]
 	d := dial

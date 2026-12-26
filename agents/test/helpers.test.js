@@ -68,7 +68,7 @@ for (const [name, claude, oc, agent] of CASES) {
     }
     assert.equal(res.status, 200);
     if (agent === 'claude') {
-      assert.deepEqual(JSON.parse(got.text), ['-p', 'hi', '--model', 'opus', '--tools', '', '--no-session-persistence', '--system-prompt', 'be brief']);
+      assert.deepEqual(JSON.parse(got.text), ['-p', '--output-format', 'json', '--model', 'opus', '--tools', '', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--system-prompt=be brief']);
       await message;
       assert.equal(w.oc.asked.length, 0);
     } else {
@@ -81,6 +81,22 @@ for (const [name, claude, oc, agent] of CASES) {
     }
   });
 }
+
+test('Claude gets the prompt on stdin, only what it needs from the environment, and your sign-in without your settings', async () => {
+  const home = tmp(), bin = path.join(home, 'claude');
+  fs.writeFileSync(bin, `#!${process.execPath}\nconsole.log(JSON.stringify({ argv: process.argv.slice(2), stdin: require('node:fs').readFileSync(0, 'utf8'), env: process.env }))\n`, { mode: 0o755 });
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ apiKeyHelper: '/bin/key', permissions: { defaultMode: 'bypassPermissions' }, env: { ANTHROPIC_BASE_URL: 'http://proxy', OTHER: '1' } }));
+  const env = { CLAUDE_BIN: bin, PATH: process.env.PATH, ANTHROPIC_API_KEY: 'x', AGENTS_KEY: 'a', ASK_KEY: 'b', CLAUDECODE: '1' };
+  const helpers = createHelpers({ env, home, platform: 'linux' });
+  const got = JSON.parse(await helpers.ask('--version', { system: '--help', timeout: 5000 }));
+  assert.equal(got.stdin, '--version');
+  assert.ok(!got.argv.includes('--version') && !got.argv.includes('--help'));
+  assert.ok(got.argv.includes('--system-prompt=--help'));
+  assert.equal(got.argv[got.argv.indexOf('--settings') + 1], JSON.stringify({ apiKeyHelper: '/bin/key' }));
+  assert.deepEqual([got.env.ANTHROPIC_API_KEY, got.env.ANTHROPIC_BASE_URL], ['x', 'http://proxy']);
+  for (const k of ['AGENTS_KEY', 'ASK_KEY', 'CLAUDECODE', 'OTHER']) assert.equal(got.env[k], undefined, k);
+});
 
 test('the small Claude model means OpenCode’s small model, when one is set', async () => {
   const oc = opencode({ small: 'acme/org/tiny' }), env = { PATH: '' };

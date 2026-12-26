@@ -5,19 +5,21 @@ import { createHub } from '../hub.js';
 import { createWorkspace } from '../workspace.js';
 import { fakeProvider } from '../fake.js';
 import * as real from '../terminal.js';
+import { api } from './via.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 
 test('! runs a command in a folder and reports what it printed and how it ended', async () => {
-  assert.deepEqual(await real.shell('echo hi; echo oops >&2; exit 3', os.tmpdir()), { output: 'hi\noops', exit: 3, timedOut: false });
-  assert.equal((await real.shell('sleep 5', os.tmpdir(), 200)).timedOut, true);
+  assert.deepEqual(await api.shell('echo hi; echo oops >&2; exit 3', os.tmpdir()), { output: 'hi\noops', exit: 3, timedOut: false });
+  assert.equal((await api.shell('sleep 5', os.tmpdir(), 200)).timedOut, true);
 });
 
 test('the shared terminal runs a command, sees it fail, and stops at a password prompt', async (t) => {
-  process.env.TMUXLAB_SOCKET = `hbt${process.pid}`;
-  const mod = await import(`../terminal.js?sock=${process.pid}`);
+  const runner = !!process.env.HOMEBOT_TEST_RUNNER; // whose runner was started on a tmux socket of its own (runner.test.js)
+  if (!runner) process.env.TMUXLAB_SOCKET = `hbt${process.pid}`;
+  const mod = runner ? api : await import(`../terminal.js?sock=${process.pid}`);
   t.after(() => { try { import('node:child_process').then((c) => c.execFileSync('tmux', ['-L', process.env.TMUXLAB_SOCKET, 'kill-server'])); } catch {} });
   const ok = await mod.run('hb-test', os.tmpdir(), 'echo hello');
   assert.equal(ok.status, 'done'); assert.equal(ok.exit, 0); assert.match(ok.screen, /hello/);
@@ -25,6 +27,9 @@ test('the shared terminal runs a command, sees it fail, and stops at a password 
   const waiting = await mod.run('hb-test', os.tmpdir(), 'read -s -p "[sudo] password for me: " x', 5000);
   assert.equal(waiting.status, 'waiting');
   assert.match(await mod.screen('hb-test'), /password for me/);
+  const odd = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-'));
+  fs.mkdirSync(path.join(odd, '#{session_name}')); // taken as it is written, not filled in by tmux
+  assert.match((await mod.run('hb-odd', path.join(odd, '#{session_name}'), 'pwd')).screen, /#\{session_name\}/);
 });
 
 function setup(t) {

@@ -130,6 +130,10 @@ def boom():
 def refused():
     raise HTTPException(403, "Not for you")
 
+@app.get("/api/upstream")
+def upstream():
+    raise HTTPException(502, "failed for " + secret("token"))
+
 @app.get("/api/nothing")
 def nothing():
     return None
@@ -155,6 +159,7 @@ app.get('/api/later', async () => ({ n: await later() }));
 app.get('/api/secret', () => ({ value: secret('token') }));
 app.get('/api/boom', () => { throw new Error('it broke with ' + secret('token')); });
 app.get('/api/refused', () => { throw new HttpError(403, 'Not for you'); });
+app.get('/api/upstream', () => { throw new HttpError(502, 'failed for ' + secret('token')); });
 app.get('/api/nothing', () => {});
 app.post('/api/keep', ({ body }) => {
   writeFileSync(join(dataDir, 'kept.json'), JSON.stringify(body));
@@ -177,6 +182,15 @@ function fixture(backend) {
 
 for (const backend of Object.keys(BACKENDS)) {
   describe(backend, () => {
+    test('a refusal hides secrets, and a body over 10 MB is not taken', async () => {
+      const s = await start(fixture(backend));
+      s.configure('secrets.json', { token: 's3cr3t-value' });
+      assert.deepEqual((await s.call('/api/upstream')).json, { error: 'failed for •••' });
+      const big = await s.call('/api/keep', { method: 'POST', body: `{"a":"${'x'.repeat(10_000_001)}"}` }).catch((e) => ({ status: e.code }));
+      assert.ok([413, 'EPIPE', 'ECONNRESET'].includes(big.status), String(big.status));
+      await s.stop();
+    });
+
     test('health, steps and saved settings', async () => {
       const s = await start(fixture(backend));
       assert.deepEqual((await s.call('/_homebot/health')).json, { ok: true });
@@ -205,7 +219,8 @@ for (const backend of Object.keys(BACKENDS)) {
       assert.deepEqual((await s.call('/api/boom')).json, { error: 'The app failed, and its secrets file cannot be read.' });
 
       const refused = await s.call('/api/refused');
-      assert.deepEqual([refused.status, refused.json], [403, { error: 'Not for you' }]);
+      // a refusal keeps its status, and its words only when secrets can be hidden in them
+      assert.deepEqual([refused.status, refused.json], [403, { error: 'The app failed, and its secrets file cannot be read.' }]);
       const bad = await s.call('/api/keep', { method: 'POST', body: 'not json' });
       assert.equal(bad.status, 422);
       assert.equal(typeof bad.json.error, 'string');
@@ -282,7 +297,8 @@ test('a Node app reaches Homebot with its own key, and its flows beside the page
 app.get('/api/notify', async () => notify('hello', 'there', '/?app=made-up'));
 app.get('/api/ask', async () => ask('2+2?', { model: 'haiku' }));
 app.get('/api/start', async () => start('sync', { city: 'Pune' }));
-app.get('/api/state', async () => runState('r1'));`);
+app.get('/api/state', async () => runState('0b7e4c1a-1d2e-4f3a-9b8c-7d6e5f4a3b2c'));`);
+  writeFileSync(join(config, 'control.json'), JSON.stringify({ key: 'flows-key' }));
   writeFileSync(join(config, 'ask.json'), JSON.stringify({ url: `http://127.0.0.1:${ask.address().port}`, app: 'made-up', key: 'app-key' }));
   process.env.HOMEBOT_CONTROL_PORT = String(flows.address().port);
   const s = await start(app, tmp(), config);
@@ -295,8 +311,8 @@ app.get('/api/state', async () => runState('r1'));`);
   assert.deepEqual(seen.filter(([, url]) => !url.startsWith('/record/')), [
     ['POST', '/notify/made-up', 'Bearer app-key', { title: 'hello', text: 'there', link: '/?app=made-up' }],
     ['POST', '/ask/made-up', 'Bearer app-key', { prompt: '2+2?', model: 'haiku' }],
-    ['POST', '/run/sync?trigger=page', undefined, { city: 'Pune' }],
-    ['GET', '/runs/r1', undefined, ''],
+    ['POST', '/run/sync?trigger=page', 'Bearer flows-key', { city: 'Pune' }],
+    ['GET', '/runs/0b7e4c1a-1d2e-4f3a-9b8c-7d6e5f4a3b2c', 'Bearer flows-key', ''],
   ]);
   await s.stop();
 });
@@ -535,3 +551,33 @@ for (const backend of Object.keys(RECORDED)) {
     });
   });
 }
+
+test('node records hide secrets before they cut, read them once a value, and take only an id for a run', async () => {
+  const config = tmp();
+  writeFileSync(join(config, 'secrets.json'), JSON.stringify({ token: 's3cr3t-value' }));
+  writeFileSync(join(config, 'ask.json'), JSON.stringify({ url: 'http://127.0.0.1:9', app: 'a', key: 'k' }));
+  Object.assign(process.env, { HOMEBOT_CONFIG: config, HOMEBOT_DATA: tmp() });
+  const record = await import('../node/record.js');
+  const { runState } = await import('../node/homebot.js');
+  const run = new record.Run('hand', 'x');
+  run.open();
+  record.context.run({ run }, () => record.stepping('s', [[[Array(50).fill('s3cr3t-value')]]], () => {
+    console.log('s3cr3t-value'.repeat(600) + '.'.repeat(3000) + 's3cr3t-value');
+    return 1;
+  }));
+  run.fail('s3cr3t-value'.repeat(2000));
+  assert.ok(!JSON.stringify(run.record).includes('s3c'));
+  await assert.rejects(runState('../failed'), /no run with that id/);
+});
+
+test('a node step that starts after its request ended leaves a run that is closed, not one saved for ever', async () => {
+  const config = tmp();
+  writeFileSync(join(config, 'ask.json'), JSON.stringify({ url: 'http://127.0.0.1:9', app: 'a', key: 'k' }));
+  Object.assign(process.env, { HOMEBOT_CONFIG: config, HOMEBOT_DATA: tmp() });
+  const { Run } = await import(`../node/record.js?late`);
+  const run = new Run('page', 'GET /x');
+  run.end();
+  run.addStep('late', {});
+  assert.equal(run.record.status, 'ok');
+  assert.ok(run.record.ended);
+});

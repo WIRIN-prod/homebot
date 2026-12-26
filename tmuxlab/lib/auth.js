@@ -8,7 +8,8 @@ import { CONF } from './util.js';
 
 const FILE = path.join(CONF, 'devices.json');
 const hash = (t) => crypto.createHash('sha256').update(t).digest('base64url');
-const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+// lengths are compared in bytes: timingSafeEqual throws when they differ
+const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 let devices = [];
 try { devices = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
 let dirty = false;
@@ -18,21 +19,41 @@ setInterval(() => { if (dirty) save(); }, 60e3).unref(); // last-seen times are 
 let master = '';
 export const setMaster = (t) => { master = t; };
 
-// -> { id, role: 'full' | 'view', session?, master? } or null
-export function check(token) {
+// wrong tokens per address this minute. Past the limit that address can no longer try the server token, which may be
+// one a person chose; device tokens are 192 random bits and keep working, so one bad client does not lock out the rest.
+const fails = new Map();
+setInterval(() => fails.clear(), 60e3).unref();
+
+const mac = (key, text) => crypto.createHmac('sha256', key).update(text).digest('base64url');
+// a client that holds one of these tokens asks us to show we know it, before sending it (see public/js/safe.js)
+// A miss counts like a wrong token from `from`: the answer would otherwise test guesses of the server token.
+export function prove(id, text, from) {
+  const now = Date.now();
+  const keys = devices.filter((d) => !d.exp || d.exp > now).map((d) => d.hash);
+  if (!(fails.get(from) >= 20)) keys.unshift(hash(master));
+  const key = keys.find((k) => same(mac(k, 'tmuxlab-id'), id));
+  if (!key && from) fails.set(from, (fails.get(from) || 0) + 1);
+  return key ? mac(key, text) : null;
+}
+
+// -> { id, role: 'full' | 'view', session?, sid?, master? } or null. `from` (the caller's address) counts the attempt
+export function check(token, from) {
   if (typeof token !== 'string' || !token) return null;
-  if (same(token, master)) return { id: 'server', role: 'full', master: true };
+  if (!(fails.get(from) >= 20) && same(token, master)) return { id: 'server', role: 'full', master: true };
   const h = hash(token), now = Date.now();
   const d = devices.find((x) => same(h, x.hash));
-  if (!d || (d.exp && d.exp < now)) return null;
+  if (!d || (d.exp && d.exp < now)) {
+    if (from) fails.set(from, (fails.get(from) || 0) + 1);
+    return null;
+  }
   if (now - (d.seen || 0) > 60e3) { d.seen = now; dirty = true; }
   return d;
 }
 
-export function issue({ name, role = 'full', session, hours }) {
+export function issue({ name, role = 'full', session, sid, hours }) {
   const token = crypto.randomBytes(24).toString('base64url');
   const d = { id: crypto.randomBytes(6).toString('hex'), name: String(name || 'Device').slice(0, 60), role, created: Date.now(),
-    ...(session ? { session } : {}), ...(hours ? { exp: Date.now() + hours * 3600e3 } : {}), hash: hash(token) };
+    ...(session ? { session, sid } : {}), ...(hours ? { exp: Date.now() + hours * 3600e3 } : {}), hash: hash(token) };
   devices = devices.filter((x) => !x.exp || x.exp > Date.now()); // drop expired share links
   devices.push(d); save();
   return { token, id: d.id };

@@ -1,5 +1,6 @@
 # Runs the Apps: a Prefect server (schedules, run history, its screens) and one worker that executes the apps.
-# Start: docker compose -f prefect/docker-compose.yml up -d     (apps live in ~/.config/homebot/apps)
+# Start: docker compose --env-file ~/.config/homebot/agents.env -f prefect/docker-compose.yml up -d     (apps live in ~/.config/homebot/apps)
+# PREFECT_API_AUTH_STRING (user:password, a long random password) is in that file: the agent service uses the same one.
 name: homebot-prefect
 services:
   server:
@@ -8,6 +9,7 @@ services:
     restart: unless-stopped
     command: prefect server start --host 0.0.0.0 --port 4200
     environment:
+      PREFECT_SERVER_API_AUTH_STRING: "${PREFECT_API_AUTH_STRING:?set it in ~/.config/homebot/agents.env and pass --env-file, see docs/guide.md}"
       PREFECT_SERVER_UI_SERVE_BASE: /prefect/
       PREFECT_SERVER_API_BASE_PATH: /prefect/api
       PREFECT_SERVER_UI_API_URL: /prefect/api # what the browser calls: through Caddy, never the container's own address
@@ -28,6 +30,7 @@ services:
     depends_on: { server: { condition: service_healthy } }
     environment:
       PREFECT_API_URL: http://server:4200/prefect/api
+      PREFECT_API_AUTH_STRING: "${PREFECT_API_AUTH_STRING}"
       PIP_ROOT_USER_ACTION: ignore
     # the work pool is created on first start; apps are the folders under ~/.config/homebot/apps
     command: sh -c "prefect work-pool inspect homebot >/dev/null 2>&1 || prefect work-pool create homebot --type process; exec prefect worker start --pool homebot --type process --limit 8 --with-healthcheck"

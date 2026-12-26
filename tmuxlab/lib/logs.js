@@ -10,7 +10,7 @@ const DIR = path.join(CONF, 'logs');
 const KEEP = 7 * 86400e3, LINES = 5000;
 const seen = new Map(); // file -> hash of what was last written
 const fileOf = (r) => `${r.session_name}.${r.window_index}.${r.pane_index}.log`;
-const capture = (id) => tmux('capture-pane', '-p', '-J', '-t', id, '-S', `-${LINES}`).then((t) => t.replace(/\s+$/, ''), () => '');
+const capture = (id) => tmux('capture-pane', '-p', '-J', '-t', id, '-S', `-${LINES}`).then((t) => t.trimEnd(), () => '');
 
 export async function saveLogs(only) {
   fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });

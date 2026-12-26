@@ -1,0 +1,5 @@
+*
+!agents/package.json
+!agents/package-lock.json
+!tmuxlab/package.json
+!tmuxlab/package-lock.json

@@ -1,21 +1,30 @@
 #!/bin/sh
 # A throwaway copy of the whole stack on https://localhost:18444: its own docs folder and its own tmux socket.
 # The live Homebot, the live tmuxlab and your tmux sessions are never touched.
-#   test/stage.sh up | down | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits, the fence)
+#   test/stage.sh up | down | fresh (empty database and state, for the next suite) | agents | agents-stop | engine-stop | engine-start | apps (real app containers: create, update, delete, limits, the fence)
 #   | gate (apps at their own addresses, in a browser; needs `up` first) | move (an old app moved over, on a throwaway Prefect)
 #   | whole (one app's whole life with real containers, in a browser; needs `up` first)
+#   | company (one company from its first account to a removal: real workspaces, a stand-in model; needs `up` first)
+#   | upgrade (a one-person Homebot made by main, upgraded, compared, taken back; needs `up` first)
+#   | boundaries (every route tried through Caddy signed out, as a viewer and from another site; needs `up` first)
+#   | costs: node test/costs-e2e.mjs (the cost screens with known figures; needs `up` first)
+#   | workspaces (real workspace containers: the image, the fence, the limits, sleep and wake)
+#   | agents-real (Claude, Codex and OpenCode in real workspaces, asked by a stand-in model)
+# The benchmark is its own script, with its own names: test/bench.sh
 set -eu
 cd "$(dirname "$0")/.."
 STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
-TMUXLAB_DIR="${TMUXLAB_DIR:-/home/w1/tmuxlab}"
+TMUXLAB_DIR="${TMUXLAB_DIR:-$PWD/tmuxlab}" # this branch’s terminal server (npm ci there once)
 export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PORT=13001 \
   HOMEBOT_SITES='https://localhost:18444, https://127.0.0.1:18444' TMUXLAB_UPSTREAM=127.0.0.1:7682 TMUXLAB_KEY=stage-token-1234 \
   DOCS_PASSWORD=stage-passphrase-0123 AUTH_SECRET=stage-secret-0123456789 DOCS_DIR="${STAGE_DOCS:-$STAGE/docs}" \
-  AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123 \
+  HOMEBOT_METRICS_PORT=9465 AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123 \
   DB_NAME=homebot-stage-db DB_PORT=15434 DB_PASSWORD=stage-db-password \
   APK_DIR="${APK_DIR:-$STAGE/apk}" \
   HOMEBOT_WEBAPPS="$STAGE/webapps" HOMEBOT_APP_PREFIX=homebot-stage-app HOMEBOT_APP_NET=10.214 HOMEBOT_APP_IMAGE=homebot-stage-app:latest \
-  HOMEBOT_APP_PORTS=18600-18607
+  HOMEBOT_APP_PORTS=18600-18607 \
+  HOMEBOT_MANAGER_SOCKET="$STAGE/manager.sock" HOMEBOT_WORKSPACE_PREFIX=homebot-stage-ws HOMEBOT_WORKSPACE_NET=10.216 \
+  HOMEBOT_WORKSPACE_IMAGE=homebot-stage-workspace:latest HOMEBOT_WORKSPACE_RUNTIME="${STAGE_WORKSPACE_RUNTIME:-runc}"
 HOMEBOT_APP_SITES="$(node scripts/app-sites.mjs | cut -d= -f2-)"; export HOMEBOT_APP_SITES
 # a compose project per worktree, so "down" only ever removes what this worktree started
 PROJECT="homebot-stage-$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' -)"
@@ -43,13 +52,43 @@ engine_start() {
   (cd "$TMUXLAB_DIR" && TMUXLAB_SOCKET=tlstage TMUXLAB_HOME="$STAGE/conf" TMUXLAB_TOKEN="${STAGE_ENGINE_TOKEN:-stage-token-1234}" PORT=7682 HOST=127.0.0.1 \
     nohup node server.js > "$STAGE/engine.log" 2>&1 & echo $! > "$STAGE/engine.pid")
 }
+# the only part of the stage that talks to Docker; app containers are asked for through it
+manager_stop() { [ -f "$STAGE/manager.pid" ] && kill "$(cat "$STAGE/manager.pid")" 2>/dev/null || true; rm -f "$STAGE/manager.pid"; }
+manager_start() {
+  manager_stop
+  mkdir -p "$STAGE"
+  nohup node agents/workspace-manager.js > "$STAGE/manager.log" 2>&1 &
+  echo $! > "$STAGE/manager.pid"
+  for _ in $(seq 50); do [ -S "$HOMEBOT_MANAGER_SOCKET" ] && return 0; sleep 0.1; done
+  echo "the stage's workspace manager did not start: see $STAGE/manager.log" >&2; return 1
+}
+# these bring a workspace manager of their own, under the stage's names: the stage's would measure and halt theirs too
+alone() {
+  had=; [ -f "$STAGE/manager.pid" ] && had=1; manager_stop
+  ok=0; node "$1" || ok=1
+  [ -z "$had" ] || manager_start
+  exit $ok
+}
 agents_stop() { [ -f "$STAGE/agents.pid" ] && kill "$(cat "$STAGE/agents.pid")" 2>/dev/null || true; rm -f "$STAGE/agents.pid"; }
 agents_start() { # stand-in agents: no model, no cost
   agents_stop
+  manager_start
   rm -f "$STAGE/workspace.json" "$STAGE/gh.log" "$STAGE/gh-merged" "$STAGE/gh-number"
   stand_in_gh
-  PATH="$STAGE/bin:$PATH" AGENTS_FAKE=1 DATABASE_URL="postgres://homebot:$DB_PASSWORD@127.0.0.1:$DB_PORT/homebot" AGENTS_STATE="$STAGE/workspace.json" AGENTS_SEED=/nonexistent AGENTS_UPLOADS="$STAGE/uploads" nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
+  PATH="$STAGE/bin:$PATH" AGENTS_FAKE=1 DATABASE_URL="postgres://homebot:$DB_PASSWORD@127.0.0.1:$DB_PORT/homebot" AGENTS_STATE="$STAGE/workspace.json" AGENTS_SEED=/nonexistent AGENTS_UPLOADS="$STAGE/uploads" TMUXLAB_UPSTREAM=127.0.0.1:7682 nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
   echo $! > "$STAGE/agents.pid"
+  stage_account
+}
+# the account the browser tests sign in with (stage@example.test, the passphrase again); made once, 409 after that
+stage_account() {
+  for _ in $(seq 30); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$AGENTS_PORT/api/auth/setup" -H "Authorization: Bearer $AGENTS_KEY" \
+      -H 'Origin: https://localhost:18444' -H 'X-Forwarded-Host: localhost:18444' \
+      -d "{\"passphrase\":\"$DOCS_PASSWORD\",\"email\":\"stage@example.test\",\"password\":\"$DOCS_PASSWORD\"}") || true
+    case "$code" in 200|409) return 0 ;; esac
+    sleep 1
+  done
+  echo "the stage account could not be made (last answer $code): see $STAGE/agents.log" >&2; return 1
 }
 # a stand-in gh for the stage's agents only: one pull request, #12 (or the number in gh-number), that can be merged once; GitHub is never asked
 stand_in_gh() {
@@ -74,9 +113,21 @@ apps_down() { # only containers and networks carrying the stage's label
   docker ps -aq --filter "label=homebot.app=$HOMEBOT_APP_PREFIX" | xargs -r docker rm -f
   docker network ls -q --filter "label=homebot.app=$HOMEBOT_APP_PREFIX" | xargs -r docker network rm
 }
+workspaces_down() { # only what carries the stage's label
+  docker ps -aq --filter "label=homebot.workspace=$HOMEBOT_WORKSPACE_PREFIX" | xargs -r docker rm -f
+  docker network ls -q --filter "label=homebot.workspace=$HOMEBOT_WORKSPACE_PREFIX" | xargs -r docker network rm
+  docker volume ls -q --filter "label=homebot.workspace=$HOMEBOT_WORKSPACE_PREFIX" | xargs -r docker volume rm
+}
+# an empty database and none of an earlier suite's chats, tickets or sessions
+empty() {
+  agents_stop
+  docker exec "$DB_NAME" psql -q -U homebot -d postgres -c 'drop database homebot with (force)' -c 'create database homebot'
+  rm -rf "$STAGE"/workspace.json* "$STAGE"/tasks.json* "$STAGE"/pipelines.json* "$STAGE"/*drafts.json* "$STAGE/alerts.json" "$STAGE/uploads" "$STAGE/home" "$STAGE/opencode-bridge" "$STAGE/webapps" "$STAGE/company"
+  tmux -L tlstage kill-server 2>/dev/null || true
+}
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
-case "${1:-}" in up|down|apps|gate|move|whole|engine-stop|engine-start) not_taken ;; esac
-case "${1:-}" in apps|move|whole) no_apps ;; esac
+case "${1:-}" in up|down|fresh|company|upgrade|apps|gate|move|whole|boundaries|workspaces|agents-real|engine-stop|engine-start) not_taken ;; esac
+case "${1:-}" in apps|move|whole|company|upgrade) no_apps ;; esac
 case "${1:-}" in
   up)
     claim
@@ -97,23 +148,43 @@ AGENT
     [ -f "$APK_DIR/homebot.apk" ] || { echo stand-in > "$APK_DIR/homebot.apk"; echo 1.0.0 > "$APK_DIR/homebot.version"; }
     chmod -R a+rX "$APK_DIR"
     [ -f "$STAGE/engine.pid" ] || engine_start
-    agents_start
-    compose up -d --build --wait ;;
+    compose up -d --build --wait
+    agents_start ;; # after the database, so the first start makes its tables
   down)
     compose down -v
     apps_down
+    workspaces_down
+    manager_stop
     engine_stop
     agents_stop
     tmux -L tlstage kill-server 2>/dev/null || true
+    # the apps' secrets this stage wrote to memory-backed storage (agents/secrets-file.js)
+    node -e "import('./agents/secrets-file.js').then((m) => require('node:fs').rmSync(m.memoryDir(process.env.HOMEBOT_WEBAPPS), { recursive: true, force: true }))"
     rm -f "$STAGE/owner" ;;
+  fresh) empty; agents_start ;; # as after "up", without the build
+  company) # its own agent service, on the stage's port, with real workspaces and apps; leaves a fresh stage
+    empty; workspaces_down; apps_down; manager_start
+    ok=0; node test/company-e2e.mjs || ok=1
+    manager_stop; sleep 1 # nothing may start a container while they are removed
+    workspaces_down && apps_down || ok=1
+    empty; agents_start; exit $ok ;;
+  upgrade) # the code of UPGRADE_FROM (main), filled, upgraded to this one and taken back; leaves a fresh stage
+    empty; workspaces_down; manager_start
+    ok=0; node test/upgrade-e2e.mjs || ok=1
+    manager_stop; sleep 1
+    workspaces_down && apps_down || ok=1
+    empty; agents_start; exit $ok ;;
   agents) agents_start ;; # the stand-ins again, after test/opencode-e2e.mjs had the port
   agents-stop) agents_stop ;;
   engine-stop) engine_stop ;;
   engine-start) engine_start ;;
   apps) node test/app-box-real.mjs ;;
-  gate) node test/gate-e2e.mjs ;;
+  gate) manager_start; node test/gate-e2e.mjs ;;
+  boundaries) node test/boundaries-e2e.mjs ;;
   move) node test/move-apps-real.mjs ;;
+  workspaces) alone test/workspace-real.mjs ;;
+  agents-real) alone test/workspace-agents-real.mjs ;;
   whole) # its own agent service, on the stage's port, with the real app platform
     agents_stop; node test/whole-real.mjs || { agents_start; exit 1; }; agents_start ;;
-  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|apps|gate|move|whole" >&2; exit 2 ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|fresh|company|upgrade|apps|gate|move|whole|boundaries|workspaces|agents-real" >&2; exit 2 ;;
 esac

@@ -5,13 +5,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { secretsFileOf } from './secrets-file.js';
 import { fileURLToPath } from 'node:url';
 import { createAppBox } from './app-box.js';
 import { ID_RE, prefectClient, SECRET_RE } from './apps.js';
 import { askUrl, notifyKey } from './ask.js';
+import { readOwn, trashIn } from './safe-fs.js';
 
 const ASK_SECRET = 'homebot-ask-key'; // the master key: never copied, the app is given its own under this name
-const KEPT = 'homebot-task-key'; // the Board's: never read, copied or listed
+const KEPT = (name) => name === 'homebot-task-key' || name.startsWith('homebot-run-'); // the Board's: never read, copied or listed
 const STARTED = ['RUNNING', 'PENDING', 'CANCELLING'];
 const SOON = 60_000;
 const REMOVE = (name) => `docker exec ${process.env.PREFECT_WORKER || 'homebot-apps-worker'} prefect --no-prompt block delete secret/${name}`;
@@ -19,6 +21,8 @@ const REMOVE = (name) => `docker exec ${process.env.PREFECT_WORKER || 'homebot-a
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 const readJson = (file) => { try { return JSON.parse(read(file)); } catch { return null; } };
 const listed = (folder) => { try { return fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => !f.isDirectory()).map((f) => path.relative(folder, path.join(f.parentPath, f.name))).sort(); } catch { return []; } };
+// file names are printed with their control codes written out
+export const printable = (name) => name.replace(/[\x00-\x1f\x7f-\x9f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 const secretsIn = (code) => [...code.matchAll(/Secret\.a?load\(\s*(?:name\s*=\s*)?["']([a-z0-9-]+)["']/g)].map((m) => m[1]);
 
 export async function moveApp(id, {
@@ -40,8 +44,17 @@ export async function moveApp(id, {
   const at = (run) => Date.parse(run.expected_start_time) || 0;
 
   // the old app as it is now, and what would stop it from moving; changes nothing
+  // the old app's container writes its folder: a link there would copy a file of this machine into the new app
+  const own = (name) => {
+    try { return readOwn(folder, path.join(folder, name)); }
+    catch (e) {
+      if (e.code === 'ENOENT') return '';
+      throw new Error(`${id}’s ${name} is a link, or not a plain file, so the app is not moved. Replace it with a real file.`);
+    }
+  };
   async function look(d) {
-    const m = readJson(path.join(folder, 'app.json')), code = read(path.join(folder, 'main.py'));
+    const code = own('main.py');
+    let m = null; try { m = JSON.parse(own('app.json')); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
     if (!m || !code) throw new Error(`There is no old app called ${id} in ${apps}.`);
     if (!d) throw new Error(`Prefect has no deployment for ${id}, so its schedule and settings cannot be read.`);
     if ((d.schedules || []).length > 1) throw new Error(`${id} has more than one schedule; the new platform keeps one for each flow.`);
@@ -49,15 +62,16 @@ export async function moveApp(id, {
     if (schedule && !schedule.schedule?.cron) throw new Error(`${id}’s schedule is not a cron schedule, which is all the new platform has.`);
 
     const files = { 'main.py': code };
-    if (read(path.join(folder, 'requirements.txt')).trim()) files['requirements.txt'] = read(path.join(folder, 'requirements.txt'));
-    for (const name of listed(path.join(folder, 'ui'))) files[`ui/${name}`] = read(path.join(folder, 'ui', name));
+    if (own('requirements.txt').trim()) files['requirements.txt'] = own('requirements.txt');
+    for (const name of listed(path.join(folder, 'ui'))) files[`ui/${name}`] = own(`ui/${name}`);
     if (Object.entries(files).some(([name, text]) => name.startsWith('ui/') && /homebot\.(js|call)\b/.test(text))) {
       throw new Error(`${id}’s page uses homebot.call, which the new platform does not have, and Homebot no longer serves old apps’ pages. It stays an old app, without its page; have an agent make it again under a new name.`);
     }
     const left = listed(folder).filter((f) => !['app.json', 'main.py', 'requirements.txt', 'prefect.yaml', 'homebot.py'].includes(f) && !f.startsWith('ui/') && !f.includes('__pycache__'));
 
     const names = [...new Set([...(m.secrets || []), ...secretsIn(code)])].filter((n) => SECRET_RE.test(n));
-    if (names.includes(KEPT)) throw new Error(`${id} reads ${KEPT}, the Board’s own key, which no app is given.`);
+    const boards = names.find(KEPT);
+    if (boards) throw new Error(`${id} reads ${boards}, the Board’s own key, which no app is given.`);
     const values = {}, missing = [];
     for (const name of names.filter((n) => n !== ASK_SECRET)) {
       let value;
@@ -95,7 +109,7 @@ export async function moveApp(id, {
         `- Settings copied: ${Object.keys(p.settings).join(', ') || 'none'}.`,
         `- Secrets copied: ${p.names.filter((n) => n !== ASK_SECRET && !p.missing.includes(n)).join(', ') || 'none'}.${p.missing.length ? ` Not set, so not copied: ${p.missing.join(', ')}.` : ''}`,
         ...(p.asks ? [`- ${ASK_SECRET} is not copied: the app gets a key of its own under that name, ask_url becomes its own address, and Claude is switched on for it (20 questions a day unless you change it).`] : []),
-        ...(p.left.length ? [`- Files NOT carried over: ${p.left.join(', ')}.`] : []),
+        ...(p.left.length ? [`- Files NOT carried over: ${p.left.map(printable).join(', ')}.`] : []),
         '- It can no longer reach devices on your home network unless you allow them on its page, under Access.',
         'Nothing was changed.'].join('\n'));
     }
@@ -169,8 +183,7 @@ export async function moveApp(id, {
     }
 
     if (fs.existsSync(folder)) {
-      fs.mkdirSync(path.join(apps, '.trash'), { recursive: true });
-      fs.renameSync(folder, path.join(apps, '.trash', `${id}-${now()}`));
+      fs.renameSync(folder, path.join(trashIn(apps), `${id}-${now()}`));
     }
     if (state.active && state.due > now() && state.due - now() <= SOON) await sleep(state.due - now()); // too close for the new scheduler
     if (state.active) await box.pause(id, false);
@@ -185,7 +198,7 @@ export async function moveApp(id, {
     }
     fs.rmSync(stateFile);
 
-    const names = Object.keys(readJson(path.join(webapps, id, 'secrets.json')) || {}).filter((n) => n !== KEPT);
+    const names = Object.keys(readJson(secretsFileOf(webapps, id)) || {}).filter((n) => !KEPT(n));
     const shared = (name) => fs.readdirSync(apps).filter((other) => ID_RE.test(other) && (readJson(path.join(apps, other, 'app.json'))?.secrets || []).includes(name));
     say([`${id} is moved${state.active ? '' : ', and stays paused'}. Open it on the Apps screen.`,
       ...(names.length ? ['Its old secrets are still in the shared Prefect. Once you are sure you will not go back, remove them:',

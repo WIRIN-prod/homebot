@@ -15,6 +15,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.media.AudioAttributes;
@@ -36,6 +37,7 @@ import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.CookieManager;
+import android.webkit.HttpAuthHandler;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -49,6 +51,7 @@ import android.widget.Toast;
 
 import androidx.webkit.ProxyConfig;
 import androidx.webkit.ProxyController;
+import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import org.json.JSONArray;
@@ -61,16 +64,21 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Authenticator;
 import java.net.InetSocketAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
 import java.net.Proxy;
+import java.net.PasswordAuthentication;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -86,7 +94,7 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private WebView appWeb;            // an app's page, in a window of its own with nothing of the phone's; else null
     private LinearLayout appScreen;    // that window and its way back
-    private volatile boolean onHomebot; // the page in `web` is Homebot's: only then does the bridge answer
+    private final String bridgeKey = random(); // only Homebot's own top page is given it: see bridge.js
     private final ExecutorService background = Executors.newCachedThreadPool();
     private static final int PICK_FILES = 1, ASK_NOTIFY = 2;
     private static final int BACKGROUND = Color.rgb(30, 30, 30); // the theme's #1e1e1e
@@ -102,7 +110,6 @@ public class MainActivity extends Activity {
     private boolean pageReady;
     static volatile boolean resumed; // in front: the page tells you things itself, so KeepAlive needn't
     private volatile boolean retrying; // one onResume check at a time
-    private static final int MOST_SHARED = 15 * 1024 * 1024; // per file
     private WebView web;
     private LinearLayout offline;
     private TextView status;
@@ -115,11 +122,17 @@ public class MainActivity extends Activity {
     private static volatile boolean tailnetTried;
     private boolean tunneled; // the site on screen is reached through it
     static final String VIA = "tailnet ";
+    private static final String PROXY_USER = "homebot"; // tailnet.go's user name and realm
+
+    private static String random() {
+        byte[] bytes = new byte[24];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.encodeToString(bytes, Base64.NO_WRAP | Base64.URL_SAFE);
+    }
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        if (disconnecting(getIntent())) return;
         channels();
         sites.addAll(lines(this, "sites.txt"));
         volumeScript = String.join("\n", lines(this, "volume.js"));
@@ -137,7 +150,14 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         web.setWebViewClient(new Client());
         web.setDownloadListener((url, agent, disposition, type, length) -> download(url, disposition, type));
-        web.addJavascriptInterface(new Bridge(), "HomebotNative");
+        // Android puts an interface in every frame, previewed pages included, so each call takes a key that bridge.js
+        // gets in Homebot's top page alone. A WebView too old for that gets no bridge, and works as a browser does.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            Set<String> origins = new HashSet<>();
+            for (String each : sites) origins.add(Uri.parse(each).getScheme() + "://" + Uri.parse(each).getEncodedAuthority());
+            web.addJavascriptInterface(new Bridge(), "HomebotBridge");
+            WebViewCompat.addDocumentStartJavaScript(web, String.join("\n", lines(this, "bridge.js")) + "('" + bridgeKey + "')", origins);
+        }
         web.setWebChromeClient(new Chooser());
         root.addView(web);
 
@@ -238,7 +258,9 @@ public class MainActivity extends Activity {
             try {
                 Tailnet.crashLog(report.getPath());
                 Tailnet.setInterfaces(interfaces());
-                tunnelPort = (int) Tailnet.start(context.getFilesDir() + "/tailnet", allowed.toString());
+                int port = (int) Tailnet.start(context.getFilesDir() + "/tailnet", allowed.toString());
+                signInToProxy(port, Tailnet.secret());
+                tunnelPort = port;
             } catch (Throwable e) { // Throwable: a library that won't load is an Error, and would crash the app
                 tailnetOn = false;
                 if (crashed != null) crashed.accept(android.util.Log.getStackTraceString(e)); else tailnetTried = false;
@@ -247,6 +269,23 @@ public class MainActivity extends Activity {
             // main looper, not the WebView: it must still run if this activity is gone by then
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> saved.edit().putBoolean("tailnetStarting", false).apply(), 20000);
         }).start();
+    }
+
+    // for HttpURLConnection; the WebViews answer in onReceivedHttpAuthRequest
+    private static void signInToProxy(int port, String secret) {
+        Authenticator.setDefault(new Authenticator() {
+            @Override
+            protected PasswordAuthentication getPasswordAuthentication() {
+                if (getRequestorType() != RequestorType.PROXY || getRequestingPort() != port || !"127.0.0.1".equals(getRequestingHost())) return null;
+                return new PasswordAuthentication(PROXY_USER, secret.toCharArray());
+            }
+        });
+    }
+
+    // no page of Homebot's or an app's can be at 127.0.0.1 (cleartext is off), so only the proxy asks this
+    private static void answerProxy(HttpAuthHandler handler, String host, String realm) {
+        if (tunnelPort > 0 && "127.0.0.1".equals(host) && PROXY_USER.equals(realm)) handler.proceed(PROXY_USER, Tailnet.secret());
+        else handler.cancel(); // what a WebViewClient does by default
     }
 
     private void crashed(String text) {
@@ -315,7 +354,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (disconnecting(intent)) return;
         setIntent(intent);
         take(intent);
         String path = linkIn(intent);
@@ -345,14 +383,6 @@ public class MainActivity extends Activity {
         try { startForegroundService(new Intent(this, KeepAlive.class)); } catch (Exception e) { /* refused: the next resume tries again */ }
     }
 
-    /** The notification's Disconnect button: stop the service and close the app. */
-    private boolean disconnecting(Intent intent) {
-        if (intent == null || !intent.getBooleanExtra(KeepAlive.DISCONNECT, false)) return false;
-        stopService(new Intent(this, KeepAlive.class));
-        finishAndRemoveTask();
-        return true;
-    }
-
     /** Text and pictures shared from another app: opens a new chat with them, once a Homebot page is showing. */
     @SuppressWarnings("deprecation")
     private void take(Intent intent) {
@@ -372,9 +402,12 @@ public class MainActivity extends Activity {
                 JSONObject out = new JSONObject();
                 if (text != null) out.put("text", text.toString());
                 JSONArray files = new JSONArray();
-                for (Uri uri : streams) {
-                    byte[] bytes = bytesOf(uri);
+                int room = Shares.MOST_TOGETHER;
+                if (streams.size() > Shares.MOST_FILES) runOnUiThread(() -> toast("Only the first " + Shares.MOST_FILES + " shared files were taken."));
+                for (Uri uri : streams.subList(0, Math.min(streams.size(), Shares.MOST_FILES))) {
+                    byte[] bytes = fromAnotherApp(uri) ? Shares.read(() -> getContentResolver().openInputStream(uri), Math.min(room, Shares.MOST_EACH)) : null;
                     if (bytes == null) { runOnUiThread(() -> toast("A shared file was too large or could not be read.")); continue; }
+                    room -= bytes.length;
                     JSONObject file = new JSONObject();
                     file.put("name", nameOf(uri));
                     String type = getContentResolver().getType(uri);
@@ -390,19 +423,10 @@ public class MainActivity extends Activity {
         });
     }
 
-    private byte[] bytesOf(Uri uri) {
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            if (in == null) return null;
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            byte[] block = new byte[65536];
-            for (int n = in.read(block); n >= 0; n = in.read(block)) {
-                out.write(block, 0, n);
-                if (out.size() > MOST_SHARED) return null;
-            }
-            return out.toByteArray();
-        } catch (Exception e) {
-            return null;
-        }
+    /** Homebot reads with its own rights, so a share must not point it at what is its own. */
+    private boolean fromAnotherApp(Uri uri) {
+        ProviderInfo owner = uri.getHost() == null ? null : getPackageManager().resolveContentProvider(uri.getHost(), 0);
+        return Shares.allowed(uri.getScheme(), owner == null ? null : owner.packageName, getPackageName());
     }
 
     private String nameOf(Uri uri) {
@@ -603,14 +627,19 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) { answerProxy(handler, host, realm); }
+
+        @Override
         public void doUpdateVisitedHistory(WebView view, String url, boolean reload) { where.setText(Uri.parse(url).getAuthority()); }
     }
 
-    /** What the page can ask of the phone: window.HomebotNative. It answers only while the page is Homebot's by its full address. */
+    /** What the page can ask of the phone, through window.HomebotNative (bridge.js). A call without the key does nothing. */
     private class Bridge {
+        private boolean homebot(String key) { return bridgeKey.equals(key); }
+
         @JavascriptInterface
-        public String version() {
-            if (!onHomebot) return "0";
+        public String version(String key) {
+            if (!homebot(key)) return "0";
             try {
                 return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
             } catch (PackageManager.NameNotFoundException e) {
@@ -619,38 +648,31 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void setVolumeScroll(boolean on) { if (onHomebot) volumeScroll = on; }
+        public void setVolumeScroll(String key, boolean on) { if (homebot(key)) volumeScroll = on; }
 
         @JavascriptInterface
-        public boolean canNotify() { return onHomebot && allowedToNotify(); }
+        public boolean canNotify(String key) { return homebot(key) && allowedToNotify(); }
 
         private boolean allowedToNotify() { return Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED; }
 
         @JavascriptInterface
-        public void askNotify() {
-            if (onHomebot && !allowedToNotify()) runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, ASK_NOTIFY));
+        public void askNotify(String key) {
+            if (homebot(key) && !allowedToNotify()) runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, ASK_NOTIFY));
         }
 
+        /** kind: the id of a channel above; url: the chat to open when tapped, loaded only if it is on one of Homebot's sites. */
         @JavascriptInterface
-        public void notify(String title, String body, String tag) { notify(title, body, tag, null); } // a page before 1.3.1: tapping just opens the app
-
-        /** url: the chat to open when tapped; loaded only if it is on one of Homebot's sites. */
-        @JavascriptInterface
-        public void notify(String title, String body, String tag, String url) { notifyAs("finished", title, body, tag, url); } // a page before 1.3.3
-
-        /** kind: the id of a channel above. */
-        @JavascriptInterface
-        public void notifyAs(String kind, String title, String body, String tag, String url) {
-            if (!canNotify()) return;
+        public void notifyAs(String key, String kind, String title, String body, String tag, String url) {
+            if (!canNotify(key)) return;
             KeepAlive.post(MainActivity.this, kind, title, body, tag, url);
         }
 
         /** Since 1.4.0: which notifications you want, for when the page is closed. See KeepAlive.watch and noticed. */
         @JavascriptInterface
-        public void watch(boolean on, String off) { if (onHomebot) KeepAlive.watch(MainActivity.this, on, off); }
+        public void watch(String key, boolean on, String off) { if (homebot(key)) KeepAlive.watch(MainActivity.this, on, off); }
 
         @JavascriptInterface
-        public long noticed(long id) { return onHomebot ? KeepAlive.noticed(MainActivity.this, id) : id; }
+        public long noticed(String key, long id) { return homebot(key) ? KeepAlive.noticed(MainActivity.this, id) : id; }
     }
 
     @Override
@@ -758,7 +780,6 @@ public class MainActivity extends Activity {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap icon) {
             pageReady = false;
-            onHomebot = url != null && ours(Uri.parse(url));
             // a way in that shouldOverrideUrlLoading never saw: an app must not load beside the bridge
             if (url != null && known.kind(url) == Sites.Kind.APP) {
                 view.stopLoading();
@@ -767,7 +788,7 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public void doUpdateVisitedHistory(WebView view, String url, boolean reload) { onHomebot = url != null && ours(Uri.parse(url)); }
+        public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) { answerProxy(handler, host, realm); }
 
         @Override
         public void onPageFinished(WebView view, String url) {
@@ -781,8 +802,9 @@ public class MainActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
             if (ours(url)) return false;
-            if (known.kind(url.toString()) != Sites.Kind.APP) browse(url);
-            else if (request.isForMainFrame() || request.hasGesture()) openApp(url);
+            if (!request.isForMainFrame() && !request.hasGesture()) return true; // a frame opens nothing on its own
+            if (known.kind(url.toString()) == Sites.Kind.APP) openApp(url);
+            else browse(url);
             return true;
         }
 

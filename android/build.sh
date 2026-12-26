@@ -23,10 +23,18 @@ echo "$range" > "$ports"
 docker exec ignis-caddy cat /data/caddy/pki/authorities/local/root.crt > "$cert" # the public certificate, not its key
 # Homebot's own Tailscale connection (tailnet/) as an Android library; Go and the NDK are cached in Docker volumes
 mkdir -p "$here/app/libs"
+# pinned by content: to move to a newer image or Go, change the digest or the version with its SHA-256 from go.dev/dl
+image=ghcr.io/cirruslabs/android-sdk:35@sha256:c724009e305b4607157287624033ab97f319af44c244bfc9f73b6293f3bb01b9
+go=1.25.5
+go_sha256=9e9b755d63b36acf30c12a9a3fc379243714c1c6d3dd72861da637f336ebb35b
 docker run --rm -v "$here/tailnet":/src:ro -v "$here/app/libs":/out \
-  -v homebot-go:/opt/go -v homebot-gomod:/root/go/pkg/mod -v homebot-gocache:/root/.cache -v homebot-ndk:/opt/android-sdk-linux/ndk \
-  ghcr.io/cirruslabs/android-sdk:35 sh -ec "
-    [ -x /opt/go/bin/go ] || curl -fsSL https://go.dev/dl/go1.25.5.linux-amd64.tar.gz | tar -xz -C /opt/go --strip-components=1
+  -v "homebot-go-$go":/opt/go -v homebot-gomod:/root/go/pkg/mod -v homebot-gocache:/root/.cache -v homebot-ndk:/opt/android-sdk-linux/ndk \
+  "$image" sh -ec "
+    [ -x /opt/go/bin/go ] || {
+      curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go$go.linux-amd64.tar.gz
+      echo '$go_sha256  /tmp/go.tar.gz' | sha256sum -c - >/dev/null
+      tar -xzf /tmp/go.tar.gz -C /opt/go --strip-components=1
+    }
     export PATH=/opt/go/bin:/root/go/bin:\$PATH GOTOOLCHAIN=auto
     [ -d \$ANDROID_HOME/ndk/27.2.12479018 ] || yes | sdkmanager 'ndk;27.2.12479018' >/dev/null
     cp -r /src /build && cd /build
@@ -36,7 +44,7 @@ docker run --rm -v "$here/tailnet":/src:ro -v "$here/app/libs":/out \
 version=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" "$here/app/build.gradle")
 KEY_PASSWORD=$(cat "$keys/password") docker run --rm -e KEY_PASSWORD \
   -v "$here":/src:ro -v "$out":/out -v "$keys":/keys -v homebot-gradle:/root/.gradle \
-  ghcr.io/cirruslabs/android-sdk:35 sh -ec "
+  "$image" sh -ec "
     [ -f /keys/homebot.jks ] || keytool -genkeypair -keystore /keys/homebot.jks -alias homebot -keyalg RSA -keysize 4096 \
       -validity 36500 -storepass \"\$KEY_PASSWORD\" -keypass \"\$KEY_PASSWORD\" -dname CN=Homebot
     cp -r /src /build && cd /build && rm -rf out app/build .gradle

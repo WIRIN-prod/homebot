@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import crypto from 'node:crypto';
 import { httpErr, NAME_RE, sleep } from './util.js';
 
 const run = promisify(execFile);
@@ -19,7 +20,9 @@ export const tgt = (s, w) => { if (!/^\d{1,4}(\.\d{1,3})?$/.test(String(w))) thr
 const F = ['session_name', 'session_attached', 'session_created', 'session_activity', 'window_index', 'window_name',
   'window_active', 'window_activity', 'window_bell_flag', 'window_zoomed_flag', 'synchronize-panes', 'pane_index', 'pane_active',
   'pane_id', 'pane_current_command', 'pane_current_path', 'pane_dead', 'pane_in_mode', 'pane_pid', '@tl_cmd', 'pane_width', 'pane_height', '@tl_project', 'window_layout', '@tl_pin'];
-const FMT = F.map((f) => `#{${f}}`).join('\t');
+// paths, titles and commands may hold tabs and newlines, so fields are separated by something they cannot guess
+const SEP = `|tl${crypto.randomBytes(8).toString('hex')}|`;
+const FMT = F.map((f) => `#{${f}}`).join(SEP) + SEP;
 
 export async function listPanes() {
   let out;
@@ -27,7 +30,21 @@ export async function listPanes() {
     if (/no server running|error connecting|No such file/i.test(e.stderr || '')) return [];
     throw e;
   }
-  return out.split('\n').filter(Boolean).map((l) => Object.fromEntries(l.split('\t').map((v, i) => [F[i], v])));
+  return out.split(`${SEP}\n`).filter(Boolean).map((l) => Object.fromEntries(l.split(SEP).map((v, i) => [F[i], v])));
+}
+
+// which session a name means right now ("$3:1766480000"): a later session can take the name, never the id and start time
+export async function sessionId(name) {
+  const out = await tmux('list-sessions', '-F', '#{session_id}:#{session_created} #{session_name}').catch(() => '');
+  return out.split('\n').find((l) => l.slice(l.indexOf(' ') + 1) === name)?.split(' ')[0];
+}
+
+// trim by character class at both ends. A regex anchored only at the end is quadratic on long runs, and panes print anything
+export function trimChars(s, head, tail) {
+  let a = 0, b = s.length;
+  while (a < b && head?.test(s[a])) a++;
+  while (b > a && tail.test(s[b - 1])) b--;
+  return s.slice(a, b);
 }
 
 // sessions -> windows -> panes; extra per-pane data (prompt, branch) is merged in by the caller
@@ -93,9 +110,9 @@ export async function killViews(parent) {
 //     2. Yes, and don't ask again
 //     3. No, and tell Claude what to do differently (esc)
 export function detectPrompt(text) {
-  const lines = text.replace(/\s+$/, '').split('\n');
+  const lines = text.trimEnd().split('\n');
   const tail = lines.slice(-25);
-  const strip = (l) => l.replace(/^[\s│┃|╭╰]+|[\s│┃|╮╯]+$/g, '');
+  const strip = (l) => trimChars(l, /[\s│┃|╭╰]/, /[\s│┃|╮╯]/);
   let opts = [], sel = -1, firstIdx = -1;
   for (let i = 0; i < tail.length; i++) {
     const m = strip(tail[i]).match(/^([❯›>▶➜→*]\s*)?(\d{1,2})[.)]\s+(.+)$/);
@@ -123,7 +140,7 @@ export function detectPrompt(text) {
   // what it asks about: the last line of text above the question inside its box (e.g. the command), if any
   let context = '';
   for (let i = qi - 1; i >= Math.max(0, qi - 4); i--) {
-    const l = strip(tail[i]).replace(/^[│|╭╰─┌└]+|[│|╮╯─┐┘]+$/g, '').trim();
+    const l = trimChars(strip(tail[i]), /[│|╭╰─┌└]/, /[│|╮╯─┐┘]/).trim();
     if (!l || /^[─━-]+$/.test(l)) continue;
     if (/^[╭┌╰└]/.test(strip(tail[i]))) break;
     context = l.slice(0, 160); break;
@@ -135,7 +152,7 @@ export function detectPrompt(text) {
 // steps with a bullet (Claude ●, Codex •); otherwise take the lowest line that isn't input box or footer chrome.
 const CHROME = /^[\s─━═╌-]*$|^[❯›>]\s|^[❯›>]$|shift\+tab|for shortcuts|esc to interrupt|^⎿\s+Tip|Update installed|ctrl\+b ctrl\+b|^\? |context left|send\s+⏎/i;
 export function paneStatus(text) {
-  const lines = text.replace(/\s+$/, '').split('\n').slice(-40).map((l) => l.replace(/^[\s│┃|╭╰]+|[\s│┃|╮╯]+$/g, ''));
+  const lines = text.trimEnd().split('\n').slice(-40).map((l) => trimChars(l, /[\s│┃|╭╰]/, /[\s│┃|╮╯]/));
   const mode = lines.slice(-4).join(' ').match(/⏵⏵\s*([a-z][a-z ]+?) on\b/i)?.[1] || (/plan mode on/i.test(lines.slice(-4).join(' ')) ? 'plan mode' : '');
   let last = '';
   for (let i = lines.length - 1; i >= 0 && !last; i--) if (/^[●•⏺]\s+\S/.test(lines[i])) last = lines[i].replace(/^[●•⏺]\s+/, '');

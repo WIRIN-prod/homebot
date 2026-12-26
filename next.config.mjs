@@ -4,7 +4,7 @@ const nextConfig = {
   poweredByHeader: false,
   compress: true,
   serverExternalPackages: ['highlight.js'],
-  // the one app page (/api/asset, /api/raw and /api/page set their own policies). Pictures, fonts, media and requests
+  // the one app page (the file library's answers get their own policies, in agents/library.js). Pictures, fonts, media and requests
   // stay on the site, whatever the model's text or a diagram asks for. No script-src: Next's own inline scripts need it open.
   async headers() {
     return [{ source: '/', headers: [{ key: 'Content-Security-Policy', value: ["frame-ancestors 'self'", "frame-src 'self' blob:", "img-src 'self' data: blob:", "font-src 'self' data:",

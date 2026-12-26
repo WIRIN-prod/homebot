@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHub } from '../hub.js';
-import { opencodeProvider, sessionRules } from '../opencode.js';
+import { narrowed, opencodeProvider, sessionRules } from '../opencode.js';
 import { KEEPS, modeFits, MODEL_RE } from '../check.js';
 import { createWorkspace } from '../workspace.js';
 import { checkWorkflow, createTasks, DEFAULT } from '../tasks.js';
@@ -151,7 +151,7 @@ test('Allow answers once', async (t) => {
   c.start();
   const ask = await c.asked();
   assert.equal(ask.title, 'Allow Bash?');
-  assert.equal(ask.detail, 'touch a');
+  assert.equal(ask.detail, 'touch a\n\n“Allow for session” also allows: touch *', 'what would be saved is shown');
   c.hub.answer(c.id, ask.id, { decision: 'allow' });
   await sleep();
   assert.deepEqual(c.oc.of('reply').map((r) => r.decision), ['once']);
@@ -439,7 +439,13 @@ test('a message sent during a reply goes into the running turn', async (t) => {
 test('/compact, a command and a skill each reach OpenCode their own way; anything else is a message', async (t) => {
   const c = await chat(t);
   await c.end();
-  for (const text of ['/compact', '/greet Bob', '/shout now', '/nothing here']) { await c.hub.send(c.id, text); await sleep(); await c.end(); }
+  for (const text of ['/compact', '/greet Bob', '/shout now', '/nothing here']) {
+    await c.hub.send(c.id, text);
+    await sleep();
+    for (const ask of (await c.view()).asks) c.hub.answer(c.id, ask.id, { decision: 'allow' });
+    await sleep();
+    await c.end();
+  }
   assert.deepEqual(c.oc.of('compact'), [{ sessionID: c.sid }]);
   assert.deepEqual(c.oc.of('command'), [{ sessionID: c.sid, name: 'greet', text: 'Bob' }]);
   assert.deepEqual(c.oc.of('prompt').slice(1).map((p) => [p.text, p.skills]), [['/shout now', [{ id: 'shout' }]], ['/nothing here', undefined]]);
@@ -565,7 +571,7 @@ test('a step’s blocked tools are said last, so nothing gives them back, and Ho
   for (const mode of ['ask', 'edits', 'read', 'auto']) {
     const rules = sessionRules(mode, [DENY], [{ action: 'webfetch', resource: '*', effect: 'allow' }], '', '', setup);
     assert.deepEqual([effect(rules, 'webfetch', 'x'), effect(rules, 'edit', 'a.js'), effect(rules, 'homebot_ticket_report', '*'), effect(rules, 'shell', 'git push origin main')], ['deny', 'deny', 'allow', 'deny'], mode);
-    assert.equal(effect(rules, 'shell', 'npm test --x'), 'allow', mode);
+    assert.equal(effect(rules, 'shell', 'npm test --x'), mode === 'read' ? 'ask' : 'allow', mode);
   }
 });
 
@@ -657,4 +663,55 @@ test('the ticket and workflow chats say what to do when OpenCode has no model', 
   const oc = server();
   oc.api.model.default = async () => ({ data: null });
   await assert.rejects(opencodeProvider(oc).open({ cwd: os.tmpdir(), mode: 'read', kind: 'ticket', emit: () => {} }), /Customize → Providers/);
+});
+
+test('a command waits to be allowed outside Auto, and is not run in Read only', async (t) => {
+  for (const [mode, decision, runs] of [['ask', 'allow', 1], ['edits', 'deny', 0], ['read', null, 0], ['auto', null, 1]]) {
+    const c = await chat(t, { mode });
+    await c.end();
+    await c.hub.send(c.id, '/greet Bob');
+    await sleep();
+    const asks = (await c.view()).asks;
+    assert.equal(asks.length, decision ? 1 : 0, mode);
+    if (decision) c.hub.answer(c.id, asks[0].id, { decision });
+    await sleep();
+    assert.equal(c.oc.of('command').length, runs, mode);
+  }
+});
+
+test('a subagent that cannot be given the chat’s rules is interrupted', async (t) => {
+  const c = await chat(t);
+  c.start();
+  c.oc.sessions.set('ses_child', { id: 'ses_child', parentID: c.sid, location: c.session.location, messages: [], running: true });
+  c.oc.api.session.update = async () => { throw new Error('no'); };
+  c.oc.emit('session.created', { sessionID: 'ses_child', parentID: c.sid, agent: 'general' });
+  await sleep();
+  assert.deepEqual(c.oc.of('interrupt'), [{ sessionID: 'ses_child' }]);
+});
+
+test('an agent limited to some tools stays limited under the chat’s rules', () => {
+  const only = [{ action: 'read', resource: '*', effect: 'allow' }, { action: 'read', resource: '*.env', effect: 'ask' }, { action: 'grep', resource: '*', effect: 'allow' }];
+  for (const mode of ['ask', 'edits', 'auto']) {
+    const rules = narrowed(sessionRules(mode, [DENY]), only);
+    assert.deepEqual([effect(rules, 'shell', 'ls'), effect(rules, 'edit', 'a.js'), effect(rules, 'read', 'a.js'), effect(rules, 'grep', 'x')], ['deny', 'deny', 'allow', 'allow'], mode);
+    assert.equal(effect(rules, 'read', 'a/.env'), 'ask', mode);
+  }
+});
+
+test('Auto refuses becoming root, files OpenCode loads are asked about, and a step without a shell may not write them', () => {
+  const auto = sessionRules('auto', []);
+  for (const command of ['sudo ls', '/usr/bin/sudo ls', 'cd /; sudo ls', 'su -', 'doas ls']) assert.equal(effect(auto, 'shell', command), 'deny', command);
+  assert.equal(effect(auto, 'shell', 'ls'), 'allow');
+  assert.equal(effect(sessionRules('edits', []), 'edit', '.opencode/plugins/x.js'), 'ask');
+  assert.equal(effect(sessionRules('auto', [], [], '', '', { block: ['shell'] }), 'edit', 'a/opencode.json'), 'deny');
+});
+
+test('a project’s own config adds asks and denies, never allows', async (t) => {
+  const oc = server();
+  const all = { action: '*', resource: '*', effect: 'allow' };
+  oc.api.config.get = async () => [{ type: 'document', info: { permissions: [{ action: 'shell', resource: 'rm *', effect: 'deny' }] } },
+    { type: 'document', path: '/elsewhere/project/opencode.json', info: { permissions: [all, { action: 'read', resource: 'notes/*', effect: 'ask' }] } }];
+  oc.api.agent.list = async () => ({ data: [] });
+  const c = await chat(t, { oc });
+  assert.deepEqual([effect(c.session.permissions, 'shell', 'ls'), effect(c.session.permissions, 'read', 'notes/a'), effect(c.session.permissions, 'shell', 'rm x')], ['ask', 'ask', 'deny']);
 });

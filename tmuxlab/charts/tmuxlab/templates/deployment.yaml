@@ -11,7 +11,11 @@ spec:
   template:
     metadata:
       labels: {{- include "tmuxlab.selector" . | nindent 8 }}
+      {{- if and .Values.token (not .Values.existingSecret) }}
+      annotations: { tmuxlab/revision: {{ .Release.Revision | quote }} }   # an upgrade restarts the pod, so a new token is read
+      {{- end }}
     spec:
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken | default false }}
       securityContext: { runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, runAsNonRoot: true }
       containers:
         - name: tmuxlab

@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca
+	golang.org/x/net v0.65.0
 	tailscale.com v1.106.6
 )
 
@@ -42,7 +43,6 @@ require (
 	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
 	golang.org/x/mod v0.44.0 // indirect
-	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect

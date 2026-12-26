@@ -224,7 +224,7 @@ test('plugins that are loaded can be switched off by their id; Homebot’s own i
 
 test('over HTTP, the settings answer without secrets and the MCP list includes OpenCode', async (t) => {
   const s = setup(t);
-  const server = createServer({ hub: { reload: async () => 0 }, workspace: { view: () => ({ projects: [{ cwd: s.project }], sessions: [] }) }, key: 'k'.repeat(32), home: s.home,
+  const server = createServer({ hub: { reload: async () => 0 }, workspace: { projects: () => [{ cwd: s.project }], sessions: () => [] }, key: 'k'.repeat(32), home: s.home,
     config: { mcpList: async () => ({ servers: [], error: '' }), mcpAdd: async () => {}, mcpRemove: async () => {} }, opencodeConfig: s.config, opencodeSettings: s.settings });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());

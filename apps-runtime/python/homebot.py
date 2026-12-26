@@ -3,8 +3,11 @@ import functools
 import inspect
 import json
 import os
+import re
 import time
+import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI
@@ -81,7 +84,8 @@ def ask(prompt: str, system: str = None, model: str = "sonnet") -> str:
 
 def _flows(method, path, **kwargs):
     # the app's own flows, served beside the page (homebot_flows.py)
-    r = httpx.request(method, f"http://127.0.0.1:{os.environ.get('HOMEBOT_CONTROL_PORT', '8001')}{path}", timeout=30, **kwargs)
+    key = _read("control.json").get("key", "")
+    r = httpx.request(method, f"http://127.0.0.1:{os.environ.get('HOMEBOT_CONTROL_PORT', '8001')}{path}", timeout=30, headers={"authorization": f"Bearer {key}"}, **kwargs)
     if r.is_error:
         raise RuntimeError(r.json().get("error", r.text))
     return r.json()
@@ -90,11 +94,15 @@ def _flows(method, path, **kwargs):
 def start(flow: str, /, **params) -> str:
     """Start one of the app's flows in the background, by its function's name. Returns the run's id."""
     by = record.run_now.get()  # a flow started by another keeps its trigger
-    return _flows("POST", f"/run/{flow}?trigger={by.trigger if by else 'page'}", json=params)["run"]
+    return _flows("POST", f"/run/{quote(flow, safe='')}?trigger={by.trigger if by else 'page'}", json=params)["run"]
 
 
 def run_state(run: str) -> dict:
     """{"run", "state": "SCHEDULED" | "RUNNING" | "COMPLETED" | "FAILED" | ..., "message"}"""
+    try:
+        run = str(uuid.UUID(str(run)))  # it may come from a visitor: nothing but an id goes into the address
+    except ValueError:
+        raise HTTPException(404, "There is no run with that id.") from None
     return _flows("GET", f"/runs/{run}")
 
 
@@ -146,32 +154,66 @@ def step(fn):
 
 def _hide_secrets(text):
     try:
+        record.load_saved()
         return record.hide(text)
     except Exception:
         return "The app failed, and its secrets file cannot be read."
 
 
-def _error(status, message):
-    return JSONResponse({"error": message[:2000]}, status_code=status)
+def _error(status, message, request=None):
+    body = {"error": message[:2000]}
+    # the id of Homebot's trace, when it sent one: in the answer and the log, so the two can be matched
+    trace = re.match(r"00-([0-9a-f]{32})-", request.headers.get("traceparent", "")) if request else None
+    if trace:
+        body["request"] = str(uuid.UUID(trace[1]))
+        print(json.dumps({"level": "error" if status >= 500 else "warn", "request": body["request"], "status": status}), flush=True)
+    return JSONResponse(body, status_code=status)
+
+
+BODY = 10_000_000  # the most a request may carry, as at Caddy
+
+
+class Limited:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        length, got = dict(scope["headers"]).get(b"content-length", b""), 0
+        too_large = "The request is larger than 10 MB."
+        if length.isdigit() and int(length) > BODY:
+            return await _error(413, too_large)(scope, receive, send)
+
+        async def read():
+            nonlocal got
+            message = await receive()
+            got += len(message.get("body", b""))
+            if got > BODY:
+                raise HTTPException(413, too_large)
+            return message
+
+        await self.app(scope, read, send)
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)  # /docs belongs to the app's own page
 app.add_middleware(record.Recorded)
+app.add_middleware(Limited)
 
 
 @app.exception_handler(Exception)
 async def _failed(request, e):
-    return _error(500, _hide_secrets(f"{type(e).__name__}: {e}"))
+    return _error(500, _hide_secrets(f"{type(e).__name__}: {e}"), request)
 
 
 @app.exception_handler(HTTPException)
 async def _refused(request, e):
-    return _error(e.status_code, str(e.detail))
+    return _error(e.status_code, _hide_secrets(str(e.detail)), request)
 
 
 @app.exception_handler(RequestValidationError)
 async def _invalid(request, e):
-    return _error(422, "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()))
+    return _error(422, "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()), request)
 
 
 @app.get("/_homebot/health")

@@ -25,7 +25,19 @@ export async function notify(title, message, { tags = 'computer', priority, acti
   if (!r.ok) throw new Error(`ntfy answered ${r.status}`);
   return true;
 }
-const alert = (...a) => notify(...a).catch((e) => console.error('alert failed:', e.message));
+// a few at once, then one every `every` ms: whatever a pane prints must not flood the phone
+export function limiter(burst, every) {
+  const m = new Map();
+  return (key, now = Date.now()) => {
+    const b = m.get(key) || { n: burst, at: now };
+    b.n = Math.min(burst, b.n + (now - b.at) / every); b.at = now; m.set(key, b);
+    if (b.n < 1) return false;
+    b.n--; return true;
+  };
+}
+const perPane = limiter(5, 60e3), overall = limiter(20, 30e3);
+const send = (...a) => notify(...a).catch((e) => console.error('alert failed:', e.message));
+const alert = (pane, ...a) => perPane(pane) && overall('') && send(...a);
 // the phone alert carries one button: open tmuxlab at that session
 const openAction = (base, where) => `view, Open, ${base.replace(/\/+$/, '')}/?go=${encodeURIComponent(where)}, clear=true`;
 
@@ -71,7 +83,7 @@ async function tick() {
     const where = `${r.session_name}:${r.window_index}`;
     const st = state.get(id) || { hash: '', changedAt: now, busy: false, quietSent: true, running, cmd: r.pane_current_command };
     if (st.running && !running && (r['@tl_cmd'] || agents.has(st.cmd)) && settings.alerts.finished) {
-      alert(`${where} finished`, `${st.cmd} exited`, { tags: 'white_check_mark' });
+      alert(id, `${where} finished`, `${st.cmd} exited`, { tags: 'white_check_mark' });
     }
     if (running) {
       // visible screen only: after a clear, tmux keeps the old menu in history
@@ -86,14 +98,14 @@ async function tick() {
       if (p) {
         prompts.set(id, p);
         if (settings.alerts.prompts && before?.question !== p.question) {
-          alert(`${where} needs you`, `${r.pane_current_command}: ${p.question}`,
+          alert(id, `${where} needs you`, `${r.pane_current_command}: ${p.question}`,
             { tags: 'warning', priority: 4, actions: settings.base ? openAction(settings.base, where) : undefined });
         }
       } else prompts.delete(id);
       status.set(id, paneStatus(text));
       if (agent) {
         const prev = agentState.get(id);
-        const bottom = text.replace(/\s+$/, '').split('\n');
+        const bottom = text.trimEnd().split('\n');
         // agents that show a "working" hint are judged by it alone: a resize or your typing also changes the screen
         const busy = WORKING.test(bottom.slice(-12).join('\n')) || !HINTED.has(agent) && now - st.changedAt < 3000 && st.busy;
         let s = p || ASKING.test(bottom.slice(-4).join('\n')) ? 'blocked' : busy ? 'working' : (prev?.state === 'working' || prev?.state === 'done') ? 'done' : 'idle';
@@ -102,14 +114,14 @@ async function tick() {
         agentState.set(id, { agent, state: s, since: prev?.state === s ? prev.since : now });
         // what the agent is doing changed: tell the phone. A numbered question already alerted above.
         if (prev && prev.state !== s) {
-          if (s === 'blocked' && !p && settings.alerts.prompts) alert(`${where} needs you`, `${agent}: ${bottom.slice(-4).join(' ').replace(/\s+/g, ' ').trim().slice(0, 140)}`, { tags: 'warning', priority: 4, actions: settings.base ? openAction(settings.base, where) : undefined });
-          else if (prev.state === 'working' && (s === 'done' || s === 'idle') && settings.alerts.finished) { alert(`${where} finished`, `${agent} is done working`, { tags: 'white_check_mark' }); st.quietSent = true; }
+          if (s === 'blocked' && !p && settings.alerts.prompts) alert(id, `${where} needs you`, `${agent}: ${bottom.slice(-4).join(' ').replace(/\s+/g, ' ').trim().slice(0, 140)}`, { tags: 'warning', priority: 4, actions: settings.base ? openAction(settings.base, where) : undefined });
+          else if (prev.state === 'working' && (s === 'done' || s === 'idle') && settings.alerts.finished) { alert(id, `${where} finished`, `${agent} is done working`, { tags: 'white_check_mark' }); st.quietSent = true; }
         }
       } else agentState.delete(id);
       const quietFor = (now - st.changedAt) / 1000;
       if (!p && agents.has(r.pane_current_command) && st.busy && !st.quietSent && quietFor >= settings.alerts.quietSeconds) {
         st.quietSent = true; st.busy = false;
-        if (settings.alerts.quiet) alert(`${where} is waiting`, `${r.pane_current_command} stopped producing output ${Math.round(quietFor)}s ago`, { tags: 'hourglass' });
+        if (settings.alerts.quiet) alert(id, `${where} is waiting`, `${r.pane_current_command} stopped producing output ${Math.round(quietFor)}s ago`, { tags: 'hourglass' });
       }
     } else { prompts.delete(id); status.delete(id); agentState.delete(id); st.hash = ''; st.busy = false; }
     st.running = running; st.cmd = r.pane_current_command;
@@ -149,7 +161,7 @@ async function scheduleTick() {
   const m = Math.floor(d.getTime() / 60000);
   if (m === lastMinute) return;
   lastMinute = m;
-  if (loadConf('settings').alerts.machine) machineAlerts(machineLevels(), (t, msg) => alert(t, msg, { tags: 'rotating_light', priority: 4 }));
+  if (loadConf('settings').alerts.machine) machineAlerts(machineLevels(), (t, msg) => send(t, msg, { tags: 'rotating_light', priority: 4 }));
   for (const s of loadConf('schedules')) {
     if (!s.enabled) continue;
     let c; try { c = parseCron(s.cron); } catch { continue; }

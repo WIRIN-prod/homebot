@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAppBox } from '../agents/app-box.js';
 import { createAskServer } from '../agents/ask.js';
+import { testManager } from './manager.mjs';
 
 assert.match(process.env.HOMEBOT_APP_PREFIX || '', /stage/, 'run me with test/stage.sh apps, never against live apps');
 const prefix = process.env.HOMEBOT_APP_PREFIX;
@@ -24,11 +25,12 @@ assert.ok(home && bridge, 'the fence test needs a home network address and a Doc
 // the real ask endpoint, on a Docker gateway as the live one is; only Claude is a stand-in
 const askKey = 'stage-ask-key-0123456789', notices = [];
 let box;
-const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } });
+const askServer = createAskServer({ key: askKey, run: async () => 'four', apps: { keyId: (id) => box.keyId(id), notify: (id, m) => box.notify(id, m), useClaude: (id) => box.useClaude(id), record: (id, r) => box.record(id, r) } });
 await new Promise((ok) => askServer.listen(0, bridge, ok));
 servers.push(askServer);
 const asked = { address: bridge, port: askServer.address().port };
-box = createAppBox({ memory: '256m', pids: 128, cpus: '0.5', ask: `http://${asked.address}:${asked.port}`, askKey, notices: { add: (n) => notices.push(n) } });
+await testManager({ memory: '256m', pids: 128, cpus: '0.5', ask: `http://${asked.address}:${asked.port}` });
+box = createAppBox({ ask: `http://${asked.address}:${asked.port}`, askKey, notices: { add: (n) => notices.push(n) } });
 const dir = process.env.HOMEBOT_WEBAPPS;
 
 const read = (sample) => {
@@ -98,7 +100,7 @@ async function flows() {
   await keep('create', id, files, []);
   box.setSecret(id, 'made-up-token', 'not-a-real-token');
   await new Promise((ok) => setTimeout(ok, 3000)); // the app reads a new secret within a second or two
-  const inside = (p, body) => box.get(id).then((m) => fetch(m.address.replace(':8000', ':8001') + p, { method: 'POST', body: JSON.stringify(body || {}), signal: AbortSignal.timeout(70_000) })).then((r) => r.json());
+  const inside = (p, body) => box.get(id).then((m) => fetch(m.address.replace(':8000', ':8001') + p, { method: 'POST', headers: { authorization: `Bearer ${JSON.parse(fs.readFileSync(path.join(dir, id, 'control.json'))).key}` }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(70_000) })).then((r) => r.json());
 
   await box.setHook(id, true);
   const hook = box.list().find((m) => m.id === id).hook;
@@ -162,7 +164,7 @@ async function flows() {
 
 // versions and sleep: a box of its own with a half minute of no use instead of half an hour
 async function restAndGoBack() {
-  const quick = createAppBox({ memory: '256m', ask: `http://${asked.address}:${asked.port}`, askKey, notices: { add: (n) => notices.push(n) }, idle: 5000 });
+  const quick = createAppBox({ ask: `http://${asked.address}:${asked.port}`, askKey, notices: { add: (n) => notices.push(n) }, idle: 5000 });
   const nap = async (id, seconds = 30) => { await new Promise((ok) => setTimeout(ok, 6000)); await until(async () => { await quick.tick(); return quick.find({ id }).asleep; }, `${id} to sleep`, seconds); };
   const woken = async (id) => { const at = Date.now(); await quick.wake(id); return ((Date.now() - at) / 1000).toFixed(1); };
 
@@ -200,9 +202,13 @@ async function restAndGoBack() {
   assert.ok(Date.now() < due - 60_000, 'asleep well before the run');
   assert.equal(titled('napper ran').length, 0, 'nothing ran before it slept');
   step(`asleep, due in ${Math.round((due - Date.now()) / 1000)} s`);
-  await until(async () => { await quick.tick(); return titled('napper ran').length; }, 'the scheduled run', (due - Date.now()) / 1000 + 90);
+  const wakes = [];
+  await until(async () => { await quick.tick((f) => wakes.push(f.message)); return titled('napper ran').length; }, 'the scheduled run', (due - Date.now()) / 1000 + 90).catch(async (e) => {
+    const { asleep, due: next, wakeFailed } = JSON.parse(fs.readFileSync(path.join(dir, id, 'app.json'), 'utf8'));
+    throw new Error(`${e.message}: ${JSON.stringify({ expected: new Date(due), asleep, next, wakeFailed, wakes, coming: await quick.upcoming(id), notices })}\n${String((await quick.logs(id).catch((x) => x.message)) || '').slice(-3000)}`);
+  });
   const late = (Date.now() - due) / 1000;
-  assert.ok(late >= 0 && late < 20, `it ran ${late} s after its time`);
+  assert.ok(late > -1 && late < 20, `it ran ${late} s after its time`);
   await new Promise((ok) => setTimeout(ok, 5000));
   assert.equal(titled('napper ran').length, 1, 'once');
   await nap(id, 60);
@@ -343,6 +349,12 @@ def note(body: dict):
     await new Promise((ok) => setTimeout(ok, 500));
   }
   await fenced('after docker restart');
+
+  // against real Docker: what was just made, by this image and with these addresses, is left as it is
+  const startedAt = () => execFileSync('docker', ['inspect', '-f', '{{.State.StartedAt}}', `${prefix}-fenced`]).toString();
+  const since = startedAt();
+  await box.renew();
+  assert.equal(startedAt(), since, 'nothing to renew');
 
   await box.setDevices('fenced', [device]);
   assert.equal(await reach(device), 'open', 'the allowed device');

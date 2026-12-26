@@ -45,16 +45,28 @@ function checkAddress(value) {
   return address;
 }
 
+// the address is whatever was typed in, so its answer is not taken whole on trust
+async function capped(res, max) {
+  const parts = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    if ((size += chunk.length) > max) throw new Error('too long');
+    parts.push(chunk);
+  }
+  return Buffer.concat(parts).toString('utf8');
+}
+
 export function createProviders({ oc, config, tasks = null, settle = 3000, wait = 30_000 }) {
   // a project's MCP server signs in from its own folder
   const location = (directory) => ({ directory: directory || oc.home });
-  const entries = () => config.values('').providers || {};
-  const open = async () => { const c = await oc.client(); await loaded(c, location()); return c; };
+  // `config` may be a workspace's, asked for over a connection: every call to it is awaited
+  const entries = async () => (await config.values('')).providers || {};
+  const open = async () => { const c = await oc.client(); await loaded(c, location(), oc.guard || oc.home); return c; };
   const integrations = async (c) => (await c.integration.list({ location: location() })).data;
   const credentialsOf = async (c, id) => (await c.credential.list()).filter((x) => x.integrationID === id);
   const keyMethod = (integration) => integration?.methods.find((m) => m.type === 'key');
   const checkId = (id) => { if (!ID.test(id || '')) throw fail(400, 'Unknown provider.'); return id; };
-  const defaultModel = () => { const m = config.values('').model; return typeof m === 'string' ? m : m ? `${m.providerID}/${m.model}` : ''; };
+  const defaultModel = async () => { const m = (await config.values('')).model; return typeof m === 'string' ? m : m ? `${m.providerID}/${m.model}` : ''; };
 
   // an error from OpenCode may quote what it was given
   async function safely(secrets, work) {
@@ -73,7 +85,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
     const c = await open();
     const [{ data: listed }, { data: models }, creds, known] = await Promise.all([
       c.provider.list({ location: location() }), c.model.list({ location: location() }), c.credential.list(), integrations(c)]);
-    const mine = entries();
+    const mine = await entries();
     const llm = new Set(known.map((k) => k.id)); // the store also keeps sign-ins of MCP servers
     const ids = [...new Set([...listed.map((p) => p.id), ...Object.keys(mine), ...creds.map((x) => x.integrationID).filter((id) => llm.has(id))])];
     const providers = ids.map((id) => {
@@ -89,12 +101,12 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
         editable: custom || !!keyMethod(known.find((k) => k.id === id)) || signins.methods(known.find((k) => k.id === id)).length > 0,
       };
     });
-    return { installed: true, model: defaultModel(), providers };
+    return { installed: true, model: await defaultModel(), providers };
   }
 
   // the providers OpenCode knows that take a key or a sign-in; the sign-ins of MCP servers are not providers
   async function known() {
-    const c = await open(), mine = entries();
+    const c = await open(), mine = await entries();
     const [all, mcp] = await Promise.all([integrations(c), c.mcp.list({ location: location() })]);
     const servers = new Set(mcp.data.map((s) => s.integrationID));
     return { providers: all.filter((i) => !isCustom(mine[i.id]) && !servers.has(i.id))
@@ -106,7 +118,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
 
   // the form laid over what is saved: what will be written, and the secrets it uses
   async function plan(c, form) {
-    const mine = entries(), custom = form.custom === true;
+    const mine = await entries(), custom = form.custom === true;
     const id = form.id ? checkId(form.id) : custom ? line(form.name ?? '', 'name', 60).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : checkId(form.provider);
     if (!id) throw fail(400, 'Give the provider a name with some letters or digits.');
     const old = mine[id], creds = await credentialsOf(c, id), all = await integrations(c);
@@ -164,7 +176,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
   // a test or a read with only an id is of what is saved
   async function current(c, form) {
     if ('custom' in form || 'provider' in form) return plan(c, form);
-    const id = checkId(form.id), old = entries()[id], creds = await credentialsOf(c, id);
+    const id = checkId(form.id), old = (await entries())[id], creds = await credentialsOf(c, id);
     const active = creds.find((x) => x.active);
     if (active && active.value?.type !== 'key') throw fail(409, 'A sign-in cannot be tested here. Start a chat to try it.');
     const key = active?.value.key || old?.settings?.apiKey || '';
@@ -194,7 +206,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
           }
         }
       }
-      if (changes.length) config.editMany('', changes);
+      if (changes.length) await config.editMany('', changes);
       const fields = p.metadata && JSON.stringify(p.metadata) !== JSON.stringify(p.creds.find((x) => x.active)?.value.metadata);
       if (p.typed || (fields && p.key)) {
         await c.credential.create({ integrationID: p.id, label: 'Homebot', value: { type: 'key', key: p.key, ...(p.metadata ? { metadata: p.metadata } : {}) } });
@@ -209,7 +221,12 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
 
   // one small real request, from an OpenCode of its own: nothing is saved, and this one's log never sees the key
   async function tryOut(p, model) {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'homebot-oc-test-'));
+    if (!oc.sandbox) throw fail(501, 'A provider cannot be tested in a workspace. Save it and start a chat to try it.');
+    // under your own folder: OpenCode reads config from every folder above, and anyone can write to /tmp
+    const parent = path.join(oc.home || os.homedir(), '.local/share/homebot/provider-tests');
+    fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+    fs.chmodSync(parent, 0o700);
+    const home = fs.mkdtempSync(path.join(parent, 'test-'));
     let sandbox;
     try {
       const dir = path.join(home, '.config/opencode');
@@ -220,7 +237,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
       fs.writeFileSync(path.join(dir, 'opencode.jsonc'), JSON.stringify({ agents: { title: { disabled: true } }, providers: { [p.id]: entry } }), { mode: 0o600 });
       sandbox = oc.sandbox(home);
       const c = await sandbox.client(), there = { directory: home };
-      await loaded(c, there);
+      await loaded(c, there, oc.guard || oc.home);
       if (p.key && p.key !== entry.settings?.apiKey) await c.credential.create({ integrationID: p.id, value: { type: 'key', key: p.key, ...(p.metadata ? { metadata: p.metadata } : {}) } });
       let found;
       for (const until = Date.now() + 5000; ; await sleep(100)) {
@@ -277,7 +294,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
         res = await fetch(`${address}/models`, { headers: { ...p.entry.headers, ...auth, ...(form.kind === 'anthropic' ? { 'anthropic-version': '2023-06-01' } : {}) }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
       } catch (e) { throw fail(502, `The address is wrong: cannot connect (${scrubber(p.secrets)(e.cause?.code || e.name)}).`); }
       if (res.status === 401 || res.status === 403) throw fail(502, `The key was refused (${res.status}).`);
-      try { data = res.ok && (await res.json()).data; } catch {}
+      try { data = res.ok && JSON.parse(await capped(res, 5 * 1024 * 1024)).data; } catch {}
       if (!Array.isArray(data)) throw fail(502, `The address has no model list (it answered ${res.status}). Check it, or type the models in.`);
       return { models: data.filter((m) => typeof m?.id === 'string').slice(0, 500).map((m) => ({ id: m.id, name: String(m.display_name || m.name || '') })).sort((a, b) => a.id.localeCompare(b.id)) };
     },
@@ -285,8 +302,8 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
     async uses(id) {
       checkId(id);
       const c = await open(), found = [], on = (model) => typeof model === 'string' && model.startsWith(`${id}/`);
-      const settings = config.values('');
-      if (defaultModel().startsWith(`${id}/`)) found.push(`the default model (${defaultModel().slice(id.length + 1)})`);
+      const settings = await config.values(''), model = await defaultModel();
+      if (model.startsWith(`${id}/`)) found.push(`the default model (${model.slice(id.length + 1)})`);
       for (const [name, agent] of Object.entries(settings.agents || {})) if (on(agent?.model) || agent?.model?.providerID === id) found.push(name === 'title' ? 'the small model' : `the agent “${name}”`);
       let page = await c.session.list({ limit: 100, parentID: null, order: 'desc' });
       for (;;) {
@@ -301,7 +318,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
       checkId(id);
       const c = await open();
       return safely([], async () => {
-        if (entries()[id]) config.editMany('', [[['providers', id], undefined]]);
+        if ((await entries())[id]) await config.editMany('', [[['providers', id], undefined]]);
         for (const x of await credentialsOf(c, id)) await c.credential.remove({ credentialID: x.id });
         await shown(async () => !(await c.provider.list({ location: location() })).data.some((p) => p.id === id));
         return {};
@@ -309,7 +326,7 @@ export function createProviders({ oc, config, tasks = null, settle = 3000, wait 
     },
     async setDefault(model) {
       if (model && !/^[^/\s#]+\/[^\s#]+$/.test(model)) throw fail(400, 'Choose a model.');
-      config.editMany('', [[['model'], model || undefined]]);
+      await config.editMany('', [[['model'], model || undefined]]);
       return {};
     },
   };

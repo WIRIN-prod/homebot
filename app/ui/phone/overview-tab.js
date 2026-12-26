@@ -13,6 +13,7 @@ import UsageSheet from './usage-sheet';
 import UsageHistory from '../usage-history';
 import { METERED, PROVIDERS } from '../../../lib/chat';
 import { overviewGroups } from '../../../lib/overview';
+import { useWhy } from '../me';
 
 const Label = ({ children }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{children}</h2>;
 
@@ -25,7 +26,8 @@ export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat
   const answered = meters.every(([, u]) => u.got);
   const now = Date.now();
   const groups = overviewGroups({ ...workspace, terminals: terminals.sessions }, (t) => terminalState(t).group);
-  const quiet = workspace.loaded && !terminals.error && !groups.length; // said also under the usage, so the tab never looks unfinished
+  const noTerminal = useWhy('terminal');
+  const quiet = workspace.loaded && (noTerminal || !terminals.error) && !groups.length; // said also under the usage, so the tab never looks unfinished
   return <div className="flex min-h-0 flex-1 flex-col">
     <header className="flex h-12 shrink-0 items-center border-b px-4"><h1 className="text-base font-bold">Overview</h1></header>
     <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
@@ -36,7 +38,7 @@ export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat
           {usage.map(([p, u]) => <div key={p} className="px-2 pt-1"><p className="px-2 text-xs font-semibold">{PROVIDERS[p]}</p><Meters provider={p} got={u.got} now={u.now} compact/></div>)}
         </button>}
       </section>}
-      {terminals.error && <Alert role="status" className="mx-2.5 mt-2 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
+      {!noTerminal && terminals.error && <Alert role="status" className="mx-2.5 mt-2 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
       {groups.map((g) => <section key={g.key}>
         <Label>{g.label}</Label>
         <SidebarMenu>

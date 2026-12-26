@@ -9,14 +9,14 @@ export function secret(name) {
   return value;
 }
 
-async function send(url, { body, key, timeout = 30_000 } = {}) {
+async function send(url, { body, key, timeout = 30_000, refused = 'Homebot refused: ' } = {}) {
   const r = await fetch(url, {
     signal: AbortSignal.timeout(timeout),
     ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
     headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
   });
   const answer = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`${key ? 'Homebot refused: ' : ''}${answer.error || r.status}`);
+  if (!r.ok) throw new Error(`${refused}${answer.error || r.status}`);
   return answer;
 }
 
@@ -41,9 +41,13 @@ export async function ask(prompt, { system, model = 'sonnet' } = {}) {
 }
 
 // the app's own flows (flows.py), served beside the page
-const flows = (path, body) => send(`http://127.0.0.1:${process.env.HOMEBOT_CONTROL_PORT || 8001}${path}`, { body });
-export const start = async (flow, params = {}) => (await flows(`/run/${flow}?trigger=page`, params)).run;
-export const runState = (run) => flows(`/runs/${run}`);
+const flows = (path, body) => send(`http://127.0.0.1:${process.env.HOMEBOT_CONTROL_PORT || 8001}${path}`, { body, key: read('control.json').key, refused: '' });
+export const start = async (flow, params = {}) => (await flows(`/run/${encodeURIComponent(flow)}?trigger=page`, params)).run;
+// the id may come from a visitor: nothing but an id goes into the address
+export const runState = async (run) => {
+  if (!/^[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}$/i.test(run)) throw new HttpError(404, 'There is no run with that id.');
+  return flows(`/runs/${run}`);
+};
 
 // A step shown on the canvas: fn(input, settings). `settings` in the options are their defaults.
 export function step(name, fn, { settings = {} } = {}) {

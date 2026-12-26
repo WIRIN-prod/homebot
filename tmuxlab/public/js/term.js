@@ -1,8 +1,9 @@
 // Terminal view: one or more terminal panes (split view), each attached through its own tmux view session.
 import { allAgents as everyAgent, jumpTo } from './notify.js';
-import { $, $$, esc, S, api, act, W, toast, store, touch, home, winState, activeWin, activePane, findSess, menu, presetItems, vibrate, cfg, origin, failover, ask, afterNav, onBack, NAME_RULE, whereHtml, whereText, icon, openPort, ago } from './core.js';
+import { $, $$, esc, S, api, act, W, toast, store, touch, home, winState, activeWin, activePane, findSess, menu, presetItems, vibrate, cfg, origin, failover, wsKey, openLink, ask, afterNav, onBack, NAME_RULE, whereHtml, whereText, icon, openPort, ago } from './core.js';
 import { refresh, refreshPreviews } from './wall.js';
 import { openNew, openChanges, openFind, pickWindow, openSettings, openAgent, openPalette } from './sheets.js';
+import { cleanPaste, shellPath, keyboardEdit } from './safe.js';
 
 export const THEMES = {
   midnight: { background: '#0b1220', foreground: '#d6e2f5', cursor: '#5eead4', cursorAccent: '#0b1220', selectionBackground: '#3b82f655',
@@ -73,7 +74,7 @@ class Pane {
       allowProposedApi: true, scrollback: 0, theme: THEMES[T.theme] }); // tmux owns history
     this.fit = new FitAddon.FitAddon();
     this.term.loadAddon(this.fit);
-    this.term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => window.open(uri, '_blank')));
+    this.term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => openLink(uri)));
     this.term.onData((d) => this.input(applyMods(d)));
     // tmux (and apps) copy by sending OSC 52 to the terminal: put that text on the device clipboard
     this.term.parser.registerOscHandler(52, (d) => {
@@ -95,6 +96,12 @@ class Pane {
     // Shift+drag, so restart the press with Shift held. Alt+click still reaches the program.
     this.term.attachCustomKeyEventHandler((e) => !(e.type === 'keydown' && e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'KeyV'));
     const xt = $('.xt', this.el);
+    // the browser's own paste (Ctrl+V, its menu, middle click) gets the same cleaning as ours
+    xt.addEventListener('paste', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const t = cleanPaste(e.clipboardData?.getData('text/plain') ?? '');
+      if (t) this.term.paste(t);
+    }, true);
     xt.addEventListener('mousedown', (e) => {
       if (!e.isTrusted || e.altKey || e.shiftKey || this.term.modes.mouseTrackingMode === 'none') return;
       if (e.button === 2) { // right button pastes, not a program click
@@ -159,14 +166,18 @@ class Pane {
     this.send(d);
   }
   ctl(o) { this.send('\x00' + JSON.stringify(o)); }
-  connect() {
+  async connect() {
     clearTimeout(this.timer);
-    if (this.ws) { this.ws.onclose = null; this.ws.close(); }
-    const u = new URL('/ws', origin());
+    if (this.ws) { this.ws.onclose = null; this.ws.close(); this.ws = null; }
+    const m = cfg(), attempt = this.attempt = (this.attempt || 0) + 1;
+    this.setConn('wait');
+    const key = await wsKey(m).catch(() => null);
+    if (attempt !== this.attempt || this.disposed) return; // a newer try, or the view is closed
+    if (!key) return this.dropped();
+    const u = new URL('/ws', origin(m));
     u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
     const w = this.wIdx ?? this.w0; // the old view is gone after a disconnect, so remember the window
-    u.search = new URLSearchParams({ s: this.s, token: cfg().token, cols: this.term.cols, rows: this.term.rows, ...(w != null ? { w } : {}), ...(store.get('tmuxStatus', false) ? { status: 1 } : {}) });
-    this.setConn('wait');
+    u.search = new URLSearchParams({ s: this.s, ...key, cols: this.term.cols, rows: this.term.rows, ...(w != null ? { w } : {}), ...(store.get('tmuxStatus', false) ? { status: 1 } : {}) });
     const ws = this.ws = new WebSocket(u);
     ws.onopen = () => { this.retry = 0; this.setConn('ok'); this.ctl({ t: 'resize', cols: this.term.cols, rows: this.term.rows }); };
     ws.onmessage = (e) => {
@@ -177,17 +188,18 @@ class Pane {
       }
       this.term.write(e.data);
     };
-    ws.onclose = async (e) => {
-      if (this.ws !== ws) return;
-      this.setConn('');
-      if (e.code === 4404 || e.code >= 4000) { // tmux attach ended: the session is gone or we were detached
-        await refresh();
-        if (!this.sess) { toast(`Session ${this.s} ended`); return closePane(this); }
-      }
-      if (this.retry === 1) await failover(); // the address may have changed (another network, Tailscale): try the others
-      if (this.ws !== ws) return;
-      this.timer = setTimeout(() => this.connect(), Math.min(10000, 500 * 2 ** this.retry++));
-    };
+    ws.onclose = (e) => { if (this.ws === ws) this.dropped(e.code); };
+  }
+  async dropped(code) {
+    const attempt = this.attempt;
+    this.setConn('');
+    if (code >= 4000) { // tmux attach ended: the session is gone or we were detached
+      await refresh();
+      if (!this.sess) { toast(`Session ${this.s} ended`); return closePane(this); }
+    }
+    if (this.retry === 1) await failover(); // the address may have changed (another network, Tailscale): try the others
+    if (attempt !== this.attempt || this.disposed) return;
+    this.timer = setTimeout(() => this.connect(), Math.min(10000, 500 * 2 ** this.retry++));
   }
   setConn(state) {
     this.conn = state;
@@ -198,6 +210,7 @@ class Pane {
     if (this === focused()) renderConn();
   }
   dispose() {
+    this.disposed = true;
     clearTimeout(this.timer);
     if (this.ws) { this.ws.onclose = null; this.ws.close(); }
     const hd = $('#t-head', this.el); if (hd) { $('#t-ask').hidden = true; $('#term .tmain').before(hd); }
@@ -522,7 +535,7 @@ const wide = matchMedia('(min-width: 1100px)');
 const agentsOpen = () => wide.matches ? store.get('agentsPanel', true) : $('#btn-agents').getAttribute('aria-expanded') === 'true';
 function allAgents() {
   const out = [];
-  for (const s of S.sessions) for (const w of s.windows) for (const p of w.panes || []) if (p.agent) out.push({ s, w, p, ...p.agent });
+  for (const s of S.sessions) for (const w of s.windows) for (const p of w.panes || []) if (p.agent) out.push({ ...p.agent, s, w, p }); // the page's own keys win over the reply's
   // pinned first, then a fixed order (never by activity): rows must not jump under the finger
   return out.sort((a, b) => (+!!b.p.pinned) - (+!!a.p.pinned) || a.s.name.localeCompare(b.s.name) || a.w.index - b.w.index || a.p.index - b.p.index);
 }
@@ -642,7 +655,7 @@ export function renderTermBar() {
   // tmux panes inside this window
   const pr = $('#t-panes');
   pr.hidden = w.panes.length < 2;
-  pr.innerHTML = w.panes.map((x) => `<button class="pchip" data-p="${x.index}" aria-current="${x.active}">
+  pr.innerHTML = w.panes.map((x) => `<button class="pchip" data-p="${x.index}" aria-current="${!!x.active}">
     <span class="dot ${x.prompt ? 'ask-dot' : x.dead ? 'dead' : x.running ? 'run' : ''}"></span>${x.index} ${esc(x.cmd)}</button>`).join('');
   // a question from the agent, answered with one tap
   // an agent is asking somewhere in this session: show it, and the way there when it is another window
@@ -1000,10 +1013,11 @@ function softKeyboard(p) {
     if (!mine(e)) return;
     e.stopPropagation();
     const v = ta.value;
-    let k = 0; while (k < v.length && k < prev.length && v[k] === prev[k]) k++;
-    const out = '\x7f'.repeat(prev.length - k) + v.slice(k).replace(/\r?\n/g, '\r');
+    const edit = keyboardEdit(prev, v);
     prev = v;
+    const out = edit.dels + (edit.paste ? '' : edit.text);
     if (out) p.send(applyMods(out));
+    if (edit.paste) p.term.paste(edit.text); // bracketed when the program asks for it
     if (!composing && (v.length < PAD.length || /[\s]$/.test(v) || v.length > 200)) reset(); // between words: start fresh
   }, true);
   p.el.addEventListener('focusin', (e) => { if (mine(e) && !composing) reset(); }, true);
@@ -1027,7 +1041,10 @@ function applyMods(d) {
   return d;
 }
 export const sendInput = (d) => focused()?.input(d);
-const paste = (t) => sendInput(t.includes('\n') ? `\x1b[200~${t}\x1b[201~` : t);
+const paste = (raw) => {
+  const t = cleanPaste(raw);
+  sendInput(t.includes('\n') ? `\x1b[200~${t}\x1b[201~` : t);
+};
 // snippets: saved ones (Settings > Snippets), then recent message-box sends; typed and run in the focused pane
 function snippets(anchor) {
   const cut = (c) => (c.length > 48 ? c.slice(0, 46) + '…' : c);
@@ -1078,7 +1095,7 @@ $('#attach-file').addEventListener('change', async (e) => {
     toast(`Uploading ${f.name}…`);
     try {
       const r = await api(`/api/upload?dir=${encodeURIComponent(c.ap.cwd)}&name=${encodeURIComponent(f.name)}`, { method: 'POST', raw: f, timeout: 120000 });
-      paste(r.path + ' ');
+      paste(shellPath(r.path) + ' ');
       toast(`Attached ${f.name}`);
     } catch (err) { toast(`${f.name}: ${err.message}`, true); }
   }

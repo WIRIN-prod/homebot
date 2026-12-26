@@ -3,7 +3,8 @@
 # OpenCode needs neither: its provider and key are added in Homebot.
 [Unit]
 Description=Homebot agent service (chats with Claude, Codex and OpenCode)
-After=network-online.target
+After=network-online.target homebot-workspaces.service
+Wants=homebot-workspaces.service
 
 [Service]
 WorkingDirectory=%h/homebot-library/agents

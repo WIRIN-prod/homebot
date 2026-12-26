@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import sqlite3
 import signal
 import subprocess
 import sys
@@ -92,6 +93,7 @@ def get_ask():
     return ask("2+2?")
 '''
 
+KEY = {"authorization": "Bearer flows-key"}  # what port 8001 takes (config/control.json)
 SENT = []  # what reached the stand-in ask endpoint
 RUNS = {}  # the newest report of each run, as Homebot keeps it
 
@@ -145,12 +147,12 @@ class Instance:
         return self
 
     def run(self, flow, params=None, wait=60):
-        r = httpx.post(f"{self.control}/run/{flow}?wait={wait}", json=params or {}, timeout=wait + 10)
+        r = httpx.post(f"{self.control}/run/{flow}?wait={wait}", json=params or {}, headers=KEY, timeout=wait + 10)
         r.raise_for_status()
         return r.json()
 
     def state(self, run):
-        return httpx.get(f"{self.control}/runs/{run}", timeout=10).json()
+        return httpx.get(f"{self.control}/runs/{run}", headers=KEY, timeout=10).json()
 
     def runs(self):
         return httpx.post("http://127.0.0.1:4200/api/flow_runs/filter", json={"sort": "EXPECTED_START_TIME_ASC", "limit": 200}, timeout=10).json()
@@ -184,6 +186,7 @@ class Flows(unittest.TestCase):
             (cls.root / name).mkdir()
         (cls.root / "app" / "main.py").write_text(MAIN)
         cls.configure("app.json", cls.manifest())
+        cls.configure("control.json", {"key": "flows-key"})
         cls.configure("secrets.json", {"token": "typed-1"})
         cls.configure("ask.json", {"url": f"http://127.0.0.1:{cls.ask.server_port}", "app": "made-up", "key": "app-key"})
         cls.app = Instance(cls.root, 8100).ready()
@@ -225,6 +228,13 @@ class Flows(unittest.TestCase):
         self.assertEqual(httpx.get(self.app.page + "/api/ask", timeout=10).json(), "four")
         self.assertEqual(SENT[-1], ("/ask/made-up", "Bearer app-key", {"prompt": "2+2?", "system": None, "model": "sonnet"}))
 
+    def test_1b_port_8001_needs_the_key_and_an_address(self):
+        url = self.app.control
+        for headers in ({}, {"authorization": "Bearer wrong"}, {**KEY, "host": "rebound.example:8001"}):
+            self.assertEqual(httpx.post(url + "/run/slow", json={}, headers=headers, timeout=10).status_code, 403, headers)
+            self.assertEqual(httpx.get(url + "/failed", headers=headers, timeout=10).status_code, 403, headers)
+        self.assertEqual(httpx.get(url + "/health", timeout=10).status_code, 200)
+
     def test_2_a_click_is_answered_with_no_run_while_a_flow_runs(self):
         running = self.app.run("slow", {"seconds": 8}, wait=0)["run"]
         until(lambda: self.app.state(running)["state"] == "RUNNING", 30)
@@ -239,16 +249,16 @@ class Flows(unittest.TestCase):
         self.assertIn("concurrency", second["message"].lower())
         # a webhook says so instead
         self.configure("app.json", self.manifest(webhook="slow"))
-        self.assertEqual(httpx.post(self.app.control + "/hook", content=b"x", timeout=10).status_code, 409)
+        self.assertEqual(httpx.post(self.app.control + "/hook", content=b"x", headers=KEY, timeout=10).status_code, 409)
         self.configure("app.json", self.manifest())
         until(lambda: self.app.state(running)["state"] == "COMPLETED", 30)
 
     def test_3_webhook_delivers_its_payload(self):
-        r = httpx.post(self.app.control + "/hook", content=b'{"text":"from outside"}', timeout=10)
+        r = httpx.post(self.app.control + "/hook", content=b'{"text":"from outside"}', headers=KEY, timeout=10)
         self.assertEqual(r.status_code, 202, r.text)
         self.assertEqual(json.loads(self.result(r.json()["run"]))["payload"], {"text": "from outside"})
         until(lambda: self.app.state(r.json()["run"])["state"] == "COMPLETED", 30)
-        r = httpx.post(self.app.control + "/hook", content=b"plain words", timeout=10)
+        r = httpx.post(self.app.control + "/hook", content=b"plain words", headers=KEY, timeout=10)
         self.assertEqual(json.loads(self.result(r.json()["run"]))["payload"], {"text": "plain words"})
         until(lambda: self.app.state(r.json()["run"])["state"] == "COMPLETED", 30)
 
@@ -260,7 +270,7 @@ class Flows(unittest.TestCase):
         since = time.time()
         r = self.app.run("broken")
         self.assertEqual(r["state"], "FAILED", r)
-        failed = httpx.get(f"{self.app.control}/failed?since={since}", timeout=10).json()
+        failed = httpx.get(f"{self.app.control}/failed?since={since}", headers=KEY, timeout=10).json()
         self.assertEqual([(f["id"], f["flow"]) for f in failed], [(r["run"], "broken")])
         self.assertIn("it broke with •••", failed[0]["message"])
         self.assertNotIn("typed-1", r["message"])
@@ -274,11 +284,34 @@ class Flows(unittest.TestCase):
     def test_6_a_secret_the_app_renews_is_kept_until_a_new_one_is_typed(self):
         self.assertEqual(self.app.run("renew")["state"], "COMPLETED")
         self.assertEqual(self.token(), "renewed")
+        said = self.app.run("broken")["message"]
+        self.assertIn("it broke with", said)
+        self.assertNotIn("renewed", said, "a value the app saved itself is hidden too")
         self.app.stop()
         type(self).app = Instance(self.root, 8100).ready()
         self.assertEqual(self.token(), "renewed", "kept through a restart")
         self.configure("secrets.json", {"token": "typed-2"})
         time.sleep(3)
+        self.assertEqual(self.token(), "typed-2")
+
+    def test_6b_secrets_kept_under_prefects_own_key_move_to_one_outside_the_data(self):
+        def kept():
+            db = sqlite3.connect(self.root / "data" / ".homebot" / "prefect" / "prefect.db")
+            try:
+                return db.execute("select count(*) from configuration where key = 'ENCRYPTION_KEY'").fetchone()[0]
+            finally:
+                db.close()
+
+        self.assertEqual(kept(), 0)
+        self.app.stop()
+        shutil.rmtree(self.root / "data" / ".homebot")
+        self.configure("control.json", {})  # as before: Prefect makes a key and keeps it beside the blocks
+        old = Instance(self.root, 8100).ready()
+        old.stop()
+        self.assertEqual(kept(), 1)
+        self.configure("control.json", {"key": "flows-key"})
+        type(self).app = Instance(self.root, 8100).ready()
+        self.assertEqual(kept(), 0)
         self.assertEqual(self.token(), "typed-2")
 
     def test_7_a_run_cut_off_by_a_restart_does_not_block_the_next(self):
@@ -288,7 +321,7 @@ class Flows(unittest.TestCase):
         self.app.stop()
         type(self).app = Instance(self.root, 8100).ready()
         self.assertEqual(self.app.state(running)["state"], "CRASHED")
-        self.assertIn(running, [f["id"] for f in httpx.get(f"{self.app.control}/failed?since={since}", timeout=10).json()])
+        self.assertIn(running, [f["id"] for f in httpx.get(f"{self.app.control}/failed?since={since}", headers=KEY, timeout=10).json()])
         self.assertEqual(self.app.run("slow", {"seconds": 0})["state"], "COMPLETED")
 
     def test_8_a_new_version_takes_over_only_when_the_old_one_is_gone(self):
@@ -297,7 +330,7 @@ class Flows(unittest.TestCase):
             until(lambda: second.health().status_code == 200, 60)
             self.assertEqual(second.health().json()["state"], "waiting")
             self.assertEqual(httpx.get(second.page + "/api/double?n=1", timeout=5).json(), 2)
-            self.assertEqual(httpx.post(second.control + "/hook", timeout=5).status_code, 503)
+            self.assertEqual(httpx.post(second.control + "/hook", headers=KEY, timeout=5).status_code, 503)
             self.app.stop()
             type(self).app = second.ready()
         except BaseException:
@@ -469,20 +502,20 @@ class Record(unittest.TestCase):
         self.assertEqual(r["status"], "failed")
         self.assertIn("no •••", r["error"])
 
-        hooked = httpx.post(Flows.app.control + "/hook", content=b"{}", timeout=10).json()["run"]
+        hooked = httpx.post(Flows.app.control + "/hook", content=b"{}", headers=KEY, timeout=10).json()["run"]
         self.assertEqual((reported(hooked)["trigger"], reported(hooked)["name"]), ("webhook", "run"))
         self.assertEqual(reported(hooked)["steps"][0]["name"], "shout")
         clicked = httpx.post(Flows.app.page + "/api/start", timeout=10).json()["run"]
         self.assertEqual(reported(clicked)["trigger"], "page")
 
     def test_after_being_off_one_missed_run_is_made_up_and_being_busy_is_told(self):
-        busy = lambda: httpx.get(Flows.app.control + "/busy", timeout=10).json()["busy"]
+        busy = lambda: httpx.get(Flows.app.control + "/busy", headers=KEY, timeout=10).json()["busy"]
         until(lambda: busy() is False, 60)
         going = Flows.app.run("slow", {"seconds": 5}, wait=0)["run"]
         until(busy, 10)
         until(lambda: RUNS.get(going, {}).get("status") == "ok", 40)
         Flows.configure("app.json", Flows.manifest(schedules={"slow": {"cron": "* * * * *"}}, settings={"slow": {"seconds": 0}}))
-        until(lambda: httpx.get(Flows.app.control + "/upcoming", timeout=10).json(), 30)
+        until(lambda: httpx.get(Flows.app.control + "/upcoming", headers=KEY, timeout=10).json(), 30)
         Flows.app.stop()
         time.sleep(150)  # at least two runs are missed
         time.sleep((65 - time.time() % 60) % 60)  # started just after a minute, so no new one is due for a while

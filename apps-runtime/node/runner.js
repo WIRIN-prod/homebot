@@ -54,9 +54,22 @@ function uiFile(req, res, path) {
   }
 }
 
+const BODY = 10_000_000; // the most a request may carry, as at Caddy
+const BODIES = 64_000_000; // and all the requests being answered together, well under the container's memory
+let held = 0;
+
 async function body(req) {
   const parts = [];
-  for await (const part of req) parts.push(part);
+  let size = 0;
+  const tooLarge = () => new HttpError(413, 'The request is larger than 10 MB.');
+  if (Number(req.headers['content-length']) > BODY) throw tooLarge();
+  for await (const part of req) {
+    if ((size += part.length) > BODY) throw tooLarge();
+    req.held = size;
+    held += part.length;
+    if (held > BODIES) throw new HttpError(503, 'The app is receiving too much at once. Try again in a moment.');
+    parts.push(part);
+  }
   const raw = Buffer.concat(parts);
   if (!raw.length) return undefined;
   const type = req.headers['content-type'];
@@ -126,9 +139,12 @@ startSending(); // what ran, here and in the flows, told to Homebot
 createServer((req, res) => {
   answer(req, res).catch((e) => {
     const status = e instanceof HttpError ? e.status : 500;
+    // the id of Homebot's trace, when it sent one: in the answer and the log, so the two can be matched
+    const trace = /^00-([0-9a-f]{32})-/.exec(req.headers.traceparent || '')?.[1].replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+    if (trace) console.error(JSON.stringify({ level: status >= 500 ? 'error' : 'warn', request: trace, status }));
     if (status === 500) console.error(e);
-    const message = status === 500 ? hideSecrets(`${e?.name ?? 'Error'}: ${e?.message ?? e}`) : e.message;
+    const message = hideSecrets(status === 500 ? `${e?.name ?? 'Error'}: ${e?.message ?? e}` : String(e.message));
     if (res.headersSent) res.destroy();
-    else send(res, status, { error: message.slice(0, 2000) });
-  });
+    else send(res, status, { error: message.slice(0, 2000), request: trace });
+  }).finally(() => { held -= req.held || 0; });
 }).listen(Number(process.env.HOMEBOT_PORT || 8000), '0.0.0.0');

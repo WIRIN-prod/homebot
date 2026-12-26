@@ -11,6 +11,6 @@ services:
       - home:/home/dev              # config, keys, repos, and tools you install; tmux sessions end when the container stops
     environment:
       TZ: UTC                       # schedules run in this time zone
-      # TMUXLAB_TOKEN: change-me    # fixed server token; otherwise one is made and kept in the volume
+      # TMUXLAB_TOKEN: ...          # fixed server token, 16+ random characters; otherwise one is made and kept in the volume
 volumes:
   home:

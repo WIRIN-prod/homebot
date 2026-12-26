@@ -13,7 +13,7 @@ import { Field, Pick, Toggle } from './workflow-editor';
 import RunView, { RunState } from './pipeline-run';
 import { agentApi } from '../../lib/chat';
 import { mayLeave, unsaved } from '../../lib/unsaved';
-import { addStep, moveStep, setStep, switchGroup } from '../../lib/pipeline';
+import { addStep, cannotRun, moveStep, setStep, switchGroup } from '../../lib/pipeline';
 
 const GROUPS = [
   ['check', 'Build and test', 'Runs by itself after a merge, in a clean copy of main. Your project’s folder is not touched.'],
@@ -31,7 +31,7 @@ function Editor({ project, onOpen }) {
   const [busy, setBusy] = useState('');
   const load = useCallback(() => agentApi(`pipelines?project=${encodeURIComponent(project.id)}`).then((d) => {
     // your unsaved edits stay; otherwise a change made elsewhere shows
-    setS((now) => ({ saved: d.steps, draft: now && !same(now.draft, now.saved) ? now.draft : d.steps, runs: d.runs }));
+    setS((now) => ({ saved: d.steps, draft: now && !same(now.draft, now.saved) ? now.draft : d.steps, runs: d.runs, workspaces: !!d.workspaces }));
     setLoadError('');
   }, (e) => setLoadError(e.message)), [project.id]);
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
@@ -45,7 +45,7 @@ function Editor({ project, onOpen }) {
   }, [dirty, s?.draft]);
   if (!s) return loadError ? <Problem onRetry={load}>{loadError}</Problem> : <Rows n={3} className="h-20"/>;
 
-  const { draft, runs } = s;
+  const { draft, runs, workspaces } = s;
   const edit = (change) => setS((now) => ({ ...now, draft: change(now.draft) }));
   const act = async (what, call) => {
     setBusy(what); setError('');
@@ -63,7 +63,7 @@ function Editor({ project, onOpen }) {
       <Muted>A pipeline builds and tests {project.label} once a ticket’s pull request is merged, then waits for your OK to deploy it.</Muted>
       {project.test && <Button size="sm" variant="outline" className={`h-auto min-h-7 max-w-full whitespace-normal break-all text-left ${tall}`} onClick={() => edit((d) => addStep(d, 'check', 'Tests', project.test))}><Plus/>Add its test command, {project.test}, as the first step</Button>}
     </div>}
-    <Muted>Commands run on this machine with your rights.</Muted>
+    <Muted>{workspaces ? 'Commands run in this project’s workspace, with the project’s secrets as variables. It has no Docker, systemd or sudo, and cannot reach this server.' : 'Commands run on this machine with your rights.'}</Muted>
     {GROUPS.map(([group, title, where]) => {
       const steps = draft.filter((x) => x.group === group);
       return <section key={group} aria-label={title} className="flex flex-col gap-2">
@@ -83,6 +83,7 @@ function Editor({ project, onOpen }) {
               </div>
             </div>
             <Field id={`pl-command-${x.id}`} label="Command"><Textarea id={`pl-command-${x.id}`} className="min-h-9 font-mono" rows={1} value={x.command} maxLength={4000} spellCheck={false} autoCapitalize="none" autoCorrect="off" onChange={(e) => set({ command: e.target.value })}/></Field>
+            {workspaces && cannotRun(x.command) && <Problem>{cannotRun(x.command)}</Problem>}
             {group === 'deploy' && <Toggle id={`pl-restarts-${x.id}`} label="This restarts Homebot" checked={x.restarts} onChange={(restarts) => set({ restarts })}/>}
           </li>;
         })}</ol>

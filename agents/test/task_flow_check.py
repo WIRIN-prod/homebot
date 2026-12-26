@@ -47,13 +47,19 @@ class Homebot(BaseHTTPRequestHandler):
 server = HTTPServer(("127.0.0.1", 0), Homebot)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{server.server_port}"
-Secret(value="k").save("homebot-task-key", overwrite=True)
+for run in ("t-1", "t-2", "p-1", "p-2", "p-3"):
+    Secret(value="k").save(f"homebot-run-{run}", overwrite=True)
 
 renamed = []
 real_rename = tf.rename
 tf.rename = lambda shown, wanted: (renamed.append(wanted), real_rename(shown, wanted))[1]
 state = tf.run(task="t_1", homebot=base, return_state=True)
 assert state.is_completed(), state
+try:
+    Secret.load("homebot-run-t-1")
+    raise AssertionError("the run's key outlived the run")
+except ValueError:
+    pass
 with get_client(sync_client=True) as c:
     runs = c.read_task_runs(flow_run_filter=None)
     names = sorted(r.name for r in runs)
@@ -61,9 +67,10 @@ with get_client(sync_client=True) as c:
     print("task runs:", names, "renamed:", renamed)
     assert "Plan" in names and "Build" in names, names
     assert "Build · #2 Login" in renamed, renamed
-    md = {a.description: a.data for a in arts}
+    md = [a.data for a in arts]
     print("artifacts:", md)
-    assert md["Report of Plan"] == "# Plan\n\nThe **plan**." and md["Report of Build"] == "# Build\n\nBuilt #2.", md
+    # as text in a fence, so nothing in a report is live markup
+    assert sorted(md) == ["```text\nBuild\n\nBuilt #2.\n```", "```text\nPlan\n\nThe **plan**.\n```"], md
     by_id = {r.id: r.name for r in runs}
     assert all(by_id.get(a.task_run_id) for a in arts), "every report sits on a task run"
 

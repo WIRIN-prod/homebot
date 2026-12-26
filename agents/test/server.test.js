@@ -6,16 +6,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { createWorkspace } from '../workspace.js';
 import { createHub } from '../hub.js';
-import { createServer } from '../server.js';
+import { createServer, libraryRoot } from '../server.js';
 import { createNotices } from '../notices.js';
 import { fakeProvider } from '../fake.js';
 
 const KEY = 'test-key-0123456789';
-async function start() {
+async function start(opts = {}) {
   const hub = createHub({ claude: fakeProvider('claude'), codex: fakeProvider('codex'), opencode: fakeProvider('opencode') });
   const notices = createNotices();
   const workspace = createWorkspace({ hub, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'srv-')), 'workspace.json'), notices });
-  const server = createServer({ hub, workspace, notices, key: KEY });
+  const server = createServer({ hub, workspace, notices, key: KEY, ...opts });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, body, key = KEY) => {
@@ -118,6 +118,8 @@ test('deny, stop, and follow-ups', async (t) => {
   await s.call(`/api/sessions/${sid}/send`, { text: 'wait forever' });
   await s.watch(id, (v) => v.state === 'working');
   assert.equal((await s.call(`/api/chats/${id}/stop`, {})).status, 200);
+  const stats = await s.call(`/api/chats/${id}/control`, { action: 'context' }); // what the chat menu and Stop task go through
+  assert.equal(stats.status, 200, stats.body.error);
   view = await s.watch(id, (v) => v.state !== 'working');
   assert.equal(view.asks.length, 0);
 });
@@ -186,6 +188,7 @@ test('push and pull are refused with nowhere to go, and pull while a chat works 
   t.after(s.close);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-'));
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  await s.call('/api/projects', { projects: [{ id: 'p', label: 'P', cwd: dir }] });
   assert.equal((await s.call('/api/git/push', { cwd: dir })).status, 400);
   assert.equal((await s.call('/api/git/pull', { cwd: dir })).status, 400);
   const { session } = (await s.call('/api/sessions', { provider: 'claude', cwd: dir })).body;
@@ -211,6 +214,40 @@ test('open pull requests: null where GitHub cannot be asked, 400 for a folder th
   t.after(s.close);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-'));
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  await s.call('/api/projects', { projects: [{ id: 'p', label: 'P', cwd: dir }] });
   assert.deepEqual(await s.call(`/api/git/prs?cwd=${encodeURIComponent(dir)}`), { status: 200, body: { pulls: null } });
   assert.equal((await s.call('/api/git/prs?cwd=%2Fnot%2Fthere')).status, 400);
+});
+
+test('a folder is accepted only when a project or chat uses it, and never an app’s', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cwd-'));
+  const [mine, other, webapps, library] = ['mine', 'other', 'webapps', 'library'].map((n) => path.join(root, n));
+  for (const d of [`${mine}/sub`, `${mine}-not`, other, `${webapps}/a/data`, `${library}/x`]) fs.mkdirSync(d, { recursive: true });
+  fs.symlinkSync(other, `${mine}/out`);
+  fs.symlinkSync(`${webapps}/a/data`, `${mine}/app`);
+  const s = await start({ webapps, library });
+  t.after(s.close);
+  await s.call('/api/projects', { projects: [{ id: 'p', label: 'P', cwd: mine }] });
+  const status = async (route, cwd) => (await s.call(`/api/${route}?cwd=${encodeURIComponent(cwd)}`)).status;
+  for (const route of ['diff', 'files', 'changes', 'catalog', 'git/pr', 'git/prs', 'git/pr/detail']) {
+    for (const cwd of [other, `${mine}-not`, `${mine}/out`, `${mine}/app`, `${webapps}/a/data`]) assert.equal(await status(route, cwd), 404, `${route} ${cwd}`);
+  }
+  assert.equal(await status('files', mine), 200);
+  assert.equal(await status('files', `${mine}/sub`), 200);
+  assert.equal(await status('files', library), 200);
+  assert.equal(await status('files', `${library}/x`), 404);
+  for (const [route, more] of [['git/message'], ['git/commit', { message: 'm' }], ['git/push'], ['git/pull'], ['git/switch'], ['git/pr/create'], ['git/pr/merge'], ['shell', { command: 'true' }]]) {
+    assert.equal((await s.call(`/api/${route}`, { cwd: other, ...more })).status, 404, route);
+  }
+  assert.deepEqual((await s.call(`/api/git?cwd=${encodeURIComponent(other)}`)).body, { repo: false });
+  assert.equal((await s.call('/api/sessions', { provider: 'claude', cwd: `${webapps}/a/data` })).status, 400);
+  assert.equal((await s.call('/api/projects', { projects: [{ id: 'q', label: 'Q', cwd: `${mine}/app` }] })).status, 400);
+});
+
+test('the library folder is the one Compose serves', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'env-')), '.env');
+  assert.equal(libraryRoot({}, file), '/home/w1');
+  fs.writeFileSync(file, 'DOCS_DIR=/srv/docs\n');
+  assert.equal(libraryRoot({}, file), '/srv/docs');
+  assert.equal(libraryRoot({ DOCS_DIR: '/' }, file), '/');
 });

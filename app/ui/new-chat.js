@@ -15,12 +15,18 @@ import { useCommands } from './use-commands';
 import OpencodeSetup from './opencode-setup';
 import { useAgentSettings } from './agent-settings';
 import { agentApi, PROVIDERS } from '../../lib/chat';
+import { Refused, useWhy } from './me';
 
 const stored = (key) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
 const keep = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 
 // where: a project's id, 'files' for the library itself, or '1' when nothing has been chosen
-export default function NewChat({ shared, where, projects, loaded, hostRoot, ready, nav, onWhere, onCreated, onCustomize }) {
+export default function NewChatPane(props) {
+  const why = useWhy('chat');
+  return why ? <section className="new-chat flex size-full min-w-0 flex-col bg-background" aria-label="New chat"><header className="flex min-h-12 items-center gap-2 border-b pr-2 pl-3">{props.nav}<h1 className="text-base font-bold">New chat</h1></header><Refused>{why}</Refused></section> : <NewChat {...props}/>;
+}
+
+function NewChat({ shared, where, projects, loaded, hostRoot, ready, nav, onWhere, onCreated, onCustomize }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const going = useRef(false);

@@ -23,7 +23,7 @@ const check = async (name, fn) => { await fn(); console.log('ok -', name); };
 try {
   await page.goto(BASE);
   await check('signed out: no pages', async () => assert.equal(await page.evaluate(() => fetch('/api/page?path=site%2Findex.html').then((r) => r.status)), 401));
-  await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }));
+  await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await page.goto(`${BASE}/?file=site%2Findex.html`);
   const frame = page.frameLocator('.page-frame');
   await check('the page renders with its own style and script', async () => {

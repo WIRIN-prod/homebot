@@ -6,8 +6,9 @@ import path from 'node:path';
 import { createHub } from '../hub.js';
 import { createWorkspace } from '../workspace.js';
 import { fakeProvider } from '../fake.js';
+import { createQueue } from '../queue.js';
 import { createTasks, checkWorkflow, checkBoard, order, DEFAULT, BOARD, NO_WORKFLOW } from '../tasks.js';
-import { createAskServer } from '../ask.js';
+import { createAskServer, runKey } from '../ask.js';
 import { createNotices } from '../notices.js';
 
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
@@ -341,7 +342,8 @@ test('the gateway passes the flow\'s calls to tasks, only with the key', async (
   await tasks.move(s.id, 'planning');
   const server = createAskServer({ key: 'k'.repeat(20), tasks });
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); t.after(() => server.close());
-  const post = (p, body, key = 'k'.repeat(20)) => fetch(`http://127.0.0.1:${server.address().port}${p}`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
+  const own = runKey('k'.repeat(20), s.id, tasks.runId(s.id));
+  const post = (p, body, key = body.task === s.id ? own : 'k'.repeat(20)) => fetch(`http://127.0.0.1:${server.address().port}${p}`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
   assert.equal((await post('/task/order', { task: s.id }, 'x'.repeat(20))).status, 401);
   assert.equal((await (await post('/task/order', { task: s.id })).json()).steps.length, 4);
   assert.equal((await (await post('/task/status', { task: s.id, step: 'plan' })).json()).state, 'waiting');
@@ -420,7 +422,7 @@ test('a card you drag to Done is told once each time it gets there, also inside 
 test('an agent that marks a ticket done is told once', async (t) => {
   const { tasks, workspace, done } = setup(t);
   await story(tasks);
-  const chat = { key: 'claude:x', cwd: workspace.view().projects[0].cwd };
+  const chat = { key: 'claude:x', cwd: workspace.view().projects[0].cwd, mode: 'auto' };
   await tasks.tool(chat, 'ticket_update', { id: '1', title: 'Fix the login' });
   assert.deepEqual(done(), []);
   await tasks.tool(chat, 'ticket_update', { id: '1', done: true }); await tasks.tool(chat, 'ticket_update', { id: '1', done: true });
@@ -479,6 +481,8 @@ test('merging from Homebot marks the ticket at once; a failing gh changes nothin
   assert.deepEqual([card(tasks, s.id).column, card(tasks, s.id).merged], ['done', undefined]);
   tasks.merged('https://github.com/o/r/pull/8');
   assert.equal(card(tasks, s.id).merged, undefined, 'another pull request');
+  tasks.merged('https://github.com/o/r/pull/7', 'main', (project) => project !== 'p');
+  assert.equal(card(tasks, s.id).merged, undefined, 'not a ticket of theirs');
   tasks.merged('https://github.com/o/r/pull/7');
   assert.deepEqual([card(tasks, s.id).column, card(tasks, s.id).line, !!card(tasks, s.id).merged], ['done', 'Merged', true]);
 });
@@ -555,4 +559,102 @@ test('a ticket says what it waits for: only its own tree, never in a circle, inh
 
   tasks.remove(f1.id);
   assert.deepEqual(card(tasks, f2.id).after, []);
+});
+
+test('outside Auto a ticket is changed only after a yes, and a step changes only its own', async (t) => {
+  const { tasks, workspace } = setup(t);
+  const a = await story(tasks), other = await story(tasks);
+  const cards = [];
+  let decision = 'deny';
+  const chat = { key: 'claude:x', cwd: workspace.view().projects[0].cwd, mode: 'ask', ask: async (c) => { cards.push(c); return { decision }; } };
+  assert.match(await tasks.tool(chat, 'ticket_update', { id: a.n, text: 'Something else' }), /said no/);
+  assert.equal(card(tasks, a.id).text, 'Make it dark.');
+  assert.match(cards[0].detail, /#1 Add dark mode[\s\S]*Something else/);
+  decision = 'allow';
+  await tasks.tool(chat, 'ticket_update', { id: a.n, text: 'Something else' });
+  assert.equal(card(tasks, a.id).text, 'Something else');
+
+  await tasks.move(a.id, 'planning'); await tasks.start(a.id, 'plan');
+  const step = card(tasks, a.id).steps.plan.chat;
+  await assert.rejects(tool(tasks, step, 'ticket_update', { id: other.n, done: true }), /only inside its own ticket/);
+});
+
+test('a ticket under a running one counts as running, and the card for a new one there says the run takes it', async (t) => {
+  const { tasks, workspace } = setup(t);
+  const s = await story(tasks);
+  const k = await tasks.add({ project: 'p', title: 'Toggle', type: 'task', parent: s.id });
+  await tasks.move(s.id, 'planning');
+  const cards = [];
+  const chat = { key: 'claude:x', cwd: workspace.view().projects[0].cwd, mode: 'ask', ask: async (c) => { cards.push(c); return { decision: 'deny' }; } };
+  await assert.rejects(tasks.tool(chat, 'ticket_update', { id: k.n, text: 'x' }), /running/);
+  await tasks.tool(chat, 'ticket_create', { title: 'More', type: 'task', parent: s.n });
+  assert.match(cards[0].detail, /#1 is running: its run may build and publish this at once/);
+  assert.doesNotMatch(cards[0].detail, /Waits in the Backlog/);
+});
+
+test('a link in a report is the pull request only if it is this repository\'s, from the ticket\'s branch', async (t) => {
+  const url = 'https://github.com/o/r/pull/9';
+  let head = 'someone-else', branch = '';
+  const { tasks } = setup(t, { ask: async (cwd, pr) => (pr ? { url, headRefName: head || branch, state: 'OPEN' } : null) });
+  const finish = async () => {
+    const s = await story(tasks);
+    await tasks.move(s.id, 'planning');
+    branch = card(tasks, s.id).branch;
+    for (const step of ['plan', 'implement', 'review', 'publish']) await work(tasks, s.id, step, `see ${url}`);
+    await wait(30);
+    return card(tasks, s.id).pr;
+  };
+  assert.ok(!(await finish()));
+  head = '';
+  assert.equal(await finish(), url);
+});
+
+test('a step asked for early does not begin before the ones it waits for', async (t) => {
+  const { tasks, workspace } = setup(t);
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning');
+  const r = await tasks.start(s.id, 'publish');
+  assert.deepEqual([r.state, r.line], ['waiting', 'Waiting for the steps before it.']);
+  assert.equal(workspace.view().sessions.length, 0);
+});
+
+test('a removed person’s runs stop, and their tickets are handed over or deleted', async (t) => {
+  const { tasks } = setup(t);
+  const theirs = await tasks.add({ project: 'p', title: 'theirs' }, 'you', 'sam');
+  const ours = await tasks.add({ project: 'p', title: 'ours' }, 'you', 'kim');
+  await tasks.move(theirs.id, 'planning');
+  await tasks.move(ours.id, 'planning');
+  tasks.startedBy(ours.id, 'sam'); // somebody else's ticket that they set going
+  tasks.stopFor('sam');
+  assert.deepEqual([card(tasks, theirs.id).state, card(tasks, ours.id).state], ['stopped', 'stopped']);
+  assert.equal(tasks.owned('sam'), 1);
+  tasks.handOver('sam', 'kim');
+  assert.deepEqual([tasks.owned('sam'), tasks.owned('kim')], [0, 2]);
+  tasks.purge({ projects: new Set(['p']), scope: 'kim' });
+  assert.deepEqual(tasks.view().tasks, []);
+});
+
+test('a step waits in the one queue for a free agent, says where it is in line, and Stop takes it out', async (t) => {
+  const { tasks, hub } = setup(t);
+  const queue = createQueue({ limits: { agents: { server: 1, team: 1, person: 1 } }, every: 0 });
+  tasks.queueWith(queue);
+  const held = queue.claim({ id: 'someone', kind: 'agents', person: 'x', team: '' });
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning');
+  const got = await tasks.start(s.id, 'plan');
+  assert.equal(got.state, 'waiting');
+  assert.match(got.line, /number 1 in line: the server is at its limit of 1 agents/);
+  assert.match(card(tasks, s.id).line, /in line/);
+  held();
+  await until(() => card(tasks, s.id).steps.plan.state === 'running');
+  assert.equal(queue.size(), 0);
+
+  const other = await story(tasks);
+  const again = queue.claim({ id: 'someone', kind: 'agents', person: '', team: '' }); // the stand-in chat is not counted here
+  await tasks.move(other.id, 'planning');
+  await tasks.start(other.id, 'plan');
+  assert.equal(queue.size(), 1);
+  tasks.stop(other.id);
+  assert.equal(queue.size(), 0);
+  again();
 });

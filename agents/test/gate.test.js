@@ -1,24 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import crypto from 'node:crypto';
 import { createGate, foreign } from '../gate.js';
 import { createServer } from '../server.js';
-import { createSession, isValidSession, requestIsAuthorized } from '../../lib/auth.js';
-
-process.env.AUTH_SECRET = 'a-secret-for-tests';
 
 const apps = [{ id: 'todo', port: 18500 }, { id: 'notes', port: 18501 }];
 const box = {
   find: ({ id, port }) => apps.find((a) => (id !== undefined ? a.id === id : a.port === port)) || null,
   address: async (id) => (id === 'todo' ? '10.0.0.2:8000' : ''),
 };
+// stands in for agents/auth.js: the cookie names the session, which lives 14 days unless ended
+function sessions(clock) {
+  const all = new Map();
+  const live = (id) => all.has(id) && all.get(id) > clock.at / 1000;
+  return {
+    start() { const id = crypto.randomUUID(); all.set(id, Math.floor(clock.at / 1000) + 14 * 86400); return id; },
+    end: (id) => all.delete(id),
+    alive: async (id) => live(id),
+    who: async (headers) => { const id = /__Host-homebot_session=([^;]+)/.exec(headers.cookie || '')?.[1]; return live(id) ? { id, expires: all.get(id) } : null; },
+  };
+}
 function setup() {
   const clock = { at: Date.now() };
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-')), 'out.json');
-  const make = () => createGate({ box, key: 'k'.repeat(16), file, sites: 'https://home.test:18443, https://192.0.2.10:18443', now: () => clock.at });
-  return { gate: make(), make, clock, homebot: createSession().value };
+  const auth = sessions(clock);
+  const make = () => createGate({ box, key: 'k'.repeat(16), auth, sites: 'https://home.test:18443, https://192.0.2.10:18443', now: () => clock.at });
+  return { gate: make(), make, clock, auth, homebot: auth.start() };
 }
 const visit = (host, uri = '/', more = {}) => ({ 'x-forwarded-host': host, 'x-forwarded-uri': uri, 'x-forwarded-method': 'GET', ...more });
 const signedIn = (homebot) => ({ 'x-forwarded-host': 'home.test:18443', cookie: `__Host-homebot_session=${homebot}` });
@@ -27,7 +33,7 @@ const query = (location) => new URL(location).searchParams;
 // the whole walk: visit, sign-in, token, cookie
 async function open(gate, homebot, host = 'todo.home.test:18443') {
   const first = await gate.check(visit(host, '/list?all=1'));
-  const back = gate.open(query(first.headers.location), { ...signedIn(homebot), 'x-forwarded-host': new URL(first.headers.location).host });
+  const back = await gate.open(query(first.headers.location), { ...signedIn(homebot), 'x-forwarded-host': new URL(first.headers.location).host });
   const enter = new URL(back.headers.location);
   const done = await gate.check(visit(enter.host, enter.pathname + enter.search));
   return { first, back, enter, done, cookie: done.headers['set-cookie']?.split(';')[0] };
@@ -48,31 +54,31 @@ test('by name and by port: to Homebot, back with a token, then the container', a
 
 test('a token works once, for its own app, for a minute', async () => {
   const { gate, clock, homebot } = setup();
-  const token = () => new URL(gate.open(new URLSearchParams({ app: 'todo' }), signedIn(homebot)).headers.location);
+  const token = async () => new URL((await gate.open(new URLSearchParams({ app: 'todo' }), signedIn(homebot))).headers.location);
   const use = (url, host = url.host) => gate.check(visit(host, url.pathname + url.search));
-  const once = token();
+  const once = await token();
   assert.equal((await use(once)).status, 302);
   assert.equal((await use(once)).status, 403, 'twice');
-  assert.equal((await use(token(), 'notes.home.test:18443')).status, 403, 'another app');
-  const late = token();
+  assert.equal((await use(await token(), 'notes.home.test:18443')).status, 403, 'another app');
+  const late = await token();
   clock.at += 61_000;
   assert.equal((await use(late)).status, 403, 'too late');
 });
 
 test('the cookie is for one app, and ends with the sign-in', async () => {
-  const { gate, make, clock, homebot } = setup();
+  const { gate, make, clock, auth, homebot } = setup();
   const { cookie } = await open(gate, homebot);
   const value = cookie.split('=')[1];
   const status = async (g, host, c) => (await g.check(visit(host, '/', { cookie: c }))).status;
   assert.equal(await status(gate, 'notes.home.test:18443', `__Host-homebot_app_notes=${value}`), 302, 'renamed for another app');
   assert.equal(await status(gate, 'todo.home.test:18443', `${cookie}x`), 302, 'changed');
-  const other = createSession().value;
+  const other = auth.start();
   const second = (await open(gate, other)).cookie;
-  gate.signOut(signedIn(homebot));
+  auth.end(homebot);
   assert.equal(await status(gate, 'todo.home.test:18443', cookie), 302, 'signed out');
   assert.equal(await status(make(), 'todo.home.test:18443', cookie), 302, 'still signed out after a restart');
   assert.equal(await status(gate, 'todo.home.test:18443', second), 200, 'another sign-in stays');
-  assert.equal(gate.open(new URLSearchParams({ app: 'todo' }), signedIn(homebot)).status, 401);
+  assert.equal((await gate.open(new URLSearchParams({ app: 'todo' }), signedIn(homebot))).status, 401);
   clock.at += 15 * 86400_000;
   assert.equal(await status(gate, 'todo.home.test:18443', second), 302, 'run out');
 });
@@ -80,7 +86,7 @@ test('the cookie is for one app, and ends with the sign-in', async () => {
 test('where a token is sent never comes from the query', async () => {
   const { gate, homebot } = setup();
   for (const to of ['//evil.test/x', '/\\evil.test', 'https://evil.test', '/a\r\nb']) {
-    const at = new URL(gate.open(new URLSearchParams({ app: 'todo', to }), signedIn(homebot)).headers.location);
+    const at = new URL((await gate.open(new URLSearchParams({ app: 'todo', to }), signedIn(homebot))).headers.location);
     assert.equal(at.origin, 'https://todo.home.test:18443');
     assert.equal(at.searchParams.get('to'), '/');
   }
@@ -93,7 +99,7 @@ test('unknown addresses, stopped apps and calls without a cookie', async () => {
     assert.equal(r.status, 404);
     assert.match(r.body, /No such app/);
   }
-  assert.equal(gate.open(new URLSearchParams({ app: 'nope' }), signedIn(homebot)).status, 404);
+  assert.equal((await gate.open(new URLSearchParams({ app: 'nope' }), signedIn(homebot))).status, 404);
   assert.equal((await gate.check(visit('todo.home.test:18443', '/api/x', { 'sec-fetch-dest': 'empty' }))).status, 401);
   const { cookie } = await open(gate, homebot, 'home.test:18501');
   assert.equal((await gate.check(visit('home.test:18501', '/', { cookie }))).status, 503);
@@ -130,15 +136,6 @@ test('only the address’s own page, or a plain page visit, gets through', async
   assert.equal((await setup().gate.check(visit('todo.home.test:18443', '/', { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'iframe' }))).status, 403);
 });
 
-test('each sign-in has a cookie of its own, under a __Host- name', () => {
-  const a = createSession().value, b = createSession().value;
-  assert.notEqual(a, b);
-  assert.ok(isValidSession(a));
-  assert.ok(!isValidSession(a.replace(/\.[^.]+\./, '.other.')));
-  assert.ok(requestIsAuthorized(new Request('https://x', { headers: { cookie: `__Host-homebot_session=${a}` } })));
-  assert.ok(!requestIsAuthorized(new Request('https://x', { headers: { cookie: `homebot_reader_session=${a}` } })));
-});
-
 test('the agent service answers for the gate only with its key', async (t) => {
   const { gate, homebot } = setup();
   const server = createServer({ hub: {}, workspace: {}, gate, key: 'k'.repeat(16) });
@@ -149,8 +146,7 @@ test('the agent service answers for the gate only with its key', async (t) => {
   const auth = { authorization: `Bearer ${'k'.repeat(16)}` };
   assert.equal((await ask('/gate', { ...auth, 'x-forwarded-host': 'todo.home.test:18443' })).status, 302);
   assert.equal((await ask('/open-app?app=todo', { ...auth, ...signedIn(homebot) })).status, 302);
-  assert.equal((await ask('/api/signout', { ...auth, ...signedIn(homebot) }, 'POST')).status, 200);
-  assert.equal((await ask('/open-app?app=todo', { ...auth, ...signedIn(homebot) })).status, 401);
+  assert.equal((await ask('/open-app?app=todo', auth)).status, 401);
 });
 
 test('a sleeping app is woken for a signed-in visitor: the request is held, a slow page visit gets “starting”', async () => {
@@ -161,13 +157,14 @@ test('a sleeping app is woken for a signed-in visitor: the request is held, a sl
     address: async () => (awake ? '10.0.0.3:8000' : ''),
     wake: () => { woke += 1; return new Promise((ok) => { up = () => { awake = true; sleeper.asleep = false; ok(); }; }); },
   };
-  const gate = createGate({ box: slow, key: 'k'.repeat(16), file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-')), 'out.json'), sites: 'https://home.test:18443', hold: 10 });
-  const homebot = createSession().value;
+  const auth = sessions({ at: Date.now() });
+  const gate = createGate({ box: slow, key: 'k'.repeat(16), auth, sites: 'https://home.test:18443', hold: 10 });
+  const homebot = auth.start();
   const outside = await gate.check(visit('nap.home.test:18443'));
   assert.equal(outside.status, 302);
   assert.equal(woke, 0, 'a visitor who is not signed in wakes nothing');
   const first = await gate.check(visit('nap.home.test:18443'));
-  const back = new URL(gate.open(query(first.headers.location), signedIn(homebot)).headers.location);
+  const back = new URL((await gate.open(query(first.headers.location), signedIn(homebot))).headers.location);
   const cookie = (await gate.check(visit(back.host, back.pathname + back.search))).headers['set-cookie'].split(';')[0];
   const page = await gate.check(visit('nap.home.test:18443', '/', { cookie, 'sec-fetch-dest': 'document' }));
   assert.equal(page.status, 503);

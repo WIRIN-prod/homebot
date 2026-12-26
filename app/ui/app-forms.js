@@ -16,6 +16,8 @@ import { sayCron } from '../../lib/canvas';
 
 // the app's own addresses, on the host name Homebot is open at: a port of its own, and <app>.<name> where there is a name
 export function addresses(app) {
+  // a domain of the apps' own (HOMEBOT_APP_DOMAIN): their only address
+  if (app.domain) return { port: `https://${app.id}.${app.domain}/`, name: '' };
   const { hostname, host } = window.location;
   return { port: `https://${hostname}:${app.port}/`, name: /^[\d.]+$|^\[/.test(hostname) ? '' : `https://${app.id}.${host}/` };
 }
@@ -107,12 +109,17 @@ export function Access({ app, busy, act }) {
   useEffect(() => setLimit(null), [app.claudeLimit]);
   const devices = app.devices || [];
   const send = (name, action, body) => act(name, () => agentApi(`apps/${app.id}/${action}`, body));
-  const toggle = (label, checked, name, change) => <label className="flex w-fit items-center gap-2 text-sm font-medium">{label}
-    <Switch checked={checked} disabled={busy === name} onCheckedChange={change} aria-label={label}/></label>;
+  const closed = app.mayOpen === false; // who may open it wider is for whose app it is, or who leads its team
+  const toggle = (label, checked, name, change, off) => <label className="flex w-fit items-center gap-2 text-sm font-medium">{label}
+    <Switch checked={checked} disabled={off || busy === name} onCheckedChange={change} aria-label={label}/></label>;
   const note = (text) => <p className="text-sm text-muted-foreground">{text}</p>;
   return <section className="app-access flex flex-col gap-4" aria-label="Access"><h3 className="text-sm font-medium">Access</h3>
+    {app.shared !== undefined && <div className="flex flex-col gap-1">
+      {toggle('Everyone in my organisation', app.shared, 'share', (on) => send('share', 'share', { on }), closed)}
+      {note(`Without this, only ${app.team ? 'the app’s team' : 'you'} and administrators can open it. With it, anyone signed in to your organisation can use its page.`)}
+    </div>}
     <div className="flex flex-col gap-1">
-      {toggle('Anyone on my network', !!app.anyone, 'anyone', (on) => send('anyone', 'anyone', { on }))}
+      {toggle('Anyone on my network', !!app.anyone, 'anyone', (on) => send('anyone', 'anyone', { on }), closed)}
       {note('Opens without signing in, for everyone who can reach its address, also over Tailscale. They can do whatever its page does. Its canvas, settings and runs still need your sign-in.')}
     </div>
     <div className="app-devices flex flex-col gap-1.5">
@@ -127,7 +134,7 @@ export function Access({ app, busy, act }) {
       {busy === 'devices' && <p className="text-sm text-muted-foreground" role="status">Restarting the app…</p>}
     </div>
     <div className="app-claude flex flex-col gap-1.5">
-      {toggle('Use Claude', !!app.claude, 'claude', (on) => send('claude', 'claude', { on }))}
+      {toggle('Use Claude', !!app.claude, 'claude', (on) => send('claude', 'claude', { on }), app.mayChange === false)}
       {note('Lets the app’s steps ask Claude. Each question counts towards your Claude plan’s usage limits.')}
       <form className="flex flex-wrap items-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); act('claude', async () => { await agentApi(`apps/${app.id}/claude`, { on: !!app.claude, limit: String(limit).trim() ? Number(limit) : null }); }); }}>
         <label htmlFor="app-claude-limit">Daily limit</label>

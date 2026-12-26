@@ -1,25 +1,32 @@
 // Boot: connect to the current machine, then poll.
-import { $, esc, S, findSess, api, act, toast, cfg, saveMachines, learnAddrs, origin, show, isApp, Unauthorized, busy, VERSION } from './core.js';
+import { $, esc, S, findSess, api, act, toast, ask, cfg, saveMachines, hello, origin, mayReach, show, isApp, Unauthorized, busy, VERSION } from './core.js';
 import { refresh, refreshPreviews, refreshStats } from './wall.js';
 import { closeTerm, openTerm } from './term.js';
 import './sheets.js';
+import { linkTarget, protectedAddr } from './safe.js';
 
 // a watch link (#watch=...) opens one session view-only; it is never saved over this browser's own sign-in
 (() => {
   const m = location.hash.match(/watch=([\w-]+)/);
   if (!m) return;
-  S.watch = true; S.machines = [{ name: '', base: location.origin, token: m[1] }]; S.cur = 0;
+  S.watch = true; S.machines = [{ name: '', base: location.origin, token: m[1], plain: true }]; // the link itself came this way S.cur = 0;
   history.replaceState(null, '', location.pathname);
 })();
 // a link like http://host:7681/#token=... signs this browser in to that machine
-(() => {
-  const m = location.hash.match(/token=([\w-]+)/);
-  if (!m || isApp || S.watch) return;
-  const i = S.machines.findIndex((x) => x.base === location.origin);
-  if (i >= 0) { S.machines[i].token = m[1]; S.machines[i].named = false; S.cur = i; } else { S.machines.push({ name: '', base: location.origin, token: m[1] }); S.cur = S.machines.length - 1; }
-  saveMachines();
+async function linkSignIn() {
+  const token = location.hash.match(/token=([\w-]+)/)?.[1];
+  if (!token || isApp || S.watch) return;
   history.replaceState(null, '', location.pathname);
-})();
+  const base = location.origin, { i, ask: replaces } = linkTarget(S.machines, base, token);
+  if (replaces) {
+    // a saved sign-in is only replaced by a working, full one, and only if the user says so
+    const info = await api('/api/info', { m: { base, token, plain: true }, timeout: 6000 }).catch(() => null);
+    if (info?.role !== 'full') return toast('That link does not give full access here. Your saved sign-in is unchanged.', true);
+    if (!await ask({ title: 'Replace your saved sign-in?', message: 'This link carries a different key for this machine. Only continue if you made the link.', ok: 'Replace', danger: true })) return;
+  }
+  if (i >= 0) { S.machines[i].token = token; S.machines[i].named = false; S.cur = i; } else { S.machines.push({ name: '', base, token }); S.cur = S.machines.length - 1; }
+  saveMachines();
+}
 
 function showLogin(err, adding = false) {
   show('login');
@@ -73,12 +80,14 @@ async function connect() {
     base = u.origin;
   } catch { $('#login-err').textContent = 'That address is not a valid URL.'; return; }
   if (!token) { $('#login-err').textContent = 'Enter the token, or paste the full link that includes it.'; return; }
-  const mach = { name: '', base, token };
+  const plain = !protectedAddr(base);
+  if (plain && !S.machines.some((x) => x.base === base && x.plain) && !await confirmPlain(base)) return;
+  const mach = { name: '', base, token, ...(plain && { plain }) };
   try {
     const info = await api('/api/info', { m: mach, timeout: 6000 });
     mach.name = info.host;
     const i = S.machines.findIndex((x) => x.base === base);
-    if (i >= 0) S.machines[i] = { ...S.machines[i], token, named: false }; else S.machines.push(mach);
+    if (i >= 0) S.machines[i] = { ...S.machines[i], token, named: false, ...(plain && { plain }) }; else S.machines.push(mach);
     S.cur = i >= 0 ? i : S.machines.length - 1;
     saveMachines();
     $('#login-token').value = '';
@@ -88,6 +97,8 @@ async function connect() {
   }
 }
 
+const confirmPlain = (base) => ask({ title: 'Connect without encryption?', ok: 'Connect anyway', danger: true,
+  message: `Anyone on the network between this device and ${new URL(base).host} can read the token. Use it only on a network you trust, or connect over Tailscale or https.` });
 // the server token only signs a device in: swap it for this device's own revocable token
 const devName = () => {
   if (isApp) return 'Android app';
@@ -96,13 +107,12 @@ const devName = () => {
   const o = /Android/.test(u) ? 'Android' : /iPhone|iPad/.test(u) ? 'iOS' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'Windows' : /Linux/.test(u) ? 'Linux' : '';
   return o ? `${b} on ${o}` : b;
 };
-async function adoptDevice(info) {
-  const m = cfg();
+async function adoptDevice(info, m) {
   if (info.auth === 'server') {
-    const d = await api('/api/devices', { method: 'POST', body: { name: devName() } }).catch(() => null); // older servers: keep the server token
+    const d = await api('/api/devices', { method: 'POST', body: { name: devName() }, m }).catch(() => null); // older servers: keep the server token
     if (d?.token) { m.token = d.token; m.named = true; saveMachines(); }
   } else if (info.auth === 'device' && info.role === 'full' && !m.named) {
-    await api('/api/devices/self/name', { method: 'POST', body: { name: devName() } }).catch(() => {});
+    await api('/api/devices/self/name', { method: 'POST', body: { name: devName() }, m }).catch(() => {});
     m.named = true; saveMachines();
   }
 }
@@ -120,7 +130,8 @@ document.addEventListener('visibilitychange', () => { if (isApp && !document.hid
 
 // after a reboot: the sessions that were open before, one tap away
 async function offerRestore() {
-  const o = await api('/api/restore').catch(() => null); // older servers: nothing to offer
+  const m = cfg(), o = await api('/api/restore', { m }).catch(() => null); // older servers: nothing to offer
+  if (m !== cfg()) return;
   $('#restore').hidden = !o?.sessions?.length;
   if (!o?.sessions?.length) return;
   const n = o.sessions.length;
@@ -135,40 +146,51 @@ $('#rs-go').addEventListener('click', () => busy($('#rs-go'), async () => {
 }));
 $('#rs-no').addEventListener('click', async () => { $('#restore').hidden = true; await act('/api/restore', undefined, 'DELETE').catch(() => {}); });
 
-let pollers = [];
-const stop = () => { pollers.forEach(clearInterval); pollers = []; };
+let pollers = [], run = 0; // a start that was overtaken (another machine picked) must not apply what it gets back
+const stop = () => { run++; pollers.forEach(clearInterval); pollers = []; };
 export async function start() {
   stop();
   if (!$('#term').hidden) closeTerm();
   if (!cfg()) return showLogin();
   S.sessions = []; S.previews = {}; S.stats = null;
   $('#grid').replaceChildren();
+  const mine = run, m = cfg();
+  // saved before consent was asked for, or through a sign-in link
+  if (!mayReach(m)) {
+    if (!await confirmPlain(m.base)) return showLogin('Not connected: that address is not encrypted.', S.machines.length > 1);
+    if (mine !== run) return;
+    m.plain = true; saveMachines();
+  }
   try {
-    const info = await api('/api/info');
-    learnAddrs(cfg(), info);
-    const get = (p) => info.role === 'view' ? [] : api(p).catch(() => []); // watch links can't read config; older servers lack projects/snippets
+    const info = await hello(m);
+    const get = (p) => info.role === 'view' ? [] : api(p, { m }).catch(() => []); // watch links can't read config; older servers lack projects/snippets
     const [presets, stacks, projects, snippets] = await Promise.all(['/api/config/presets', '/api/config/stacks', '/api/config/projects', '/api/config/snippets'].map(get));
+    if (mine !== run) return;
     Object.assign(S, { info, presets, stacks, projects, snippets });
-    await adoptDevice(info);
+    await adoptDevice(info, m);
+    if (mine !== run) return;
     document.title = `tmuxlab · ${cfg().name || info.host}`;
   } catch (e) {
+    if (mine !== run) return;
     return showLogin(e instanceof Unauthorized ? e.message : `Could not reach ${origin()}. Check the server is running.`, S.machines.length > 1);
   }
   if (S.info.role === 'view') { // watch link: just that session, nothing to change
     document.body.classList.add('viewer');
-    await refresh(); openTerm(S.info.session);
+    await refresh(); if (mine !== run) return;
+    openTerm(S.info.session);
     pollers = [setInterval(() => !document.hidden && refresh(), 3000)];
     return;
   }
   show('wall');
   offerRestore(); offerUpdate(S.info);
   await refresh();
+  if (mine !== run) return;
   refreshPreviews(); refreshStats();
   pollers = [setInterval(() => !document.hidden && refresh(), 2000), setInterval(refreshPreviews, 3000), setInterval(refreshStats, 3000)];
   // a phone alert links to /?go=session:window
   const go = new URLSearchParams(location.search).get('go');
   if (go) { history.replaceState(null, '', location.pathname); const [name, w] = go.split(/:(?=\d+$)/); if (findSess(name)) openTerm(name, w == null ? undefined : +w); }
 }
-start();
+linkSignIn().finally(start);
 
 if ('serviceWorker' in navigator && !isApp && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});

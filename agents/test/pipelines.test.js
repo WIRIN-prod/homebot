@@ -4,16 +4,18 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createAskServer } from '../ask.js';
+import { createAskServer, runKey } from '../ask.js';
 import { createNotices } from '../notices.js';
 import { checkSteps, createPipelines } from '../pipelines.js';
+import { away } from './via.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pipelines-'));
 process.env.AGENTS_STATE = path.join(root, 'state', 'workspace.json'); // where the commands keep their logs
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 let n = 0;
 const sleep = (ms = 30) => new Promise((r) => setTimeout(r, ms));
-const until = async (what) => { for (const end = Date.now() + 15_000; ;) { const v = await what(); if (v) return v; assert.ok(Date.now() < end, `never: ${what}`); await sleep(); } };
+// how long to wait, not how fast it must be: in the whole suite, and again inside runner.test.js, a run took over 15 s
+const until = async (what) => { for (const end = Date.now() + 60_000; ;) { const v = await what(); if (v) return v; assert.ok(Date.now() < end, `never: ${what}`); await sleep(); } };
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const ident = (cwd) => { git(cwd, 'config', 'user.email', 't@t'); git(cwd, 'config', 'user.name', 't'); };
 
@@ -34,13 +36,14 @@ function world({ steps = STEPS, runTask, busy } = {}) {
   }
   const merge = (file) => { fs.writeFileSync(path.join(other, file), file); git(other, 'add', file); git(other, 'commit', '-qm', file); git(other, 'push', '-q', 'origin', 'HEAD:main'); return git(other, 'rev-parse', 'HEAD'); };
   const runs = [], told = [], notices = createNotices();
-  const make = () => createPipelines({ projects: () => [{ id: 'p', label: 'P', cwd }], apps: { runTask: runTask || (async (a) => { runs.push(a.task); return { run: `flow${runs.length}` }; }) },
-    notices, notify: (x) => told.push(x), detached: true, busy, file: path.join(at, 'pipelines.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
+  const make = () => inPlace(createPipelines({ projects: () => [{ id: 'p', label: 'P', cwd }], apps: { runTask: runTask || (async (a) => { runs.push(a.task); return { run: `flow${runs.length}` }; }) },
+    notices, notify: (x) => told.push(x), detached: true, busy, file: path.join(at, 'pipelines.json'), homebot: 'http://gw', key: 'k'.repeat(20) }));
   const p = make();
   if (steps) p.savePipeline('p', steps);
   const shipped = () => { try { return fs.readFileSync(path.join(at, 'shipped'), 'utf8').trim().split('\n').length; } catch { return 0; } };
   return { p, make, at, cwd, other, merge, runs, told, notices, shipped, titles: () => notices.list().map((x) => x.title) };
 }
+const inPlace = (p) => { if (away) p.runIn(async () => away); return p; };
 const info = (pr = 1, more = {}) => ({ ticket: 't_1', n: 7, title: 'Dark mode', project: 'p', pr: `https://github.com/a/b/pull/${pr}`, base: 'main', ...more });
 const runOf = (p, i = 0) => p.view('p').runs[i];
 const state = (p, want, i = 0) => until(() => runOf(p, i)?.state === want && runOf(p, i));
@@ -53,6 +56,26 @@ async function walk(p, id) {
   }
 }
 const check = async (p, i = 0) => { const r = await state(p, 'checking', i); await walk(p, r.id); return r.id; };
+
+test('a deploy starts, and goes on, only while whoever gave the OK may still approve it', async () => {
+  const w = world();
+  let may = false;
+  const asked = [];
+  w.p.guard(async (user, project) => { asked.push([user, project]); return may; });
+  w.p.merged(info());
+  const id = await check(w.p);
+  await state(w.p, 'waiting');
+  await assert.rejects(w.p.ok(id, {}, 'u1'), (e) => e.status === 409 && /may no longer approve/.test(e.message));
+  assert.equal(runOf(w.p).state, 'waiting');
+  may = true;
+  await w.p.ok(id, {}, 'u1');
+  may = false; // lost between the OK and the step
+  await walk(w.p, id);
+  assert.equal(runOf(w.p).state, 'failed');
+  assert.equal(w.shipped(), 0);
+  assert.equal(runOf(w.p).okBy, undefined, 'who it was is not for the page');
+  assert.deepEqual(asked[0], ['u1', 'p']);
+});
 
 test('steps are checked like workflows are, checks first', () => {
   assert.deepEqual(checkSteps([STEPS[1], STEPS[0]]).map((s) => s.id), ['test', 'ship']);
@@ -99,7 +122,8 @@ test('a merge into another branch starts nothing; no pipeline, nothing', async (
   w.p.merged(info(1, { base: 'release' }));
   await until(() => !w.p.view('p').runs.length);
   none.p.merged(info());
-  assert.deepEqual(none.p.view('p'), { steps: [], runs: [] });
+  const { workspaces, ...seen } = none.p.view('p');
+  assert.deepEqual(seen, { steps: [], runs: [] });
   assert.deepEqual([w.runs, none.runs, w.titles()], [[], [], []]);
   assert.throws(() => none.p.startByHand('p'), /no pipeline/);
 });
@@ -209,7 +233,7 @@ test('the flow reaches a pipeline run through the ask endpoint', async (t) => {
   const server = createAskServer({ key: 'k'.repeat(20), run: async () => '', tasks: {}, pipelines: w.p });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
-  const call = async (what, body) => (await fetch(`http://127.0.0.1:${server.address().port}/task/${what}`, { method: 'POST', headers: { authorization: `Bearer ${'k'.repeat(20)}` }, body: JSON.stringify({ task: id, ...body }) })).json();
+  const call = async (what, body) => (await fetch(`http://127.0.0.1:${server.address().port}/task/${what}`, { method: 'POST', headers: { authorization: `Bearer ${runKey('k'.repeat(20), id, w.p.runId(id))}` }, body: JSON.stringify({ task: id, ...body }) })).json();
   assert.deepEqual((await call('order')).steps, [{ id: 'test', name: 'Unit tests', after: [] }]);
   assert.equal((await call('start', { step: 'test' })).state, 'running');
   await until(async () => (await call('status', { step: 'test' })).state === 'done');
@@ -350,4 +374,35 @@ test('the service restarts during the restarting step: the command goes on and D
   const before = count();
   w.make();
   assert.equal(count(), before + 1);
+});
+
+test('a change made after the OK stops the deploy before its first step', async () => {
+  let w;
+  w = world({ runTask: async () => { if (w.late) fs.writeFileSync(path.join(w.cwd, 'late'), 'x'); return { run: 'flow' }; } });
+  w.merge('one');
+  w.p.merged(info());
+  const id = await check(w.p);
+  await state(w.p, 'waiting');
+  w.late = true; // written while Prefect is being asked
+  await w.p.ok(id);
+  await walk(w.p, id);
+  assert.equal(runOf(w.p).state, 'failed');
+  assert.match(runOf(w.p).line, /uncommitted/);
+  assert.equal(w.shipped(), 0);
+});
+
+test('a deploy that cannot be written to the audit log does not happen', async () => {
+  const w = world();
+  let written = false;
+  w.p.guard(async () => true, async () => { if (!written) throw new Error('Not written down.'); });
+  w.p.merged(info());
+  const id = await check(w.p);
+  await state(w.p, 'waiting');
+  await assert.rejects(w.p.ok(id, {}, 'u1'), /Not written down/);
+  assert.equal(runOf(w.p).state, 'waiting');
+  assert.equal(w.shipped(), 0);
+  written = true;
+  await w.p.ok(id, {}, 'u1');
+  await walk(w.p, id);
+  assert.equal(w.shipped(), 1);
 });

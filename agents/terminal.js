@@ -2,18 +2,22 @@
 // and the agent reads the screen. Anything typed by you stays in the terminal; it never passes through the chat.
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { environ } from './check.js';
 
 const exec = promisify(execFile);
 const SOCK = process.env.TMUXLAB_SOCKET ? ['-L', process.env.TMUXLAB_SOCKET] : [];
-const tmux = async (...args) => (await exec('tmux', [...SOCK, ...args], { maxBuffer: 8 << 20 })).stdout;
+const tmux = async (...args) => (await exec('tmux', [...SOCK, ...args], { maxBuffer: 8 << 20, env: environ() })).stdout;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const WAITING = /(password|passphrase)[^\n]*:\s*$/i; // the screen ends in a prompt for a secret
-export const NEEDS_YOU = /(^|[\s;&|(])(sudo|su|doas)\b/; // always shown to you first, whatever the permissions
+// always shown to you first, whatever the permissions. Quotes and backslashes are dropped first, and a path may lead to it.
+// shortcut: a hint, not a shell parser (a variable or an alias gets past it); only asking about every command would be sure
+const ROOT = /(^|[\s;&|(){}`<>=/$])(sudo|su|doas)(?![\w./-])/;
+export const NEEDS_YOU = { test: (command) => ROOT.test(command.replace(/["'\\]/g, '')) };
 
 async function ensure(name, cwd) {
   try { await tmux('has-session', '-t', `=${name}`); }
-  catch { await tmux('new-session', '-d', '-s', name, '-c', cwd, '-x', '200', '-y', '50'); }
+  catch { await tmux('new-session', '-d', '-s', name, '-c', cwd.replaceAll('#', '##'), /* -c is read as a tmux format */ '-x', '200', '-y', '50'); }
 }
 
 export async function screen(name, lines = 60) {
@@ -39,7 +43,7 @@ export async function run(name, cwd, command, ms = 60_000) {
 // `!command`: run once in a folder and hand back what it printed
 export function shell(command, cwd, ms = 60_000) {
   return new Promise((resolve) => {
-    const child = spawn('bash', ['-lc', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('bash', ['-lc', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: environ() });
     let output = '', over = false;
     const add = (d) => { if (output.length < 20_000) output += d; };
     child.stdout.on('data', add); child.stderr.on('data', add);

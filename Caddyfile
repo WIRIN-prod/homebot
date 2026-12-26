@@ -12,6 +12,12 @@
 		not path /hooks/*
 		expression `({header.Origin} != null && {header.Origin} != "" && {header.Origin} != "https://" + {hostport}) || (({header.Sec-Fetch-Site} == "same-site" || {header.Sec-Fetch-Site} == "cross-site") && !(({method} == "GET" || {method} == "HEAD") && {header.Sec-Fetch-Mode} == "navigate" && {header.Sec-Fetch-Dest} == "document"))`
 	}
+	# the services behind these add their own key, so not even a page visit gets there from another address
+	@away {
+		path /agents/* /tmux/* /prefect/* /api/files /api/raw /api/asset /api/page /api/read /api/search
+		header Sec-Fetch-Site same-site
+		header Sec-Fetch-Site cross-site
+	}
 	header {
 		>Cross-Origin-Opener-Policy same-origin
 		>Cross-Origin-Resource-Policy same-origin
@@ -20,13 +26,38 @@
 	# in a route, so the refusal comes before every handle below
 	route {
 		respond @foreign "That request did not come from Homebot." 403
+		respond @away "That request did not come from Homebot." 403
+		# who is asking is said only by the agent service (/auth below): whatever a client sends by that name is dropped
+		request_header -X-Homebot-Identity
+		# nor is a trace id a client sends ours: Homebot's own start at the agent service
+		request_header -Traceparent
+		request_header -Tracestate
+		request_header -Baggage
+
+		# signing in, out and the first account: the only part of the agent service open without a session
+		handle /api/auth/* {
+			route {
+				request_header Authorization "Bearer {$AGENTS_KEY}"
+				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
+			}
+		}
+
+		# alive and ready, for a monitor without a session: they say ok or not, and nothing else
+		@health path /healthz /readyz
+		handle @health {
+			route {
+				request_header Authorization "Bearer {$AGENTS_KEY}"
+				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
+			}
+		}
 
 		# an app sends a browser without its cookie here: signed in, it goes back with a one-use token. Signed out,
 		# the sign-in page is shown at this address, and it reloads itself once you are in.
 		handle /open-app {
 			route {
-				forward_auth 127.0.0.1:{$READER_PORT:13000} {
-					uri /api/tmux-auth
+				forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+					uri /auth
+					header_up Authorization "Bearer {$AGENTS_KEY}"
 					@out status 401
 					handle_response @out {
 						rewrite * /
@@ -38,26 +69,16 @@
 			}
 		}
 
-		# the terminal server on the host: only signed-in requests get through, and Caddy adds its key
+		# terminals, all by way of the agent service: it asks who is signed in and whether they may, sends each to the
+		# terminal server in their own workspace (or this server's), and closes it when their session ends
 		handle_path /tmux/* {
-			@engine path /api/* /ws
+			@engine path /ws /api/* /p/*
 			handle @engine {
 				route {
-					forward_auth 127.0.0.1:{$READER_PORT:13000} {
-						uri /api/tmux-auth
-						# this is a plain question, even about a WebSocket: Next.js drops requests that ask to upgrade
-						header_up -Connection
-						header_up -Upgrade
-					}
 					request_header Authorization "Bearer {$TMUXLAB_KEY}"
-					reverse_proxy {$TMUXLAB_UPSTREAM:127.0.0.1:7681} {
-						# a 401 here means our key is wrong, not that you are signed out: passing it on would reload the page forever
-						@refused status 401
-						handle_response @refused {
-							header Content-Type application/json
-							respond `{"error":"The terminal server refused Homebot’s key. Check TMUXLAB_KEY."}` 403
-						}
-					}
+					request_header X-Homebot-Key "{$AGENTS_KEY}"
+					rewrite * /terminal{uri}
+					reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
 				}
 			}
 			respond 404
@@ -68,8 +89,9 @@
 			@chats path /api/*
 			handle @chats {
 				route {
-					forward_auth 127.0.0.1:{$READER_PORT:13000} {
-						uri /api/tmux-auth
+					forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+						uri /auth
+						header_up Authorization "Bearer {$AGENTS_KEY}"
 					}
 					request_header Authorization "Bearer {$AGENTS_KEY}"
 					reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690} {
@@ -103,17 +125,40 @@
 		# Prefect's own screens (runs, flow graphs, logs), for signed-in users only. It is served under /prefect, so the path is kept.
 		handle /prefect/* {
 			route {
-				forward_auth 127.0.0.1:{$READER_PORT:13000} {
-					uri /api/tmux-auth
+				forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+					uri /auth?prefect
+					header_up Authorization "Bearer {$AGENTS_KEY}"
 					header_up -Connection
 					header_up -Upgrade
 				}
-				reverse_proxy {$PREFECT_UPSTREAM:127.0.0.1:4200}
+				reverse_proxy {$PREFECT_UPSTREAM:127.0.0.1:4200} {
+					stream_timeout 5m # as for apps: access is asked about only when a connection opens
+				}
 			}
 		}
 
+		# the file library: the agent service reads it, on this server or in the asker's workspace
+		@library path /api/files /api/raw /api/asset /api/page /api/read /api/search
+		handle @library {
+			route {
+				request_header Authorization "Bearer {$AGENTS_KEY}"
+				uri replace /api/ /library/ 1
+				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690}
+			}
+		}
+
+		# the reader: it has no accounts of its own, and believes only the signed name added here
 		handle {
-			reverse_proxy 127.0.0.1:{$READER_PORT:13000}
+			route {
+				forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
+					uri /auth?pages
+					header_up Authorization "Bearer {$AGENTS_KEY}"
+					header_up -Connection
+					header_up -Upgrade
+					copy_headers X-Homebot-Identity Traceparent
+				}
+				reverse_proxy 127.0.0.1:{$READER_PORT:13000}
+			}
 		}
 	}
 }
@@ -124,13 +169,20 @@
 
 	route {
 		request_header -X-Homebot-Upstream
+		request_header -X-Homebot-Identity
+		request_header -Traceparent
+		request_header -Tracestate
+		request_header -Baggage
+		request_body {
+			max_size 10MB
+		}
 		# the agent service says who this is and which container the app is; its refusals and redirects go to the visitor
 		forward_auth 127.0.0.1:{$AGENTS_PORT:7690} {
 			uri /gate
 			header_up Authorization "Bearer {$AGENTS_KEY}"
 			header_up -Connection
 			header_up -Upgrade
-			copy_headers X-Homebot-Upstream
+			copy_headers X-Homebot-Upstream Traceparent
 		}
 		# an app never sees a cookie, and cannot set or clear one
 		request_header -Cookie
@@ -140,6 +192,7 @@
 		}
 		reverse_proxy {http.request.header.X-Homebot-Upstream} {
 			header_up -X-Homebot-Upstream
+			stream_timeout 5m # a WebSocket opened before a sign-out or an expiry does not outlive it for long
 			header_down -Set-Cookie
 			header_down -Clear-Site-Data
 			header_down -Strict-Transport-Security

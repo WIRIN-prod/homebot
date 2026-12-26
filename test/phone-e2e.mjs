@@ -18,7 +18,7 @@ const page = await ctx.newPage();
 page.setDefaultTimeout(5000);
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(BASE);
-assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
+assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
 const post = (path, body, method = 'POST') => page.evaluate(([p, b, m]) => fetch(p, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }).then((r) => r.json().catch(() => ({}))), [path, body, method]);
 const check = async (name, fn) => {
   try { await fn(); console.log('ok -', name); }
@@ -445,6 +445,13 @@ await check('every Settings row opens its screen and Back returns', async () => 
       ['OpenCode providers', 'providers', (s) => s.locator('.providers')],
       ['OpenCode settings', 'opencode', (s) => s.locator('.opencode-settings, .opencode-setup').or(s.getByRole('button', { name: 'Forms' }))],
       ['History', 'history', (s) => s.getByRole('textbox', { name: 'Find a past chat' })],
+      ['Shared with agents', 'shared', (s) => s.locator('.shared-defaults')],
+      ['People', 'people', (s) => s.getByRole('button', { name: 'Invite' })],
+      ['Secrets', 'secrets', (s) => s.getByRole('button', { name: 'Save secret' })],
+      ['Audit log', 'audit', (s) => s.locator('.audit')],
+      ['Data', 'data', (s) => s.getByRole('button', { name: /Export/ })],
+      ['Status', 'status', (s) => s.locator('.status-check')],
+      ['Account', 'security', (s) => s.locator('[role=tabpanel]')],
       ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
       ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],
       ['About', 'about', (s) => s.getByText('Homebot', { exact: true })]];

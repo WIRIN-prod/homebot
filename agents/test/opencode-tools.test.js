@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import plugin from '../opencode-plugin/index.js';
-import { toolKey, toolsFor, writeBridge } from '../homebot-tools.js';
+import { toolsFor, writeBridge, writeKey } from '../homebot-tools.js';
 import { childEnv } from '../opencode-server.js';
 import { denied, messageItems, sessionRules } from '../opencode.js';
 import { createHub } from '../hub.js';
@@ -35,12 +35,14 @@ test('the plugin sends the main chat’s session id, waits for the person, and s
   await new Promise((r) => service.listen(0, '127.0.0.1', r));
   t.after(() => { service.closeAllConnections(); service.close(); });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-'));
-  const file = writeBridge(dir, { url: `http://127.0.0.1:${service.address().port}`, key: KEY });
+  const file = writeBridge(dir, { url: `http://127.0.0.1:${service.address().port}` });
+  writeKey(file, 'ses_main', 'main-chat-key');
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  assert.ok(!fs.readFileSync(file, 'utf8').includes(KEY), 'only the tools’ key is written');
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))), ['url'], 'no key is shared by every chat');
+  assert.equal(fs.statSync(path.join(dir, 'chats', 'ses_main')).mode & 0o777, 0o600);
 
   const tools = new Map(), parents = { ses_child: 'ses_mid', ses_mid: 'ses_main' };
-  await plugin.setup({ options: { file }, tool: { transform: async (fn) => fn({ add: (d) => tools.set(d.name, d) }) },
+  await plugin.setup({ options: { file }, tool: { hook: async () => {}, transform: async (fn) => fn({ add: (d) => tools.set(d.name, d) }) },
     session: { get: async ({ sessionID }) => ({ id: sessionID, parentID: parents[sessionID] }) } });
   assert.equal(tools.size, new Set(['', 'workflow', 'ticket'].flatMap(names)).size);
   assert.deepEqual(tools.get('terminal_run').options, { namespace: 'homebot', codemode: false });
@@ -48,8 +50,8 @@ test('the plugin sends the main chat’s session id, waits for the person, and s
   const out = await tools.get('terminal_run').execute({ command: 'ls' }, { sessionID: 'ses_child', signal: new AbortController().signal });
   assert.equal(out.content, 'done');
   assert.deepEqual(seen.map(([url, auth, b]) => [url, auth, b]), [
-    ['/api/terminal/run', `Bearer ${toolKey(KEY)}`, { term: 'ses_main', command: 'ls' }],
-    ['/api/terminal/run', `Bearer ${toolKey(KEY)}`, { term: 'ses_main', askId: 'a1' }]]);
+    ['/api/terminal/run', 'Bearer main-chat-key', { term: 'ses_main', command: 'ls' }],
+    ['/api/terminal/run', 'Bearer main-chat-key', { term: 'ses_main', askId: 'a1' }]]);
 
   const stop = new AbortController();
   const hanging = tools.get('terminal_run').execute({ command: 'hang' }, { sessionID: 'ses_main', signal: stop.signal });
@@ -60,7 +62,6 @@ test('the plugin sends the main chat’s session id, waits for the person, and s
 test('OpenCode gets the plugin, and never Homebot’s key', () => {
   const env = childEnv({ PATH: '/bin', AGENTS_KEY: KEY, HOMEBOT_KEY: KEY }, 'pw', '/h/opencode-bridge/tools.json');
   assert.ok(!JSON.stringify(env).includes(KEY));
-  assert.ok(!JSON.stringify(env).includes(toolKey(KEY)));
   const [entry] = JSON.parse(env.OPENCODE_CONFIG_CONTENT).plugins;
   assert.ok(fs.existsSync(path.join(entry.package, 'index.js')));
   assert.deepEqual(entry.options, { file: '/h/opencode-bridge/tools.json' });
@@ -116,13 +117,14 @@ test('the hub finds an OpenCode chat by its session id, and uses the chat’s ow
   assert.throws(() => hub.chatOf('ses_2'), /not running/);
 });
 
-test('the tools’ key opens the tool routes and nothing else', async (t) => {
-  const hub = { ui: async () => 'Shown.', chatOf: () => ({}) };
+test('a chat’s key opens the tool routes and nothing else, and Homebot’s key none of them', async (t) => {
+  const hub = { ui: async () => 'Shown.', keyed: (k) => (k === 'chat-key-0123456789' ? { tid: 'hb-1', key: 'opencode:ses_1' } : null) };
   const server = createServer({ hub, workspace: {}, key: KEY });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
   const call = async (url, key) => (await fetch(`http://127.0.0.1:${server.address().port}${url}`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: '{}' })).status;
-  assert.equal(await call('/api/ui/show_card', toolKey(KEY)), 200);
-  for (const url of ['/api/chats/opencode:ses_1/answer', '/api/sessions', '/api/projects', '/api/config/opencode', '/api/apps/secrets']) assert.equal(await call(url, toolKey(KEY)), 401, url);
+  assert.equal(await call('/api/ui/show_card', 'chat-key-0123456789'), 200);
+  assert.equal(await call('/api/ui/show_card', KEY), 401);
+  for (const url of ['/api/chats/opencode:ses_1/answer', '/api/sessions', '/api/projects', '/api/config/opencode', '/api/apps/secrets']) assert.equal(await call(url, 'chat-key-0123456789'), 401, url);
   assert.equal(await call('/api/ui/show_card', 'wrong-key-0123456789'), 401);
 });

@@ -38,7 +38,7 @@ try {
     assert.equal(await opens(), false);
   });
   await check('sign in', async () => {
-    assert.equal(await api('/api/auth/login', 'POST', { password: 'stage-passphrase-0123' }), 200);
+    assert.equal(await api('/api/auth/login', 'POST', { email: 'stage@example.test', password: 'stage-passphrase-0123' }), 200);
     await api('/tmux/api/sessions/e2e', 'DELETE'); // left over from an earlier run
     assert.equal(await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS }), 200);
   });
@@ -235,8 +235,8 @@ try {
     assert.equal(await keys.getByRole('button', { name: 'Ctrl' }).getAttribute('aria-pressed'), 'false');
     await type('echo after-$((2+3))'); await tap('Enter');
     await sees(/after-5/);
-    await p.evaluate(() => navigator.clipboard.writeText('echo from-clip-$((3+3))'));
-    await tap('Paste'); await sees(/from-clip/); await tap('Enter'); await sees(/from-clip-6/);
+    await p.evaluate(() => navigator.clipboard.writeText('echo p$((3+3))q')); // short: a phone's terminal wraps, and a wrapped word is not found;
+    await tap('Paste'); await sees(/\$\(\(3/); await tap('Enter'); await sees(/(^|\n)p6q/);
     // the bar fits the screen and the whole page does not scroll sideways
     const box = await keys.boundingBox();
     assert.ok(box.y + box.height <= 740 && box.width <= 390);
@@ -395,7 +395,7 @@ try {
     await page.locator('#password').waitFor({ timeout: 10000 });
   });
   await check('an outage says so in the pane, and coming back online reconnects at once', async () => {
-    assert.equal(await api('/api/auth/login', 'POST', { password: 'stage-passphrase-0123' }), 200);
+    assert.equal(await api('/api/auth/login', 'POST', { email: 'stage@example.test', password: 'stage-passphrase-0123' }), 200);
     await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS });
     await page.setViewportSize({ width: 390, height: 844 }); // the sidebar is hidden here, so the pane must say it
     await page.goto(`${BASE}/?term=e2e`);
@@ -432,7 +432,7 @@ try {
   console.log('all e2e checks passed');
 } catch (e) {
   await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/fail.png` }).catch(() => {});
-  console.error(e.message, errors);
+  console.error(e.stack, errors);
   process.exitCode = 1;
 } finally {
   await browser.close();

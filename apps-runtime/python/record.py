@@ -13,9 +13,11 @@ import sys
 import threading
 import time
 import uuid
+import urllib.request
 from urllib.parse import quote
 
 STEPS, TEXT, LOG, VALUE, ITEMS, WAITING = 50, 2000, 4000, 4000, 50, 200
+NODES = 2000  # values looked at in one input or output: more than the record can hold
 BEAT = 20  # a run that is going reports again this often; Homebot closes one that has gone silent
 
 run_now = contextvars.ContextVar("homebot_run", default=None)
@@ -31,30 +33,61 @@ def configure(read_file, data_dir):
     _read, _outbox = read_file, data_dir / ".homebot" / "outbox"
 
 
-def hide(text):
+def load_saved():
+    """Adds the values the app keeps in its Prefect Secret blocks, for a process that never loaded them itself."""
+    body = {"block_types": {"slug": {"any_": ["secret"]}}, "include_secrets": True, "limit": 200}
+    try:
+        asked = urllib.request.Request("http://127.0.0.1:4200/api/block_documents/filter", json.dumps(body).encode(), {"content-type": "application/json"})
+        with urllib.request.urlopen(asked, timeout=2) as answer:
+            for block in json.load(answer):
+                value = (block.get("data") or {}).get("value")
+                if isinstance(value, str):
+                    learned.add(value)
+    except Exception:
+        pass  # an app without flows has no Prefect
+
+
+def hiding():
+    """A hide() that reads the secrets once, for however many strings are then hidden."""
     values = [v for v in [*_read("secrets.json").values(), *learned] if isinstance(v, str) and len(v) >= 4]
     # also as they look inside JSON and in an address
     forms = {f for v in values for f in (v, json.dumps(v)[1:-1], json.dumps(v, ensure_ascii=False)[1:-1], quote(v, safe="", errors="replace"))}
-    for form in sorted(forms, key=len, reverse=True):
-        text = text.replace(form, "•••")
-    return text
+    ordered = sorted(forms, key=len, reverse=True)
+
+    def hidden(text):
+        for form in ordered:
+            text = text.replace(form, "•••")
+        return text
+
+    return hidden
+
+
+def hide(text):
+    return hiding()(text)
+
+
+def _safe(text):
+    """For what is cut as it is kept: hidden first, so no half of a secret is left at the cut."""
+    try:
+        return hide(text)
+    except Exception:
+        return ""
 
 
 def cut(text, n=TEXT):
     return text if len(text) <= n else text[: n - 7] + "… (cut)"
 
 
-def _text(value, n=TEXT):
-    return cut(hide(value), n)  # secrets first, so no half of one is left
-
-
-def _plain(value, depth=0):
+def _plain(value, hidden, left, depth=0):
+    left[0] -= 1
+    if left[0] < 0:
+        return "…"
     if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float):
         return value if value - value == 0 else str(value)  # JSON has no NaN
     if isinstance(value, str):
-        return _text(value)
+        return cut(hidden(value))  # secrets first, so no half of one is left
     if isinstance(value, (bytes, bytearray)):
         return f"({len(value)} bytes)"
     if depth > 6:
@@ -62,28 +95,28 @@ def _plain(value, depth=0):
     if hasattr(value, "model_dump"):
         value = value.model_dump()
     if isinstance(value, dict):
-        return {_text(str(k), 200): _plain(value[k], depth + 1) for k, _ in zip(value, range(ITEMS))}
+        return {cut(hidden(str(k)), 200): _plain(value[k], hidden, left, depth + 1) for k, _ in zip(value, range(ITEMS))}
     if isinstance(value, (list, tuple, set, frozenset)):
-        return [_plain(x, depth + 1) for x, _ in zip(value, range(ITEMS))]
-    return _text(repr(value))
+        return [_plain(x, hidden, left, depth + 1) for x, _ in zip(value, range(ITEMS))]
+    return cut(hidden(repr(value)))
 
 
 def shown(value):
     """A value as the record keeps it: JSON, cut, without secrets."""
     try:
-        plain = _plain(value)
+        plain = _plain(value, hiding(), [NODES])
         text = json.dumps(plain, ensure_ascii=False)
         return plain if len(text) <= VALUE else cut(text, VALUE)
     except Exception:
         return "(cannot be shown)"
 
 
-def _rehide(value):
+def _rehide(value, hidden):
     if isinstance(value, str):
-        return hide(value)
+        return hidden(value)
     if isinstance(value, dict):
-        return {hide(k): _rehide(v) for k, v in value.items()}
-    return [_rehide(v) for v in value] if isinstance(value, list) else value
+        return {hidden(k): _rehide(v, hidden) for k, v in value.items()}
+    return [_rehide(v, hidden) for v in value] if isinstance(value, list) else value
 
 
 def _on():
@@ -98,15 +131,15 @@ def _now():
     return int(time.time() * 1000)
 
 
-def _finished(part):
+def _finished(part, hidden):
     """A step or a run as it is sent: what it holds may include a secret learned after it was kept."""
     out = {k: v for k, v in part.items() if k != "steps"}
     for key, size in (("log", LOG), ("error", TEXT)):
         if key in out:
-            out[key] = _text(out[key], size)
+            out[key] = cut(hidden(out[key]), size)
     for key in ("input", "output"):
         if key in out and learned:
-            out[key] = _rehide(out[key])
+            out[key] = _rehide(out[key], hidden)
     return out
 
 
@@ -146,7 +179,7 @@ class Run:
     def fail(self, error):
         self.open()
         if self.record is not None:
-            self.record.update(status="failed", error=error[:10 * TEXT])
+            self.record.update(status="failed", error=_safe(error)[:10 * TEXT])
 
     def end(self):
         if self.record is None:
@@ -162,7 +195,8 @@ class Run:
         try:
             with _lock:
                 self.seq = max(self.seq + 1, time.time_ns() // 1000)
-                record = {**_finished(self.record), "seq": self.seq, "steps": [_finished(s) for s in list(self.record["steps"])]}
+                hidden = hiding()
+                record = {**_finished(self.record, hidden), "seq": self.seq, "steps": [_finished(s, hidden) for s in list(self.record["steps"])]}
                 body = json.dumps(record)
                 if len(body) > 300_000:  # more than Homebot takes
                     record["steps"] = [{k: v for k, v in s.items() if k not in ("input", "output", "log")} for s in record["steps"]]
@@ -204,7 +238,7 @@ def stepping(name, given):
             entry["status"] = "ok"
     except BaseException as e:
         if entry is not None:
-            entry.update(status="failed", error=f"{type(e).__name__}: {e}"[:10 * TEXT])
+            entry.update(status="failed", error=_safe(f"{type(e).__name__}: {e}")[:10 * TEXT])
         raise
     finally:
         step_now.reset(token)
@@ -219,7 +253,7 @@ def printed(text):
         run = run_now.get()
         entry = run.record if run is not None and run.prints else None
     if entry is not None and len(entry.get("log", "")) < 2 * LOG:  # some room, so hiding comes before the cut
-        entry["log"] = (entry.get("log", "") + text)[: 2 * LOG]
+        entry["log"] = _safe(entry.get("log", "") + text)[: 2 * LOG]
 
 
 class _Tee:

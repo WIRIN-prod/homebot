@@ -11,7 +11,7 @@ import { createServer } from '../server.js';
 import { createWorkspace } from '../workspace.js';
 import { fakeProvider } from '../fake.js';
 import { createTasks, DEFAULT } from '../tasks.js';
-import { createDrafts } from '../workflow-drafts.js';
+import { createDrafts, changed } from '../workflow-drafts.js';
 
 const ID = DEFAULT.id, KEY = 'test-key-0123456789';
 function setup(t, at = fs.mkdtempSync(path.join(os.tmpdir(), 'drafts-'))) {
@@ -33,9 +33,9 @@ const withStep = (wf, more) => ({ ...wf, nodes: [...wf.nodes, { id: 'security', 
 test('the chat proposes a change: a draft you can undo, and nothing is saved until you save it', async (t) => {
   const all = setup(t), { drafts, tasks } = all, { use, get } = await talking(all);
   const { rev, workflow } = await get();
-  assert.match(await use('workflow_propose', { rev, workflow: withStep(workflow, { model: 'fake-small', back: 'implement' }) }), /added Security check.*only once they press Save/);
+  assert.match(await use('workflow_propose', { rev, workflow: withStep(workflow, { model: 'fake-small', back: 'implement' }) }), /added Security check, changed the order.*only once they press Save/);
   const d = drafts.view(ID);
-  assert.deepEqual([d.note, d.canUndo, d.workflow.nodes.length], ['added Security check', true, 5]);
+  assert.deepEqual([d.note, d.canUndo, d.workflow.nodes.length], ['added Security check, changed the order', true, 5]);
   assert.deepEqual(d.workflow.nodes.map((n) => n.x), [0, 260, 520, 1040, 780], 'laid out again in running order');
   assert.equal(d.workflow.nodes[4].mode, 'auto');
   assert.deepEqual(tasks.view().workflows, [DEFAULT]);
@@ -187,4 +187,11 @@ test('a step the chat moves to OpenCode gets Auto and OpenCode’s own tool name
   await assert.rejects(block('Bash'), /tool “Bash” is not offered/);
   await assert.rejects(block('homebot_ticket_report'), /cannot be blocked/);
   assert.match(await block('shell(git push *)'), /changed/);
+});
+
+test('a change to a subagent\'s tools or description is named', () => {
+  const step = (tools, description) => ({ id: 'a', name: 'A', agents: [{ name: 'x', prompt: 'p', tools, description }] });
+  const wf = (...s) => ({ name: 'w', worktree: true, nodes: [step(...s)], edges: [] });
+  assert.equal(changed(wf(['Read'], 'd'), wf([], 'd')), 'changed A');
+  assert.equal(changed(wf(['Read'], 'd'), wf(['Read'], 'e')), 'changed A');
 });

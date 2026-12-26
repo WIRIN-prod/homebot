@@ -1,12 +1,14 @@
 // The old apps: one shared Prefect worker runs them all. New apps are on the platform (app-box.js, app-api.js); these keep
 // running until they are moved there, and the Board's own flow (runTask) stays here.
-import { execFile } from 'node:child_process';
+import { traceparent } from '../lib/trace.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { askUrl, notifyKey } from './ask.js';
+import { askUrl, notifyKey, runKey } from './ask.js';
 import { fail } from './check.js';
+import { managerClient } from './manager-client.js';
+import { readOwn, trashIn, writeOwn } from './safe-fs.js';
 
 export const ID_RE = /^[a-z][a-z0-9-]{1,40}$/;
 export const SECRET_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -17,14 +19,16 @@ export const HOOK_RE = /^[A-Za-z0-9_-]{43}$/;
 export const UI_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}){0,3}$/; // no hidden names, no "..", at most 4 deep
 const clip = (s, n = 6000) => (s.length > n ? `… (cut)\n${s.slice(-n)}` : s);
 
-// one call to Prefect's API
-export const prefectClient = (api, fetcher = globalThis.fetch) => async function pf(p, body, method = body === undefined ? 'GET' : 'POST') {
+// one call to Prefect's API; `auth` is the user:password its server is started with (prefect/docker-compose.yml)
+export const prefectClient = (api, fetcher = globalThis.fetch, auth = process.env.PREFECT_API_AUTH_STRING || '') => async function pf(p, body, method = body === undefined ? 'GET' : 'POST') {
+  const headers = { 'content-type': 'application/json', ...(auth ? { authorization: `Basic ${Buffer.from(auth).toString('base64')}` } : {}) };
   for (let attempt = 1; ; attempt++) {
     let r;
-    try { r = await fetcher(`${api}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) }); }
-    catch { throw fail(503, 'Prefect is not running. Start it with: docker compose -f prefect/docker-compose.yml up -d'); }
+    try { r = await fetcher(`${api}${p}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) }); }
+    catch { throw fail(503, 'Prefect is not running. Start it with: docker compose --env-file ~/.config/homebot/agents.env -f prefect/docker-compose.yml up -d'); }
     if (r.status === 503 && attempt < 4) { await new Promise((ok) => setTimeout(ok, 1000 * attempt)); continue; } // its SQLite file is briefly busy
     if (r.status === 204) return null;
+    if (r.status === 401) throw fail(502, 'Prefect refused the sign-in. Set the same PREFECT_API_AUTH_STRING for it and for the agent service (see the guide).');
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw fail(r.status === 404 ? 404 : 502, `Prefect: ${typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data).slice(0, 300)}`);
     return data;
@@ -32,16 +36,23 @@ export const prefectClient = (api, fetcher = globalThis.fetch) => async function
 };
 
 // what an app may send to the user's phone and Homebot; the app platform holds its apps to the same
+export function hourly(now = Date.now) {
+  const sent = new Map(); // app id: when it was let through in the last hour
+  return (id) => {
+    const at = now(), recent = (sent.get(id) || []).filter((t) => t > at - 3600_000);
+    if (recent.length >= NOTIFY_MAX) return false;
+    sent.set(id, [...recent, at]);
+    return true;
+  };
+}
 export function appNotifier(notices, now = Date.now) {
-  const sent = new Map(); // app id: when it sent its notifications of the last hour
+  const allow = hourly(now);
   return (m, id, { title, text = '', link = '' }) => {
     if (typeof title !== 'string' || !title.trim() || typeof text !== 'string' || typeof link !== 'string') throw fail(400, 'Send a title, and optionally text and link.');
     if (link && !/^\/(\?.*)?$/.test(link)) throw fail(400, 'A link opens a Homebot page, like "/?app=my-app".');
     if (m.muted) return { sent: false, why: 'this app’s notifications are off' };
-    const at = now(), recent = (sent.get(id) || []).filter((t) => t > at - 3600_000);
-    if (recent.length >= NOTIFY_MAX) return { sent: false, why: `an app can send ${NOTIFY_MAX} an hour` };
-    sent.set(id, [...recent, at]);
-    notices?.add({ kind: 'apps', title: `${m.name}: ${title.trim().slice(0, 100)}`, text, url: link || `/?app=${id}` });
+    if (!allow(id)) return { sent: false, why: `an app can send ${NOTIFY_MAX} an hour` };
+    notices?.add({ kind: 'apps', title: `${m.name}: ${title.trim().slice(0, 100)}`, text, url: link || `/?app=${id}`, app: id });
     return { sent: true };
   };
 }
@@ -49,27 +60,28 @@ export function appNotifier(notices, now = Date.now) {
 export function createApps({
   dir = process.env.HOMEBOT_APPS || path.join(os.homedir(), '.config', 'homebot', 'apps'),
   api = process.env.PREFECT_API || 'http://127.0.0.1:4200/prefect/api',
-  worker = process.env.PREFECT_WORKER || 'homebot-apps-worker',
   homebot = askUrl(), key = process.env.ASK_KEY || '', notices = null, now = Date.now,
   fetcher = globalThis.fetch,
-  exec = (cmd, args, opts) => new Promise((resolve) => execFile(cmd, args, { maxBuffer: 4_000_000, ...opts }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, out: `${stdout}${stderr}` }))),
+  engine = managerClient(), // the workspace manager, which alone talks to Docker
 } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const pf = prefectClient(api, fetcher);
 
   const appDir = (id) => { if (!ID_RE.test(id || '')) throw fail(400, 'An app id is lowercase letters, digits and dashes, starting with a letter (2 to 41 characters).'); return path.join(dir, id); };
-  const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
-  const manifest = (id) => { try { return JSON.parse(read(path.join(appDir(id), 'app.json'))); } catch { return null; } };
+  // the old apps' folders are mounted read-write into the shared worker, so no link in them is followed
+  const read = (id, name) => { try { return readOwn(appDir(id), path.join(appDir(id), name)); } catch { return ''; } };
+  const write = (id, name, text) => writeOwn(appDir(id), path.join(appDir(id), name), text);
+  const manifest = (id) => { try { return JSON.parse(read(id, 'app.json')); } catch { return null; } };
 
   // `from homebot import notify`: each app's copy of notify.py holds its own key, which can only send that app's notifications
   const helper = fs.readFileSync(new URL('./notify.py', import.meta.url), 'utf8');
-  const writeHelper = (folder, id) => fs.writeFileSync(path.join(folder, 'homebot.py'), id && homebot && key
+  const writeHelper = (id) => write(id, 'homebot.py', homebot && key
     ? helper.replace('URL = ""', `URL = "${homebot}/notify/${id}"`).replace('KEY = ""', `KEY = "${notifyKey(key, id)}"`) : helper);
-  for (const id of fs.readdirSync(dir)) if (manifest(id)) try { writeHelper(appDir(id), id); } catch {} // so a changed ASK_KEY reaches the apps; a folder it cannot write must not stop the service
+  for (const id of fs.readdirSync(dir)) if (manifest(id)) try { writeHelper(id); } catch {} // so a changed ASK_KEY reaches the apps; a folder it cannot write must not stop the service
   const send = appNotifier(notices, now);
 
   const uiDir = (id) => path.join(appDir(id), 'ui');
-  const uiFiles = (id) => { try { return fs.readdirSync(uiDir(id), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(uiDir(id), path.join(f.parentPath ?? f.path, f.name))).sort(); } catch { return []; } };
+  const uiFiles = (id) => { try { return fs.lstatSync(uiDir(id)).isSymbolicLink() ? [] : fs.readdirSync(uiDir(id), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(uiDir(id), path.join(f.parentPath ?? f.path, f.name))).sort(); } catch { return []; } };
 
   const deployments = async () => (await pf('/deployments/filter', { deployments: { tags: { all_: ['homebot-app'] } }, limit: 200 })) || [];
   const deploymentOf = async (id) => { appDir(id); const d = (await deployments()).find((x) => x.name === id); if (!d) throw fail(404, `There is no app called ${id}.`); return d; };
@@ -101,12 +113,11 @@ export function createApps({
     },
     async get(id, { withUi = false } = {}) {
       const d = await deploymentOf(id);
-      const dir_ = appDir(id);
       const runs = (await pf('/flow_runs/filter', { deployments: { id: { any_: [d.id] } }, sort: 'START_TIME_DESC', limit: 20 })).map((r) => brief(r));
       const m = manifest(id) || { id, name: id }; // withUi is an agent asking: the webhook's address is not for its chat
       return { ...m, ...(withUi && m.hook ? { hook: 'on' } : {}), deployment: d.id, paused: !!d.paused, schedules: d.schedules, parameterSchema: d.parameter_openapi_schema?.properties || {}, parameters: d.parameters || {},
-        code: read(path.join(dir_, 'main.py')), requirements: read(path.join(dir_, 'requirements.txt')), runs, uiFiles: uiFiles(id),
-        ...(withUi ? { uiCode: Object.fromEntries(uiFiles(id).map((f) => [f, read(path.join(dir_, 'ui', f))])) } : {}) };
+        code: read(id, 'main.py'), requirements: read(id, 'requirements.txt'), runs, uiFiles: uiFiles(id),
+        ...(withUi ? { uiCode: Object.fromEntries(uiFiles(id).map((f) => [f, read(id, path.join('ui', f))])) } : {}) };
     },
     async run(id, parameters = {}, { message = 'Started by hand', max = 20_000 } = {}) {
       const d = await deploymentOf(id);
@@ -194,7 +205,7 @@ export function createApps({
     // the app page's Notifications switch: off keeps back what the app sends and its failed runs
     mute(id, muted) {
       const m = manifest(id); if (!m) throw fail(404, `There is no app called ${id}.`);
-      fs.writeFileSync(path.join(appDir(id), 'app.json'), JSON.stringify({ ...m, muted }, null, 2));
+      write(id, 'app.json', JSON.stringify({ ...m, muted }, null, 2));
     },
     // what an app's own program sends (notify.py)
     notify(id, message) {
@@ -206,8 +217,14 @@ export function createApps({
       const d = await deploymentOf(id);
       await pf(`/deployments/${d.id}`, undefined, 'DELETE');
       const from = appDir(id);
-      fs.mkdirSync(path.join(dir, '.trash'), { recursive: true });
-      if (fs.existsSync(from)) fs.renameSync(from, path.join(dir, '.trash', `${id}-${Date.now()}`));
+      const trash = trashIn(dir);
+      if (fs.existsSync(from)) fs.renameSync(from, path.join(trash, `${id}-${Date.now()}`));
+    },
+    // Removes the block older versions filled with ASK_KEY itself, which every app of the shared worker could read
+    async dropOldKey() {
+      const old = (await pf('/block_documents/filter', { block_types: { slug: { any_: ['secret'] } }, limit: 200 })).find((d) => d.name === 'homebot-task-key');
+      if (old) await pf(`/block_documents/${old.id}`, undefined, 'DELETE');
+      return !!old;
     },
     // secrets are Prefect Secret blocks; only the task flow's key is written now
     async setSecret(name, value) {
@@ -221,37 +238,39 @@ export function createApps({
     },
     // calls `onFailed({ app, run })` once for each run that fails from now on, except a muted app's
     watch(onFailed, every = 60_000) {
-      const seen = new Set(); let since = new Date().toISOString();
+      const seen = new Set(), allow = hourly(now); let since = new Date().toISOString();
       const tick = async () => {
         const from = since; since = new Date().toISOString();
         try {
           const ds = await deployments(); if (!ds.length) return;
           const failed = await pf('/flow_runs/filter', { deployments: { id: { any_: ds.map((d) => d.id) } }, flow_runs: { state: { type: { any_: ['FAILED', 'CRASHED'] } }, end_time: { after_: from } }, limit: 50 });
-          for (const r of failed) if (!seen.has(r.id)) { seen.add(r.id); const app = ds.find((d) => d.id === r.deployment_id)?.name || 'app'; if (!manifest(app)?.muted) onFailed({ app, run: brief(r) }); }
+          for (const r of failed) if (!seen.has(r.id)) { seen.add(r.id); const app = ds.find((d) => d.id === r.deployment_id)?.name || 'app'; if (!manifest(app)?.muted && allow(app)) onFailed({ app, run: brief(r) }); }
         } catch {}
       };
       const timer = setInterval(tick, every); timer.unref?.();
       return () => clearInterval(timer);
     },
     // Tasks' flow: deployed from task-flow.py when it is missing or changed, then started for one task
-    async runTask(parameters, key) {
+    async runTask(parameters, key, run) {
       const id = 'homebot-task', target = path.join(dir, id);
       const code = fs.readFileSync(new URL('./task-flow.py', import.meta.url), 'utf8');
       const find = async () => ((await pf('/deployments/filter', { deployments: { tags: { all_: [id] } }, limit: 1 })) || [])[0];
       let d = await find();
-      if (!d || read(path.join(target, 'main.py')) !== code) {
+      if (!d || read(id, 'main.py') !== code) {
         fs.mkdirSync(target, { recursive: true });
-        fs.writeFileSync(path.join(target, 'main.py'), code);
-        fs.writeFileSync(path.join(target, 'prefect.yaml'), JSON.stringify({ name: id, 'prefect-version': '3.0.0', // httpx and prefect are in the image
+        write(id, 'main.py', code);
+        write(id, 'prefect.yaml', JSON.stringify({ name: id, 'prefect-version': '3.0.0', // httpx and prefect are in the image
           pull: [{ 'prefect.deployments.steps.set_working_directory': { directory: `/apps/${id}` } }],
           deployments: [{ name: id, description: 'Runs the steps of a Homebot task', entrypoint: 'main.py:run', work_pool: { name: 'homebot' }, parameters: {}, schedules: [], tags: [id] }] }, null, 2));
-        const r = await exec('docker', ['exec', '-w', `/apps/${id}`, worker, 'prefect', '--no-prompt', 'deploy', '--all'], { timeout: 120_000 });
+        const r = await engine('app.deployOld', { id });
         if (r.code) throw fail(502, `Deploying the task flow failed:\n${clip(r.out, 3000)}`);
         d = await find();
         if (!d) throw fail(502, 'The task flow was deployed but Prefect does not list it.');
       }
-      await api_.setSecret('homebot-task-key', key); // every time, so a changed ASK_KEY reaches the flow
-      const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message: 'Task' } });
+      // never ASK_KEY itself: apps can read this. The flow removes it when the run ends (task-flow.py).
+      await api_.setSecret(`homebot-run-${parameters.task.replace('_', '-')}`, runKey(key, parameters.task, run));
+      const trace = traceparent(); // the flow sends it back with each call about its steps
+      const r = await pf(`/deployments/${d.id}/create_flow_run`, { parameters: trace ? { ...parameters, traceparent: trace } : parameters, state: { type: 'SCHEDULED', name: 'Scheduled', message: 'Task' } });
       return { run: r.id };
     },
   };
