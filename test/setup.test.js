@@ -125,7 +125,7 @@ test('a ticket waits for its new folder; a failure stops the run and Continue tr
   const workspace = { projects: () => [project], sessions: () => sessions, view: () => ({ sessions }), boardOf: () => '', isTeam: () => false, claim() {}, sessionOf: (chat) => sessions.find((x) => `c_${x.id}` === chat),
     createSession: (s) => { const made = { id: `s_${sessions.length}`, ...s }; sessions.push(made); return made; },
     send: async (id) => { sent.push(id); return { chat: `c_${id}` }; }, closeSession() {} };
-  const tasks = createTasks({ workspace, hub: { onEnd(fn) { end = fn; }, stop() {}, state: () => ({}), reopen() {} }, apps: { runTask: async () => ({ run: 'r' }) }, addWorktree,
+  const tasks = createTasks({ workspace, hub: { onEnd(fn) { end = fn; }, stop() {}, state: () => ({}), reopen() {}, release() {} }, apps: { runTask: async () => ({ run: 'r' }) }, addWorktree,
     file: path.join(path.dirname(root), 'tasks.json'), homebot: 'x', key: 'k' });
   const until = async (ok) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); assert.ok(ok()); };
 
