@@ -38,7 +38,7 @@ export async function fresh(t) {
 }
 
 // organisation one: its admin, ann and dave in team Red, bob in team Blue, vic who views Red. Another organisation: eve, its admin.
-export async function setup(t, { board = false, apps: withApps = false, providers, server: more = {} } = {}) {
+export async function setup(t, { board = false, apps: withApps = false, providers, server: more = {}, onServer = {} } = {}) {
   const { at, drop } = await fresh();
   const db = createDb(at);
   await db.ready();
@@ -91,7 +91,7 @@ export async function setup(t, { board = false, apps: withApps = false, provider
     const helpers = { agent: () => 'claude', ready: () => ['claude'] };
     kept = { tasks, drafts: createDrafts({ workspace, hub, tasks, helpers, home: dir, ...await file('workflow-drafts.json') }),
       ticketDrafts: createTicketDrafts({ workspace, hub, tasks, helpers, ...await file('ticket-drafts.json') }),
-      pipelines: createPipelines({ projects: () => workspace.view().projects, apps, notices, homebot: 'http://gw', key: 'k'.repeat(20), ...await file('pipelines.json') }) };
+      pipelines: createPipelines({ projects: () => workspace.view().projects, server: onServer, apps, notices, homebot: 'http://gw', key: 'k'.repeat(20), ...await file('pipelines.json') }) };
   }
   const server = createServer({ keyFile: path.join(dir, 'master.key'), hub, workspace, notices, key: KEY, auth, db, teams, identityKey: 'i'.repeat(32), library: folder('library'), uploads, ...kept,
     ...(platform.apps ? { apps: platform.apps, gate: platform.gate, appOwners: platform.owners } : {}), ...more });

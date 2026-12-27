@@ -28,7 +28,7 @@ const installed = async (url) => {
 
 const git = (o, ...args) => String(o.run('git', args, o.repo) ?? '').trim();
 
-async function waitQuiet(o) {
+export async function waitQuiet(o) {
   for (let said = ''; ; ) {
     const working = await o.busy();
     if (!working.length) return;
@@ -38,7 +38,7 @@ async function waitQuiet(o) {
   }
 }
 
-async function healthy(o) {
+export async function healthy(o) {
   for (const until = Date.now() + (o.patience ?? 180_000); ; ) {
     if (await o.healthy()) return;
     if (Date.now() >= until) throw new Error('Homebot did not become healthy.');
@@ -141,17 +141,24 @@ const get = (port, at, key) => new Promise((resolve) => {
   req.on('timeout', () => req.destroy()).on('error', () => resolve(null));
 });
 
-export function options(env = process.env) {
-  const o = backupOptions(env);
+// which chats are working, and whether the agent service and the web app answer
+export function probes(env, port = Number(env.AGENTS_PORT) || 7690) {
   const reader = Number(env.READER_PORT) || 13000;
   return {
-    ...o,
-    run: (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', cmd === 'git' || ['ps', 'inspect'].includes(args[0]) ? 'pipe' : 'inherit', 'inherit'] }),
     busy: async () => {
-      const r = await get(o.port, '/api/busy', env.AGENTS_KEY);
+      const r = await get(port, '/api/busy', env.AGENTS_KEY);
       return r?.status === 200 ? JSON.parse(r.body).working : [];
     },
-    healthy: async () => (await get(o.port, '/readyz'))?.status === 200 && (await get(reader, '/api/health'))?.status === 200,
+    healthy: async () => (await get(port, '/readyz', env.AGENTS_KEY))?.status === 200 && (await get(reader, '/api/health'))?.status === 200,
+  };
+}
+
+export function options(env = process.env) {
+  const o = backupOptions(env);
+  return {
+    ...o,
+    ...probes(env, o.port),
+    run: (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', cmd === 'git' || ['ps', 'inspect'].includes(args[0]) ? 'pipe' : 'inherit', 'inherit'] }),
     // a new process, so the new version's migrations run with the new version's code
     migrate: () => execFileSync(process.execPath, [path.join(o.repo, 'agents/update.js'), 'migrate'], { env, stdio: 'inherit' }),
   };

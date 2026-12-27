@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const run = (cwd, args, env) => new Promise((resolve, reject) => {
-  execFile('git', ['-C', cwd, ...args], { env, maxBuffer: 4_000_000, timeout: 15_000 }, (e, out) => (e ? reject(e) : resolve(out)));
+const run = (cwd, args, env, maxBuffer = 4_000_000) => new Promise((resolve, reject) => {
+  execFile('git', ['-C', cwd, ...args], { env, maxBuffer, timeout: 15_000 }, (e, out) => (e ? reject(e) : resolve(out)));
 });
 
 const ALWAYS = [['core.fsmonitor', 'false'], ['core.hooksPath', '/dev/null'], ['protocol.ext.allow', 'never'],
-  ['log.showSignature', 'false'], ['submodule.recurse', 'false'], ['diff.ignoreSubmodules', 'dirty'], ['gc.auto', '0'], ['maintenance.auto', 'false']];
+  ['log.showSignature', 'false'], ['submodule.recurse', 'false'], ['diff.ignoreSubmodules', 'dirty'], ['diff.submodule', 'short'], ['status.submoduleSummary', 'false'], ['gc.auto', '0'], ['maintenance.auto', 'false']];
 const PROGRAMS = { 'core.sshcommand': 'ssh', 'core.askpass': '', 'core.alternaterefscommand': 'true', 'gpg.program': 'gpg', 'gpg.openpgp.program': 'gpg',
   'gpg.x509.program': 'gpgsm', 'gpg.ssh.program': 'ssh-keygen', 'gpg.ssh.defaultkeycommand': 'true' };
 
@@ -45,6 +45,30 @@ export async function ownKeys(cwd, env, listed) {
   return keys;
 }
 
+// git looks inside each submodule with that one's own config (`add` to see whether it is dirty), and what we set here goes
+// along with it: so its settings are overridden like the folder's own
+export async function allKeys(cwd, env, listed) {
+  const keys = await ownKeys(cwd, env, listed);
+  const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...plain } = env; // these name the folder's, not a submodule's
+  const todo = await submodules(cwd, env);
+  for (const dir of todo) { // grows while it is walked
+    if (todo.length > 500) throw new Error('this repository has too many submodules');
+    for (const key of await ownKeys(dir, plain)) keys.add(key);
+    todo.push(...await submodules(dir, plain));
+  }
+  return keys;
+}
+
+// the checked-out ones, by what the index holds: .gitmodules need not name them
+async function submodules(cwd, env) {
+  const top = await run(cwd, ['rev-parse', '--show-toplevel'], env).then((s) => s.replace(/\n$/, ''), () => ''); // none: not a working folder
+  if (!top) return [];
+  const list = await run(top, ['-c', 'core.fsmonitor=false', 'ls-files', '--stage', '-z'], env, 256_000_000);
+  const dirs = list.split('\0').filter((e) => e.startsWith('160000 ')).map((e) => path.join(top, e.slice(e.indexOf('\t') + 1)));
+  // one that is not checked out has no .git, and git would answer for the folder above
+  return [...new Set(dirs)].filter((d) => fs.lstatSync(d, { throwIfNoEntry: false })?.isDirectory() && fs.existsSync(path.join(d, '.git')));
+}
+
 async function scoped(cwd, env) {
   const parts = (await run(cwd, ['config', '--list', '--show-scope', '-z'], env)).split('\0'), out = [];
   for (let i = 0; i + 1 < parts.length; i += 2) out.push([parts[i], ...entries(parts[i + 1])[0]]);
@@ -57,7 +81,7 @@ async function overrides(cwd, env) {
     if (scope === 'local' || scope === 'worktree') continue;
     yours.set(key, value); if (/^credential\.(.*\.)?helper$/.test(key)) helpers.push([key, value]);
   }
-  const own = await ownKeys(cwd, env, listed);
+  const own = await allKeys(cwd, env, listed);
   const set = [...ALWAYS];
   let credentials = false;
   for (const key of own) {

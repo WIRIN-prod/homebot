@@ -13,6 +13,7 @@ import { mergePullRequest, prDetail, suggestMessage } from '../git.js';
 import { loaded, narrowed, noTerminal, sessionRules } from '../opencode.js';
 import { createPipelines } from '../pipelines.js';
 import { createSettings } from '../opencode-settings.js';
+import { check } from '../ui-tools.js';
 
 const temp = (t, name) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), name));
@@ -144,4 +145,15 @@ test('settings ask the workspace’s own trust check before loading a folder', a
   const settings = createSettings({ config: { read: () => ({}) }, oc });
   await assert.rejects(settings.loaded('/w/project', ['/w/project']), /not trusted/);
   assert.deepEqual(asked, ['/w/project']);
+});
+
+test('button labels of the ask tools take no control or text-direction characters', () => {
+  for (const bad of ['a\nb', 'a\u0007', 'a\u202eb', 'a\u2066b', 'a\u200fb', 'a\u2028b']) {
+    assert.ok(check('ask_confirm', { question: 'q', yes: bad }).error, JSON.stringify(bad));
+    assert.ok(check('ask_confirm', { question: 'q', no: bad }).error, JSON.stringify(bad));
+    assert.ok(check('ask_choice', { question: 'q', options: ['ok', bad] }).error, JSON.stringify(bad));
+    assert.ok(check('ask_form', { fields: [{ name: 'f', label: bad, type: 'text' }] }).error, JSON.stringify(bad));
+    assert.ok(check('ask_form', { fields: [{ name: 'f', label: 'L', type: 'select', options: [bad] }] }).error, JSON.stringify(bad));
+  }
+  assert.ok(check('ask_choice', { question: 'two\nlines', options: ['👨‍👩‍👧 family', 'हाँ'] }).data);
 });

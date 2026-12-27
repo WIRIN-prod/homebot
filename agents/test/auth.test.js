@@ -480,3 +480,45 @@ test('a second organisation cannot reset it or see it', { skip: !url }, async (t
   assert.equal((await (await ask('/api/two-step', { cookie: theirs })).json()).on, false);
   assert.equal((await sql('select 1 from two_step')).length, 1);
 });
+
+// another connection's change to the password, held open until `work` waits for it
+async function meanwhile(at, secret, work) {
+  const other = new pg.Client({ connectionString: at });
+  await other.connect();
+  try {
+    await other.query('begin');
+    await other.query('update identities set secret = $1', [secret]);
+    const result = work();
+    result.catch(() => {});
+    for (let i = 0; i < 200; i += 1) {
+      if ((await other.query("select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")).rowCount) break;
+      await new Promise((ok) => setTimeout(ok, 25));
+    }
+    await other.query('commit');
+    return await result;
+  } finally { await other.end(); }
+}
+
+test('a sign-in checked against a password that has since changed makes no session', { skip: !url }, async (t) => {
+  const { auth, first, sql, url: at } = await setup(t);
+  await first();
+  const count = async () => (await sql('select count(*)::int as n from auth_sessions'))[0].n;
+  const next = await hashPassword('another long password', cost);
+  const before = await count();
+  // changed after the check, before the session
+  await assert.rejects(auth.signIn(ME, { address: 'a', agent: '' }, undefined, () => sql('update identities set secret = $1', [next])), (e) => e.status === 401);
+  assert.equal(await count(), before);
+  // being changed at that moment
+  const newer = { ...ME, password: 'another long password' };
+  await assert.rejects(meanwhile(at, await hashPassword(ME.password, cost), () => auth.signIn(newer, { address: 'a', agent: '' })), (e) => e.status === 401);
+  assert.equal(await count(), before);
+  assert.ok((await auth.signIn(ME, { address: 'a', agent: '' })).token);
+});
+
+test('a password change does not undo a reset made while it was being checked', { skip: !url }, async (t) => {
+  const { auth, first, sql, url: at } = await setup(t);
+  const who = await auth.who({ cookie: await first() });
+  const reset = await hashPassword('set by the reset link', cost);
+  await assert.rejects(meanwhile(at, reset, () => auth.changePassword(who, { password: ME.password, next: 'another long password' }, { address: 'a' })), (e) => e.status === 403);
+  assert.deepEqual(await sql('select secret from identities'), [{ secret: reset }]);
+});

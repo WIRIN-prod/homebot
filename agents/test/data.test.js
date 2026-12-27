@@ -91,6 +91,20 @@ test('a copy of an app’s folder reads nothing outside it, and leaves its keys 
   assert.equal(fs.readFileSync(path.join(outside, 'secret'), 'utf8'), 'outside-the-app');
 });
 
+test('a file or folder swapped for a link while its app’s folder is copied is not followed', async () => {
+  const outside = temp(), app = temp(), to = path.join(temp(), 'copy');
+  write(outside, 'secret', 'outside-the-app');
+  for (const f of ['file', 'folder/inner']) write(app, f);
+  // `skip` is asked between the listing and the opening: the moment a running app would have to hit
+  const swap = (rel, name) => {
+    if (name === 'file') { fs.rmSync(path.join(app, name)); fs.symlinkSync(path.join(outside, 'secret'), path.join(app, name)); }
+    if (name === 'folder') { fs.rmSync(path.join(app, name), { recursive: true }); fs.symlinkSync(outside, path.join(app, name)); }
+    return false;
+  };
+  await copyOwn(app, to, { skip: swap });
+  for (const name of ['file', 'folder']) assert.ok(fs.lstatSync(path.join(to, name)).isSymbolicLink(), name);
+});
+
 test('a file that will not go does not keep the others', () => {
   const home = temp(), id = 'aaaaaaaa-1111';
   write(home, `.claude/projects/a/${id}.jsonl`);

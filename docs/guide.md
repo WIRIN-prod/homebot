@@ -25,7 +25,16 @@ A new company install, from an empty Linux server to the first people. Every com
 - Linux with systemd, Docker Engine with Compose v2 (your user in the `docker` group), Node.js 20.9 or newer at `/usr/bin/node`, `git`, `curl`, `openssl`, tmux 3.2 or newer, and a C/C++ toolchain with Python (`build-essential python3` on Debian and Ubuntu) for the terminal server.
 - **Size:** Homebot itself needs about 1 GB of memory. Add about 1.5 GB for each agent that runs at the same time (more wait in line) and 10 GB of disk for each person's workspace. 8 cores and 16 GB suit a handful of people; [the benchmark](benchmark.md) ran 200 people's pages with stand-in agents on 16 cores and 23 GB, and met every target there.
 - A name for the server, `homebot.local` below, that your network's DNS (or each device's hosts file) points at it. See [HTTPS setup](#https-setup).
-- **gVisor**, which keeps each person's workspace apart from the server: [install `runsc`](https://gvisor.dev/docs/user_guide/install/), then `sudo runsc install && sudo systemctl reload docker` (reload, not restart). See [Workspaces](#workspaces).
+- **gVisor**, which keeps each person's workspace apart from the server. On Debian and Ubuntu, from [gVisor's apt repository](https://gvisor.dev/docs/user_guide/install/):
+
+  ```sh
+  sudo apt-get update && sudo apt-get install -y apt-transport-https ca-certificates curl gnupg
+  curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list > /dev/null
+  sudo apt-get update && sudo apt-get install -y runsc
+  ```
+
+  The package adds `runsc` to Docker's runtimes and reloads Docker by itself. Installed some other way, run `sudo runsc install && sudo systemctl reload docker`. **Reload Docker, never restart it:** without live restore a restart stops every container on the server. It works when `docker info | grep -i runtimes` lists `runsc` and `docker run --rm --runtime=runsc hello-world` prints its greeting. See [Workspaces](#workspaces).
 
 ### 1. Get Homebot and set its secrets
 
@@ -205,7 +214,7 @@ To serve a different folder, change `DOCS_DIR` in `.env` and run `docker compose
 
 ## Backups and updates
 
-**Back up:** `agents/backup.js` makes one dated set while Homebot runs: the database, `~/.config/homebot` (app data and settings), `.env`, uploads, the agents' own folders, every workspace's volume and Prefect's data. Each part is encrypted and has a checksum.
+**Back up:** `agents/backup.js` makes one dated set while Homebot runs: the database, `~/.config/homebot` (app data and settings), `.env`, uploads, the agents' own folders (not Codex's program releases in `.codex/packages`; its installer brings them back), every workspace's volume and Prefect's data. Each part is encrypted and has a checksum.
 
 ```bash
 node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js                  # make a set
@@ -672,7 +681,7 @@ A project can have a build and deploy pipeline: once a ticket's pull request is 
 - **Set it up** under **Board** → **Pipelines** (beside Workflows), for each project: **Build and test** steps, run by themselves in a clean copy of merged `main`, and **Deploy** steps, run in the project's own folder on `main` after your OK. Every command runs on this machine with your rights. Nothing counts until **Save**; **Run now** starts a run by hand, and the last runs are listed below.
 - **One run for each merged pull request.** A newer merge replaces a run still waiting for your OK, as it contains the older work. Only one deploy of a project runs at a time. A failed build or test never deploys: you get a notice, and nothing is rolled back.
 - **A run** shows in the merged ticket (its card in Done says where it is) and under Pipelines' last runs, as connected steps: Merged, each check, **Your OK**, each deploy step, with the time each took. Choose a step to read its log; a failed step shows the end of its log at once. **Deploy…** names the project, the commit, the pull requests since the last deploy, the commands, and warns about uncommitted work in other worktrees. **Stop** ends a running one (stopping a deploy asks first) and **Run again** starts a failed or stopped one from the newest `main`. The Merge dialog says when merging will start a pipeline.
-- **A step that restarts Homebot:** mark it **This restarts Homebot**. The **Deploy…** dialog then names the chats and ticket steps working now, which the restart would stop, and offers **Deploy when they are quiet** and **Deploy now**. Quiet means no chat is working, waiting for an answer or busy in the background. While it waits, the run says for which chats, takes no place in Prefect, and can still be switched to **Deploy now** or stopped. Homebot looks again right before the restarting step, as a chat may have started since. Commands run outside the agent service, so the restart does not cut off its own deploy: the run carries on, and you are told **Deployed**. After any deploy the run says whether the project's folder is on the deployed commit. Terminals and the agents in them are not waited for.
+- **A step that restarts Homebot:** mark it **This restarts Homebot**. The **Deploy…** dialog then names the chats and ticket steps working now, which the restart would stop, and offers **Deploy when they are quiet** and **Deploy now**. Quiet means no chat is working, waiting for an answer or busy in the background. While it waits, the run says for which chats (here and in the dialog, only chats you may see are named; the rest are counted), takes no place in Prefect, and can still be switched to **Deploy now** or stopped. Homebot looks again right before the restarting step, as a chat may have started since. Commands run outside the agent service, so the restart does not cut off its own deploy: the run carries on, and you are told **Deployed**. After any deploy the run says whether the project's folder is on the deployed commit. Terminals and the agents in them are not waited for.
 - **Secrets in logs** are hidden as far as they can be recognised ([what is and is not caught](../SECURITY.md)).
 
 Prefect runs each half of a run (before and after your OK) with the same `homebot-task` flow as a ticket, so it needs `ASK_BIND` and `ASK_KEY` as the [Board](#board) does.
@@ -691,7 +700,7 @@ Enter these under **Pipelines** for the project whose folder Homebot runs from (
 | Step | Command |
 |---|---|
 | Web app tests | `npm install --no-audit --no-fund --no-package-lock && npm test` |
-| Agent tests | `cd agents && npm ci && npm test` |
+| Agent tests | `cd agents && npm ci && ../test/agent-tests.sh` (with a database of its own, removed afterwards) |
 | Web image | `docker build -t homebot-check . && docker image rm homebot-check` |
 
 **Deploy (after your OK)**, in this order:
@@ -701,24 +710,38 @@ Enter these under **Pipelines** for the project whose folder Homebot runs from (
 | Web app and Caddy | `docker compose up -d --build --remove-orphans` | off |
 | Agent packages | `cd agents && { [ node_modules/.package-lock.json -nt package-lock.json ] \|\| npm ci; }` (installs only when the lock file changed) | off |
 | Workspace manager | `systemctl --user restart homebot-workspaces` | off |
+| Terminal server | `cd tmuxlab && { [ node_modules/.package-lock.json -nt package-lock.json ] \|\| npm ci; } && systemctl --user restart tmuxlab` | off |
 | Agent service | `systemctl --user restart homebot-agents` | **on**, and always the last step |
 
-Optional, as their own steps before the agent service:
+Optional, as its own step before the agent service:
 
 - **Android app:** `android/build.sh`. It puts the new APK in `dist/`, where Homebot offers it.
-- **Terminal server:** `cd tmuxlab && { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci; } && systemctl --user restart tmuxlab`. Open terminals lose their connection for a moment and reconnect by themselves. tmux sessions and what runs in them keep going, as long as the unit has `KillMode=process`.
+
+Restarting the terminal server cuts open terminals off for a moment, and they reconnect by themselves. tmux sessions and what runs in them keep going, as long as the unit has `KillMode=process`.
 
 The Prefect stack (`prefect/docker-compose.yml`) is not in these steps: restarting it would end the run that is deploying. After a change to it, restart it yourself.
 
-**These steps need the server itself** (Docker and `systemctl`), so they work in the [host workspace](#the-host-workspace). They cannot run in a workspace, and the Pipelines screen says so under each. Keep the host workspace to keep this pipeline, or remove its deploy steps and run those commands on the server yourself after a merge, from the project's folder:
+**These steps need the server itself** (Docker and `systemctl`). Without workspaces, or in the [host workspace](#the-host-workspace), that is where they run. A workspace has neither, so to keep this pipeline, its project is named on the server. [`agents/upgrade.js move`](#moving-into-a-workspace) does that; by hand:
+
+1. Read its steps under **Pipelines**: they are what will run on the server.
+2. Add `HOMEBOT_SERVER_PIPELINE=<project id>` to `~/.config/homebot/agents.env`. The id is in the pipeline screen's request (`/api/pipelines?project=<id>`), and `docker exec homebot-db psql -U homebot -d homebot -tAc "select body->>'project', body->'steps' from pipelines where body ? 'project'"` lists the ids with their steps.
+3. `systemctl --user restart homebot-agents`.
+
+Then, for that one project:
+
+- Its pipeline runs on the server, in the folder the agent service runs from, whatever the project's folder is set to. The server fetches `main` with its own git sign-in, and takes nothing from the workspace's copy of the repository. Every other project's pipeline stays in its workspace.
+- **The steps are locked**, and the Pipelines screen shows them read-only with **Runs on the server**. To change them: take the setting out, restart, save, and put it back. A run that was not over when the setting changed is stopped.
+- Only an organisation administrator can start a run, run it again, give the OK or stop it, and the project must be private to an administrator, not a team's. This is asked again before every step.
+
+Without the setting, remove its deploy steps and run those commands on the server yourself after a merge, from the folder Homebot runs from:
 
 ```bash
-git pull --ff-only && docker compose up -d --build --remove-orphans && (cd agents && npm ci) && systemctl --user restart homebot-workspaces homebot-agents
+git pull --ff-only && docker compose up -d --build --remove-orphans && (cd agents && npm ci) && (cd tmuxlab && npm ci) && systemctl --user restart homebot-workspaces && systemctl --user restart tmuxlab && systemctl --user restart homebot-agents
 ```
 
 ### With workspaces
 
-In [workspaces](#workspaces), the board and pipelines run in one too: a team project's in that project's own workspace, any other in the workspace of the project's owner (a ticket: of whoever started it, and only they can continue it).
+In [workspaces](#workspaces), the board and pipelines run in one too (but for [Homebot's own](#a-pipeline-for-homebot-itself), if named on the server): a team project's in that project's own workspace, any other in the workspace of the project's owner (a ticket: of whoever started it, and only they can continue it).
 
 - **The project's folder must be in that workspace.** Clone it there, under `/home/homebot`, with a terminal; for a team project a team administrator does it at `/tmux/p/<project id>/`. The folder's path on the project must be the one in the workspace.
 - A ticket's worktrees, its steps, Homebot's own branch check, and a pipeline's clean copy, commands and logs are all there.
@@ -814,11 +837,11 @@ A workspace is a container where one person's (or one team project's) commands r
 - **Set-up:** memory, rules, skills, MCP servers, plugins and OpenCode’s settings are each workspace’s own. An administrator (for everyone) or a team admin (for a team) can give shared rules and MCP servers under **Shared** (on a phone, **Shared with agents**). People see them and cannot change them; they reach agents in workspaces, and chats already open after a restart. Put no personal key in them: everyone they apply to can read the values.
 - **GitHub in a workspace:** its owner's own: `gh auth login` there, or a secret called `GH_TOKEN` (a person's; for a team project's board, the project's, else the team's). The server's own `gh` sign-in is never used.
 
-- **Runtime:** workspaces run under [gVisor](https://gvisor.dev/docs/user_guide/install/). Install `runsc`, add it to Docker (`sudo runsc install`), then reload Docker, not restart it (`sudo systemctl reload docker`). Without it the manager starts none. `HOMEBOT_WORKSPACE_RUNTIME=runc` in `agents.env` allows a plain hardened container instead, which shares the server's kernel; Codex's own sandbox does not work there, so it is off and the chat says so: the workspace's walls are what protect you.
+- **Runtime:** workspaces run under [gVisor](https://gvisor.dev/docs/user_guide/install/). Install it as under [Server](#server). Without it the manager starts none. `HOMEBOT_WORKSPACE_RUNTIME=runc` in `agents.env` allows a plain hardened container instead, which shares the server's kernel; Codex's own sandbox does not work there, so it is off and the chat says so: the workspace's walls are what protect you.
 - **Checking real chats:** `test/stage.sh agents-real` runs all three agents in throwaway workspaces against a stand-in model.
 - **Disk:** 10 GB each. On XFS with project quotas the limit is hard. Elsewhere (ext4 too) it is measured every 5 minutes, and a workspace over it gets no new work.
 - **Other settings**, in `agents.env`: `HOMEBOT_WORKSPACE_NET` (default `10.215`, the first half of a /16 for their networks) and `HOMEBOT_WORKSPACE_DNS` (default: the DNS servers this machine uses).
-- **Checking the walls:** `test/stage.sh workspaces` and `test/stage.sh agents-real` also try to get out, from a terminal and from an agent in Auto: other workspaces' files, processes, keys and ports, the server, Docker, the database, the manager and Homebot's ports. Run them with `STAGE_WORKSPACE_RUNTIME=runsc` where gVisor is installed.
+- **Checking the walls:** `test/stage.sh workspaces` and `test/stage.sh agents-real` also try to get out, from a terminal and from an agent in Auto: other workspaces' files, processes, keys and ports, the server, Docker, the database, the manager and Homebot's ports. Where gVisor is installed, `export STAGE_WORKSPACE_RUNTIME=runsc` first, so every stage command uses it.
 
 ### The host workspace
 
@@ -826,19 +849,39 @@ If your Homebot was in use before accounts, the update keeps the **host workspac
 
 ### Moving into a workspace
 
-To invite people, move your own work into a workspace. Do it when no chat, ticket or pipeline is running, with the workspace manager running and the agent service stopped:
+To invite people, move your own work into a workspace. It is one command, run over SSH in the folder Homebot runs from, with that folder's `main` up to date:
 
 ```sh
 cd ~/homebot-library
-node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js      # what it would do, and the space it needs
+node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js move
+```
+
+**It checks first, and changes nothing if something is in the way:** gVisor is a Docker runtime (or `HOMEBOT_WORKSPACE_RUNTIME=runc` is in `agents.env` on purpose), there is room, you are the only person, Homebot is healthy, no ticket or pipeline run is unfinished, your services keep running after you sign out (`loginctl enable-linger`), and exactly one private project has the folder Homebot runs from (its [pipeline](#a-pipeline-for-homebot-itself) stays on the server). It lists what will not carry over.
+
+**Then it goes on by itself**, as a `systemd --user` job of its own, so a lost SSH connection does not stop it. It waits for working chats, stops the agent service, backs up, copies, switches the host workspace off, adds `HOMEBOT_SERVER_PIPELINE=<that project>` to `agents.env`, starts the service and checks it: ready, the web app, the counts of projects, chats and tickets, a command in the workspace, and the setting. If anything fails after the stop, it goes back by itself.
+
+**Read the log** it names (`~/.config/homebot/move-….log`) with `tail -f`. The last line starts with `RESULT:` and says whether Homebot moved, is back as it was, or needs you. No `RESULT:` line and `systemctl --user status homebot-move` finding nothing means the job was cut off (a restart of the server, say): run the command again.
+
+**By hand, afterwards:**
+
+1. In a workspace terminal, `gh auth login`.
+2. Under **Account → Agent accounts**, connect your agent accounts if a chat asks: the copied sign-ins are not always accepted from a new place.
+3. In a workspace terminal, `npm ci` in each project that needs its `node_modules`.
+
+**What it does:** the backup (the database, `~/.config/homebot`, `.env` and the version in use) is in `~/.config/homebot/backups/`. It copies your project folders, Claude, Codex and OpenCode sign-ins, chats, memory, skills, settings and uploads into your workspace and checks that every file arrived. Nothing on the server is changed or removed, but the one line in `agents.env`. It does not copy `node_modules`, SSH keys, the GitHub CLI's sign-in or programs installed on the server, and other projects' pipeline steps that use Docker or `systemctl` cannot run afterwards.
+
+**The way back,** by hand:
+
+```sh
+cd ~/homebot-library
 systemctl --user stop homebot-agents
-node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js run
+node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js back
 systemctl --user start homebot-agents
 ```
 
-`run` backs up the database, `~/.config/homebot`, `.env` and the version in use to `~/.config/homebot/backups/`, copies your project folders, Claude, Codex and OpenCode sign-ins, chats, memory, skills, settings and uploads into your workspace, checks that every file arrived, and switches the host workspace off. Nothing on the server is changed or removed. If it is interrupted, run it again. It does not copy `node_modules`, SSH keys, the GitHub CLI's sign-in or programs installed on the server, and pipeline steps that use Docker or `systemctl` cannot run afterwards; the command lists what it leaves.
+It also takes out the line `move` added. It only works while you are the only person. If others have had accounts, it first lists the commands and messages that would now run on the server; read them, then run it again with `--commands-read`. Starting with `HOMEBOT_WORKSPACES=on`, or a second account, also switches the host workspace off for good: `back` is what switches it on again. What you did in the workspace meanwhile stays in the workspace. Moving again copies the server's files over once more; project folders the workspace already had are set aside under `before-upgrade-…` there, and the whole workspace is in the backup.
 
-**Back:** stop the agent service, run `agents/upgrade.js back` the same way, and start it. It only works while you are the only person. If others have had accounts, it first lists the commands and messages that would now run on the server; read them, then run it again with `--commands-read`. Starting with `HOMEBOT_WORKSPACES=on`, or a second account, also switches the host workspace off for good: `back` is what switches it on again. What you did in the workspace meanwhile stays in the workspace. Running `run` again copies the server's files over once more; project folders the workspace already had are set aside under `before-upgrade-…` there, and the whole workspace is in the backup.
+The steps can still be run one by one: `agents/upgrade.js` (what it would do), then with the agent service stopped `agents/upgrade.js run` or `back`. `run` does not add the pipeline setting.
 
 ## Export, deletion and retention
 
@@ -857,7 +900,7 @@ Only so many agents, check runs and app builds run at once, for the server, each
 
 ## Health, metrics and alerts
 
-- **Health:** `/healthz` says the agent service answers. `/readyz` says whether what it needs does too: the database, the workspace manager, Prefect and disk space (200 `{"ok":true}`, else 503). Anyone may ask, and is told nothing more. Both pass through Caddy. The manager has the same two on its socket, and the web app's `/api/health` is both of its own.
+- **Health:** `/healthz` says the agent service answers. `/readyz` says whether what it needs does too: the database, the workspace manager, Prefect and disk space (200 `{"ok":true}`, else 503). Anyone may ask, and is told nothing more, through Caddy only: it adds the service key. Asked directly, the agent service wants that key (`Authorization: Bearer $AGENTS_KEY`) for these too. The manager has the same two on its socket, and the web app's `/api/health` is both of its own.
 - **Status:** administrators see each check, with what to do, under **Customize → Status** (on a phone, **Settings → Status**).
 - **Alerts:** administrators get one notice, and the phone one ntfy message, when something fails, and one more when it is over: the database, manager, Prefect, web app or terminal server is down, the disk is nearly full, a backup failed or is late, the audit log does not add up, many requests fail, or many sign-ins are refused. The workspace manager watches the agent service, which cannot report that itself. For that, copy `agents/homebot-workspaces.service` again, then `systemctl --user daemon-reload && systemctl --user restart homebot-workspaces`. If the whole server is down, nothing on it can say so: point an outside monitor at `/readyz`.
 - **Metrics:** Prometheus form at `http://127.0.0.1:9464/metrics`, from this server only (`HOMEBOT_METRICS_PORT` in `agents.env` changes the port; 0 turns it off). With `OTEL_EXPORTER_OTLP_ENDPOINT` set they are also sent there every minute (Jaeger, below, takes traces only). Requests are labelled by route pattern; nothing is labelled by person, chat or path.
@@ -909,10 +952,11 @@ The development server serves the pages only: files are read by the agent servic
 Tests:
 
 ```sh
-npm test                      # and in agents/; give agents/ a throwaway Postgres in TEST_DATABASE_URL, or its database tests are skipped
+npm test                      # the web app
+test/agent-tests.sh           # agents/, with a throwaway Postgres in Docker (without one, its database tests are skipped)
 CHROME_PATH=… test/all.sh     # everything, twice, each time from a clean stage that is taken down again
 test/stage.sh up && test/stage.sh company   # one company from its first account to a removal, on a phone and a desktop
-test/stage.sh up && test/stage.sh upgrade   # a one-person Homebot made by `UPGRADE_FROM` (main), upgraded, compared and taken back
+test/stage.sh up && test/stage.sh upgrade   # a one-person Homebot made by `UPGRADE_FROM` (the last version without accounts), upgraded, compared and taken back
 ```
 
 `test/all.sh` needs `npm ci` in the root, `agents/` and `tmuxlab/`, Docker, and about an hour a round. The real-OpenCode suite is skipped unless `OPENCODE_DOWNLOAD=1` or `OPENCODE_DIR` is set.

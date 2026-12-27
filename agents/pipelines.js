@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { askUrl } from './ask.js';
 import { fail } from './check.js';
 import { host } from './places.js';
@@ -15,6 +16,8 @@ const RUNS = 30; // kept per project
 const SEEN = 500; // pull requests that have had their start
 const ACTIVE = ['queued', 'preparing', 'checking', 'waiting', 'quiet', 'deploying'];
 const NO_PREFECT = 'Waiting for a free place in Prefect.';
+const HOMEBOT = fileURLToPath(new URL('..', import.meta.url)); // the checkout this service runs from
+const LOCKED = 'These commands run on this server, so they are locked. To change them: take HOMEBOT_SERVER_PIPELINE out of agents.env on the server, restart homebot-agents, save, and put it back.';
 
 export function checkSteps(steps) {
   if (!Array.isArray(steps) || steps.length > 20) throw fail(400, 'A pipeline has up to 20 steps.');
@@ -28,9 +31,10 @@ export function checkSteps(steps) {
   return [...clean.filter((s) => s.group === 'check'), ...clean.filter((s) => s.group === 'deploy')];
 }
 
-// busy: the names of what a restart of Homebot would stop now
+// busy: what a restart of Homebot would stop now, each { chat, name }. A name is told only to who may see that chat.
 export function createPipelines({ projects, apps, busy: working = () => [], notify = null, notices = null, now = Date.now, detached,
-  file = path.join(os.homedir(), '.config', 'homebot', 'pipelines.json'), initial = null, keep = null, homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
+  // server.project (HOMEBOT_SERVER_PIPELINE): the one project whose pipeline stays on this server, in server.dir, with workspaces too
+  server = {}, file = path.join(os.homedir(), '.config', 'homebot', 'pipelines.json'), initial = null, keep = null, homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
   let state = initial; // from the tables, once they hold it (tables.js)
   if (!state) try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
@@ -45,6 +49,9 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   const find = (id) => state.runs.find((r) => r.id === id);
   const get = (id) => { const r = find(String(id)); if (!r) throw fail(404, 'No such run.'); return r; };
   const project = (id) => projects().find((p) => p.id === id && p.cwd);
+  const onServer = (id) => !!server.project && id === server.project;
+  // that project's `cwd` is a path in its workspace once its owner has moved
+  const folder = (p) => (onServer(p.id) ? server.dir || HOMEBOT : p.cwd);
   const of = (projectId) => state.runs.filter((r) => r.project === projectId); // newest first
   const newer = (run) => of(run.project).slice(0, of(run.project).indexOf(run)).some((r) => ['checking', 'waiting', 'quiet', 'built'].includes(r.state));
   // With workspaces (runIn), a run's git and commands are in the project's workspace; otherwise on this server
@@ -53,7 +60,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   const local = { ...host, pipeCheckout: (cwd, key, base) => host.pipeCheckout(cwd, key, base, copies), pipeUnsaved: (cwd) => host.pipeUnsaved(cwd, copies) };
   // whose: a private project's folder is its owner's; a team's is the project's, reached as whoever gave the OK or started it
   const workAt = async (run) => {
-    if (!placeFor) return local;
+    if (!placeFor || onServer(run.project)) return local;
     const p = project(run.project);
     return placeFor(run.project, (p?.team ? run.okBy || run.user || p.by : p?.by) || '');
   };
@@ -72,6 +79,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
 
   let approves = null, records = null; // guard
   const NOT_APPROVER = 'Whoever gave the OK may no longer approve a deploy of this project.';
+  const NOT_ON_SERVER = 'It runs on the server, which takes an organisation administrator and a project that is private to one.';
   const refused = async (run) => !!(approves && run.okBy) && !await approves(run.okBy, run.project);
   function end(run, how, line = '') {
     queue?.cancel(`pipe:${run.id}`);
@@ -113,7 +121,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       const p = project(run.project);
       if (!p) throw new Error('The project has no folder.');
       const w = await workAt(run);
-      const got = await w.pipeCheckout(p.cwd, run.project, run.base || '').catch((e) => { throw missing(e, p.cwd); });
+      const got = await w.pipeCheckout(folder(p), run.project, run.base || '').catch((e) => { throw missing(e, folder(p)); });
       if (run.state !== 'preparing') return;
       if (!got) { state.runs = state.runs.filter((r) => r !== run); return save(); } // it went into another branch
       // only now is it known to count: what it replaces stops waiting for the OK
@@ -152,7 +160,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
 
   function create(projectId, more) {
     const run = { id: `p_${crypto.randomBytes(5).toString('hex')}`, project: projectId, created: now(), state: 'queued', line: '', sha: '',
-      steps: state.pipelines[projectId].map((s) => ({ ...s, state: 'waiting', line: '' })), ...more };
+      steps: state.pipelines[projectId].map((s) => ({ ...s, state: 'waiting', line: '' })), ...(onServer(projectId) ? { server: true } : {}), ...more };
     for (const r of of(projectId)) if (r.state === 'queued') end(r, 'replaced', 'A newer merge contains this.');
     state.runs.unshift(run);
     for (const old of of(projectId).slice(RUNS).filter((r) => !ACTIVE.includes(r.state))) {
@@ -165,11 +173,21 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   }
 
   const restartLeft = (run) => run.steps.some((s) => s.restarts && s.group === 'deploy' && s.state !== 'done');
-  const quietLine = (names) => `Waiting for quiet: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}.`;
+  const unseen = () => false; // nobody looking: counted only, which is what is kept and what Prefect is told
+  const chatsText = (n, what = '') => `${n} ${what}chat${n === 1 ? '' : 's'}`;
+  const seenOf = (all, see) => all.filter((w) => see(w.chat)).map((w) => w.name);
+  function quietLine(all, see = unseen) {
+    const names = seenOf(all, see).slice(0, 5), more = all.length - names.length;
+    return `Waiting for quiet: ${names.length ? `${names.join(', ')}${more ? ` and ${more} more` : ''}` : chatsText(all.length)}.`;
+  }
+  function listed(all, see = unseen) {
+    const names = seenOf(all, see), more = all.length - names.length;
+    return more ? [...names, chatsText(more, 'other ')] : names;
+  }
   const holding = new Set(); // runs on their way from quiet to deploying
   // your OK is given, but a restart now would stop work: no Prefect run is held until there is none
-  function hold(run, names) {
-    const line = quietLine(names);
+  function hold(run, all) {
+    const line = quietLine(all);
     if (run.state === 'quiet' && run.line === line) return;
     Object.assign(run, { state: 'quiet', line, prefect: '' });
     save();
@@ -178,7 +196,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   // the tested commit is what the folder is on now, or the run says what it is on instead
   async function landed(run) {
     try {
-      const head = await (await workAt(run)).pipeHead(project(run.project).cwd);
+      const head = await (await workAt(run)).pipeHead(folder(project(run.project)));
       return head === run.sha ? `The project’s folder is on the deployed commit ${run.sha.slice(0, 7)}.`
         : `The project’s folder is on ${head.slice(0, 7)}, not the deployed commit ${run.sha.slice(0, 7)}.`;
     } catch { return 'The project’s folder could not be checked after the deploy.'; }
@@ -196,7 +214,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     Object.assign(step, { state: st.passed ? 'done' : 'failed', ended: st.endedAt });
     if (!st.passed) {
       step.line = `${step.name} failed (${st.timedOut ? 'it took too long' : st.lost ? 'it was cut off' : `exit ${st.code}`}).`;
-      const why = placeFor && cannotRun(step.command);
+      const why = placeFor && !onServer(run.project) && cannotRun(step.command);
       if (why) step.line += ` ${why}`;
       return failed(run, step.line);
     }
@@ -218,18 +236,20 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     try {
       const p = project(run.project);
       if (!p) throw new Error('The project has no folder.');
-      const w = await workAt(run);
+      const w = await workAt(run), at = folder(p);
+      // on the server every step asks again, a check too: who started it or gave the OK, and whose the project is now
+      if (onServer(run.project) && approves && !await approves(run.okBy || run.user || '', run.project)) throw new Error(NOT_ON_SERVER);
       if (step.group === 'deploy') {
         if (await refused(run)) throw new Error(NOT_APPROVER);
-        const found = await w.repo(p.cwd);
-        if (found.branch !== found.main || await w.pipeHead(p.cwd) !== run.sha) throw new Error('The project’s folder moved off the tested commit.');
+        const found = await w.repo(at);
+        if (found.branch !== found.main || await w.pipeHead(at) !== run.sha) throw new Error('The project’s folder moved off the tested commit.');
         // before the first deploy step only: a later one may find what an earlier one wrote
         if (found.dirty && !run.steps.some((s) => s.group === 'deploy' && s.state === 'done')) throw new Error('The project’s folder has uncommitted changes. Commit or remove them, then use Run again.');
       }
       if (run.state !== phase[step.group]) return;
-      const cwd = step.group === 'check' ? run.dir : p.cwd;
+      const cwd = step.group === 'check' ? run.dir : at;
       const env = await w.secrets?.() || {}; // only a workspace is handed any
-      await w.pipeStart(run.id, step.id, { command: step.command, cwd, envDirs: [...new Set([cwd, p.cwd])], env, ...(detached === undefined ? {} : { detached }) });
+      await w.pipeStart(run.id, step.id, { command: step.command, cwd, envDirs: [...new Set([cwd, at])], env, ...(detached === undefined ? {} : { detached }) });
       if (run.state !== phase[step.group]) await w.pipeStop(run.id, step.id); // stopped while it was being started
     } catch (e) {
       if (run.state === phase[step.group]) { step.line = `${step.name}: ${e.message}`; failed(run, step.line); }
@@ -260,18 +280,21 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   async function bring(run) {
     const p = project(run.project);
     if (!p) return 'The project has no folder.';
-    try { return await (await workAt(run)).pipeBring(p.cwd, run.sha); }
+    try { return await (await workAt(run)).pipeBring(folder(p), run.sha); }
     catch (e) { return `The project’s folder could not be brought to the tested commit: ${e.message}`; }
   }
 
   async function warnings(run) {
     const p = project(run.project);
     if (!p) return [];
-    try { return await (await workAt(run)).pipeUnsaved(p.cwd); }
+    try { return await (await workAt(run)).pipeUnsaved(folder(p)); }
     catch (e) { return [`The worktrees could not be checked: ${e.message}`]; }
   }
 
-  const slim = ({ dir, runId, okBy, user, ...r }) => ({ ...r, steps: r.steps.map(({ command, ...s }) => s) });
+  const slim = ({ dir, runId, okBy, user, ...r }, see) => {
+    const all = see && r.state === 'quiet' ? working() : [];
+    return { ...r, ...(all.length ? { line: quietLine(all, see) } : {}), steps: r.steps.map(({ command, ...s }) => s) };
+  };
   // a replaced run is contained in the next newer one that was not itself replaced
   const nextOf = (run) => (run.state === 'replaced' ? of(run.project).slice(0, of(run.project).indexOf(run)).findLast((r) => r.state !== 'replaced') : undefined);
   // the pull requests in this run that no earlier deploy had
@@ -286,6 +309,9 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     try { return await (await workAt(run)).pipeTail(run.id, step.id, size); } catch { return ''; }
   };
   const needKey = () => { if (!homebot || !key) throw fail(503, 'Pipelines run on Prefect, which reaches Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide).'); };
+
+  // the setting changes only with a restart. A run from the other side has commands saved, or checks run, somewhere else
+  for (const r of state.runs.filter((x) => ACTIVE.includes(x.state) && !!x.server !== onServer(x.project))) end(r, 'stopped', 'HOMEBOT_SERVER_PIPELINE changed before this run was over. Use Run again.');
 
   // after a restart: a copy half made is made again; commands kept running and are read from their files
   for (const r of state.runs) {
@@ -304,11 +330,13 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     // with accounts: fn(user, project) says whether they may still approve a deploy there
     guard(fn, record) { approves = fn; records = record; }, // record(run) throws when the deploy cannot be written down
     runIn(fn) { placeFor = fn; }, // with workspaces: fn(project, user) is the workspace that project's runs are in
-    view: (projectId = '') => (projectId
-      ? { steps: state.pipelines[projectId] || [], runs: of(projectId).map(slim), ...(placeFor ? { workspaces: true } : {}) }
-      : { pipelines: state.pipelines, runs: state.runs.map(slim) }),
+    view: (projectId = '', see = unseen) => (projectId
+      ? { steps: state.pipelines[projectId] || [], runs: of(projectId).map((r) => slim(r, see)), ...(onServer(projectId) ? { server: true } : placeFor ? { workspaces: true } : {}) }
+      : { pipelines: state.pipelines, runs: state.runs.map((r) => slim(r, see)) }),
+    onServer,
     savePipeline(projectId, steps) {
       if (!project(projectId)) throw fail(404, 'No such project.');
+      if (onServer(projectId)) throw fail(409, LOCKED);
       const clean = checkSteps(steps);
       if (clean.length) state.pipelines[projectId] = clean; else delete state.pipelines[projectId];
       save();
@@ -354,7 +382,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     // the check runs under way, which count against the limits
     // deleted for good (data-delete.js). A workspace's logs go with its volume
     purge({ projects }) {
-      for (const run of state.runs.filter((r) => projects.has(r.project))) { if (ACTIVE.includes(run.state)) end(run, 'stopped', 'Deleted.'); if (!placeFor) local.pipeForget(run.id); }
+      for (const run of state.runs.filter((r) => projects.has(r.project))) { if (ACTIVE.includes(run.state)) end(run, 'stopped', 'Deleted.'); if (!placeFor || onServer(run.project)) local.pipeForget(run.id); }
       state.runs = state.runs.filter((r) => !projects.has(r.project));
       for (const id of projects) delete state.pipelines[id];
       save();
@@ -378,7 +406,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
         const going = r.steps.filter((s) => s.state === 'running');
         end(r, 'stopped', 'Whoever started it was removed or suspended.');
         // a team project's workspace is reached as anyone who still may; a person's own is stopped whole (removal.js)
-        try { if (going.length && project(r.project)?.team) { const w = await workAt({ ...r, user: '', okBy: '' }); for (const s of going) await w.pipeStop(r.id, s.id); } }
+        try { if (going.length && (project(r.project)?.team || onServer(r.project))) { const w = await workAt({ ...r, user: '', okBy: '' }); for (const s of going) await w.pipeStop(r.id, s.id); } }
         catch (e) { console.error(`pipelines: ${e.message}`); }
         advance(r.project);
       }
@@ -409,15 +437,15 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       return slim(run);
     },
     // step: the one whose log is open, sent long; the others send their end. ok: also what the OK dialog shows
-    async detail(id, { step = '', ok = true } = {}) {
+    async detail(id, { step = '', ok = true, see = unseen } = {}) {
       const run = get(id);
       for (const s of run.steps) await settle(run, s).catch((e) => console.error(e.message));
       const next = nextOf(run);
-      return { ...slim(run), label: project(run.project)?.label || run.project,
+      return { ...slim(run, see), label: project(run.project)?.label || run.project,
         next: next && { id: next.id, ticket: next.ticket, n: next.n, title: next.title },
         // shortcut: the end of a log only (200,000 characters); the whole file is in the run's folder
         steps: await Promise.all(run.steps.map(async ({ command, ...s }) => ({ ...s, log: s.state === 'waiting' ? '' : await tail(run, s, s.id === step ? 200_000 : 4000) }))),
-        ...(ok && run.state === 'waiting' ? { restarts: restartLeft(run), working: restartLeft(run) ? working() : [], warnings: await warnings(run), prs: contained(run), deploy: run.steps.filter((s) => s.group === 'deploy').map(({ name, command }) => ({ name, command })) } : { warnings: [] }) };
+        ...(ok && run.state === 'waiting' ? { restarts: restartLeft(run), working: restartLeft(run) ? listed(working(), see) : [], warnings: await warnings(run), prs: contained(run), deploy: run.steps.filter((s) => s.group === 'deploy').map(({ name, command }) => ({ name, command })) } : { warnings: [] }) };
     },
     // the newest run of each ticket, for its card
     byTicket: () => Object.fromEntries([...state.runs].reverse().filter((r) => r.ticket).map((r) => [r.ticket, { id: r.id, state: r.state }])),

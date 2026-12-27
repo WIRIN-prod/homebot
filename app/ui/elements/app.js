@@ -40,6 +40,7 @@ export function AppReady({ data }) {
     <CardContent className="flex flex-col gap-2 text-sm">
       {app.description && <p className="text-muted-foreground">{app.description}</p>}
       {missing.length > 0 && <MissingSecrets app={app} missing={missing} onSaved={load}/>}
+      <Problem onRetry={load}>{error}</Problem>
     </CardContent>
     <CardFooter className="flex-wrap gap-2">
       {app.ui && !missing.length && <Button size="sm" className="app-open" nativeButton={false} render={<a href={addresses(app).port} target="_blank" rel="noopener noreferrer"/>}>Open<ExternalLink data-icon="inline-end"/></Button>}

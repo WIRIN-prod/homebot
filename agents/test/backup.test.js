@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
@@ -12,8 +13,11 @@ import { checkAudit } from '../audit-check.js';
 import { createAudit } from '../audit.js';
 import { backup, codeVersion, postgres, restore, seal, unseal, verify, withoutPassword } from '../backup.js';
 import { migrate } from '../db.js';
+import { createHub } from '../hub.js';
 import { createSecrets } from '../secrets.js';
-import { update } from '../update.js';
+import { createServer } from '../server.js';
+import { options, update } from '../update.js';
+import { createWorkspace } from '../workspace.js';
 import { fresh, run as sql, setup, url } from './two-orgs.js';
 
 const tmp = (t, name) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), name)); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -80,6 +84,8 @@ async function filled(t) {
   write(path.join(o.repo, '.env'), 'DB_PASSWORD=x\n');
   write(path.join(o.uploads, 'pic.png'), 'a picture');
   write(path.join(o.home, '.claude/projects/p/chat.jsonl'), 'a chat');
+  write(path.join(o.home, '.codex/sessions/s.jsonl'), 'a session');
+  write(path.join(o.home, '.codex/packages/standalone/codex'), 'the program');
   write(path.join(o.home, 'volumes/homebot-ws-u1/readme'), 'in the workspace');
   return { ...made, o };
 }
@@ -117,6 +123,7 @@ test('a filled Homebot comes back whole in an empty one: rows, files, secrets an
   assert.deepEqual(after, before);
   assert.deepEqual(await checkAudit(empty.at), []);
   for (const dir of ['uploads', 'volumes', '.claude']) assert.deepEqual(tree(path.join(b.home, dir === 'uploads' ? 'homebot-uploads' : dir)), tree(path.join(a.home, dir === 'uploads' ? 'homebot-uploads' : dir)), dir);
+  assert.deepEqual(tree(path.join(b.home, '.codex')), [`sessions/s.jsonl=${Buffer.from('a session').toString('base64')}`], 'Codex programs stay behind');
   assert.deepEqual(tree(path.join(b.state, 'webapps')), tree(path.join(a.state, 'webapps')));
   assert.equal(fs.readFileSync(path.join(b.state, 'agents.env'), 'utf8'), 'DB=2\n');
   assert.equal(fs.readFileSync(path.join(b.state, 'agents.env.from-backup'), 'utf8'), 'DB=1\n');
@@ -126,6 +133,18 @@ test('a filled Homebot comes back whole in an empty one: rows, files, secrets an
 
   await assert.rejects(restore(b, set), /empty Homebot only, and the database already has users/);
   await assert.rejects(restore(a, set), /empty Homebot only/);
+});
+
+// the real check against a real agent server: the service wants its key on every route, the open ones too
+test('the health check of an update gets through to the agent service', async (t) => {
+  const key = 'k'.repeat(16);
+  const agents = createServer({ hub: createHub({}), workspace: createWorkspace({ hub: createHub({}), file: path.join(tmp(t, 'bk-ws-'), 'workspace.json'), every: 0 }), key });
+  const reader = http.createServer((req, res) => res.end());
+  const [AGENTS_PORT, READER_PORT] = await Promise.all([agents, reader].map((s) => new Promise((ok) => s.listen(0, '127.0.0.1', () => ok(s.address().port)))));
+  t.after(() => { agents.close(); reader.close(); });
+  const env = { DATABASE_URL: 'postgres://u:p@127.0.0.1:1/x', AGENTS_PORT, READER_PORT };
+  assert.equal(await options({ ...env, AGENTS_KEY: key }).healthy(), true);
+  assert.equal(await options({ ...env, AGENTS_KEY: 'w'.repeat(16) }).healthy(), false);
 });
 
 test('the database password is not on the command line', () => {

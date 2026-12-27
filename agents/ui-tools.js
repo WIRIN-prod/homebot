@@ -5,6 +5,9 @@ import { z } from 'zod';
 
 const text = z.string().max(4000);
 const label = z.string().min(1).max(200);
+// a button or field label becomes the user's own message: it must read as it looks
+const plain = (s) => s.refine((v) => !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(v), 'No control or text-direction characters.');
+const answer = plain(label);
 const MB2 = 2 * 1024 * 1024;
 
 const SCHEMAS = {
@@ -17,10 +20,10 @@ const SCHEMAS = {
   show_card: ['Show a short summary card: a title, a body (Markdown), facts, and links to files.',
     z.strictObject({ title: text, body: text.optional(), facts: z.array(z.strictObject({ label, value: text })).max(20).optional(), links: z.array(z.strictObject({ label, path: text })).max(10).optional() })],
   ask_choice: ['Use ask_choice instead of listing options in text when you need the user to pick. It does not wait: end your turn after it, and the answer comes as the user’s next message.',
-    z.strictObject({ question: text, options: z.array(label).min(2).max(8), multiple: z.boolean().optional(), other: z.boolean().optional() })],
-  ask_confirm: ['Ask the user a yes or no question with your own button labels. It does not wait: end your turn after it, and the answer comes as the user’s next message.', z.strictObject({ question: text, detail: text.optional(), yes: label.optional(), no: label.optional() })],
+    z.strictObject({ question: text, options: z.array(answer).min(2).max(8), multiple: z.boolean().optional(), other: z.boolean().optional() })],
+  ask_confirm: ['Ask the user a yes or no question with your own button labels. It does not wait: end your turn after it, and the answer comes as the user’s next message.', z.strictObject({ question: text, detail: text.optional(), yes: answer.optional(), no: answer.optional() })],
   ask_form: ['Ask for a few values at once in a small form (up to 6 fields). It does not wait: end your turn after it, and the answers come as the user’s next message, one “Label: value” line per field.',
-    z.strictObject({ title: text.optional(), fields: z.array(z.strictObject({ name: z.string().min(1).max(100), label, type: z.enum(['text', 'number', 'select', 'toggle']), options: z.array(label).max(20).optional(),
+    z.strictObject({ title: text.optional(), fields: z.array(z.strictObject({ name: z.string().min(1).max(100), label: answer, type: z.enum(['text', 'number', 'select', 'toggle']), options: z.array(answer).max(20).optional(),
       default: z.union([text, z.number(), z.boolean()]).optional(), required: z.boolean().optional() })).min(1).max(6) })],
 };
 

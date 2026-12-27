@@ -2,15 +2,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createAskServer, runKey, taskKey } from '../ask.js';
 import { goBack } from '../move-back.js';
 import { createTables } from '../tables.js';
-import { project, setup, url } from './two-orgs.js';
+import { project, run, setup, url } from './two-orgs.js';
 
 // ann's private project, team Red's and team Blue's
-async function boards(t) {
-  const s = await setup(t, { board: true });
+async function boards(t, more) {
+  const s = await setup(t, { board: true, ...more });
   const cwd = { own: s.folder('own'), ann: s.folder('ann'), red: s.folder('red'), blue: s.folder('blue') };
   assert.equal(await s.status(s.admin, '/api/projects', { projects: [project('own', cwd.own), project('redp', cwd.red, s.red), project('bluep', cwd.blue, s.blue)] }), 200);
   const mine = (await s.json(s.ann, '/api/workspace')).projects;
@@ -95,6 +96,46 @@ test('a pipeline is its project’s', { skip: !url }, async (t) => {
   assert.equal(await s.status(s.bob, '/api/pipelines?project=redp'), 404);
   assert.deepEqual((await s.json(s.bob, '/api/pipelines')).pipelines, {});
   assert.deepEqual(Object.keys((await s.json(s.ann, '/api/pipelines')).pipelines), ['redp']);
+});
+
+test('a pipeline that runs on the server is an organisation administrator’s alone, never a team’s', { skip: !url }, async (t) => {
+  const onServer = { project: '', dir: fs.mkdtempSync(path.join(os.tmpdir(), 'served-')) }; // no repository: a run of it fails at once
+  t.after(() => fs.rmSync(onServer.dir, { recursive: true, force: true }));
+  const s = await boards(t, { onServer });
+  assert.equal(await s.status(s.admin, '/api/teams/members', { team: s.red, person: s.ann.id, role: 'admin' }), 200);
+  const steps = [{ id: 'test', name: 'Test', command: 'true', group: 'check' }];
+  for (const project of ['own', 'redp', 'annp']) assert.equal(await s.status(s.admin, '/api/pipelines', { project, steps }), 200, project);
+  const start = (p, project) => s.status(p, '/api/pipelines/start', { project });
+  const act = async (p, run) => Promise.all(['again', 'ok', 'stop'].map((what) => s.status(p, `/api/pipelines/${run}/${what}`, {})));
+  const failed = async (project) => { for (;;) { const r = (await s.json(s.admin, `/api/pipelines?project=${project}`)).runs[0]; if (r.state === 'failed') return r.id; await new Promise((ok) => setTimeout(ok, 30)); } };
+
+  // a team project, though the team’s administrator runs its pipeline otherwise
+  assert.equal(await start(s.ann, 'redp'), 200);
+  const red = await failed('redp');
+  onServer.project = 'redp';
+  assert.equal(await s.status(s.admin, '/api/pipelines', { project: 'redp', steps }), 409);
+  for (const p of [s.admin, s.ann, s.dave, s.vic]) {
+    assert.equal(await start(p, 'redp'), 403);
+    assert.deepEqual(await act(p, red), [403, 403, 403]);
+  }
+  // a member’s own project
+  onServer.project = '';
+  assert.equal(await start(s.ann, 'annp'), 200);
+  const anns = await failed('annp');
+  onServer.project = 'annp';
+  for (const p of [s.ann, s.admin]) {
+    assert.equal(await start(p, 'annp'), 403);
+    assert.deepEqual(await act(p, anns), [403, 403, 403]);
+  }
+  // the administrator’s own
+  onServer.project = 'own';
+  assert.equal(await start(s.admin, 'own'), 200);
+  const own = await failed('own');
+  for (const p of [s.ann, s.dave, s.vic, s.eve]) assert.equal(await start(p, 'own'), 404);
+  assert.equal(await s.status(s.admin, `/api/pipelines/${own}/again`, {}), 200);
+  await s.tables.saved();
+  const rows = await run(s.dbUrl, 'select action from audit');
+  for (const want of ['pipeline.edit', 'pipeline.start', 'pipeline.stop', 'deploy.ok']) assert.ok(rows.some((r) => r.action === want), want);
 });
 
 test('a run has its starter’s reach and no more, and stops when they lose it', { skip: !url }, async (t) => {

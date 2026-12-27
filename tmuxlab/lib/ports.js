@@ -35,6 +35,19 @@ export function listeners() {
 // port -> promise of { port: proxyPort, key, close }
 const forwards = new Map();
 const COOKIE = (p) => `tlfwd${p}`;
+// Cookies ignore ports, so the browser sends every preview's cookies to every forward. Cookie name -> the port whose
+// dev server set it last, which is whose value the browser holds.
+// shortcut: a cookie set by a page's script, or before a restart, has no known owner and still reaches every preview
+const setBy = new Map();
+const nameOf = (cookie) => cookie.split('=')[0].trim();
+
+// what the dev server on `target` may see: no forward's key, and no cookie another preview's server set
+function headersFor(req, target) {
+  const headers = { ...req.headers, host: `localhost:${target}` };
+  const own = (headers.cookie || '').split(/;\s*/).filter((c) => c && !/^tlfwd\d+=/.test(c) && (setBy.get(nameOf(c)) ?? target) === target);
+  if (own.length) headers.cookie = own.join('; '); else delete headers.cookie;
+  return headers;
+}
 
 // Each forward gets its own random key: the first visit carries it as ?tl=..., which sets a cookie.
 export function forward(target) {
@@ -42,7 +55,7 @@ export function forward(target) {
   const key = crypto.randomBytes(18).toString('base64url');
   const ok = (req) => (req.headers.cookie || '').split(/;\s*/).includes(`${COOKIE(target)}=${key}`);
   const upstream = (req) => ({ host: '127.0.0.1', port: target, method: req.method, path: req.url,
-    headers: { ...req.headers, host: `localhost:${target}` } });
+    headers: headersFor(req, target) });
   // a request must never end the process: parsing it, or passing it on, can throw
   const srv = http.createServer((req, res) => { try {
     const u = new URL(req.url, 'http://x');
@@ -52,7 +65,10 @@ export function forward(target) {
       return res.end();
     }
     if (!ok(req)) { res.writeHead(401, { 'content-type': 'text/plain' }); return res.end('Open this preview from tmuxlab.'); }
-    const up = http.request(upstream(req), (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+    const up = http.request(upstream(req), (r) => {
+      for (const c of r.headers['set-cookie'] || []) setBy.set(nameOf(c), target);
+      res.writeHead(r.statusCode, r.headers); r.pipe(res);
+    });
     up.on('error', (e) => { if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`localhost:${target} is not answering (${e.code})`); });
     req.pipe(up);
   } catch { if (!res.headersSent) res.writeHead(400); res.end(); } });
@@ -63,7 +79,7 @@ export function forward(target) {
     sock.on('error', () => {});
     if (!ok(req)) return sock.destroy();
     const up = net.connect(target, '127.0.0.1', () => {
-      up.write(`${req.method} ${req.url} HTTP/1.1\r\n${Object.entries({ ...req.headers, host: `localhost:${target}` }).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`);
+      up.write(`${req.method} ${req.url} HTTP/1.1\r\n${Object.entries(headersFor(req, target)).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`);
       if (head?.length) up.write(head);
       sock.pipe(up).pipe(sock);
     });

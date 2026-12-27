@@ -43,7 +43,7 @@ function setup(options = {}) {
     if (verb === 'rm') { for (const n of args.slice(2)) containers.delete(n); return ok(); }
     if (verb === 'rename') { containers.set(args[2], containers.get(args[1])); containers.delete(args[1]); return ok(); }
     if (verb === 'stop') { containers.get(last).running = false; return ok(); }
-    if (verb === 'exec' && args.includes('sh')) return ok(broken.tcp || '');
+    if (verb === 'exec' && args.includes('sh')) { broken.meanwhile?.(); return ok(broken.tcp || ''); }
     if (verb === 'exec') return broken.graph ? ok(JSON.stringify({ errors: [broken.graph] })) : ok(JSON.stringify({ graph: GRAPH }));
     if (verb === 'logs') return ok('Traceback: boom hunter22');
     return ok();
@@ -529,6 +529,17 @@ test('two visits at once wake it once; keep awake and a stop by the user are hel
   await box.wake('todo');
   clock.at += 90 * MIN; await box.tick();
   assert.equal(launches(ran), stopped);
+});
+
+test('a run Prefect takes up while the app is being checked keeps it awake', async () => {
+  const { box, clock, broken } = clocked();
+  await make(box, 'todo', flowFiles);
+  await box.setSchedule('todo', 'run', { cron: '0 12 * * *' });
+  broken.due = clock.at + 31 * MIN;
+  // taken while the connections are read: going from now on, and the next one to come is a day later
+  broken.meanwhile = () => { broken.busy = true; broken.due = clock.at + 24 * 60 * MIN; };
+  clock.at += 30 * MIN; await box.tick();
+  assert.equal(await asleep(box), false);
 });
 
 test('a scheduled app is woken in time, once, also after Homebot was off; a webhook wakes it too', async () => {

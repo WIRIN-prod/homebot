@@ -234,7 +234,13 @@ test('a permission check waits only for a change of whose things are', { skip: !
     assert.equal(await soon(s.tables.filed()), false);
   });
   await s.tables.saved();
-  for (let n = 0; n < 50; n++) s.tables.keepNotices([{ id: n + 1, title: `notice ${n}` }]);
+  // a notice being written is waited for by what lists notices, not by every permission check
+  await s.db.service(async (c) => {
+    await c.query('lock table notices in exclusive mode');
+    for (let n = 0; n < 50; n++) s.tables.keepNotices([{ id: n + 1, title: `notice ${n}` }]);
+    assert.equal(await soon(s.tables.filed()), true);
+    assert.equal(await soon(s.tables.noticed()), false);
+  });
   await s.tables.saved();
   assert.deepEqual(await s.sql("select body->>'title' as title from notices"), [{ title: 'notice 49' }]);
 });

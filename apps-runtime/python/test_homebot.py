@@ -210,6 +210,21 @@ def upstream():
 
 
 class Recording(Base):
+    def test_a_step_after_its_run_ended_does_not_leave_the_run_open(self):
+        self.configure("ask.json", {"url": "http://127.0.0.1:9", "app": "x", "key": "k"})
+        self.client()
+        import record
+
+        run = record.Run("page", "GET /late")
+        run.end()  # nothing to keep yet
+        token = record.run_now.set(run)
+        self.addCleanup(record.run_now.reset, token)
+        with record.stepping("late", lambda: None):
+            pass
+        self.assertNotIn(run, record._open)
+        self.assertEqual((run.record["status"], run.record["steps"][0]["status"]), ("ok", "ok"))
+        self.assertIn("ended", run.record)
+
     def test_a_broken_ask_file_costs_the_record_not_the_click(self):
         c = self.client()
         (self.config / "ask.json").write_text("{")

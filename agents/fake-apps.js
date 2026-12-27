@@ -158,7 +158,8 @@ export function fakeOldApps(options = {}) {
     if (p === '/block_documents/') { blocks.push({ id: uuid(), name: b.name }); return json({}); }
     return json({ detail: `fake: ${p}` }, 404);
   };
-  const apps = createApps({ dir, fetcher, exec: async () => ({ code: 0, out: '' }), ...options });
+  const apps = createApps({ dir, api: 'http://127.0.0.1:4200/prefect/api', fetcher, // the stand-in's own address, whatever PREFECT_API says
+    exec: async () => ({ code: 0, out: '' }), ...options });
   apps.dir = dir; // for tests that plant files by hand
   apps.runTask = async () => ({ run: uuid() }); // nothing walks the steps here; tests call start and status themselves
   apps.plant = ({ id, name = id, ui = {}, parameters = {}, cron = '', timezone = 'UTC', ...more }) => {

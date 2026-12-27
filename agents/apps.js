@@ -81,7 +81,9 @@ export function createApps({
   const send = appNotifier(notices, now);
 
   const uiDir = (id) => path.join(appDir(id), 'ui');
-  const uiFiles = (id) => { try { return fs.lstatSync(uiDir(id)).isSymbolicLink() ? [] : fs.readdirSync(uiDir(id), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(uiDir(id), path.join(f.parentPath ?? f.path, f.name))).sort(); } catch { return []; } };
+  // walked by hand: a recursive readdir enters linked folders. A link is neither a file nor a directory here.
+  const walk = (folder) => fs.readdirSync(folder, { withFileTypes: true }).flatMap((f) => f.isDirectory() ? walk(path.join(folder, f.name)) : f.isFile() ? [path.join(folder, f.name)] : []);
+  const uiFiles = (id) => { try { return fs.lstatSync(uiDir(id)).isSymbolicLink() ? [] : walk(uiDir(id)).map((f) => path.relative(uiDir(id), f)).sort(); } catch { return []; } };
 
   const deployments = async () => (await pf('/deployments/filter', { deployments: { tags: { all_: ['homebot-app'] } }, limit: 200 })) || [];
   const deploymentOf = async (id) => { appDir(id); const d = (await deployments()).find((x) => x.name === id); if (!d) throw fail(404, `There is no app called ${id}.`); return d; };

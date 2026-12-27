@@ -1,24 +1,39 @@
 # Benchmark results
 
-Measured on 2026-12-26 on commit `85b7dc2`, with `test/bench.sh` (full run) and `node test/bench/memory.mjs`, against
-the targets in the [design note](superpowers/specs/2026-12-23-enterprise-design.md#targets).
+Measured on 2026-12-27 on commit `3e65a9b`, with three full runs of `test/bench.sh`, against the targets in the
+[design note](superpowers/specs/2026-12-23-enterprise-design.md#targets). The two workspace times are from
+`node test/bench/memory.mjs` on 2026-12-26 and were not measured again.
 
-**Every target is met, with stand-in agents.** Write requests pass narrowly (p95 495 ms against 500 ms), so a busier
-machine could miss that one. This is one full run.
+**Writes now have room: p95 was 374, 186 and 188 ms against a target of 500 ms (495 ms before).** Not every target was
+met in any of the three runs, with stand-in agents. The machine was not quiet: another ticket's test stage was running
+beside most of each run.
+
+| Run | Load average, median / highest | Write p95 | Write: send p95 | Targets missed |
+|---|---|---|---|---|
+| 1 | 6.8 / 18.6 | 374 ms | 755 ms | read p95 347 ms, read p99 3.0 s, sign-in p95 2.5 s, server errors 0.22% |
+| 2 | 8.1 / 12.7 | 186 ms | 265 ms | sign-in p95 2.2 s |
+| 3 | 5.1 / 12.0 | 188 ms | 293 ms | sign-in p95 2.6 s, read p99 1.2 s |
+
+In run 1 the load average jumped from 6 to 18 and, in the same minute, the agent service could not get a database
+connection within 10 s: 998 such log lines, all within two minutes, then none. The stand-in agents whose live streams
+were lost did not report their replies again. Runs 2 and 3 had no server errors. The jump is the likely cause, but
+this was not proven. The run before these changes (2026-12-26, load 1.7 over 1 minute at its end) met every target,
+with sign-in at 1.2 s: sign-in is mostly password hashing and slows with a busy processor.
+
+The numbers below are from run 2 unless they say otherwise.
 
 ## Machine and limits
 
-16 × AMD Ryzen 7 2700, 23 GB of memory, Docker with runc. The benchmark shared the machine with the live Homebot and
-with the load generator, so times include that noise (load average at the end: 1.7 over 1 minute, 3.3 over 15). The
-machine was quieter than during the earlier runs.
+16 × AMD Ryzen 7 2700, 23 GB of memory, Docker with runc. The benchmark shared the machine with the live Homebot, the
+load generator and other work, so times include that noise.
 
 | Container | CPU limit | Memory limit | Peak memory | CPU, mean / peak (100% = one core) |
 |---|---|---|---|---|
-| Agent service | 4 | 2 GB | 566 MB | 61% / 269% |
-| Postgres | 4 | 2 GB | 284 MB | 154% / 359% |
-| Caddy | 2 | 512 MB | 108 MB | 9% / 25% |
-| Terminals | 2 | 1 GB | 57 MB | 3% / 15% |
-| Web pages | 1 | 512 MB | 63 MB | 1% / 60% |
+| Agent service | 4 | 2 GB | 440 MB | 60% / 284% |
+| Postgres | 4 | 2 GB | 275 MB | 151% / 376% |
+| Caddy | 2 | 512 MB | 106 MB | 8% / 17% |
+| Terminals | 2 | 1 GB | 53 MB | 3% / 20% |
+| Web pages | 1 | 512 MB | 65 MB | 1% / 15% |
 | Load generator | 2 | 1 GB | not recorded | not recorded |
 
 ## Data and load
@@ -26,7 +41,7 @@ machine was quieter than during the earlier runs.
 200 people (5 organisation admins) in 8 teams, 24 team projects and 200 private ones, 1,800 tickets, 10,000 chats with
 1,000,000 messages, 600 open sessions, 50 schedules, 2,000 library files.
 
-For 30 minutes: all 200 signed in with a live event stream open, each asking once every 5 seconds (75,871 requests),
+For 30 minutes: all 200 signed in with a live event stream open, each asking once every 5 seconds (75,897 requests),
 10 terminals, a sign-in every 5 seconds, and 50 stand-in agents. Then one team asks for 75 agents while another asks
 for one. The stand-in agents call no model and cost nothing.
 
@@ -34,18 +49,18 @@ for one. The stand-in agents call no model and cost nothing.
 
 | Measure | Target | Measured | Met |
 |---|---|---|---|
-| Read requests, p95 | ≤ 300 ms | 141 ms | yes |
-| Read requests, p99 | ≤ 1 s | 274 ms | yes |
-| Write requests, p95 | ≤ 500 ms | 495 ms | yes |
-| Sign-in, p95 | ≤ 1.5 s | 1.2 s | yes |
+| Read requests, p95 | ≤ 300 ms | 172 ms | yes |
+| Read requests, p99 | ≤ 1 s | 482 ms | yes |
+| Write requests, p95 | ≤ 500 ms | 186 ms | yes |
+| Sign-in, p95 | ≤ 1.5 s | 2.2 s | **no** |
 | Live event, agent to browser, p95 | ≤ 500 ms | 1 ms | yes |
-| Chat search, p95 | ≤ 2 s | 469 ms | yes |
-| Permission and ownership check, p95 | ≤ 20 ms | 16 ms | yes |
-| Server errors | < 0.1% | 0 of 75,871 | yes |
+| Chat search, p95 | ≤ 2 s | 465 ms | yes |
+| Permission and ownership check, p95 | ≤ 20 ms | 18 ms | yes |
+| Server errors | < 0.1% | 0 of 75,897 | yes |
 | 50 agents at once; more wait, visibly, then run | all finish | 50 at once, 25 waited, all ran | yes |
 | One team floods, another asks for one | starts within 10 s of a free place | at once | yes |
-| Agent service memory | ≤ 1 GB | 566 MB | yes |
-| Postgres memory | ≤ 1 GB | 284 MB | yes |
+| Agent service memory | ≤ 1 GB | 440 MB | yes |
+| Postgres memory | ≤ 1 GB | 275 MB | yes |
 | Workspace first creation, p95 (10 tries, image already built) | ≤ 20 s | 5.5 s | yes |
 | Workspace wake, p95 (10 tries) | ≤ 5 s | 2.5 s | yes |
 
@@ -55,25 +70,25 @@ The two workspace times come from `memory.mjs`, one workspace at a time, not fro
 
 | Request | Count | Middle | p95 | p99 |
 |---|---|---|---|---|
-| Live event | 178,385 | 0 ms | 1 ms | 3 ms |
-| Read: board | 7,236 | 64 ms | 183 ms | 307 ms |
-| Read: chat list | 8,679 | 54 ms | 150 ms | 278 ms |
-| Read: file | 2,877 | 30 ms | 123 ms | 260 ms |
-| Read: files | 5,809 | 46 ms | 146 ms | 312 ms |
-| Read: notices | 5,710 | 38 ms | 140 ms | 257 ms |
-| Read: older messages | 5,806 | 52 ms | 168 ms | 302 ms |
-| Read: page | 1,439 | 19 ms | 58 ms | 141 ms |
-| Read: terminals | 2,916 | 21 ms | 61 ms | 136 ms |
-| Read: workspace | 25,094 | 38 ms | 133 ms | 261 ms |
-| Search | 2,113 | 255 ms | 469 ms | 2.0 s |
-| Sign-in | 560 | 709 ms | 1.2 s | 2.6 s |
-| Stream opened | 250 | 180 ms | 341 ms | 914 ms |
-| Terminal opened | 10 | 59 ms | 236 ms | 236 ms |
-| Terminal, first output | 10 | 95 ms | 173 ms | 173 ms |
-| Write: new chat | 126 | 81 ms | 676 ms | 769 ms |
-| Write: send | 3,050 | 231 ms | 604 ms | 1.1 s |
-| Write: session | 2,141 | 41 ms | 139 ms | 249 ms |
-| Write: ticket | 2,179 | 36 ms | 143 ms | 251 ms |
+| Live event | 179,944 | 0 ms | 1 ms | 3 ms |
+| Read: board | 7,233 | 60 ms | 133 ms | 310 ms |
+| Read: chat list | 8,703 | 51 ms | 118 ms | 305 ms |
+| Read: file | 2,831 | 29 ms | 84 ms | 246 ms |
+| Read: files | 5,758 | 43 ms | 113 ms | 269 ms |
+| Read: notices | 5,793 | 38 ms | 251 ms | 695 ms |
+| Read: older messages | 5,814 | 49 ms | 128 ms | 296 ms |
+| Read: page | 1,417 | 19 ms | 72 ms | 320 ms |
+| Read: terminals | 2,916 | 20 ms | 68 ms | 208 ms |
+| Read: workspace | 25,140 | 38 ms | 245 ms | 671 ms |
+| Search | 2,138 | 279 ms | 465 ms | 2.0 s |
+| Sign-in | 560 | 738 ms | 2.2 s | 3.3 s |
+| Stream opened | 250 | 184 ms | 351 ms | 705 ms |
+| Terminal opened | 10 | 293 ms | 492 ms | 492 ms |
+| Terminal, first output | 10 | 318 ms | 450 ms | 450 ms |
+| Write: new chat | 126 | 80 ms | 563 ms | 565 ms |
+| Write: send | 3,076 | 73 ms | 265 ms | 988 ms |
+| Write: session | 2,145 | 38 ms | 93 ms | 293 ms |
+| Write: ticket | 2,111 | 34 ms | 90 ms | 289 ms |
 
 ## What the benchmark led to fixing
 
@@ -88,7 +103,11 @@ include these changes:
 - lists that were rebuilt in full for every request are now read directly, and repeated file writes are combined;
 - the queries asked on nearly every request are planned once for each connection (migration 027);
 - an open chat stream asks only about its own chat;
-- permission checks no longer wait behind slow writes, which have connections of their own.
+- permission checks no longer wait behind slow writes, which have connections of their own;
+- permission checks no longer wait for the notices list to be written (2026-12-27). Only the two requests that list
+  notices do. That wait was the largest part of "send" and "new chat". In a short instrumented run, "send" waited
+  525 of its 843 ms on average in that step before the change, and 124 of 228 ms after it. What is left there is mostly
+  chats being started many at once, whose owners are written one after another.
 
 ## Size of a server for 50 real agents
 

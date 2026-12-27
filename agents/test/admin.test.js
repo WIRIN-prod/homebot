@@ -2,6 +2,7 @@
 // Needs TEST_DATABASE_URL, like auth.test.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import pg from 'pg';
 import { idOf } from '../places.js';
 import { createSpaceRules } from '../space-rules.js';
 import { project, setup, url } from './two-orgs.js';
@@ -66,4 +67,25 @@ test('workspaces and their rules: an administrator all, a team’s its own', { s
   const rules = createSpaceRules(s.db);
   assert.deepEqual(await rules.choiceFor(s.ann.who, { project: 'red-app', team: s.red }), { limits: { cpus: 1, memoryMb: 1024 }, only: ['1.2.3.4'], allow: [] });
   assert.deepEqual(await rules.choiceFor(s.ann.who, null), { limits: { cpus: 1, memoryMb: 2048 }, only: null, allow: [] });
+});
+
+test('a team administrator’s save keeps limits being saved at the same time', { skip: !url }, async (t) => {
+  const s = await setup(t);
+  await s.teams.setMember(s.admin.who, { team: s.red, person: s.dave.id, role: 'admin' });
+  const rules = createSpaceRules(s.db);
+  await rules.save(s.admin.who, { team: s.red, limits: { memoryMb: 4096 } }, true);
+  const other = new pg.Client({ connectionString: s.dbUrl });
+  await other.connect();
+  await other.query('begin');
+  await other.query(`update space_rules set rules = jsonb_set(rules, '{limits}', '{"memoryMb": 1024}') where team_id = $1`, [s.red]);
+  const saving = rules.save(s.dave.who, { team: s.red, limits: { memoryMb: 100000 }, only: ['1.2.3.4'] }, false);
+  saving.catch(() => {});
+  for (let i = 0; i < 200; i += 1) {
+    if ((await other.query("select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")).rowCount) break;
+    await new Promise((ok) => setTimeout(ok, 25));
+  }
+  await other.query('commit');
+  await saving;
+  await other.end();
+  assert.deepEqual((await rules.all(s.admin.who))[s.red], { limits: { memoryMb: 1024 }, only: ['1.2.3.4'], allow: [] });
 });

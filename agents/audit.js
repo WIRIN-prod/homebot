@@ -83,7 +83,7 @@ export const ROUTES = {
   'GET /api/deletions': NOT, 'POST /api/deletions': 'data.delete', 'POST /api/deletions/cancel': 'data.delete.cancel', 'GET /api/retention': NOT, 'POST /api/retention': 'data.retention',
   'GET /api/secrets': NOT, 'POST /api/secrets': 'secret.set', 'POST /api/secrets/remove': 'secret.remove',
   'GET /api/pipelines': NOT, 'POST /api/pipelines': 'pipeline.edit', 'POST /api/pipelines/start': 'pipeline.start', 'GET /api/pipelines/:id': NOT,
-  'POST /api/pipelines/:id/ok': 'deploy.ok', 'POST /api/pipelines/:id/stop': NOT, 'POST /api/pipelines/:id/again': 'pipeline.start',
+  'POST /api/pipelines/:id/ok': 'deploy.ok', 'POST /api/pipelines/:id/stop': 'pipeline.stop', 'POST /api/pipelines/:id/again': 'pipeline.start',
   'GET /api/tasks': NOT, 'GET /api/tasks/:id': NOT, 'GET /api/tasks/:id/feedback': NOT, 'POST /api/tasks': NOT, 'POST /api/tasks/workflows': NOT, 'POST /api/tasks/board': NOT,
   'POST /api/tasks/:id/edit': NOT, 'POST /api/tasks/:id/move': NOT, 'POST /api/tasks/:id/approve': 'step.approve', 'POST /api/tasks/:id/answer': NOT,
   'POST /api/tasks/:id/continue': NOT, 'POST /api/tasks/:id/sendback': NOT, 'POST /api/tasks/:id/stop': NOT, 'POST /api/tasks/:id/remove': NOT,

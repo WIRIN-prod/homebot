@@ -1,4 +1,5 @@
-// A one-person Homebot made by the code of an earlier commit (UPGRADE_FROM, default main), filled, upgraded to
+// A one-person Homebot made by the code of an earlier commit (UPGRADE_FROM; the default is the last
+// commit before accounts), filled, upgraded to
 // this code, compared, taken back with agents/move-back.js and compared again. Run it with: test/stage.sh upgrade
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -9,7 +10,7 @@ import { chromium } from 'playwright-core';
 
 const env = process.env;
 assert.match(env.HOMEBOT_APP_PREFIX || '', /stage/, 'run me with test/stage.sh upgrade, never against the live Homebot');
-const FROM = env.UPGRADE_FROM || 'main';
+const FROM = env.UPGRADE_FROM || '9033d23';
 const HOME = 'https://localhost:18444', AGENTS = `http://127.0.0.1:${env.AGENTS_PORT}`;
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'homebot-upgrade-'));
 const OLD = `${DIR}/old`, STATE = `${DIR}/state`, WORK = `${DIR}/project`;

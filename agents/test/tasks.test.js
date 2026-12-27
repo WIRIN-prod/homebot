@@ -649,6 +649,18 @@ test('a removed person’s runs stop, and their tickets are handed over or delet
   assert.deepEqual(tasks.view().tasks, []);
 });
 
+test('a refused ticket action leaves who started the run unchanged', async (t) => {
+  const { tasks } = setup(t);
+  const made = await tasks.add({ project: 'p', title: 'theirs' }, 'you', 'sam');
+  const stopped = (user) => { tasks.stopFor(user); return card(tasks, made.id).state; };
+  await tasks.move(made.id, 'planning');
+  await assert.rejects(tasks.driving(made.id, 'kim', async () => tasks.approve(made.id, 'plan')), (e) => e.status === 409);
+  assert.equal(stopped('kim'), 'running');
+  assert.equal(tasks.running('sam'), 1);
+  await tasks.driving(made.id, 'kim', async () => ({}));
+  assert.equal(tasks.running('kim'), 1, 'an action that goes through makes it theirs');
+});
+
 test('a step waits in the one queue for a free agent, says where it is in line, and Stop takes it out', async (t) => {
   const { tasks, hub } = setup(t);
   const queue = createQueue({ limits: { agents: { server: 1, team: 1, person: 1 } }, every: 0 });

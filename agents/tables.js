@@ -102,7 +102,9 @@ export function createTables(db, dir) {
     keepNotices,
     // until everything said so far is written
     saved: () => Promise.all([chain, rest, noticed]),
-    // only what a permission check asks the database about: whose each thing is, and which notices there are
-    filed: () => Promise.all([ownedAt, noticed]),
+    // what every permission check asks the database about: whose each thing is
+    filed: () => ownedAt,
+    // what listing notices asks too: which there are. Not in `filed`: sending a message waited for these writes
+    noticed: () => noticed,
   };
 }
