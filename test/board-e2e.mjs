@@ -495,10 +495,14 @@ await check('the workflow graph zooms and moves like the live graph, has a heigh
   await page.waitForTimeout(300);
   assert.ok((await step(full, 'Plan').boundingBox()).y > from.y + 50, 'the step moved');
   const middle = async (l) => { const r = await l.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
-  const port = (name, kind) => step(full, name).locator(`.react-flow__handle.${kind}.react-flow__handle-${kind === 'source' ? 'right' : 'left'}`);
-  await page.mouse.move(...await middle(port('Plan', 'source'))); await page.mouse.down();
-  await page.mouse.move(...await middle(port('Review', 'target')), { steps: 8 }); await page.mouse.up();
+  const port = (id, kind) => full.locator(`.react-flow__node[data-id="${id}"]`).locator(`.react-flow__handle.${kind}.react-flow__handle-${kind === 'source' ? 'right' : 'left'}`);
+  await page.mouse.move(...await middle(port('plan', 'source'))); await page.mouse.down();
+  await page.mouse.move(...await middle(port('review', 'target')), { steps: 8 }); await page.mouse.up();
   await page.waitForFunction((n) => document.querySelector('[role=dialog]').querySelectorAll('.react-flow__edge').length === n + 1, links);
+  // a link is chosen by clicking it, and Delete removes it
+  await full.locator('.react-flow__edge[data-id="plan>review"] .react-flow__edge-interaction').dispatchEvent('click');
+  await page.keyboard.press('Delete');
+  await page.waitForFunction((n) => document.querySelector('[role=dialog]').querySelectorAll('.react-flow__edge').length === n, links);
   await step(full, 'Plan').press('Enter');
   await page.keyboard.press('Delete');
   await page.waitForFunction((n) => document.querySelector('[role=dialog]').querySelectorAll('.react-flow__node').length === n - 1, count);
@@ -770,6 +774,8 @@ await check('the phone has a Board tab listing every status, with headings that 
     await at('touchEnd');
     await phone.waitForTimeout(800);
   };
+  await flow.locator('.react-flow__node[data-id="review"]').tap(); // its form makes the page long enough to scroll
+  await phone.locator('#step-name').waitFor();
   await flow.scrollIntoViewIfNeeded();
   await phone.waitForTimeout(500);
   const top = await flow.boundingBox(), was = await view(flow);
@@ -777,10 +783,12 @@ await check('the phone has a Board tab listing every status, with headings that 
   assert.ok((await flow.boundingBox()).y < top.y - 40, 'the page scrolled');
   assert.deepEqual(await view(flow), was);
   await flow.scrollIntoViewIfNeeded();
-  const card = flow.locator('.react-flow__node', { hasText: 'Implement' }), here = await card.boundingBox(), frame = await flow.boundingBox();
+  const card = flow.locator('.react-flow__node[data-id="implement"]'), here = await card.boundingBox(), frame = await flow.boundingBox();
+  const scrolled = () => flow.evaluate((el) => { while (el && !(el.scrollTop > 0)) el = el.parentElement; return el?.scrollTop || 0; });
+  const offset = await scrolled();
   await swipe(here.x + here.width / 2, here.y + here.height / 2, 0, 40);
-  assert.equal(Math.round((await flow.boundingBox()).y), Math.round(frame.y), 'the page stayed');
-  assert.ok((await card.boundingBox()).y > here.y + 15, 'a finger drags a step');
+  assert.equal(await scrolled(), offset, 'the page stayed');
+  assert.ok((await card.boundingBox()).y - (await flow.boundingBox()).y > here.y - frame.y + 15, 'a finger drags a step');
   await flow.getByRole('button', { name: 'Zoom In' }).tap();
   await phone.waitForTimeout(500);
   const zoomed = await view(flow);
@@ -788,7 +796,7 @@ await check('the phone has a Board tab listing every status, with headings that 
   assert.ok((await view(flow)).y > zoomed.y + 30, 'zoomed in, a finger moves the graph');
   await flow.getByRole('button', { name: 'Full view' }).tap();
   const full = phone.getByRole('dialog');
-  await full.locator('.react-flow__node', { hasText: 'Review' }).tap();
+  await full.locator('.react-flow__node[data-id="review"]').tap();
   await full.locator('#step-name').waitFor();
   await phone.screenshot({ path: `${SHOTS}/workflow-full-phone.png` });
   await full.getByRole('button', { name: 'Close' }).tap();
