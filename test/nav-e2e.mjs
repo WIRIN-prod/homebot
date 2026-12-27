@@ -175,7 +175,7 @@ const at = async (p, name, list, url) => {
   await p.waitForFunction((name) => [...document.querySelectorAll('nav[aria-label="Sections"] [aria-current="page"]')].map((b) => b.getAttribute('aria-label')).join() === name, name);
   assert.match(p.url(), url);
 };
-const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Chats', /app=_tasks/], ['Connectors', 'Connectors', /set=connectors/], ['Settings', 'Settings', /set=providers/], ['Home', 'Chats', /18444\/$/]];
+const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Board', /app=_tasks/], ['Connectors', 'Connectors', /set=connectors/], ['Settings', 'Settings', /set=providers/], ['Home', 'Chats', /18444\/$/]];
 await check('every rail button opens its page with its list, and Back, Forward and reload agree', async () => {
   await home(page);
   const seen = [['Home', 'Chats', /18444\/$/], ...PLACES];
@@ -230,7 +230,7 @@ await check('Chats with nothing had open starts a new chat', async () => {
   await at(page, 'Chats', 'Chats', /new=1/);
 });
 await check('the phone\'s links open the same place on a desktop, and narrowing keeps it', async () => {
-  for (const [query, name, list, url] of [['?tab=board', 'Board', 'Chats', /app=_tasks/], ['?tab=apps', 'Apps', 'Apps', /app=_apps/], ['?tab=settings', 'Settings', 'Settings', /tab=settings/], ['?project=notes', 'Files', 'Files', /path=/]]) {
+  for (const [query, name, list, url] of [['?tab=board', 'Board', 'Board', /app=_tasks/], ['?tab=apps', 'Apps', 'Apps', /app=_apps/], ['?tab=settings', 'Settings', 'Settings', /tab=settings/], ['?project=notes', 'Files', 'Files', /path=/]]) {
     await home(page, query);
     await at(page, name, list, url);
   }
@@ -238,7 +238,7 @@ await check('the phone\'s links open the same place on a desktop, and narrowing 
   await page.setViewportSize({ width: 900, height: 860 });
   await page.waitForURL(/tab=board/);
   await page.setViewportSize({ width: 1400, height: 860 });
-  await at(page, 'Board', 'Chats', /app=_tasks/);
+  await at(page, 'Board', 'Board', /app=_tasks/);
 });
 
 await check('a settings screen is a page: by link and reload, in one place, and Back returns to the chat with its text', async () => {

@@ -614,7 +614,7 @@ await check('a copy is a workflow of its own, and a draft is still there after a
 await check('what you typed in the workflow chat is still there after going to the board and back', async () => {
   const box = page.getByRole('region', { name: 'Workflow chat' }).getByRole('textbox', { name: 'Message' });
   await box.fill('not sent yet');
-  await page.getByRole('button', { name: 'Workflows' }).click(); // back to the board
+  await page.getByRole('button', { name: 'Back to the board' }).click();
   await board.waitFor();
   await page.getByRole('button', { name: 'Workflows' }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value === 'not sent yet'));
@@ -821,8 +821,7 @@ await check('the phone has a Board tab listing every status, with headings that 
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the workflow does not spill sideways');
   await phone.screenshot({ path: `${SHOTS}/workflow-chat-phone.png` });
   await phone.getByRole('textbox', { name: 'Message' }).fill('typed on the phone');
-  await phone.reload();
-  await phone.getByRole('button', { name: 'Workflows' }).click();
+  await phone.reload(); // the address keeps the screen
   await phone.getByRole('tab', { name: 'Chat' }).click();
   await phone.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value === 'typed on the phone'));
   await phone.getByRole('textbox', { name: 'Message' }).fill('');
@@ -1094,6 +1093,74 @@ await post('/agents/api/tasks/workflows', { workflow: original });
 rmSync(`${REPO}-worktrees`, { recursive: true, force: true });
 await stopRuns();
 rmSync(PIPE, { recursive: true, force: true }); rmSync(`${PIPE}.git`, { recursive: true, force: true }); rmSync(`${PIPE}-worktrees`, { recursive: true, force: true });
+// the address says which screen of the Board and which project: the list, the marked rows, the page and the address agree
+const search = (q) => page.waitForFunction((want) => location.search === want, q);
+const list = page.locator('[data-sidebar="sidebar"] [data-sidebar="content"]');
+const row = (name) => list.getByRole('button', { name, exact: true });
+const marked = async (...want) => { await page.waitForFunction((w) => [...document.querySelectorAll('[data-sidebar="content"] [aria-current="page"]')].map((e) => e.textContent).join('|') === w, want.join('|')); };
+const SCREENS = [['workflows', 'Workflows', () => page.locator('.workflow-graph').first()], ['pipelines', 'Pipelines', () => page.locator('.pipelines')],
+  ['settings', 'Board settings', () => page.getByText('Story point scale')], ['new', 'Board', () => page.getByLabel('Title')]];
+
+await post('/agents/api/tasks', { project: 'board', type: 'epic', title: 'Listed epic' }); // the checks above removed theirs
+await check('every Board screen works by link, reload and Back; Back stays on the Board', async () => {
+  for (const [view, label, shown] of SCREENS) {
+    await page.goto(`${BASE}/?app=_tasks&view=${view}`);
+    await shown().waitFor(); await marked(label, 'All projects');
+    await page.reload();
+    await shown().waitFor(); await marked(label, 'All projects');
+    await page.goBack();
+    await search('?app=_tasks'); await marked('Board', 'All projects');
+    await board.getByRole('region', { name: 'Backlog' }).waitFor();
+  }
+  await page.goto(BASE);
+  await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  await row('Workflows').click(); await search('?app=_tasks&view=workflows');
+  await row('Pipelines').click(); await search('?app=_tasks&view=pipelines');
+  assert.equal(await board.getByRole('button', { name: 'Workflows' }).count(), 0, 'the header does not repeat the list');
+  await page.goBack(); await search('?app=_tasks&view=workflows'); await marked('Workflows', 'All projects');
+  await page.getByRole('button', { name: 'Back to the board' }).click(); await search('?app=_tasks');
+  await page.goBack(); await search('');
+});
+
+await check('the project stays through a ticket, New ticket, Board settings and reload; a gone one means All projects', async () => {
+  await page.goto(`${BASE}/?app=_tasks`);
+  await row('Board repo').click();
+  await search('?app=_tasks&bproject=board'); await marked('Board', 'Board repo');
+  await board.locator('.ticket-card', { hasText: 'Listed epic' }).click();
+  await page.waitForFunction(() => /ticket=/.test(location.search) && /bproject=board/.test(location.search));
+  await page.reload();
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+  await search('?app=_tasks&bproject=board'); await marked('Board', 'Board repo');
+  await board.getByRole('button', { name: 'New ticket' }).click();
+  await search('?app=_tasks&view=new&bproject=board');
+  await page.getByLabel('Title').fill('Kept in its project');
+  await page.getByRole('button', { name: 'Keep for later' }).click();
+  await page.getByRole('heading', { name: 'Kept in its project' }).waitFor();
+  await page.goBack(); // to the board, not to the form that made it
+  await search('?app=_tasks&bproject=board');
+  await row('Board settings').click();
+  await page.getByRole('button', { name: 'Save board' }).click();
+  await search('?app=_tasks&bproject=board');
+  await page.goForward(); await search('?app=_tasks&view=settings&bproject=board'); // Save went back, it did not add the form again
+  await page.goto(`${BASE}/?app=_tasks&bproject=nope`);
+  await search('?app=_tasks'); await marked('Board', 'All projects');
+  assert.equal(await board.getByRole('alert').count(), 0);
+  await row('Board repo').click();
+  await search('?app=_tasks&bproject=board');
+  await page.getByRole('button', { name: 'Apps', exact: true }).first().click();
+  await search('?app=_apps'); // leaving the Board drops its project
+});
+
+await check('with the side panel closed, the header has the screens and the project choice', async () => {
+  await page.goto(`${BASE}/?app=_tasks`);
+  await board.getByRole('region', { name: 'Backlog' }).waitFor();
+  await page.keyboard.press('Control+b');
+  await board.getByRole('button', { name: 'Workflows' }).waitFor();
+  await board.getByRole('combobox', { name: 'Project' }).waitFor();
+  await page.keyboard.press('Control+b');
+  await board.getByRole('button', { name: 'Workflows' }).waitFor({ state: 'detached' });
+});
+
 await browser.close();
 if (errors.length) { console.log('page errors:', errors); failed.push('page errors'); }
 console.log(failed.length ? `${failed.length} failed` : 'all passed');

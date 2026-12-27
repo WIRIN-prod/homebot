@@ -11,9 +11,9 @@ import Costs from './costs';
 import { useWhy } from './me';
 import { CONNECTOR_PARTS, useSettingsGroups } from './settings';
 
-const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], apps: ['Apps', Workflow], connectors: ['Connectors', Plug], settings: ['Settings', Settings] };
-// Home has the chats beside it, and so does the Board until it has a list of its own
-const LIST = { home: 'chats', board: 'chats' };
+const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], apps: ['Apps', Workflow], board: ['Board', SquareKanban], connectors: ['Connectors', Plug], settings: ['Settings', Settings] };
+// Home has the chats beside it
+const LIST = { home: 'chats' };
 
 // on a phone the lists close when you go somewhere
 function Drawer({ signal }) {
@@ -31,7 +31,7 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, screen, onScreen, onLock, onSearch, onStart, onTerminal, onProject, apps }) {
+export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, screen, onScreen, onLock, onSearch, onStart, onTerminal, onProject, apps, board }) {
   const tab = LIST[section] || section;
   const noChat = useWhy('chat'), noTerminal = useWhy('terminal');
   // Connectors has its own button, so it is not a row here
@@ -74,6 +74,7 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
             {tab === 'chats' && chats}
             {tab === 'files' && files}
             {tab === 'apps' && apps}
+            {tab === 'board' && board}
             {tab === 'connectors' && <SidebarMenu>{CONNECTOR_PARTS.map(([id, title, Icon]) => row(id, title, Icon, () => onScreen(id), { isActive: screen === id, 'aria-current': screen === id ? 'page' : undefined }))}</SidebarMenu>}
             {tab === 'settings' && <>
               {settings.map(([label, rows]) => <SidebarGroup key={label} className="px-0 py-0.5">

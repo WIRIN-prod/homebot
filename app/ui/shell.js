@@ -1,6 +1,6 @@
 'use client';
 
-// The frame around everything: the side bar, the title bar's search, the two tab groups, the status bar and the address bar (?path= ?file= ?term= ?s= ?chat= ?new= ?app= ?memory=, and ?ticket= on the board). With none of them it is Home.
+// The frame around everything: the side bar, the title bar's search, the two tab groups, the status bar and the address bar (?path= ?file= ?term= ?s= ?chat= ?new= ?app= ?memory=, and ?ticket= ?view= ?bproject= on the board). With none of them it is Home.
 // Below 1000px it is the phone (./phone): ?tab= picks the tab, and the same keys (plus ?project= ?set=) are pushed screens over it.
 import ReadsNotice from './reads-notice';
 import { said } from '@/lib/said';
@@ -8,7 +8,7 @@ import { claim, lock } from '../../lib/lock';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { Asterisk, Blocks, Brain, ChevronRight, Braces, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban, Settings, Ticket, ShieldCheck, Plug, Sparkles } from 'lucide-react';
+import { Asterisk, Blocks, Brain, ChevronRight, Braces, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban, Settings, Ticket, ShieldCheck, Plug, Sparkles, Rocket, Settings2 } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -25,7 +25,7 @@ import { SessionDialog, useSessions } from './sessions';
 import { hostPath } from '../../lib/terminal/api';
 import { Notices, useAgents } from './agents';
 import SideBar from './side-bar';
-import { CONNECTORS, fitRoute, PANES, recall, remember, sectionOf } from '../../lib/section';
+import { boardAt, boardRoute, CONNECTORS, fitRoute, onBoard, PANES, recall, remember, sectionOf } from '../../lib/section';
 import { activeTabs, addTab, closeTab, groupOf, loadTabs, pruneTabs, routeOf } from '../../lib/tabs';
 import TabStrip from './tab-strip';
 import StatusBar from './status-bar';
@@ -61,8 +61,8 @@ const AppsHome = dynamic(() => import('./apps-home'), { ssr: false, loading: () 
 const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
 const parseRoute = () => { const q = new URLSearchParams(location.search);
   if (/^[tp]_/.test(q.get('s') || '')) { q.set('ticket', q.get('s')); q.delete('s'); q.set('app', TASKS); } // a ticket's notice links like a chat's
-  return { ticket: q.get('ticket') || '', path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', app: q.get('app') || '', s: q.get('s') || '', new: q.get('new') || '', memory: q.get('memory') || '', tab: q.get('tab') || '', project: q.get('project') || '', set: q.get('set') || '' }; };
-const toUrl = ({ path, file, term, chat, app, s, new: fresh, memory, tab, project, set, ticket }) => {
+  return { ticket: q.get('ticket') || '', path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', app: q.get('app') || '', s: q.get('s') || '', new: q.get('new') || '', memory: q.get('memory') || '', tab: q.get('tab') || '', project: q.get('project') || '', set: q.get('set') || '', view: q.get('view') || '', bproject: q.get('bproject') || '' }; };
+const toUrl = ({ path, file, term, chat, app, s, new: fresh, memory, tab, project, set, ticket, view, bproject }) => {
   const q = new URLSearchParams();
   if (tab) q.set('tab', tab);
   if (project) q.set('project', project);
@@ -75,9 +75,11 @@ const toUrl = ({ path, file, term, chat, app, s, new: fresh, memory, tab, projec
   if (fresh) q.set('new', fresh);
   if (memory) q.set('memory', memory);
   if (ticket) q.set('ticket', ticket);
+  if (view) q.set('view', view);
+  if (bproject) q.set('bproject', bproject);
   return q.size ? `/?${q}` : '/';
 };
-const HOME = { tab: '', path: null, file: '', term: '', s: '', chat: '', app: '', new: '', memory: '', project: '', set: '', ticket: '' };
+const HOME = { tab: '', path: null, file: '', term: '', s: '', chat: '', app: '', new: '', memory: '', project: '', set: '', ticket: '', view: '', bproject: '' };
 const TAB_ICON = { path: Folder, file: FileText, term: SquareTerminal, s: MessageSquare, chat: History, new: Plus, app: Workflow, memory: Brain };
 const baseName = (p) => p.split('/').filter(Boolean).pop() || '';
 const readPanelSize = () => { try { return Math.max(15, Math.min(85, Number(localStorage.getItem('homebot-panel-size')) || 30)); } catch { return 30; } };
@@ -92,9 +94,14 @@ function settle() {
   if (toUrl(route) !== toUrl(parseRoute())) history.replaceState(history.state, '', toUrl(route));
   return route;
 }
-// Homebot's own history entries are numbered (hbi), so a Back pressed over unsaved text can be stepped back to where it was
-let entryAt = 0;
-const entry = (step = 0) => { entryAt = (history.state?.hbi || 0) + step; return { hb: 1, hbi: entryAt }; }; // hb: an entry made here, not a cold load
+// Homebot's own history entries are numbered (hbi), so a Back pressed over unsaved text can be stepped back to where it was.
+// boardEntry: the one that last showed the Board itself, for "Back to the board". Both are kept here too, because Next
+// drops our keys from history.state soon after a Back.
+let entryAt = 0, boardEntry;
+const entry = (to, step = 0) => { entryAt += step; boardEntry = boardAt(to, entryAt, boardEntry); return { hb: 1, hbi: entryAt, boardAt: boardEntry }; }; // hb: an entry made here, not a cold load
+// the entry being left is numbered again first, or coming Back to it would find nothing
+const push = (to, url) => { history.replaceState({ ...history.state, hb: 1, hbi: entryAt, boardAt: boardEntry }, ''); history.pushState(entry(to, 1), '', url); };
+const arrived = () => { entryAt = history.state?.hbi || 0; boardEntry = history.state?.boardAt; };
 const readTalks = () => { try { return JSON.parse(localStorage.getItem('homebot-talks')) || []; } catch { return []; } };
 function useNarrow() {
   const [narrow, setNarrow] = useState(false);
@@ -115,7 +122,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const [navChildren, setNavChildren] = useState({});
   const [search, setSearch] = useState('');
   const [boardTickets, setBoardTickets] = useState([]);
-  const [newTicket, setNewTicket] = useState(false); // the palette asked for the board's New ticket form
+  const [boardProjects, setBoardProjects] = useState([]); // of the board on show, for the list beside it
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -152,13 +159,17 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     if ('path' in changes && !('file' in changes)) next.file = '';
     // where only one pane fits, opening a session puts the files away
     if (PANES.some((key) => changes[key]) && !('path' in changes) && matchMedia(NARROW).matches) { next.path = null; next.file = ''; }
-    next = fitRoute(next, matchMedia(NARROW).matches);
+    next = boardRoute(changes, fitRoute(next, matchMedia(NARROW).matches));
     // a tap right after a swipe, before the pager settles (120ms): write the tab in view first, so Back lands on it
     const shown = !replace && !('tab' in changes) ? tabInView() : null;
-    if (shown !== null && shown !== readRoute().tab) { history.replaceState({ ...history.state, ...entry() }, '', toUrl({ ...readRoute(), tab: shown })); next.tab = shown; }
-    history[replace ? 'replaceState' : 'pushState'](entry(replace ? 0 : 1), '', toUrl(next));
+    if (shown !== null && shown !== readRoute().tab) { const was = { ...readRoute(), tab: shown }; history.replaceState({ ...history.state, ...entry(was) }, '', toUrl(was)); next.tab = shown; }
+    if (replace) history.replaceState(entry(next), '', toUrl(next)); else push(next, toUrl(next));
     setRoute(next); setMoves((n) => n + 1);
   }, stay), []);
+  // where you were on the Board, without leaving it; with no such entry behind, the Board takes this one's place
+  const toBoard = useCallback(() => {
+    if (boardEntry < entryAt) history.go(boardEntry - entryAt); else navigate({ view: '', ticket: '' }, { replace: true });
+  }, [navigate]);
   // already looking at it: no extra Back step. Under the files it is not being looked at.
   const show = useCallback((key, value) => {
     const now = readRoute();
@@ -170,7 +181,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const openApp = useCallback((id) => show('app', id), [show]);
   const openPast = useCallback((id) => show('chat', id), [show]);
   const openTicket = useCallback((id) => navigate(matchMedia(NARROW).matches ? { ...HOME, tab: 'board', ticket: id } : { app: TASKS, ticket: id }), [navigate]);
-  const openAgent = useCallback((a) => { if (a.url) return mayLeave(() => { history.pushState(entry(1), '', a.url); setRoute(settle()); setMoves((n) => n + 1); }); if (/^[tp]_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
+  const openAgent = useCallback((a) => { if (a.url) return mayLeave(() => { push({}, a.url); setRoute(settle()); setMoves((n) => n + 1); }); if (/^[tp]_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
   const openSearch = () => setSearchOpen(true);
   const newChat = useCallback((where) => show('new', where || '1'), [show]);
   // a settings screen is a page of its own: it leaves what was open, and Back returns to it
@@ -181,23 +192,27 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setLook(localStorage.getItem('homebot-look') === 'graphite' ? 'graphite' : 'vscode'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     try { setTabs(loadTabs(localStorage.getItem('homebot-tabs'))); } catch { setTabs([]); }
     try { setPanel(localStorage.getItem('homebot-panel') || ''); } catch { setPanel(''); }
-    // a phone opened cold on a screen (a notification, a shared link) gets its tab under it, so Back lands there and not out of the app
+    // a phone opened cold on a screen (a notification, a shared link) gets its tab under it, so Back lands there and not out of the app.
+    // So does a screen of the Board, at both sizes: the Board is under it.
     const first = settle();
-    if (matchMedia(NARROW).matches && isPushed(first) && !history.state?.hb) {
+    arrived();
+    const under = history.state?.hb ? null
+      : matchMedia(NARROW).matches && isPushed(first) ? { ...HOME, tab: phoneTab(first) === 'projects' ? '' : phoneTab(first) }
+        : onBoard(first) && (first.view || first.ticket) ? { ...first, view: '', ticket: '' } : null;
+    if (under) {
       // Next's own state is kept, or Next reloads the page on Back to these entries
-      history.replaceState({ ...history.state, ...entry() }, '', toUrl({ ...HOME, tab: phoneTab(first) === 'projects' ? '' : phoneTab(first) }));
-      history.pushState({ ...history.state, ...entry(1) }, '', toUrl(first));
-    }
+      history.replaceState({ ...history.state, ...entry(under) }, '', toUrl(under));
+      history.pushState({ ...history.state, ...entry(first, 1) }, '', toUrl(first));
+    } else history.replaceState({ ...history.state, ...entry(first) }, '', toUrl(first)); // the entry loaded is numbered too
     setRoute(first);
     try { native()?.setVolumeScroll(localStorage.getItem('homebot-volume') !== 'off'); } catch {}
-    entryAt = history.state?.hbi || 0;
     let returned = null; // what to do once the step back to the unsaved text has landed
     const onPop = () => {
       if (returned) { const then = returned; returned = null; return then(); }
       const to = history.state?.hbi || 0;
       // Back (or Forward) already happened: return, ask, and go again only on "Leave"
       if (isUnsaved()) { const step = entryAt - to || 1; returned = () => mayLeave(() => history.go(-step)); return history.go(step); }
-      entryAt = to;
+      arrived();
       setRoute({ ...settle(), back: true }); // back: the phone slides the screen out
     };
     const size = matchMedia(NARROW);
@@ -421,7 +436,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     {group('Folder tree', <SidebarMenu>{rootEntries === null ? <><SidebarMenuSkeleton showIcon/><SidebarMenuSkeleton showIcon/></> : rootEntries.map(libraryEntry)}</SidebarMenu>)}
   </>;
   // a rail button opens its page and, with it, its list; already there, no extra Back step
-  const visit = (changes) => { if (Object.entries(changes).every(([key, value]) => readRoute()[key] === value)) setMoves((n) => n + 1); else navigate(changes); };
+  const visit = (changes, how) => { if (Object.entries(changes).every(([key, value]) => readRoute()[key] === value)) setMoves((n) => n + 1); else navigate(changes, how); };
   const away = { path: null, file: '' };
   const rail = {
     home: () => visit(HOME),
@@ -430,12 +445,22 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     // the folder last open, beside the chat if there is one
     files: () => { if (sectionOf(readRoute()) === 'files') return setMoves((n) => n + 1); let folder = ''; try { folder = localStorage.getItem('homebot-folder') || ''; } catch {} navigate({ path: folder, app: '' }); },
     apps: () => visit({ ...away, app: APPS }),
-    board: () => visit({ ...away, app: TASKS, ticket: '' }),
+    board: () => visit({ ...away, app: TASKS, ticket: '', view: '' }),
     connectors: () => visit({ ...HOME, set: 'connectors' }),
     settings: () => visit({ ...HOME, set: firstSettings }),
   };
   // the desktop's settings page; ?tab=settings (a phone's list) shows the first screen
   const screenId = !side && !showFiles && route.set !== 'history' ? route.set || (route.tab === 'settings' ? firstSettings : '') : '';
+  // the list beside the Board: its screens, and the projects to filter it by
+  const boardView = route.ticket.startsWith('p_') ? 'pipelines' : route.ticket || route.view === 'new' ? 'board' : route.view || 'board';
+  const filtered = boardProjects.some(([id]) => id === route.bproject) ? route.bproject : '';
+  const filterBoard = (bproject) => { const now = readRoute(); visit({ view: '', ticket: '', bproject }, { replace: !now.view && !now.ticket }); };
+  const boardRow = (key, label, Icon, active, onClick) => <SidebarMenuItem key={key}><SidebarMenuButton className="pl-3" isActive={active} aria-current={active ? 'page' : undefined} onClick={onClick}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
+  const boardList = <>
+    <SidebarMenu>{[['board', 'Board', SquareKanban], ['workflows', 'Workflows', Workflow], ['pipelines', 'Pipelines', Rocket], ['settings', 'Board settings', Settings2]]
+      .map(([id, label, Icon]) => boardRow(id, label, Icon, boardView === id, () => visit({ view: id === 'board' ? '' : id, ticket: '' })))}</SidebarMenu>
+    {group('Projects', <SidebarMenu aria-label="Filter by project">{[['', 'All projects'], ...boardProjects].map(([id, label]) => boardRow(id, label, Folder, filtered === id, () => filterBoard(id)))}</SidebarMenu>, true)}
+  </>;
   async function answer(session, askId, decision) {
     try { await agentApi(`chats/${session.chat}/answer`, { askId, decision }); await workspace.refresh(); return true; }
     catch (e) { showToast(e.message); workspace.refresh(); return false; }
@@ -478,7 +503,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     if (sessions[0]) setPanel(sessions[0].name); else setDialog({ type: 'new', ...newHere(), panel: true });
   };
   panelKey.current = togglePanel;
-  const commands = [['New chat', Plus, () => newChat()], ['New ticket', Ticket, () => { navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS }); setNewTicket(true); }], ['Open board', SquareKanban, () => navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS })], ['Open settings', Settings, () => (narrow ? navigate({ ...HOME, tab: 'settings' }) : rail.settings())], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel, 'Ctrl `']]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
+  const commands = [['New chat', Plus, () => newChat()], ['New ticket', Ticket, () => navigate(narrow ? { ...HOME, tab: 'board', view: 'new', bproject: readRoute().bproject } : { app: TASKS, view: 'new' })], ['Open board', SquareKanban, () => navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS })], ['Open settings', Settings, () => (narrow ? navigate({ ...HOME, tab: 'settings' }) : rail.settings())], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel, 'Ctrl `']]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
     ['Past chats', History, () => navigate({ ...HOME, set: 'history' })], ['Show memory', Brain, showMemory], ['Connectors', Plug, () => openSettings('connectors')], ['Skills', Sparkles, () => openSettings('skills')], ['Plugins', Blocks, () => openSettings('plugins')], ...(admin.length ? [['Admin', ShieldCheck, () => openSettings(admin[0])]] : []), ['Toggle theme', SunMoon, toggleTheme], ...(narrow ? [['All files', Folder, () => navigate({ path: '' })]] : [])].filter(([label]) => !words || label.toLowerCase().includes(words));
 
   const chatList = <ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
@@ -491,7 +516,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const filesPane = <Files space={space} switcher path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
             nav={narrow ? paneNav : navFor} actions={here} onClose={side ? () => navigate({ path: null, file: '' }) : null}/>;
   const sideKey = fresh ? 'new' : term ? `term:${term}` : sid || past ? `chat:${sid || past}` : appId ? `app:${appId}` : `memory:${route?.memory}`;
-  const boardProps = { newTicket, onNewTicket: () => setNewTicket(false), projects, onSession: openChat, onAnswer: answer, ticket: route.ticket, onTicket: (id) => navigate({ ticket: id }), refresh: workspace.refresh,
+  const boardProps = { projects, loaded: workspace.loaded, onSession: openChat, onAnswer: answer, ticket: route.ticket, onTicket: (id, how) => navigate({ ticket: id }, how), view: route.view, onView: (view) => visit({ view, ticket: '' }), onBoard: toBoard, bproject: route.bproject, onProject: (bproject) => navigate({ bproject }, { replace: true }), onProjects: setBoardProjects, refresh: workspace.refresh,
     drawChat: (id, hello = 'Say what this workflow should do or what to change. You see each change on the graph, and nothing counts until you save it.') => { const s = workspace.all.find((x) => x.id === id); return s && <ChatPane key={id} side session={s} hello={hello} onCustomize={openSettings} hostRoot={hostRoot} home={home} refresh={workspace.refresh}/>; } };
   const askAgent = (text) => { setShared({ messages: [text] }); newChat(); };
   // New app: the chat is made and told at once, so the agent starts without another click
@@ -517,7 +542,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
             onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}
           {appId===APPS&&appsHome({ nav: paneNav })}
           {appId===OVERVIEW&&<AppsDashboard apps={appsData.apps} onOpen={openApp} nav={paneNav}/>}
-          {appId===TASKS&&<TasksPane nav={paneNav} {...boardProps}/>}
+          {appId===TASKS&&<TasksPane nav={paneNav} beside={!narrow && section === 'board'} {...boardProps}/>}
           {appId.startsWith('_')&&appId!==APPS&&appId!==OVERVIEW&&appId!==TASKS&&<PrefectView id={appId} onOpen={openApp} nav={paneNav}/>}
           {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={askAgent} onReload={appsData.reload} onOpenChat={openPast} nav={paneNav} onClose={()=>navigate({app:''},{replace:true})}/>}
           {route?.memory&&<MemoryPane key={route.memory} cwd={route.memory} nav={paneNav}/>}
@@ -552,7 +577,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={<>{chatList}{pastChats}</>}
       files={filesList}
-      apps={appList}/>
+      apps={appList}
+      board={boardList}/>
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
       <div className="title-bar flex h-(--tabs) shrink-0 items-center justify-center border-b bg-sidebar px-2">

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fitRoute, recall, remember, sectionOf } from '../lib/section.js';
+import { boardAt, boardRoute, fitRoute, recall, remember, sectionOf } from '../lib/section.js';
 
-const at = (r) => ({ path: null, file: '', term: '', s: '', chat: '', app: '', new: '', memory: '', tab: '', project: '', set: '', ticket: '', ...r });
+const at = (r) => ({ path: null, file: '', term: '', s: '', chat: '', app: '', new: '', memory: '', tab: '', project: '', set: '', ticket: '', view: '', bproject: '', ...r });
 
 test('the address names one section', () => {
   for (const [route, section] of [[{}, 'home'], [{ tab: 'overview' }, 'home'], [{ path: '' }, 'files'], [{ file: 'a.md' }, 'files'], [{ path: 'x', s: 'c1' }, 'files'], [{ file: 'a.md', app: '_tasks' }, 'files'],
@@ -49,4 +49,31 @@ test('the old names of the pop-up’s tabs lead to their settings screens', () =
     assert.equal(fitRoute(at({ set: 'security' }), narrow).set, 'security');
     assert.equal(sectionOf(fitRoute(at({ set: 'mcp' }), narrow)), 'connectors');
   }
+});
+
+test('a Board screen and its project stay on the Board, and go when you leave it', () => {
+  const on = { app: '_tasks', bproject: 'notes' };
+  assert.deepEqual(boardRoute({ view: 'workflows' }, at({ ...on, view: 'workflows', ticket: 't_1' })), at({ ...on, view: 'workflows' }), 'a screen leaves the ticket');
+  assert.deepEqual(boardRoute({ ticket: 't_1' }, at({ ...on, view: 'new', ticket: 't_1' })), at({ ...on, ticket: 't_1' }), 'a ticket clears the screen and keeps the project');
+  assert.deepEqual(boardRoute({ app: 'weather' }, at({ app: 'weather', view: 'new', bproject: 'notes' })), at({ app: 'weather' }));
+  assert.deepEqual(boardRoute({ s: 'c1' }, at({ s: 'c1', view: 'new', bproject: 'notes' })), at({ s: 'c1' }));
+  assert.deepEqual(boardRoute({ tab: 'apps' }, at({ tab: 'apps', bproject: 'notes' })), at({ tab: 'apps' }));
+  assert.equal(boardRoute({ s: 'c1' }, at({ tab: 'board', s: 'c1', bproject: 'notes' })).bproject, 'notes', 'a chat pushed over the phone’s board');
+});
+
+test('the address keeps only a Board screen there is, and never one beside a ticket', () => {
+  for (const narrow of [true, false]) {
+    assert.equal(fitRoute(at({ tab: 'board', view: 'pipelines' }), narrow).view, 'pipelines');
+    assert.equal(fitRoute(at({ tab: 'board', view: 'nonsense' }), narrow).view, '');
+    assert.equal(fitRoute(at({ tab: 'board', view: 'new', ticket: 't_1' }), narrow).view, '');
+  }
+});
+
+test('“Back to the board” knows the last entry that showed the Board itself', () => {
+  const board = at({ app: '_tasks' });
+  assert.equal(boardAt(board, 3, undefined), 3);
+  assert.equal(boardAt({ ...board, view: 'workflows' }, 4, 3), 3);
+  assert.equal(boardAt({ ...board, ticket: 't_1' }, 5, 3), 3);
+  assert.equal(boardAt(at({ tab: 'board' }), 6, 3), 6);
+  assert.equal(boardAt(at({ s: 'c1' }), 4, 3), undefined, 'left the Board');
 });

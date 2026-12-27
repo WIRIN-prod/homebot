@@ -587,6 +587,36 @@ await check('Apps tab opens an app as a pushed screen', async () => {
   } finally { await c.close(); }
 });
 
+await check('every Board screen works by link, reload and Back, and Back stays on the Board', async () => {
+  const [c, p] = await cold();
+  const search = (q) => p.waitForFunction((want) => location.search === want, q);
+  const board = p.locator('.phone-pager section[aria-label=Board]').first();
+  try {
+    for (const [view, shown] of [['workflows', () => board.locator('.workflow-graph').first()], ['pipelines', () => board.locator('.pipelines')], ['settings', () => board.getByText('Story point scale')], ['new', () => board.getByLabel('Title')]]) {
+      await p.goto(`${BASE}/?tab=board&view=${view}`);
+      await shown().waitFor(); await p.reload(); await shown().waitFor();
+      await p.goBack(); await search('?tab=board');
+    }
+    await p.goto(`${BASE}/?app=_tasks&view=settings`); // the desktop's link
+    await search('?tab=board&view=settings');
+    await board.getByRole('button', { name: 'Back to the board' }).tap(); await search('?tab=board');
+    await board.getByRole('button', { name: 'Workflows' }).tap(); await search('?tab=board&view=workflows');
+    await p.goBack(); await search('?tab=board');
+    await board.getByRole('combobox', { name: 'Project' }).tap();
+    await p.getByRole('option', { name: 'Pocket', exact: true }).tap();
+    await search('?tab=board&bproject=pocket');
+    await board.getByRole('button', { name: 'New ticket' }).first().tap();
+    await board.getByLabel('Title').fill('From the phone');
+    await board.getByRole('button', { name: 'Keep for later' }).tap();
+    await board.getByRole('heading', { name: 'From the phone' }).waitFor();
+    await p.goBack(); await search('?tab=board&bproject=pocket');
+    await bar(p).getByRole('button', { name: 'Apps' }).tap(); await search('?tab=apps');
+  } finally {
+    await c.close();
+    for (const t of (await post('/agents/api/tasks', undefined, 'GET')).tasks || []) if (t.title === 'From the phone') await post(`/agents/api/tasks/${t.id}/remove`, {});
+  }
+});
+
 for (const s of (await post('/agents/api/workspace', undefined, 'GET')).sessions || []) await post(`/agents/api/sessions/${s.id}/close`, {});
 await post('/tmux/api/sessions/phterm', null, 'DELETE');
 await browser.close();
