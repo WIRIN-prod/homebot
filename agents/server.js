@@ -867,6 +867,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     send(res, 200, { build: p?.cwd && p.build ? await placeFor(who, mine, p.cwd).latestBuild(p.cwd, p.build) : null });
   });
   get('/api/workspace', 'see', async ({ res, me }) => { // the chats of a ticket's run come apart from yours
+    await workspace.noticesFiled(); // a notice not written yet would be hidden
     const mine = await me(), w = workspace.view();
     const open = w.sessions.filter((s) => mine.seeChat(s.chat, s)).map((s) => shown(mine, s));
     send(res, 200, { ...w, projects: w.projects.filter(mine.seeProject), schedules: w.schedules.filter(mine.seeSchedule), ready: ready(), sessions: open.filter((s) => !boardOnly(s)), steps: open.filter(boardOnly), tickets: boardFor(mine), notices: notices.list().filter(mine.seeNotice),
@@ -877,6 +878,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   });
   get('/api/notices', 'see', async ({ res, url, me }) => { // the Android app asks by itself while its page is closed or asleep
     const after = url.searchParams.get('after');
+    await workspace.noticesFiled();
     const board = boardFor(await me()), mine = await me(); // the board first: looking at it is what adds its notices
     const agents = [...board, ...workspace.view().sessions.filter((s) => mine.seeChat(s.chat, s))].map((x) => ({ key: x.id, state: x.state === 'needs' ? 'blocked' : x.state }));
     send(res, 200, forApp({ after: after === null ? null : Number(after), off: (url.searchParams.get('off') || '').split(',') }, notices.list().filter(mine.seeNotice), agents));
