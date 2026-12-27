@@ -691,7 +691,7 @@ Enter these under **Pipelines** for the project whose folder Homebot runs from (
 | Step | Command |
 |---|---|
 | Web app tests | `npm install --no-audit --no-fund --no-package-lock && npm test` |
-| Agent tests | `cd agents && npm ci && npm test` |
+| Agent tests | `cd agents && npm ci && ../test/agent-tests.sh` (with a database of its own, removed afterwards) |
 | Web image | `docker build -t homebot-check . && docker image rm homebot-check` |
 
 **Deploy (after your OK)**, in this order:
@@ -701,19 +701,21 @@ Enter these under **Pipelines** for the project whose folder Homebot runs from (
 | Web app and Caddy | `docker compose up -d --build --remove-orphans` | off |
 | Agent packages | `cd agents && { [ node_modules/.package-lock.json -nt package-lock.json ] \|\| npm ci; }` (installs only when the lock file changed) | off |
 | Workspace manager | `systemctl --user restart homebot-workspaces` | off |
+| Terminal server | `cd tmuxlab && { [ node_modules/.package-lock.json -nt package-lock.json ] \|\| npm ci; } && systemctl --user restart tmuxlab` | off |
 | Agent service | `systemctl --user restart homebot-agents` | **on**, and always the last step |
 
-Optional, as their own steps before the agent service:
+Optional, as its own step before the agent service:
 
 - **Android app:** `android/build.sh`. It puts the new APK in `dist/`, where Homebot offers it.
-- **Terminal server:** `cd tmuxlab && { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci; } && systemctl --user restart tmuxlab`. Open terminals lose their connection for a moment and reconnect by themselves. tmux sessions and what runs in them keep going, as long as the unit has `KillMode=process`.
+
+Restarting the terminal server cuts open terminals off for a moment, and they reconnect by themselves. tmux sessions and what runs in them keep going, as long as the unit has `KillMode=process`.
 
 The Prefect stack (`prefect/docker-compose.yml`) is not in these steps: restarting it would end the run that is deploying. After a change to it, restart it yourself.
 
 **These steps need the server itself** (Docker and `systemctl`), so they work in the [host workspace](#the-host-workspace). They cannot run in a workspace, and the Pipelines screen says so under each. Keep the host workspace to keep this pipeline, or remove its deploy steps and run those commands on the server yourself after a merge, from the project's folder:
 
 ```bash
-git pull --ff-only && docker compose up -d --build --remove-orphans && (cd agents && npm ci) && systemctl --user restart homebot-workspaces homebot-agents
+git pull --ff-only && docker compose up -d --build --remove-orphans && (cd agents && npm ci) && (cd tmuxlab && npm ci) && systemctl --user restart homebot-workspaces && systemctl --user restart tmuxlab && systemctl --user restart homebot-agents
 ```
 
 ### With workspaces
@@ -909,7 +911,8 @@ The development server serves the pages only: files are read by the agent servic
 Tests:
 
 ```sh
-npm test                      # and in agents/; give agents/ a throwaway Postgres in TEST_DATABASE_URL, or its database tests are skipped
+npm test                      # the web app
+test/agent-tests.sh           # agents/, with a throwaway Postgres in Docker (without one, its database tests are skipped)
 CHROME_PATH=… test/all.sh     # everything, twice, each time from a clean stage that is taken down again
 test/stage.sh up && test/stage.sh company   # one company from its first account to a removal, on a phone and a desktop
 test/stage.sh up && test/stage.sh upgrade   # a one-person Homebot made by `UPGRADE_FROM` (main), upgraded, compared and taken back
