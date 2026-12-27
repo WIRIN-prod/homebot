@@ -44,7 +44,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 90
     await open();
     await screen.locator('.costs').waitFor();
     assert.equal(at(), 'costs');
-    assert.equal(await page.getByRole('dialog').count(), 0);
+    await page.getByRole('dialog').waitFor({ state: 'detached' }); // a phone's usage sheet closes on the way
     await page.goBack();
     await screen.waitFor({ state: 'detached' });
     await page.goForward();
