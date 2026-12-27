@@ -712,7 +712,7 @@ Restarting the terminal server cuts open terminals off for a moment, and they re
 
 The Prefect stack (`prefect/docker-compose.yml`) is not in these steps: restarting it would end the run that is deploying. After a change to it, restart it yourself.
 
-**These steps need the server itself** (Docker and `systemctl`). Without workspaces, or in the [host workspace](#the-host-workspace), that is where they run. A workspace has neither, so to keep this pipeline after [moving into one](#moving-into-a-workspace), name its project on the server:
+**These steps need the server itself** (Docker and `systemctl`). Without workspaces, or in the [host workspace](#the-host-workspace), that is where they run. A workspace has neither, so to keep this pipeline, its project is named on the server. [`agents/upgrade.js move`](#moving-into-a-workspace) does that; by hand:
 
 1. Read its steps under **Pipelines**: they are what will run on the server.
 2. Add `HOMEBOT_SERVER_PIPELINE=<project id>` to `~/.config/homebot/agents.env`. The id is in the pipeline screen's request (`/api/pipelines?project=<id>`), and `docker exec homebot-db psql -U homebot -d homebot -tAc "select body->>'project', body->'steps' from pipelines where body ? 'project'"` lists the ids with their steps.
@@ -840,19 +840,39 @@ If your Homebot was in use before accounts, the update keeps the **host workspac
 
 ### Moving into a workspace
 
-To invite people, move your own work into a workspace. Do it when no chat, ticket or pipeline is running, with the workspace manager running and the agent service stopped:
+To invite people, move your own work into a workspace. It is one command, run over SSH in the folder Homebot runs from, with that folder's `main` up to date:
 
 ```sh
 cd ~/homebot-library
-node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js      # what it would do, and the space it needs
+node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js move
+```
+
+**It checks first, and changes nothing if something is in the way:** gVisor is a Docker runtime (or `HOMEBOT_WORKSPACE_RUNTIME=runc` is in `agents.env` on purpose), there is room, you are the only person, Homebot is healthy, no ticket or pipeline run is unfinished, your services keep running after you sign out (`loginctl enable-linger`), and exactly one private project has the folder Homebot runs from (its [pipeline](#a-pipeline-for-homebot-itself) stays on the server). It lists what will not carry over.
+
+**Then it goes on by itself**, as a `systemd --user` job of its own, so a lost SSH connection does not stop it. It waits for working chats, stops the agent service, backs up, copies, switches the host workspace off, adds `HOMEBOT_SERVER_PIPELINE=<that project>` to `agents.env`, starts the service and checks it: ready, the web app, the counts of projects, chats and tickets, a command in the workspace, and the setting. If anything fails after the stop, it goes back by itself.
+
+**Read the log** it names (`~/.config/homebot/move-….log`) with `tail -f`. The last line starts with `RESULT:` and says whether Homebot moved, is back as it was, or needs you. No `RESULT:` line and `systemctl --user status homebot-move` finding nothing means the job was cut off (a restart of the server, say): run the command again.
+
+**By hand, afterwards:**
+
+1. In a workspace terminal, `gh auth login`.
+2. Under **Account → Agent accounts**, connect your agent accounts if a chat asks: the copied sign-ins are not always accepted from a new place.
+3. In a workspace terminal, `npm ci` in each project that needs its `node_modules`.
+
+**What it does:** the backup (the database, `~/.config/homebot`, `.env` and the version in use) is in `~/.config/homebot/backups/`. It copies your project folders, Claude, Codex and OpenCode sign-ins, chats, memory, skills, settings and uploads into your workspace and checks that every file arrived. Nothing on the server is changed or removed, but the one line in `agents.env`. It does not copy `node_modules`, SSH keys, the GitHub CLI's sign-in or programs installed on the server, and other projects' pipeline steps that use Docker or `systemctl` cannot run afterwards.
+
+**The way back,** by hand:
+
+```sh
+cd ~/homebot-library
 systemctl --user stop homebot-agents
-node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js run
+node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js back
 systemctl --user start homebot-agents
 ```
 
-`run` backs up the database, `~/.config/homebot`, `.env` and the version in use to `~/.config/homebot/backups/`, copies your project folders, Claude, Codex and OpenCode sign-ins, chats, memory, skills, settings and uploads into your workspace, checks that every file arrived, and switches the host workspace off. Nothing on the server is changed or removed. If it is interrupted, run it again. It does not copy `node_modules`, SSH keys, the GitHub CLI's sign-in or programs installed on the server, and pipeline steps that use Docker or `systemctl` cannot run afterwards, except those of the project named as [Homebot's own pipeline](#a-pipeline-for-homebot-itself) (`HOMEBOT_SERVER_PIPELINE`); the command lists what it leaves.
+It also takes out the line `move` added. It only works while you are the only person. If others have had accounts, it first lists the commands and messages that would now run on the server; read them, then run it again with `--commands-read`. Starting with `HOMEBOT_WORKSPACES=on`, or a second account, also switches the host workspace off for good: `back` is what switches it on again. What you did in the workspace meanwhile stays in the workspace. Moving again copies the server's files over once more; project folders the workspace already had are set aside under `before-upgrade-…` there, and the whole workspace is in the backup.
 
-**Back:** stop the agent service, run `agents/upgrade.js back` the same way, and start it. It only works while you are the only person. If others have had accounts, it first lists the commands and messages that would now run on the server; read them, then run it again with `--commands-read`. Starting with `HOMEBOT_WORKSPACES=on`, or a second account, also switches the host workspace off for good: `back` is what switches it on again. What you did in the workspace meanwhile stays in the workspace. Running `run` again copies the server's files over once more; project folders the workspace already had are set aside under `before-upgrade-…` there, and the whole workspace is in the backup.
+The steps can still be run one by one: `agents/upgrade.js` (what it would do), then with the agent service stopped `agents/upgrade.js run` or `back`. `run` does not add the pipeline setting.
 
 ## Export, deletion and retention
 

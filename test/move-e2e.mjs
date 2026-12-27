@@ -173,7 +173,7 @@ try {
   assert.match(await terminal(moved, 'after'), /^in-a-workspace/m);
   step('a terminal is in the workspace');
   assert.match(await api('shell', { cwd: moved, command: 'echo written-after > note.md; cat note.md' }).then((r) => r.output), /written-after/);
-  assert.match(JSON.stringify(await api(`file?path=${encodeURIComponent(`${moved}/note.md`)}`).catch(() => api('shell', { cwd: moved, command: 'cat note.md' }))), /written-after/);
+  assert.match(JSON.stringify(await api(`files?cwd=${encodeURIComponent(moved)}&q=note`)), /note\.md/);
   assert.ok(!fs.existsSync(`${INSTALL}/note.md`), 'the server’s copy is left alone');
   step('a file is written and read in the workspace');
 
