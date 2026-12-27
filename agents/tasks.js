@@ -1212,6 +1212,13 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     },
     // whose a ticket is (`by`, who made it) and whose its run is (`startedBy`, who last set it going)
     startedBy(id, user) { get(id).startedBy = user; save(); },
+    // `act` runs as theirs, since it may set the run going; refused, the run is whose it was
+    async driving(id, user, act) {
+      const t = get(id), was = t.startedBy;
+      api.startedBy(id, user);
+      try { return await act(); }
+      catch (e) { if (t.startedBy === user) { t.startedBy = was; save(); } throw e; }
+    },
     // a person's own workspace is theirs alone: nobody else drives what runs there. A team project's is its builders'
     mayDrive(id, user) {
       const t = get(id);

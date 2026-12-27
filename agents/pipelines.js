@@ -31,7 +31,7 @@ export function checkSteps(steps) {
   return [...clean.filter((s) => s.group === 'check'), ...clean.filter((s) => s.group === 'deploy')];
 }
 
-// busy: the names of what a restart of Homebot would stop now
+// busy: what a restart of Homebot would stop now, each { chat, name }. A name is told only to who may see that chat.
 export function createPipelines({ projects, apps, busy: working = () => [], notify = null, notices = null, now = Date.now, detached,
   // server.project (HOMEBOT_SERVER_PIPELINE): the one project whose pipeline stays on this server, in server.dir, with workspaces too
   server = {}, file = path.join(os.homedir(), '.config', 'homebot', 'pipelines.json'), initial = null, keep = null, homebot = askUrl(), key = process.env.ASK_KEY || '' }) {
@@ -173,11 +173,21 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
   }
 
   const restartLeft = (run) => run.steps.some((s) => s.restarts && s.group === 'deploy' && s.state !== 'done');
-  const quietLine = (names) => `Waiting for quiet: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}.`;
+  const unseen = () => false; // nobody looking: counted only, which is what is kept and what Prefect is told
+  const chatsText = (n, what = '') => `${n} ${what}chat${n === 1 ? '' : 's'}`;
+  const seenOf = (all, see) => all.filter((w) => see(w.chat)).map((w) => w.name);
+  function quietLine(all, see = unseen) {
+    const names = seenOf(all, see).slice(0, 5), more = all.length - names.length;
+    return `Waiting for quiet: ${names.length ? `${names.join(', ')}${more ? ` and ${more} more` : ''}` : chatsText(all.length)}.`;
+  }
+  function listed(all, see = unseen) {
+    const names = seenOf(all, see), more = all.length - names.length;
+    return more ? [...names, chatsText(more, 'other ')] : names;
+  }
   const holding = new Set(); // runs on their way from quiet to deploying
   // your OK is given, but a restart now would stop work: no Prefect run is held until there is none
-  function hold(run, names) {
-    const line = quietLine(names);
+  function hold(run, all) {
+    const line = quietLine(all);
     if (run.state === 'quiet' && run.line === line) return;
     Object.assign(run, { state: 'quiet', line, prefect: '' });
     save();
@@ -281,7 +291,10 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     catch (e) { return [`The worktrees could not be checked: ${e.message}`]; }
   }
 
-  const slim = ({ dir, runId, okBy, user, ...r }) => ({ ...r, steps: r.steps.map(({ command, ...s }) => s) });
+  const slim = ({ dir, runId, okBy, user, ...r }, see) => {
+    const all = see && r.state === 'quiet' ? working() : [];
+    return { ...r, ...(all.length ? { line: quietLine(all, see) } : {}), steps: r.steps.map(({ command, ...s }) => s) };
+  };
   // a replaced run is contained in the next newer one that was not itself replaced
   const nextOf = (run) => (run.state === 'replaced' ? of(run.project).slice(0, of(run.project).indexOf(run)).findLast((r) => r.state !== 'replaced') : undefined);
   // the pull requests in this run that no earlier deploy had
@@ -317,9 +330,9 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
     // with accounts: fn(user, project) says whether they may still approve a deploy there
     guard(fn, record) { approves = fn; records = record; }, // record(run) throws when the deploy cannot be written down
     runIn(fn) { placeFor = fn; }, // with workspaces: fn(project, user) is the workspace that project's runs are in
-    view: (projectId = '') => (projectId
-      ? { steps: state.pipelines[projectId] || [], runs: of(projectId).map(slim), ...(onServer(projectId) ? { server: true } : placeFor ? { workspaces: true } : {}) }
-      : { pipelines: state.pipelines, runs: state.runs.map(slim) }),
+    view: (projectId = '', see = unseen) => (projectId
+      ? { steps: state.pipelines[projectId] || [], runs: of(projectId).map((r) => slim(r, see)), ...(onServer(projectId) ? { server: true } : placeFor ? { workspaces: true } : {}) }
+      : { pipelines: state.pipelines, runs: state.runs.map((r) => slim(r, see)) }),
     onServer,
     savePipeline(projectId, steps) {
       if (!project(projectId)) throw fail(404, 'No such project.');
@@ -424,15 +437,15 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       return slim(run);
     },
     // step: the one whose log is open, sent long; the others send their end. ok: also what the OK dialog shows
-    async detail(id, { step = '', ok = true } = {}) {
+    async detail(id, { step = '', ok = true, see = unseen } = {}) {
       const run = get(id);
       for (const s of run.steps) await settle(run, s).catch((e) => console.error(e.message));
       const next = nextOf(run);
-      return { ...slim(run), label: project(run.project)?.label || run.project,
+      return { ...slim(run, see), label: project(run.project)?.label || run.project,
         next: next && { id: next.id, ticket: next.ticket, n: next.n, title: next.title },
         // shortcut: the end of a log only (200,000 characters); the whole file is in the run's folder
         steps: await Promise.all(run.steps.map(async ({ command, ...s }) => ({ ...s, log: s.state === 'waiting' ? '' : await tail(run, s, s.id === step ? 200_000 : 4000) }))),
-        ...(ok && run.state === 'waiting' ? { restarts: restartLeft(run), working: restartLeft(run) ? working() : [], warnings: await warnings(run), prs: contained(run), deploy: run.steps.filter((s) => s.group === 'deploy').map(({ name, command }) => ({ name, command })) } : { warnings: [] }) };
+        ...(ok && run.state === 'waiting' ? { restarts: restartLeft(run), working: restartLeft(run) ? listed(working(), see) : [], warnings: await warnings(run), prs: contained(run), deploy: run.steps.filter((s) => s.group === 'deploy').map(({ name, command }) => ({ name, command })) } : { warnings: [] }) };
     },
     // the newest run of each ticket, for its card
     byTicket: () => Object.fromEntries([...state.runs].reverse().filter((r) => r.ticket).map((r) => [r.ticket, { id: r.id, state: r.state }])),

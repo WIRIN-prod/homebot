@@ -117,6 +117,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
   let line = null; // queue
   let check = (sc, ms) => runTests(sc.check, sc.cwd, { ms }); // a schedule's check command; with accounts the server says where
   const get = (id) => { const s = state.sessions.find((x) => x.id === id); if (!s) throw fail(404, 'That session is closed.'); return s; };
+  // a team chat is written in by more than its starter: what waited is asked again about whoever wrote it, as they stand now
+  const writer = async (s, by) => { if (by && by !== (s.by || first)) await permit?.({ by, project: s.project, into: s.chat, ticket: s.ticket }); };
   const projectId = (id) => { if (id && !state.projects.some((p) => p.id === id)) throw fail(400, 'No such project.'); return id || ''; };
   let usable = null; // placing
   // the project a chat is in: the one kept for it, else the deepest one over its folder that its owner may use
@@ -208,7 +210,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       if (until) return schedule(s, until + 60_000);
       release = line ? line.claim({ ...jobOf(s), first: false, start: () => carryOn(s, false) }) : () => {};
       if (!release) { s.resume = { at: now() + 30_000 }; return save(); } // waits in line, and survives a restart
-      try { await permit?.(s); } catch (e) {
+      try { await permit?.(s); await writer(s, hub.senderOf?.(s.chat)); } catch (e) {
         if (e.status !== 403) throw e;
         hub.note(s.chat, e.message);
         return save();
@@ -313,7 +315,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
     // with accounts: fn({ by, project, mode }) throws when that person may not have an agent work there
     guard(fn) {
       permit = fn;
-      hub.before?.(async (chat) => { const s = api.sessionOf(chat); if (s) await fn(s); });
+      hub.before?.(async (chat, by) => { const s = api.sessionOf(chat); if (s) { await fn(s); await writer(s, by); } });
     },
     personKey,
     setFirst: (user) => { first = user || ''; },
@@ -370,7 +372,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       save(); keepOwner(s);
     },
     sessionOf: (chat) => (chat ? state.sessions.find((s) => s.chat === chat) : undefined),
-    chatOwner: (chat) => api.sessionOf(chat) || chats.get(chat) || {},
+    // an open session does not say which team workspace its chat runs in: the chat's own record does
+    chatOwner: (chat) => { const s = api.sessionOf(chat), work = chats.get(chat)?.work; return s ? (work ? { ...s, work } : s) : chats.get(chat) || {}; },
     stored: (chat) => recorded.has(chat),
     saved: async () => { if (tables && !tables.holds?.('workspace.json')) save(); await recording; await tables?.saved(); }, // only what changed is written
     // the same, but only for whose things are: what a permission check waits for
@@ -512,6 +515,7 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       const s = get(id);
       // whoever the chat is, as they stand now: a step, a schedule or an answer starts nothing they may not
       if (permit) await permit({ by: s.by, project: s.project, mode: mode || s.mode });
+      await writer(s, by);
       if (!there(s.cwd)) throw fail(409, `The folder this chat worked in is gone (${s.cwd}), so it can be read but not continued. A sub-ticket’s folder goes once its work is on the ticket’s branch.`);
       if (busy.has(id)) throw fail(409, 'It is still starting.');
       if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); if (s.chat) hub.setMode?.(s.chat, mode); }

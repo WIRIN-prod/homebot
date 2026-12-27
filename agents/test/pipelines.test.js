@@ -278,7 +278,7 @@ const RESTARTING = [STEPS[0], STEPS[1], { id: 'restart', name: 'Restart', comman
 const restarted = (w) => fs.existsSync(path.join(w.at, 'restarted'));
 async function approved(steps = RESTARTING) {
   const working = [];
-  const w = world({ steps, busy: () => working });
+  const w = world({ steps, busy: () => working.map((name) => ({ chat: name, name })) });
   w.merge('one');
   w.p.merged(info());
   const id = await check(w.p);
@@ -289,12 +289,13 @@ async function approved(steps = RESTARTING) {
 test('a restarting deploy waits for quiet, holds no Prefect run, and then starts by itself', async () => {
   const w = await approved();
   w.working.push('Chat about lunch', '#8 Search · Implement');
-  const shown = await w.p.detail(w.id);
+  const see = () => true;
+  const shown = await w.p.detail(w.id, { see });
   assert.deepEqual([shown.restarts, shown.working], [true, ['Chat about lunch', '#8 Search · Implement']]);
   await w.p.ok(w.id); // no choice made: the safe one
   await w.p.quiet();
   assert.equal(runOf(w.p).state, 'quiet');
-  assert.match(runOf(w.p).line, /Chat about lunch, #8 Search · Implement/);
+  assert.match(w.p.view('p', see).runs[0].line, /Chat about lunch, #8 Search · Implement/);
   assert.equal(w.runs.length, 1, 'Prefect was not asked');
   assert.throws(() => w.p.again(w.id), /not over/);
   w.working.length = 0;
@@ -305,6 +306,18 @@ test('a restarting deploy waits for quiet, holds no Prefect run, and then starts
   const done = await state(w.p, 'deployed');
   assert.ok(restarted(w));
   assert.match(done.line, new RegExp(`folder is on the deployed commit ${done.sha.slice(0, 7)}`));
+});
+
+test('the deploy dialog and the wait line name only chats the person looking may see, and count the rest', async () => {
+  const w = await approved();
+  w.working.push('Mine', 'Ann’s secret plan', 'Bob’s');
+  const see = (chat) => chat === 'Mine';
+  assert.deepEqual((await w.p.detail(w.id, { see })).working, ['Mine', '2 other chats']);
+  await w.p.ok(w.id);
+  await w.p.quiet();
+  assert.equal(w.p.view('p', see).runs[0].line, 'Waiting for quiet: Mine and 2 more.');
+  assert.equal((await w.p.detail(w.id, { see })).line, 'Waiting for quiet: Mine and 2 more.');
+  assert.equal(runOf(w.p).line, 'Waiting for quiet: 3 chats.', 'without someone looking, none is named: what is kept and what Prefect is told');
 });
 
 test('a chat that starts in between stops the restart until it is quiet again', async () => {

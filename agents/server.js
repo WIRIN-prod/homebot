@@ -336,6 +336,8 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     }
     return { list, projects };
   };
+  // whose working chats may be named to this person: those a list would show them by name
+  const names = (me) => (chat) => !!chat && me.seeChat(chat) && (me.writeChat(chat) || !me.byRank(chat));
   const boardFor = (me) => { const { list, projects } = boardNews(); return list.filter((t) => me.seeWork(projects.get(t.id))); };
 
   // a ticket or a run as this person may act on it: not theirs to see is the same as not there
@@ -1144,14 +1146,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const onServer = async (mine, project) => { if (pipelines.onServer(project) && !await mayUseServer(mine, project)) throw fail(403, 'This pipeline runs on the server: only an organisation administrator can do that, in a project private to an administrator.'); };
     get('/api/pipelines', 'see', async ({ res, url, me }) => {
       const mine = await me(), at = url.searchParams.get('project') || '';
-      if (at) { myWork(mine, at, false, 'project'); return send(res, 200, pipelines.view(at)); }
-      const v = pipelines.view();
+      if (at) { myWork(mine, at, false, 'project'); return send(res, 200, pipelines.view(at, names(mine))); }
+      const v = pipelines.view('', names(mine));
       send(res, 200, { pipelines: Object.fromEntries(Object.entries(v.pipelines).filter(([p]) => mine.seeWork(p))), runs: v.runs.filter((r) => mine.seeWork(r.project)) });
     });
     post('/api/pipelines', 'deploy', async ({ res, me, input }) => { const b = await input(); mayRun(await me(), String(b.project || '')); send(res, 200, { steps: pipelines.savePipeline(String(b.project || ''), b.steps) }); });
     post('/api/pipelines/start', 'work', async ({ res, me, input }) => { const at = String((await input()).project || ''); myWork(await me(), at, true, 'project'); await onServer(await me(), at); send(res, 200, { run: pipelines.startByHand(at, (await me()).user) }); });
     const runOf = async (me, id, write) => { const mine = await me(), at = pipelines.projectOf(id); myWork(mine, at, write, 'run'); return { mine, at }; };
-    get('/api/pipelines/:id', 'see', async ({ res, url, me, params }) => { await runOf(me, params.id); send(res, 200, await pipelines.detail(params.id, { step: url.searchParams.get('step') || '', ok: url.searchParams.has('ok') })); });
+    get('/api/pipelines/:id', 'see', async ({ res, url, me, params }) => { const { mine } = await runOf(me, params.id); send(res, 200, await pipelines.detail(params.id, { step: url.searchParams.get('step') || '', ok: url.searchParams.has('ok'), see: names(mine) })); });
     post('/api/pipelines/:id/ok', 'deploy', async ({ res, me, input, params }) => { const { mine, at } = await runOf(me, params.id); mayRun(mine, at); await onServer(mine, at); send(res, 200, { run: await pipelines.ok(params.id, await input(), mine.user) }); });
     post('/api/pipelines/:id/stop', 'work', async ({ res, me, params }) => { const { mine, at } = await runOf(me, params.id, true); await onServer(mine, at); send(res, 200, { run: await pipelines.stop(params.id) }); });
     post('/api/pipelines/:id/again', 'work', async ({ res, me, params }) => { const { mine, at } = await runOf(me, params.id, true); await onServer(mine, at); send(res, 200, { run: pipelines.again(params.id, mine.user) }); });
@@ -1176,11 +1178,10 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       const b = await input(), mine = await me();
       myWork(mine, tasks.projectOf(params.id), true, 'ticket');
       // what sets a run going makes it theirs, so that removing them stops it
-      if (who && ['move', 'approve', 'answer', 'continue', 'sendback'].includes(action)) {
-        tasks.mayDrive(params.id, who.user); // before anything of the ticket changes
-        tasks.startedBy(params.id, who.user);
-      }
-      send(res, 200, await change(params.id, b, mine));
+      const drives = who && ['move', 'approve', 'answer', 'continue', 'sendback'].includes(action);
+      if (drives) tasks.mayDrive(params.id, who.user); // before anything of the ticket changes
+      const run = () => change(params.id, b, mine);
+      send(res, 200, await (drives ? tasks.driving(params.id, who.user, run) : run()));
     });
     act('edit', (id, b, mine) => { const fields = args({ args: b.fields }); useProject(mine, fields.project); return { task: tasks.edit(id, fields) }; });
     act('move', async (id, b) => ({ task: await tasks.move(id, String(b.column || '')) }));
@@ -1538,7 +1539,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
   // stand-ins never touch your real settings
   const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
-  const working = () => hub.active().map(({ chat, title }) => tasks.nameOf(chat) || workspace.view().sessions.find((s) => s.chat === chat)?.name || title);
+  const working = () => hub.active().map(({ chat, title }) => ({ chat, name: tasks.nameOf(chat) || workspace.view().sessions.find((s) => s.chat === chat)?.name || title }));
   const pipelines = createPipelines({ server: { project: process.env.HOMEBOT_SERVER_PIPELINE || '' }, projects: () => workspace.projects(), busy: working, apps: apps.old, notices, notify: fake ? null : phone, ...(fake ? { homebot: 'stand-in', key: 'stand-in' } : {}), ...held('pipelines.json') });
   setInterval(() => pipelines.sweep(), 60_000).unref();
   setInterval(() => pipelines.quiet().catch((e) => console.error(e.message)), 5000).unref();

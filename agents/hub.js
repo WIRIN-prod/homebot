@@ -288,9 +288,15 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     const go = () => within(sent.get(message), () => dispatch(chat, message)); // not of the turn that just ended
     if (!gate) return void go().catch(failed);
     chat.working = true; // claimed while asking, as dispatch does
-    Promise.resolve(gate(chat.key)).then(
+    Promise.resolve(gate(chat.key, message.by)).then(
       () => { chat.working = false; if (live.get(chat.key) === chat) return go(); },
-      (e) => { chat.working = false; chat.queue = []; queueList(chat); throw e; }).catch(failed);
+      (e) => {
+        chat.working = false;
+        // that writer's messages are dropped; what others queued is asked about in turn
+        chat.queue = e.status === 403 ? chat.queue.filter((q) => q.by !== message.by) : [];
+        queueList(chat); failed(e);
+        if (e.status === 403 && live.get(chat.key) === chat) next(chat);
+      }).catch(failed);
   }
 
   function handlers(chat, identified) {
@@ -681,7 +687,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const chat = [...live.values()].find((c) => crypto.timingSafeEqual(hash(c.pass), wanted));
       return chat && { key: chat.key, tid: chat.tid, mode: chat.mode, ...(chat.owner ? { owner: chat.owner } : {}) };
     },
-    // fn(key) throws when a queued message may no longer go
+    // fn(key, by) throws when a queued message may no longer go
     before(fn) { gate = fn; },
     // with accounts, the server says what each chat's person may see of the apps (app-owners.js)
     guardApps(fn) { forChat = fn; },
