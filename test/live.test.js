@@ -75,5 +75,6 @@ test('a graph starts whole while its text stays readable, else readable on the n
   const tall = view({ cw: 408, ch: 1600 });
   assert.deepEqual([tall.zoom, tall.height, tall.y], [READABLE, 356, 12]);
   assert.equal(view({ cw: 408, ch: 1600, height: 700 }).height, 700, 'a height you gave is kept');
-  assert.equal(view({ cw: 408, ch: 88, height: 700 }).zoom, 1, 'and nothing grows past its own size');
+  const roomy = view({ cw: 408, ch: 88, height: 700 });
+  assert.deepEqual([roomy.zoom, roomy.y], [1, 12 + (700 - 56 - 88) / 2], 'nothing grows past its own size, and it sits in the middle');
 });
