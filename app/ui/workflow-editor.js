@@ -58,6 +58,7 @@ const without = (wf, ids) => ({ ...wf, nodes: wf.nodes.filter((n) => !ids.includ
 export function Graph({ wf, board, states = null, selected = '', onSelect, onChange, full = false, behind = false, onFull }) {
   const theme = useTheme();
   const editable = !!onChange;
+  const [link, setLink] = useState(''); // the chosen link: React Flow keeps none itself for edges it is given
   const name = (c) => board?.columns.find((x) => x.id === c)?.name || '';
   const nodes = useMemo(() => wf.nodes.map((n) => {
     const s = states?.[n.id], fixes = wf.nodes.some((m) => m.back === n.id && states?.[m.id]?.fix && states[m.id].state === 'running');
@@ -65,10 +66,10 @@ export function Graph({ wf, board, states = null, selected = '', onSelect, onCha
     return { id: n.id, type: 'step', position: { x: n.x, y: n.y }, selected: n.id === selected, data: { node: n, columnName: name(n.column), state, selected: n.id === selected } };
   }), [wf, states, selected, board]); // eslint-disable-line react-hooks/exhaustive-deps
   const edges = useMemo(() => [
-    ...wf.edges.map((e) => ({ id: `${e.from}>${e.to}`, source: e.from, target: e.to, animated: states?.[e.from]?.state === 'done' && states?.[e.to]?.state === 'running' && !states[e.to].fix })),
+    ...wf.edges.map((e) => ({ id: `${e.from}>${e.to}`, selected: link === `${e.from}>${e.to}`, source: e.from, target: e.to, animated: states?.[e.from]?.state === 'done' && states?.[e.to]?.state === 'running' && !states[e.to].fix })),
     ...wf.nodes.filter((n) => n.back && wf.nodes.some((m) => m.id === n.back)).map((n) => ({ id: `back:${n.id}`, source: n.id, sourceHandle: 'back', target: n.back, targetHandle: 'fix', type: 'smoothstep', label: 'sends back', deletable: false, selectable: false,
       animated: !!states?.[n.id]?.fix && states[n.id].state === 'running', style: { strokeDasharray: '5 4' }, markerEnd: { type: MarkerType.ArrowClosed } })),
-  ], [wf, states]);
+  ], [wf, states, link]);
   const onNodesChange = (changes) => {
     let next = wf;
     for (const c of changes) if (c.type === 'position' && c.position) next = { ...next, nodes: next.nodes.map((n) => (n.id === c.id ? { ...n, x: c.position.x, y: c.position.y } : n)) };
@@ -77,6 +78,7 @@ export function Graph({ wf, board, states = null, selected = '', onSelect, onCha
     if (next !== wf) onChange(next);
   };
   const onEdgesChange = (changes) => {
+    for (const c of changes) if (c.type === 'select') { setLink((was) => (c.selected ? c.id : was === c.id ? '' : was)); if (c.selected) onSelect?.(''); } // one thing chosen at a time, so Delete takes only that
     const gone = new Set(changes.filter((c) => c.type === 'remove').map((c) => c.id));
     if (gone.size) onChange({ ...wf, edges: wf.edges.filter((e) => !gone.has(`${e.from}>${e.to}`)) });
   };
