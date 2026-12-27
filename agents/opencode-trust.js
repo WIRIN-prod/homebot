@@ -71,7 +71,7 @@ export const claudeUntrusted = (directory, home) => untrusted(directory, home, c
 
 export function guard(directory, home) {
   const [at] = untrusted(directory, home);
-  if (at) throw fail(409, `${at} has its own OpenCode settings, plugins or commands, which can run code or see your keys. Check them, then trust the folder in Customize → OpenCode.`);
+  if (at) throw fail(409, `${at} has its own OpenCode settings, plugins or commands, which can run code or see your keys. Check them, then trust the folder in Settings → OpenCode settings.`);
 }
 
 export function trust(directory) {

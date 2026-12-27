@@ -111,11 +111,11 @@ try {
   await desk.goto(BASE);
   await run('computer', desk,
     async () => {
-      await desk.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'Customize' }).click();
-      await desk.locator('.customize').getByRole('tab', { name: 'OpenCode' }).click();
+      await desk.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Settings', exact: true }).click();
+      await desk.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'OpenCode settings', exact: true }).click();
     },
-    () => desk.keyboard.press('Escape'),
-    () => desk.locator('.customize').waitFor({ state: 'detached' }));
+    () => desk.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Home', exact: true }).click(), // the rail asks too
+    () => desk.locator('.opencode-editor').waitFor({ state: 'detached' }));
   const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await run('phone', phone,
     () => phone.goto(`${BASE}/?set=opencode`),

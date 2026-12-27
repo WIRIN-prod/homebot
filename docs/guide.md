@@ -105,8 +105,8 @@ SMTP_FROM=Homebot <homebot@example.com>
 
 People need an account for the agents before their chats answer. Any of:
 
-- an API key for everyone: **Customize** → **Secrets**, a secret called `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for the organisation or a team;
-- each person's own Claude or Codex sign-in, under **Account** → **Agent accounts** (an administrator allows it first);
+- an API key for everyone: **Settings** → **Secrets**, a secret called `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for the organisation or a team;
+- each person's own Claude or Codex sign-in, under **Settings** → **Account** → **Agent accounts** (an administrator allows it first);
 - [OpenCode](#opencode-your-own-key-or-model) with your own provider or a local model.
 
 See [Workspaces](#workspaces). Set a [budget](#budgets-and-costs) before inviting people who share a key.
@@ -121,7 +121,7 @@ cat ~/.config/homebot/master.key
 
 **Keep a copy of `master.key` somewhere that is not this server** (a password manager). Stored secrets and every backup are encrypted with it: without it both are lost. Sets are in `~/.config/homebot/backups`; copy them off the server too, or point `HOMEBOT_BACKUP_DIR` at a mounted folder. See [Backups and updates](#backups-and-updates).
 
-Then invite people under **Customize** → **People**, and check **Customize** → **Status**.
+Then invite people under **Settings** → **People**, and check **Settings** → **Status**.
 
 ## Upgrade a one-person Homebot
 
@@ -155,7 +155,7 @@ For a Homebot that one person used with the shared passphrase or one account. No
 
    Restarting tmuxlab keeps your tmux sessions.
 6. **Sign in.** If you used the passphrase, it now only makes your account: enter it once, then your email and a new password.
-7. **Back up** and copy the master key, as in [step 7](#7-backups-and-the-master-key). Rebuild the [Android app](#android) if you use it, and check **Customize** → **Status**. Later updates are one command: see [Backups and updates](#backups-and-updates).
+7. **Back up** and copy the master key, as in [step 7](#7-backups-and-the-master-key). Rebuild the [Android app](#android) if you use it, and check **Settings** → **Status**. Later updates are one command: see [Backups and updates](#backups-and-updates).
 8. **Before inviting anyone**, [move into a workspace](#moving-into-a-workspace).
 
 ### The way back
@@ -179,7 +179,7 @@ systemctl --user start homebot-workspaces homebot-agents
 ## Getting back in when locked out
 
 - **You know your email and mail works:** **Forgot your password?** on the sign-in page.
-- **Another administrator can sign in:** they open **Customize** → **People** and use **Reset link**, or **Reset two-step** if your phone is lost.
+- **Another administrator can sign in:** they open **Settings** → **People** and use **Reset link**, or **Reset two-step** if your phone is lost.
 - **Nobody can:** on the server, this prints a new password for an administrator, turns their two-step sign-in off and ends their sessions. Run it with the database up:
 
   ```sh
@@ -253,7 +253,7 @@ It checks that Homebot is healthy, waits for working chats as a deploy does (`--
 
 ### Two-step sign-in
 
-**Customize** → **Account** (on a phone, **Settings** → **Account**), press **Set it up**, scan the QR code with an authenticator app, type the code it shows, and save the ten recovery codes. From then on signing in asks for a code after the password; each recovery code works once instead. Turning it off or making new codes takes your password and a code. An administrator can **Require it for everyone** (people without it must set it up before they can do anything else) and, under **People**, **Reset two-step** for someone who lost their phone. Setting it up, requiring it, resetting it, inviting an administrator and making a reset link need a sign-in from the last 15 minutes. If the only administrator loses both phone and codes, the server command above turns theirs off too.
+**Settings** → **Account**, press **Set it up**, scan the QR code with an authenticator app, type the code it shows, and save the ten recovery codes. From then on signing in asks for a code after the password; each recovery code works once instead. Turning it off or making new codes takes your password and a code. An administrator can **Require it for everyone** (people without it must set it up before they can do anything else) and, under **People**, **Reset two-step** for someone who lost their phone. Setting it up, requiring it, resetting it, inviting an administrator and making a reset link need a sign-in from the last 15 minutes. If the only administrator loses both phone and codes, the server command above turns theirs off too.
 
 ### Password and sessions
 
@@ -263,7 +263,7 @@ the same **Account** screen changes your name and password (which signs out your
 
 Homebot has two looks: **VS Code** (the default) and **Graphite**, with neutral greys, near-black or near-white main buttons and colour kept mostly for state. Each comes in light and dark, which you still switch on its own. The layout is the same in both.
 
-- **Choose it:** on a computer, the gear at the bottom of the left rail → **Look: VS Code** (press to switch); on a phone, **Settings** → **Appearance** → **Look**. Each device keeps its own choice.
+- **Choose it:** **Settings** → **Appearance** → **Look**. Each device keeps its own choice.
 - The look covers the terminal (light in Graphite light), code, diagrams, the live view and the phone browser's bar.
 - **Motion** is the same in both looks. If your device asks for reduced motion, nothing moves.
 
@@ -349,9 +349,13 @@ If setting up fails, a ticket stops with the end of the output in the step's rep
 
 A subagent appears as a card with its type, task, tool count, time and current activity; open it to see its instructions, steps and answer, or stop it while it runs. The panel button in a chat's header shows tasks, the plan, uncommitted changes and context use beside the chat (a sheet on a phone).
 
-### Customize: MCP servers, skills, plugins
+### Settings
 
-**Customize** in the sidebar lists and changes what Claude and Codex can use. It runs `claude mcp`, `claude plugin` and `codex mcp`, so the app and a terminal share one set of settings. Variable values, header values and address paths are never sent to the browser. Open chats restart on the same conversation at their next message when MCP or plugin settings have changed (not while a background task runs). Note that `claude mcp add` without `-s user` applies only to the folder you run it in. Adding a server or installing a plugin runs code on this machine, with your rights. Browser sign-ins (OAuth) are still done in a terminal.
+On a computer the gear at the bottom of the left rail lists the settings screens beside the page, in the groups **Agents**, **Admin** and **This app** (with **Lock** at the end), and opens the first one. On a phone it is the **Settings** tab. Every screen has an address (`?set=connectors`, `?set=appearance` and so on) that works by link, reload and Back.
+
+### Settings: MCP servers, skills, plugins
+
+**Settings** → **Connectors** (MCP servers) and **Plugins & skills** list and change what Claude and Codex can use. It runs `claude mcp`, `claude plugin` and `codex mcp`, so the app and a terminal share one set of settings. Variable values, header values and address paths are never sent to the browser. Open chats restart on the same conversation at their next message when MCP or plugin settings have changed (not while a background task runs). Note that `claude mcp add` without `-s user` applies only to the folder you run it in. Adding a server or installing a plugin runs code on this machine, with your rights. Browser sign-ins (OAuth) are still done in a terminal.
 
 OpenCode's MCP servers are on the same **MCP servers** tab; its sign-ins are done there, after **Check connections**. Everything else of OpenCode's is under its [own tabs](#opencode-your-own-key-or-model).
 
@@ -363,7 +367,7 @@ OpenCode is the third agent, for an API key of your own, a company gateway or a 
 
 **OpenCode has no sandbox and no safety check of its own.** In **Auto** it runs every command without asking, with everything its workspace can reach (with the [host workspace](#the-host-workspace), your full user rights on this server), except what your OpenCode settings deny. Nothing else looks at the commands. The first time you choose Auto for OpenCode, Homebot asks you to confirm it with **Use Auto**.
 
-**Set it up:** **Customize** → **Providers** (on a phone, **Settings** → **OpenCode providers**) → **Set up OpenCode**. Homebot already has OpenCode's official client package, `@opencode/client`, but that package only talks to a running OpenCode server. The download is that server: the pinned version, about 270 MB, once, checked against a known hash. It is kept in `~/.local/share/homebot/opencode` on this server, and Homebot starts, restarts and stops it by itself. Its server listens on `127.0.0.1` only, behind a password made at each start. OpenCode's free models are switched off, so a chat cannot end up on an outside service nobody chose. If the page does not show the providers by itself after the download, press **Show providers**.
+**Set it up:** **Settings** → **OpenCode providers** → **Set up OpenCode**. Homebot already has OpenCode's official client package, `@opencode/client`, but that package only talks to a running OpenCode server. The download is that server: the pinned version, about 270 MB, once, checked against a known hash. It is kept in `~/.local/share/homebot/opencode` on this server, and Homebot starts, restarts and stops it by itself. Its server listens on `127.0.0.1` only, behind a password made at each start. OpenCode's free models are switched off, so a chat cannot end up on an outside service nobody chose. If the page does not show the providers by itself after the download, press **Show providers**.
 
 **Add a known provider:** **Add provider** → **Known provider**, pick it from the search, type the **Key** (and whatever else it asks for), press **Test**, then **Save**.
 
@@ -386,9 +390,9 @@ OpenCode in a terminal on this server, run as the same user, uses the same files
 
 ### Settings and the config editor
 
-**Customize** → **OpenCode** (on a phone, **Settings** → **OpenCode settings**). Choose **All projects** or one project, then:
+**Settings** → **OpenCode settings**. Choose **All projects** or one project, then:
 
-- **Forms:** default and small model, permissions, agents, commands, skills, skill folders, instructions and plugins. MCP servers are under **Customize** → **MCP servers**. Forms keep settings they do not know about.
+- **Forms:** default and small model, permissions, agents, commands, skills, skill folders, instructions and plugins. MCP servers are under **Settings** → **Connectors**. Forms keep settings they do not know about.
 - **Config file:** the whole file, for every other setting. **All settings** lists them; choosing one adds it to the text or jumps to it. It checks as you type and will not **Save** a file with a mistake. Saved keys show as dots and are kept. **Undo last save** puts the previous file back.
 
 Open chats pick up changes at your next message. Where one may need more, the editor offers **Restart OpenCode**.
@@ -407,7 +411,7 @@ On a server where Claude is not set up, these use OpenCode: the chat beside the 
 
 ### Trusting a folder
 
-A folder's own OpenCode files can run code (plugins, MCP servers, command shells) and can send a provider's saved key to another address. So when a project, or a folder above it, has more than permission rules in them, OpenCode is off there until you read them and press **Trust this folder** under **Customize** → **OpenCode** with that project chosen. The trust is for the folder and its linked worktrees, and is kept in `~/.config/homebot/opencode-trusted.json`; remove a line there to take it back. It is not asked again when the files change, so look at what you pull.
+A folder's own OpenCode files can run code (plugins, MCP servers, command shells) and can send a provider's saved key to another address. So when a project, or a folder above it, has more than permission rules in them, OpenCode is off there until you read them and press **Trust this folder** under **Settings** → **OpenCode settings** with that project chosen. The trust is for the folder and its linked worktrees, and is kept in `~/.config/homebot/opencode-trusted.json`; remove a line there to take it back. It is not asked again when the files change, so look at what you pull.
 
 Whether trusted or not, a project's settings only add **ask** and **deny** rules: its **allow** rules are ignored. Outside **Auto**, a command (`/name`) is asked about before it runs, because its template can run shell commands, and it is not run in **Read only**.
 
@@ -760,7 +764,7 @@ Markdown (`.md`, `.mdx`, `.rst`, and related formats), Mermaid diagrams, common 
 
 ## Admin
 
-Once a second person or a team exists, administrators and team admins get **Admin** (the shield in the side bar; on a phone, a group under **Settings**): People, Teams, Organisation, Workspaces, and links to cost, the audit log, members' chats and status. A team admin sees only their team. Before an action that cuts something off, the screen says what it will end. Saving a workspace's limits or network rules restarts the running workspaces it affects. Alone, none of this is shown, and the rest stays under **Customize** (**Settings**).
+Once a second person or a team exists, administrators and team admins get an **Admin** group under **Settings**: People, Teams, Organisation, Workspaces, and links to cost, the audit log, members' chats and status. A team admin sees only their team. Before an action that cuts something off, the screen says what it will end. Saving a workspace's limits or network rules restarts the running workspaces it affects. Alone, none of this is shown, and the rest stays under **Customize** (**Settings**).
 
 ### Roles
 
@@ -770,13 +774,13 @@ an **Administrator** can do everything. A **Member** works in their own and thei
 
 ### Inviting people and resetting passwords
 
-an administrator opens **Customize** → **People** (on a phone, **Settings** → **People**), writes an email address, picks a role and presses **Invite**. The link works once, for 7 days, and can be cancelled. **Forgot your password?** on the sign-in page mails a link that works once, for an hour, and using it ends that person's sessions. Mail needs `SMTP_URL` (and `SMTP_FROM`) in `.env`, then a restart of the agent service; links start with the first address in `HOMEBOT_SITES`, or `HOMEBOT_URL`. Without mail, **Invite** and **Reset link** show a link to copy and pass on.
+an administrator opens **Settings** → **People**, writes an email address, picks a role and presses **Invite**. The link works once, for 7 days, and can be cancelled. **Forgot your password?** on the sign-in page mails a link that works once, for an hour, and using it ends that person's sessions. Mail needs `SMTP_URL` (and `SMTP_FROM`) in `.env`, then a restart of the agent service; links start with the first address in `HOMEBOT_SITES`, or `HOMEBOT_URL`. Without mail, **Invite** and **Reset link** show a link to copy and pass on.
 
 ### Teams
 
 ![Admin, Teams](screenshots/guide/teams.png)
 
-**Customize** → **Teams** (on a phone, **Settings** → **Teams**). An organisation administrator creates, renames and archives teams; they and each team's own **Team admin** add and remove its members and set their role (team admin, member or viewer). An archived team's members still read what it has but cannot change it. Removing a person takes them out of their teams.
+**Settings** → **Teams**. An organisation administrator creates, renames and archives teams; they and each team's own **Team admin** add and remove its members and set their role (team admin, member or viewer). An archived team's members still read what it has but cannot change it. Removing a person takes them out of their teams.
 
 ### Suspending and removing people
 
@@ -794,7 +798,7 @@ a project is your own, or a team’s (**Edit project** → **Who sees it**). A c
 
 ![Admin, Members’ chats: read only, and each opening is recorded](screenshots/guide/members-chats.png)
 
-an organisation administrator can read any chat in the organisation, and a team administrator the chats in their team’s projects, both read only, under **Members’ chats** (Customize, or Settings on a phone). Each opening and each search result is recorded with who, whose, which chat and when; if that cannot be written, the chat does not open. Everyone is told this at their first sign-in and on their account page. A chat from before this version counts as in a team’s project only if it is still open; the organisation administrator sees all of them.
+an organisation administrator can read any chat in the organisation, and a team administrator the chats in their team’s projects, both read only, under **Settings** → **Members’ chats**. Each opening and each search result is recorded with who, whose, which chat and when; if that cannot be written, the chat does not open. Everyone is told this at their first sign-in and on their account page. A chat from before this version counts as in a team’s project only if it is still open; the organisation administrator sees all of them.
 
 ### Audit log
 
@@ -806,7 +810,7 @@ sign-ins, changes to people, teams and access, commands, terminals, Auto mode, m
 
 ![A team’s secrets: values are never shown again](screenshots/guide/secrets.png)
 
-**Customize** → **Secrets** (on a phone, **Settings** → **Secrets**) lists yours, and those of the teams, projects, apps and organisation you look after: who can use each and when it was last used. A value can be replaced or removed, never shown. A replaced one reaches a running app at its next use, and chats, runs and commands started after it. Values are encrypted in the database with `master.key` (in `~/.config/homebot`, or `HOMEBOT_MASTER_KEY` / `HOMEBOT_MASTER_KEY_FILE`). **Keep a copy of that key somewhere else: without it the stored secrets are lost.** An organisation secret called `SMTP_URL` is the mail account when `.env` has none (restart the agent service after adding it).
+**Settings** → **Secrets** lists yours, and those of the teams, projects, apps and organisation you look after: who can use each and when it was last used. A value can be replaced or removed, never shown. A replaced one reaches a running app at its next use, and chats, runs and commands started after it. Values are encrypted in the database with `master.key` (in `~/.config/homebot`, or `HOMEBOT_MASTER_KEY` / `HOMEBOT_MASTER_KEY_FILE`). **Keep a copy of that key somewhere else: without it the stored secrets are lost.** An organisation secret called `SMTP_URL` is the mail account when `.env` has none (restart the agent service after adding it).
 
 - **Apps' secrets** move from `webapps/<app>/secrets.json` into the store when the agent service starts, and each app is restarted once. The copy an app reads is kept in memory only (`$XDG_RUNTIME_DIR` or `/dev/shm`), so after a restart of the machine apps start once the agent service has written it again. A removed app's secrets are removed with it: they are not in the folder moved aside.
 - **What an agent or program that is given a secret can still do:** read it, send it to any public address, write it into a file, or print it in a changed form that Homebot does not recognise and hide. That goes for a project's secrets in its runs, a token in your workspace, an app's secrets in the app, and MCP values in everyone's workspace they apply to. Team and organisation model keys are the exception: they stay in the service.
@@ -886,9 +890,9 @@ The steps can still be run one by one: `agents/upgrade.js` (what it would do), t
 
 ## Export, deletion and retention
 
-Under **Customize → Data** (Settings → Data on a phone).
+Under **Settings → Data**.
 
-For an access review, **Customize → People → Access list (CSV)** lists everyone with their role, teams, two-step sign-in and last use. What Homebot can show a SOC 2 auditor, and what it cannot, is in [SOC 2 readiness](soc2.md).
+For an access review, **Settings → People → Access list (CSV)** lists everyone with their role, teams, two-step sign-in and last use. What Homebot can show a SOC 2 auditor, and what it cannot, is in [SOC 2 readiness](soc2.md).
 
 - **Export.** Everyone can export their own data; an organisation admin also a person's, a team's or the whole organisation's. It is made in the background as a `.tar.gz` whose `README.md` describes the files: one JSON line per record, uploads, apps and workspaces. Secrets are named, not included; `.env` files, dot files at the top of a workspace and `node_modules` are left out. Only who asked can download it, for 7 days (1 to 30), and one of someone else's data only while they are still an administrator. A person's own export holds a team's things only while they are in the team, and never an app's keys or webhook address. A newer export of the same thing replaces the older, and three at most are kept for each person. Reading someone else's chats this way is recorded like opening them.
 - **Delete for good.** Only for a removed person or an archived team. It happens after 7 days and can be undone until then. The screen lists what stays. The account of a deleted person stays as an empty row (no name, no address), because the audit log, cost totals and team records point at it.
@@ -902,7 +906,7 @@ Only so many agents, check runs and app builds run at once, for the server, each
 ## Health, metrics and alerts
 
 - **Health:** `/healthz` says the agent service answers. `/readyz` says whether what it needs does too: the database, the workspace manager, Prefect and disk space (200 `{"ok":true}`, else 503). Anyone may ask, and is told nothing more, through Caddy only: it adds the service key. Asked directly, the agent service wants that key (`Authorization: Bearer $AGENTS_KEY`) for these too. The manager has the same two on its socket, and the web app's `/api/health` is both of its own.
-- **Status:** administrators see each check, with what to do, under **Customize → Status** (on a phone, **Settings → Status**).
+- **Status:** administrators see each check, with what to do, under **Settings → Status**.
 - **Alerts:** administrators get one notice, and the phone one ntfy message, when something fails, and one more when it is over: the database, manager, Prefect, web app or terminal server is down, the disk is nearly full, a backup failed or is late, the audit log does not add up, many requests fail, or many sign-ins are refused. The workspace manager watches the agent service, which cannot report that itself. For that, copy `agents/homebot-workspaces.service` again, then `systemctl --user daemon-reload && systemctl --user restart homebot-workspaces`. If the whole server is down, nothing on it can say so: point an outside monitor at `/readyz`.
 - **Metrics:** Prometheus form at `http://127.0.0.1:9464/metrics`, from this server only (`HOMEBOT_METRICS_PORT` in `agents.env` changes the port; 0 turns it off). With `OTEL_EXPORTER_OTLP_ENDPOINT` set they are also sent there every minute (Jaeger, below, takes traces only). Requests are labelled by route pattern; nothing is labelled by person, chat or path.
 

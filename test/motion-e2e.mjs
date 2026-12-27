@@ -59,11 +59,7 @@ try {
       let release;
       const held = new Promise((r) => { release = r; });
       await busy.route('**/account/password', async (route) => { await held; await route.fulfill({ status: 400, json: { error: 'no' } }); });
-      if (size === 'phone') await busy.goto(`${BASE}/?set=security`);
-      else {
-        await busy.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Customize' }).click();
-        await busy.getByRole('tab', { name: 'Account' }).or(busy.getByRole('button', { name: 'Account', exact: true })).first().click();
-      }
+      await busy.goto(`${BASE}/?set=security`);
       await busy.getByLabel('Current password').fill('stage-passphrase-0123');
       await busy.getByLabel(/New password/).fill('another-passphrase-0123');
       const button = busy.getByRole('button', { name: 'Change password' });

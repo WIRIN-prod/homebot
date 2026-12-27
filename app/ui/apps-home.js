@@ -1,7 +1,7 @@
 'use client';
 
 // The way in to Apps: a card per app, and New app, which starts a chat that builds one.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppWindow, Clock, ExternalLink, History, LayoutDashboard, MessageCircle, Plus, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { addresses } from './app-forms';
 import { PROVIDERS } from '../../lib/chat';
+import { dropDraft, keepDraft, readDraft } from '../../lib/drafts';
 import { AgentMenu, SettingsControls, useAgentSettings } from './agent-settings';
 import { FLOWS, OVERVIEW, RUNS, when } from './apps';
 import { Problem } from './forms';
@@ -25,14 +26,16 @@ function NewApp({ hostRoot, ready, onBuild, onCustomize }) {
   const { provider, setProvider, settings, change, catalog, reload } = useAgentSettings({ ready, cwd: hostRoot });
   const off = ready ? Object.keys(PROVIDERS).filter((p) => !ready.includes(p)) : [];
   const blocked = off.includes(provider);
-  const [what, setWhat] = useState('');
+  // kept: the way to Provider settings closes the dialog this is in
+  const [what, setWhat] = useState(() => readDraft('new-app'));
+  useEffect(() => keepDraft('new-app', what), [what]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const build = async (e) => {
     e.preventDefault();
     if (!what.trim() || busy || blocked) return;
     setBusy(true); setError('');
-    try { await onBuild(what.trim(), { provider, ...settings }); } catch (err) { setError(err.message); setBusy(false); }
+    try { await onBuild(what.trim(), { provider, ...settings }); dropDraft('new-app'); } catch (err) { setError(err.message); setBusy(false); }
   };
   return <form className="new-app flex flex-col gap-3" onSubmit={build}>
     <Field><FieldLabel htmlFor="new-app-what">What should it do?</FieldLabel>

@@ -1,7 +1,7 @@
 'use client';
 
 // Which workspace you are in, and the way to another: shown only where there is more than your own. The file browser
-// and Customize put it at the top, on a phone and on a desktop.
+// and Settings put it at the top, on a phone and on a desktop.
 import { useSyncExternalStore } from 'react';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { chooseSpace, onSpace, space } from '../../lib/space';

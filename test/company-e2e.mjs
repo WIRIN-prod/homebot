@@ -282,9 +282,8 @@ try {
     const page = admin.page;
     await page.goto(HOME);
     await page.getByRole('button', { name: 'I understand' }).click();
-    await page.getByRole('button', { name: 'Admin', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Admin' });
-    await dialog.getByRole('tab', { name: 'People', exact: true }).click();
+    await page.goto(`${HOME}/?set=people`);
+    const dialog = page.locator('.settings-screen');
     await dialog.getByRole('button', { name: `Remove ${ann.email}`, exact: true }).click();
     const form = dialog.getByRole('form', { name: `What ${ann.email} owned` });
     await form.getByRole('button', { name: /^Remove/ }).click();

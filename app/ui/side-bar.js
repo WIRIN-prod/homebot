@@ -2,14 +2,14 @@
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
 import { useEffect } from 'react';
-import { Blocks, Folder, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban, ShieldCheck, Palette } from 'lucide-react';
+import { Folder, House, LogOut, MessageCircle, Plus, Search, Settings, SquareTerminal, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Sidebar, SidebarContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
-import { KindSwitches } from './agents';
-import AppMenu from './app-menu';
+import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
+import Costs from './costs';
 import { useWhy } from './me';
+import { useSettingsGroups } from './settings';
 
 const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], apps: ['Apps', Workflow], settings: ['Settings', Settings] };
 // Home has the chats beside it, and so does the Board until it has a list of its own
@@ -31,10 +31,11 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, notify, theme, onTheme, look, onLook, onLock, onSearch, onCustomize, onAdmin, onStart, onTerminal, onProject, apps }) {
+export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, screen, onScreen, onLock, onSearch, onStart, onTerminal, onProject, apps }) {
   const tab = LIST[section] || section;
   const noChat = useWhy('chat'), noTerminal = useWhy('terminal');
-  const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="px-3" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
+  const settings = useSettingsGroups();
+  const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="px-4" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
   const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={section === key} onClick={go[key]} {...extra}/>;
   return <>
     <Drawer signal={moves}/>
@@ -46,8 +47,6 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
           {rail('files')}
           {rail('apps')}
           <RailButton label="Board" icon={SquareKanban} active={section === 'board'} count={asking} onClick={go.board}/>
-          <RailButton label="Customize" icon={Blocks} className="max-md:hidden" onClick={() => onCustomize()}/>
-          {onAdmin && <RailButton label="Admin" icon={ShieldCheck} className="max-md:hidden" onClick={onAdmin}/>}
           {rail('settings', { short: 'More', className: 'md:mt-auto' })}
         </nav>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -73,17 +72,14 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
             {tab === 'chats' && chats}
             {tab === 'files' && files}
             {tab === 'apps' && apps}
-            {/* always there: the Android app is told its setting when this loads */}
-            <SidebarMenu className={cn(tab !== 'settings' && 'hidden')}>
-              {row('notify', notify.on ? 'Notifications: on' : 'Notifications: off', notify.on ? Bell : BellOff, notify.toggle, { 'aria-label': 'Agent notifications', 'aria-pressed': notify.on })}
-              <SidebarMenuItem className="flex flex-col gap-3 py-2 pr-3.5 pl-9.5"><KindSwitches notify={notify}/></SidebarMenuItem>
-              <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="px-3" onClick={() => onCustomize()}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>
-              {onAdmin && <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="px-3" onClick={onAdmin}><ShieldCheck/><span>Admin</span></SidebarMenuButton></SidebarMenuItem>}
-              <AppMenu/>
-              {row('theme', theme === 'dark' ? 'Light theme' : 'Dark theme', theme === 'dark' ? Sun : Moon, onTheme)}
-              {row('look', look === 'graphite' ? 'Look: Graphite' : 'Look: VS Code', Palette, () => onLook(look === 'graphite' ? 'vscode' : 'graphite'))}
-              {row('lock', 'Lock library', LogOut, onLock)}
-            </SidebarMenu>
+            {tab === 'settings' && <>
+              {settings.map(([label, rows]) => <SidebarGroup key={label} className="px-0 py-0.5">
+                <SidebarGroupLabel className="h-(--row) px-4 text-xs font-medium text-muted-foreground">{label}</SidebarGroupLabel>
+                {label === 'Admin' && <div className="mx-4 mb-1"><Costs/></div>}
+                <SidebarMenu>{rows.map(([id, title, Icon]) => row(id, title, Icon, () => onScreen(id), { isActive: screen === id, 'aria-current': screen === id ? 'page' : undefined }))}</SidebarMenu>
+              </SidebarGroup>)}
+              <SidebarMenu>{row('lock', 'Lock', LogOut, onLock)}</SidebarMenu>
+            </>}
           </SidebarContent>
         </div>
       </div>

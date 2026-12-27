@@ -121,7 +121,6 @@ await check('files on their own have nothing to close back to', async () => {
 await check('overlays close and leave the chat where it was', async () => {
   await home(page, `?s=${live}`);
   for (const [name, openIt] of [['search', () => side(page).getByRole('button', { name: 'Search' }).click()],
-    ['customize', () => side(page).getByRole('button', { name: 'Customize' }).click()],
     ['new project', () => side(page).getByRole('button', { name: 'New project' }).click()]]) {
     await openIt();
     await page.locator('[role=dialog]').first().waitFor();
@@ -176,7 +175,7 @@ const at = async (p, name, list, url) => {
   await p.waitForFunction((name) => [...document.querySelectorAll('nav[aria-label="Sections"] [aria-current="page"]')].map((b) => b.getAttribute('aria-label')).join() === name, name);
   assert.match(p.url(), url);
 };
-const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Chats', /app=_tasks/], ['Settings', 'Settings', /tab=settings/], ['Home', 'Chats', /18444\/$/]];
+const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Chats', /app=_tasks/], ['Settings', 'Settings', /set=connectors/], ['Home', 'Chats', /18444\/$/]];
 await check('every rail button opens its page with its list, and Back, Forward and reload agree', async () => {
   await home(page);
   const seen = [['Home', 'Chats', /18444\/$/], ...PLACES];
@@ -240,6 +239,47 @@ await check('the phone\'s links open the same place on a desktop, and narrowing 
   await page.waitForURL(/tab=board/);
   await page.setViewportSize({ width: 1400, height: 860 });
   await at(page, 'Board', 'Chats', /app=_tasks/);
+});
+
+await check('a settings screen is a page: by link and reload, in one place, and Back returns to the chat with its text', async () => {
+  await home(page, `?s=${live}`);
+  const box = chat(page).getByRole('textbox', { name: 'Message' });
+  await box.fill('half a thought');
+  await rail(page, 'Settings').click();
+  await at(page, 'Settings', 'Settings', /\?set=connectors$/);
+  const screen = page.locator('.settings-screen');
+  const header = screen.locator('header');
+  const first = await header.boundingBox();
+  await side(page).getByRole('button', { name: 'Appearance', exact: true }).click();
+  await at(page, 'Settings', 'Settings', /\?set=appearance$/);
+  assert.deepEqual(await header.boundingBox(), first, 'nothing jumps between screens');
+  await page.reload();
+  await at(page, 'Settings', 'Settings', /\?set=appearance$/);
+  assert.equal(await page.getByRole('dialog').count(), 0, 'no pop-up');
+  await page.goBack();
+  await page.goBack();
+  await shows(page, [[chat(page), true]]);
+  assert.equal(await box.inputValue(), 'half a thought');
+  await box.fill('');
+  for (const [old, title] of [['mcp', 'Connectors'], ['security', 'Account']]) {
+    await home(page, `?set=${old}`);
+    await screen.getByRole('heading', { name: title, exact: true }).waitFor();
+  }
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.locator('.phone-stack .phone-screen').getByRole('heading', { name: 'Account', exact: true }).waitFor();
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await screen.getByRole('heading', { name: 'Account', exact: true }).waitFor();
+});
+await check('New app keeps its text on the way to a settings screen and back', async () => {
+  await home(page, '?app=_apps');
+  const what = () => page.locator('#new-app-what');
+  if (!await what().count()) await page.getByRole('button', { name: 'New app' }).click();
+  await what().fill('a list of my plants');
+  await home(page, '?set=providers');
+  await home(page, '?app=_apps');
+  if (!await what().count()) await page.getByRole('button', { name: 'New app' }).click();
+  assert.equal(await what().inputValue(), 'a list of my plants');
+  await what().fill('');
 });
 
 // below 1000px it is the phone: the lists are the Projects tab, and what opens is pushed over it

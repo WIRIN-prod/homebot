@@ -301,10 +301,11 @@ try {
     await api('/tmux/api/sessions/bot', 'DELETE');
     await page.goto(`${BASE}/?term=e2e`);
     const tab = (name) => side().getByRole('button', { name, exact: true }).click();
-    const bell = page.getByRole('button', { name: 'Agent notifications' });
-    await tab('Settings');
+    const bell = page.getByRole('switch', { name: 'Notifications', exact: true });
+    const notifications = async () => { await tab('Settings'); await tab('Notifications'); };
+    await notifications();
     await bell.click();
-    assert.equal(await bell.getAttribute('aria-pressed'), 'false');
+    assert.equal(await bell.getAttribute('aria-checked'), 'false');
     await tab('Chats');
     await api('/tmux/api/sessions', 'POST', { name: 'bot', cwd: DOCS, cmd: './claude' });
     await agents().filter({ hasText: 'working' }).waitFor({ timeout: 10000 });
@@ -312,11 +313,11 @@ try {
     await agents().filter({ hasText: 'needs you' }).waitFor({ timeout: 12000 });
     await page.waitForTimeout(1500);
     assert.equal(await page.locator('.notice').count(), 0);
-    await tab('Settings');
+    await notifications();
     await bell.click();
-    assert.equal(await bell.getAttribute('aria-pressed'), 'true');
-    // and a kind at a time, beside the bell
-    const finished = side().getByRole('switch', { name: 'Finished', exact: true });
+    assert.equal(await bell.getAttribute('aria-checked'), 'true');
+    // and a kind at a time, under it
+    const finished = page.getByRole('switch', { name: 'Finished', exact: true });
     await finished.click();
     assert.equal(await page.evaluate(() => localStorage.getItem('homebot-notify-off')), 'finished');
     await finished.click();

@@ -417,9 +417,11 @@ try {
     });
     assert.ok(Math.max(...gaps) <= 32 && Math.min(...gaps) >= 20, `gaps: ${gaps}`);
   });
-  await check('Customize: add and remove an MCP server without showing its secret; plugins and skills', async () => {
-    await page.getByRole('button', { name: 'Customize' }).click();
-    const custom = page.locator('.customize');
+  await check('Settings: add and remove an MCP server without showing its secret; plugins and skills', async () => {
+    const chatAt = page.url();
+    await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Settings', exact: true }).click();
+    const custom = page.locator('.settings-screen'), screen = (name) => page.locator('[data-sidebar="sidebar"]').getByRole('button', { name, exact: true }).click();
+    await screen('Connectors');
     await custom.getByRole('button', { name: 'Add server' }).click();
     await custom.getByLabel('Name').fill('notes');
     await custom.getByLabel('Command', { exact: true }).fill('npx -y notes-server --api-key hunter2secret');
@@ -438,7 +440,7 @@ try {
       await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
       await page.waitForFunction((n) => document.querySelectorAll('.config-server').length < n, left, { timeout: 8000 });
     }
-    await custom.getByRole('tab', { name: 'Plugins' }).click();
+    await screen('Plugins & skills');
     await custom.getByRole('switch', { name: 'Use sample@market' }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Use sample@market"]')?.getAttribute('aria-checked') === 'false', null, { timeout: 8000 });
     await custom.getByLabel('Find a plugin').fill('chart');
@@ -449,8 +451,10 @@ try {
     await custom.getByRole('tab', { name: 'Skills' }).click();
     await custom.getByRole('button', { name: 'Reload in open chats' }).click();
     await custom.getByText(/Reloaded in|No chat is running/).waitFor({ timeout: 8000 });
-    await page.keyboard.press('Escape');
+    // Back through the three screens to the chat it was opened from
+    for (let i = 0; i < 3; i++) await page.goBack();
     await custom.waitFor({ state: 'detached' });
+    assert.equal(page.url(), chatAt);
     await menu('Reload skills and plugins');
     await pane(page).getByText('Skills and plugins reloaded.').waitFor({ timeout: 8000 });
   });

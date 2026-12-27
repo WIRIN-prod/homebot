@@ -37,3 +37,17 @@ test('workspace rules go to the service in its units, and come back the same', a
   assert.deepEqual(rulesBody(rulesForm(rules)), rules);
   assert.deepEqual(rulesBody(rulesForm()), { limits: {}, only: null, allow: [] });
 });
+
+test('settings: the groups, and the first screen this person may see', async () => {
+  const { firstScreen, settingsGroups } = await import('../lib/admin.js');
+  const ids = ['connectors', 'plugins', 'providers', 'opencode', 'shared', 'people', 'teams', 'secrets', 'data', 'security', 'about'];
+  const boss = { alone: false, why: {}, spaces: [] };
+  assert.deepEqual(settingsGroups(ids, boss), [['Agents', ids.slice(0, 5)], ['Admin', ['people', 'teams', 'data']], ['This app', ['secrets', 'security', 'about']]]);
+  assert.deepEqual(settingsGroups(ids, { ...boss, alone: true })[2], ['This app', ['people', 'secrets', 'data', 'security', 'about']], 'alone there is no Admin group');
+  assert.equal(firstScreen(ids, null), 'connectors');
+  assert.equal(firstScreen(ids, boss), 'connectors');
+  const no = (...p) => Object.fromEntries(p.map((k) => [k, 'no']));
+  assert.equal(firstScreen(ids, { ...boss, why: no('providers', 'people', 'team.members') }), 'connectors');
+  assert.equal(firstScreen(ids, { ...boss, why: no('tools', 'providers', 'people', 'team.members', 'secrets', 'data') }), 'teams', 'Teams and Data have something for everyone');
+  assert.equal(firstScreen(ids, { ...boss, why: no('tools', 'providers', 'see', 'people', 'team.members', 'secrets') }), 'data');
+});

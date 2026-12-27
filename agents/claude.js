@@ -372,7 +372,7 @@ export function claudeProvider(sdk, { home = os.homedir(), machine = null } = {}
       const options = { ...base(cwd, at), ...own };
       if (at.untrusted) { // nothing of the folder is read as settings; the deny rules above still hold
         options.settingSources = options.settingSources.filter((s) => s === 'user');
-        emit({ type: 'item', item: { id: 'trust', kind: 'note', text: `${at.untrusted} has its own Claude settings, hooks, MCP servers or skills, so they and its CLAUDE.md are left out. Check them, then trust the folder in Customize → OpenCode.` } });
+        emit({ type: 'item', item: { id: 'trust', kind: 'note', text: `${at.untrusted} has its own Claude settings, hooks, MCP servers or skills, so they and its CLAUDE.md are left out. Check them, then trust the folder in Settings → OpenCode settings.` } });
       }
       const shared = at.given || { rules: '', mcp: {} }; // the organisation's and the team's, in a workspace
       const q = query({ prompt: input(), options: { ...options, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),

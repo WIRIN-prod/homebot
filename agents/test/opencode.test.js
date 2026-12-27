@@ -669,7 +669,7 @@ test('the ticket and workflow chats get the same instructions as Claude’s, and
 test('the ticket and workflow chats say what to do when OpenCode has no model', async (t) => {
   const oc = server();
   oc.api.model.default = async () => ({ data: null });
-  await assert.rejects(opencodeProvider(oc).open({ cwd: os.tmpdir(), mode: 'read', kind: 'ticket', emit: () => {} }), /Customize → Providers/);
+  await assert.rejects(opencodeProvider(oc).open({ cwd: os.tmpdir(), mode: 'read', kind: 'ticket', emit: () => {} }), /Settings → OpenCode providers/);
 });
 
 test('a command waits to be allowed outside Auto, and is not run in Read only', async (t) => {

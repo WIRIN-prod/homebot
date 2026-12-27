@@ -24,18 +24,18 @@ const told = (page) => page.getByRole('button', { name: 'I understand' }).click(
 const post = (page, path, body) => page.evaluate(([path, body]) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body }).then((r) => r.json()), [path, JSON.stringify(body)]);
 
 const boss = await open('desktop', 'stage@example.test');
-const customize = boss.getByRole('button', { name: 'Customize', exact: true });
-const adminButton = boss.getByRole('button', { name: 'Admin', exact: true });
-const dialog = boss.getByRole('dialog', { name: 'Admin' });
-const tab = (name) => dialog.getByRole('tab', { name, exact: true });
+const side = (page) => page.locator('[data-sidebar="sidebar"]');
+const gear = boss.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Settings', exact: true });
+const group = (name) => side(boss).locator('[data-sidebar="group"]', { has: boss.locator('[data-sidebar="group-label"]', { hasText: name }) });
+const dialog = boss.locator('.settings-screen');
+const row = (page, name) => side(page).getByRole('button', { name, exact: true });
+const tab = (name) => row(boss, name);
 
-await check('alone: no Admin area, and nothing about teams', async () => {
-  await customize.click();
-  const own = boss.getByRole('dialog', { name: 'Customize' });
-  await own.getByRole('tab', { name: 'People' }).waitFor();
-  assert.equal(await own.getByRole('tab', { name: 'Teams', exact: true }).count(), 0);
-  assert.equal(await adminButton.count(), 0);
-  await boss.keyboard.press('Escape');
+await check('alone: no Admin group, and nothing about teams', async () => {
+  await gear.click();
+  await tab('People').waitFor();
+  assert.equal(await tab('Teams').count(), 0);
+  assert.equal(await group('Admin').count(), 0);
 });
 
 const email = 'sam@example.test';
@@ -58,13 +58,14 @@ await check('an invited person makes their account and is shown where to start',
   await sam.locator('.settings-row', { hasText: 'People' }).waitFor({ state: 'detached' });
 });
 
-await check('with a second person there is an Admin area, reached by keyboard', async () => {
-  await boss.reload();
+await check('with a second person there is an Admin group, reached by keyboard', async () => {
+  await boss.goto(HOME);
   await told(boss);
-  await adminButton.focus();
+  await gear.focus();
   await boss.keyboard.press('Enter');
-  await dialog.locator('[role=tab]').first().waitFor();
-  assert.deepEqual(await dialog.getByRole('tab').allInnerTexts(), ['People', 'Teams', 'Organisation', 'Members’ chats', 'Audit log', 'Data', 'Status']);
+  await group('Admin').waitFor();
+  assert.deepEqual(await group('Admin').locator('[data-sidebar="menu-button"]').allInnerTexts(), ['People', 'Teams', 'Organisation', 'Members’ chats', 'Audit log', 'Data', 'Status']);
+  assert.equal(await boss.getByRole('dialog').count(), 0, 'no pop-up');
 });
 
 await check('a team is made, with its keys and budget at hand, and a person put in it', async () => {
@@ -143,10 +144,9 @@ await check('workspaces: what each uses, stopped after a warning; rules for the 
     await page.goto(size === 'phone' ? `${HOME}/?tab=settings` : HOME);
     const show = async (name) => {
       if (size === 'phone') { await page.locator('.phone-pager .settings-row', { hasText: name }).tap(); return page.locator('.phone-stack .phone-screen').last(); }
-      const area = page.getByRole('dialog', { name: 'Admin' });
-      if (!await area.count()) await page.getByRole('button', { name: 'Admin', exact: true }).click();
-      await area.getByRole('tab', { name, exact: true }).click();
-      return area;
+      if (!await row(page, name).count()) await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Settings', exact: true }).click();
+      await row(page, name).click();
+      return page.locator('.settings-screen');
     };
     const screen = await show('Workspaces');
     await screen.getByText('Memory 300 MB of 4.3 GB').waitFor();

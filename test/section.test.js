@@ -42,3 +42,11 @@ test('the chats and terminals had open, newest first', () => {
   for (let i = 0; i < 20; i++) list = remember(list, at({ chat: String(i) }));
   assert.equal(list.length, 10);
 });
+test('the old names of the pop-up’s tabs lead to their settings screens', () => {
+  for (const narrow of [true, false]) {
+    assert.equal(fitRoute(at({ set: 'mcp' }), narrow).set, 'connectors');
+    assert.equal(fitRoute(at({ set: 'skills' }), narrow).set, 'plugins');
+    assert.equal(fitRoute(at({ set: 'security' }), narrow).set, 'security');
+    assert.equal(sectionOf(fitRoute(at({ set: 'mcp' }), narrow)), 'settings');
+  }
+});

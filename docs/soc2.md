@@ -50,7 +50,7 @@ company that holds personal data may have to add privacy.
 |---|---|---|
 | CC6.1 | logical access controls over data and systems | Email and password (`scrypt`, 12 characters at least), sign-in attempt limits, sessions that end after 7 days unused or 14 days (`agents/auth.js`, `agents/test/auth.test.js`). Optional two-step sign-in that can be required (`agents/totp.js`). A permission on every route, refused unless listed (`agents/permissions.js`, `agents/test/permissions.test.js`), and row-level security in the database (`agents/migrations/007_teams.sql`, `agents/test/ownership.test.js`). Secrets encrypted with AES-256-GCM (`agents/secrets.js`, `agents/test/secrets.test.js`). |
 | CC6.2 | register and authorise users, remove their access | Accounts only by an administrator's one-use invitation (the first account aside); removing or suspending a person ends sessions, live connections, runs, schedules and their workspace (`agents/removal.js`, `agents/test/removal.test.js`). |
-| CC6.3 | give and change access by role, least privilege | Organisation and team roles (`agents/permissions.js`, **Customize → People** and **Teams**); role changes, removals and invitations are recorded; the most sensitive ones need a sign-in from the last 15 minutes. |
+| CC6.3 | give and change access by role, least privilege | Organisation and team roles (`agents/permissions.js`, **Settings → People** and **Teams**); role changes, removals and invitations are recorded; the most sensitive ones need a sign-in from the last 15 minutes. |
 | CC6.4 | physical access | Nothing. Company, or its hosting provider. |
 | CC6.5 | protect hardware and data until they can no longer be read | Deletion of a removed person's or archived team's data (`agents/data-delete.js`). Disposal of disks and backup media is the company's. |
 | CC6.6 | protect against threats from outside | HTTPS through Caddy (`Caddyfile`; its own certificate authority unless you change it), loopback-only services behind it, attempt limits, request limits (`agents/queue.js`). Firewall and network exposure are the company's. |
@@ -87,18 +87,18 @@ company that holds personal data may have to add privacy.
 | Criterion | Asks, in short | What Homebot does, and what shows it | Left |
 |---|---|---|---|
 | C1.1 | identify and protect confidential information | every record has an owner; private by default, with administrators' reading of chats recorded (`agents/test/admin-reads.test.js`); secrets hidden in logs and errors (`agents/hide.js`); traces carry no message text (`lib/trace.js`); shared model keys never enter a workspace (`agents/agent-accounts.js`) | classification and handling rules |
-| C1.2 | dispose of it | delete a person or team's data after 7 days, replayed after a restore; optional clearing by age (`agents/data-delete.js`, **Customize → Data**, `agents/test/data.test.js`) | retention periods the company commits to; gap 13 |
+| C1.2 | dispose of it | delete a person or team's data after 7 days, replayed after a restore; optional clearing by age (`agents/data-delete.js`, **Settings → Data**, `agents/test/data.test.js`) | retention periods the company commits to; gap 13 |
 
 ## Evidence Homebot can produce
 
 | Evidence | How | Limits |
 |---|---|---|
-| Access list: people, organisation role, teams and team roles, status, two-step sign-in, last use | **Customize → People → Access list (CSV)** (phone: **Settings → People**), administrators only; each download is recorded | As of now, not history: keep each download. Last use is the last request on a sign-in; webhooks and app pages do not count. Removed people are in the audit log, not the list. |
-| Audit log: sign-ins, roles, people, secrets set and used, commands, deploys, merges, settings, chat reads, exports | **Customize → Audit log**: filter, then **CSV** or **JSON lines** | Kept 365 days unless set otherwise (90 at least) |
+| Access list: people, organisation role, teams and team roles, status, two-step sign-in, last use | **Settings → People → Access list (CSV)** (phone: **Settings → People**), administrators only; each download is recorded | As of now, not history: keep each download. Last use is the last request on a sign-in; webhooks and app pages do not count. Removed people are in the audit log, not the list. |
+| Audit log: sign-ins, roles, people, secrets set and used, commands, deploys, merges, settings, chat reads, exports | **Settings → Audit log**: filter, then **CSV** or **JSON lines** | Kept 365 days unless set otherwise (90 at least) |
 | Audit log integrity | `node --env-file="$HOME/.config/homebot/agents.env" agents/audit-check.js` | Gap 8 |
 | Backup and restore record | the dated sets; `backup.create` and `backup.restore` rows in the audit log; `backup-status.json` (last run only); `agents/backup.js verify <set>` | A drill's result is not kept |
-| Health and monitoring | **Customize → Status**; Prometheus metrics on `127.0.0.1:9464/metrics` | Homebot keeps no metric history |
-| Data export and deletion | **Customize → Data**; deletions are listed there and in `deletions.jsonl` | |
+| Health and monitoring | **Settings → Status**; Prometheus metrics on `127.0.0.1:9464/metrics` | Homebot keeps no metric history |
+| Data export and deletion | **Settings → Data**; deletions are listed there and in `deletions.jsonl` | |
 | Cost and usage by person and team | **Usage** screens, CSV | |
 | Test results | `npm test` in the root and in `agents/`; `test/stage.sh boundaries` and `test/stage.sh workspaces` | Run by hand; save the output |
 | Scan and audit results | `npm audit` in the root, `agents/` and `tmuxlab/`, by hand. Security review reports are kept by the operator, outside this public repository. | Homebot runs no scans itself (gap 3) |

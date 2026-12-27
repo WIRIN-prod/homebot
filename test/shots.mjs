@@ -43,7 +43,7 @@ const screens = (view) => [
   ['chat', `/?s=${session.id}`, async (p) => { await p.locator('.chat-pane').first().waitFor(); }],
   ['terminal', '/?term=shotterm', async (p) => { await p.locator('.xterm').first().waitFor(); await p.waitForTimeout(1200); }],
   ['sidebar', '/' + (view === 'phone' ? '?tab=projects' : `?s=${session.id}`), async () => {}],
-  ['settings', '/' + (view === 'phone' ? '?tab=settings' : ''), async (p) => { if (view === 'desktop') await p.getByRole('button', { name: 'Customize' }).click(); await p.locator(view === 'phone' ? '.settings-row' : '[role=dialog]').first().waitFor(); }],
+  ['settings', '/?tab=settings', async (p) => { await p.locator(view === 'phone' ? '.settings-row' : '.settings-screen').first().waitFor(); }],
   ['files', '/', async (p) => { await (view === 'phone' ? p.goto(`${BASE}/?project=shots`).then(() => p.getByRole('button', { name: 'Files', exact: true }).tap()) : p.getByText('Shots repo').first().click()); await p.locator('.split-files, .file-card').first().waitFor(); }],
 ];
 

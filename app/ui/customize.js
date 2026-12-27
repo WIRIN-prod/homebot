@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -25,7 +24,6 @@ import { Audit, MemberChats } from './audit';
 import Status from './status';
 import Organisation from './organisation';
 import Workspaces from './workspaces';
-import Costs from './costs';
 import SharedDefaults from './shared-defaults';
 import SpaceSwitch, { useSpace } from './space-switch';
 import { mayLeave } from '../../lib/unsaved';
@@ -34,8 +32,7 @@ import { Confirm } from './confirm';
 import Providers from './providers';
 import SignIn from './signin';
 import { agentApi, pairs, PROVIDERS, shortened, splitCommand } from '../../lib/chat';
-import { Refused, useMe, useSpaces, useWhy } from './me';
-import { areas } from '../../lib/admin';
+import { Refused, useSpaces, useWhy } from './me';
 
 // loads when shown, and again after a change; one thing at a time
 function useSettings(path) {
@@ -243,8 +240,6 @@ function Plugins({ onAsk }) {
 
 // each tab's name, screen, and the permission it takes to show it
 const PANES = { mcp: ['MCP servers', Servers, 'tools'], skills: ['Skills', Skills, 'tools'], plugins: ['Plugins', Plugins, 'tools'], providers: ['Providers', Providers, 'providers'], opencode: ['OpenCode', OpencodeSettings, 'tools'], people: ['People', People, 'people'], teams: ['Teams', Teams, 'see'], organisation: ['Organisation', Organisation, 'people'], workspaces: ['Workspaces', Workspaces, 'team.members'], shared: ['Shared', SharedDefaults, 'tools'], secrets: ['Secrets', Secrets, 'secrets'], status: ['Status', Status, 'server'], members: ['Members’ chats', MemberChats, 'chats.others'], audit: ['Audit log', Audit, 'audit'], data: ['Data', Data, 'account'], security: ['Account', Account, 'account'] };
-export const useAreas = () => areas(Object.keys(PANES), useMe());
-
 // the tabs that show one workspace's own set-up
 const PER_SPACE = ['mcp', 'skills', 'plugins', 'providers', 'opencode'];
 
@@ -257,10 +252,8 @@ function Pane({ tab, onAsk }) {
   return <>{(tab === 'mcp' || tab === 'opencode') && shared && !own && <Muted>What is set up for all projects can be changed by an administrator only.</Muted>}<Screen key={space} onAsk={onAsk}/></>;
 }
 
-// the tabs without the dialog, for a phone's Settings screens; one tab shows without the tab list
-export function CustomizeTabs({ tab = 'mcp', only: given }) {
-  const { rest } = useAreas();
-  const only = given || rest;
+// what a settings screen shows; with one tab there is no tab list
+export function CustomizeTabs({ tab, only }) {
   const [ask, setAsk] = useState(null);
   const [open, setOpen] = useState(only.includes(tab) ? tab : only[0]);
   return <>
@@ -273,15 +266,3 @@ export function CustomizeTabs({ tab = 'mcp', only: given }) {
   </>;
 }
 
-// one dialog, two areas: Admin's screens when `tab` is one of them, or else Customize's
-export default function Customize({ open, onClose, tab = 'mcp' }) {
-  const { admin } = useAreas();
-  const inAdmin = admin.includes(tab);
-  return <Dialog open={open} onOpenChange={(next) => !next && mayLeave(onClose)}>
-    <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-3xl">
-      <DialogHeader><DialogTitle>{inAdmin ? 'Admin' : 'Customize'}</DialogTitle><DialogDescription>{inAdmin ? 'People, teams and how this Homebot is run.' : 'What the agents on this server can use, and how people sign in.'}</DialogDescription></DialogHeader>
-      {inAdmin && <Costs/>}
-      <CustomizeTabs key={inAdmin ? 'admin' : 'rest'} tab={tab} only={inAdmin ? admin : undefined}/>
-    </DialogContent>
-  </Dialog>;
-}

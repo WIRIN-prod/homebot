@@ -126,8 +126,8 @@ async function run(size, page) {
       await page.goto(`${BASE}/?set=opencode`);
     } else {
       await page.goto(BASE);
-      await rail('Customize');
-      await page.locator('.customize').getByRole('tab', { name: 'OpenCode' }).click();
+      await rail('Settings');
+      await rail('OpenCode settings');
     }
     await page.getByRole('button', { name: 'Config file' }).click();
     await editor.waitFor();
@@ -139,9 +139,10 @@ async function run(size, page) {
       await stays(() => go(-1), text, true);
       await leaves(() => go(-1));
     } else {
-      // the pop-up: Esc closes it, after asking
-      await stays(() => page.keyboard.press('Escape'), text, true);
-      await leaves(() => page.keyboard.press('Escape'));
+      // another screen in the list, then Back
+      await stays(() => rail('Appearance'), text);
+      await stays(() => go(-1), text, true);
+      await leaves(() => rail('Home'));
     }
     await editor.waitFor({ state: 'detached' });
   });
