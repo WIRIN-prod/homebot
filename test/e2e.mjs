@@ -97,6 +97,7 @@ try {
   });
   await check('new, rename and close a session', async () => {
     await api('/tmux/api/sessions/made', 'DELETE'); await api('/tmux/api/sessions/renamed', 'DELETE');
+    await side().getByRole('button', { name: 'Chats', exact: true }).click(); // back from the files, their list is what shows
     await side().getByRole('button', { name: 'New session' }).click();
     await pick('Terminal');
     const dialog = modal();
@@ -119,6 +120,7 @@ try {
     stage('engine-stop');
     await page.goto(`${BASE}/?path=`);
     await page.locator('.file-grid').waitFor();
+    await page.goto(BASE); // the sessions, and what is wrong with them, are in the Chats list
     await side().getByText('Can’t reach the terminal server.').waitFor({ timeout: 8000 });
     stage('engine-start');
     await row('e2e').waitFor({ timeout: 10000 });
@@ -422,6 +424,8 @@ try {
       await page.locator('.file-grid').waitFor();
       await page.waitForTimeout(5000);
       assert.equal(loads, 1, `page loaded ${loads} times`);
+      await page.goto(BASE); // the refusal is said in the Chats list
+      await side().getByText(/refused Homebot’s key/).waitFor();
       assert.match(await side().innerText(), /refused Homebot’s key/);
     } finally {
       page.off('load', count);

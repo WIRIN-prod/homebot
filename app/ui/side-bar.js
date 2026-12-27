@@ -1,7 +1,7 @@
 'use client';
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban, ShieldCheck, Palette } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,9 @@ import { KindSwitches } from './agents';
 import AppMenu from './app-menu';
 import { useWhy } from './me';
 
-const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], history: ['History', History], apps: ['Apps', Workflow], more: ['Settings', Settings] };
+const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], history: ['History', History], apps: ['Apps', Workflow], settings: ['Settings', Settings] };
+// Home has the chats beside it, and so does the Board until it has a list of its own
+const LIST = { home: 'chats', board: 'chats' };
 
 // on a phone the lists close when you go somewhere
 function Drawer({ signal }) {
@@ -29,27 +31,25 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, asking, chats, files, history, notify, theme, onTheme, look, onLook, onLock, onSearch, onCustomize, onAdmin, onStart, onTerminal, onProject, apps, onApps, onBoard, boardOpen, initialTab = 'chats' }) {
-  const [tab, setTab] = useState(initialTab);
-  const { isMobile } = useSidebar();
+export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, history, notify, theme, onTheme, look, onLook, onLock, onSearch, onCustomize, onAdmin, onStart, onTerminal, onProject, apps }) {
+  const tab = LIST[section] || section;
   const noChat = useWhy('chat'), noTerminal = useWhy('terminal');
-  const covered = (atHome || boardOpen) && !isMobile; // Home and the board are what you are on, not the list beside it
   const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="px-3" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
-  const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={tab === key && !covered} onClick={() => { setTab(key); if (key === 'chats' && atHome && !isMobile) onNewChat(); if (key === 'apps') onApps(); }} {...extra}/>;
+  const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={section === key} onClick={go[key]} {...extra}/>;
   return <>
     <Drawer signal={moves}/>
     <Sidebar>
       <div className="flex min-h-0 flex-1 max-md:flex-col-reverse">
         <nav className="flex w-12 shrink-0 flex-col bg-rail max-md:w-full max-md:flex-row" aria-label="Sections">
-          <RailButton label="Home" icon={House} active={atHome} onClick={onHome}/>
+          <RailButton label="Home" icon={House} active={section === 'home'} onClick={go.home}/>
           {rail('chats', { count: waiting })}
           {rail('files')}
           {rail('history')}
           {rail('apps')}
-          <RailButton label="Board" icon={SquareKanban} active={boardOpen} count={asking} onClick={onBoard}/>
+          <RailButton label="Board" icon={SquareKanban} active={section === 'board'} count={asking} onClick={go.board}/>
           <RailButton label="Customize" icon={Blocks} className="max-md:hidden" onClick={() => onCustomize()}/>
           {onAdmin && <RailButton label="Admin" icon={ShieldCheck} className="max-md:hidden" onClick={onAdmin}/>}
-          {rail('more', { short: 'More', className: 'md:mt-auto' })}
+          {rail('settings', { short: 'More', className: 'md:mt-auto' })}
         </nav>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="flex h-(--tabs) shrink-0 items-center gap-1 pr-2 pl-4">
@@ -76,7 +76,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
             {tab === 'history' && history}
             {tab === 'apps' && apps}
             {/* always there: the Android app is told its setting when this loads */}
-            <SidebarMenu className={cn(tab !== 'more' && 'hidden')}>
+            <SidebarMenu className={cn(tab !== 'settings' && 'hidden')}>
               {row('notify', notify.on ? 'Notifications: on' : 'Notifications: off', notify.on ? Bell : BellOff, notify.toggle, { 'aria-label': 'Agent notifications', 'aria-pressed': notify.on })}
               <SidebarMenuItem className="flex flex-col gap-3 py-2 pr-3.5 pl-9.5"><KindSwitches notify={notify}/></SidebarMenuItem>
               <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="px-3" onClick={() => onCustomize()}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>

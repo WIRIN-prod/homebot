@@ -163,8 +163,8 @@ try {
     await side.getByRole('button', { name: 'Home', exact: true }).click();
     await page.locator('.home').waitFor();
     assert.equal(new URL(page.url()).search, '');
-    await side.getByRole('button', { name: 'Chats', exact: true }).click();
-    await page.locator('.new-chat').waitFor();
+    await side.getByRole('button', { name: 'Chats', exact: true }).click(); // back to the chat had open last
+    await page.locator('.chat-pane').waitFor();
     await page.goBack();
     await page.locator('.home').waitFor();
   });

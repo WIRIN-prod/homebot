@@ -137,7 +137,6 @@ await check('a past chat from History: its project, close, back to it', async ()
   await side(page).getByRole('button', { name: 'History', exact: true }).click();
   await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
   await chat(page).getByRole('button', { name: 'Reopen as session' }).waitFor();
-  await side(page).getByRole('button', { name: 'Chats', exact: true }).click();
   await projectName(page, 'notes').click();
   await closeFiles(page);
   await shows(page, [[chat(page).getByRole('button', { name: 'Reopen as session' }), true], [files(page), false]]);
@@ -156,7 +155,6 @@ await check('a closed session is reopened from History, ready to write in', asyn
   await side(page).getByRole('button', { name: 'History', exact: true }).click();
   await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
   await chat(page).getByRole('button', { name: 'Reopen as session' }).click();
-  await side(page).getByRole('button', { name: 'Chats', exact: true }).click();
   await chat(page).locator('.msg-user', { hasText: 'hello from old work' }).waitFor();
   await chat(page).getByRole('textbox', { name: 'Message' }).fill('wait a moment');
   await chat(page).getByLabel('Send', { exact: true }).click();
@@ -167,6 +165,65 @@ await check('a closed session is reopened from History, ready to write in', asyn
   await page.getByRole('menuitem', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'Close session' }).click();
   await row.waitFor({ state: 'detached', timeout: 8000 });
+});
+
+// the rail, the list and the page say the same place, whichever way you got there
+const rail = (p, name) => side(p).getByRole('navigation', { name: 'Sections' }).getByRole('button', { name, exact: true });
+const at = async (p, name, list, url) => {
+  await side(p).getByRole('heading', { name: list, exact: true }).waitFor();
+  await p.waitForFunction((name) => [...document.querySelectorAll('nav[aria-label="Sections"] [aria-current="page"]')].map((b) => b.getAttribute('aria-label')).join() === name, name);
+  assert.match(p.url(), url);
+};
+const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['History', 'History', /set=history/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Chats', /app=_tasks/], ['Settings', 'Settings', /tab=settings/], ['Home', 'Chats', /18444\/$/]];
+await check('every rail button opens its page with its list, and Back, Forward and reload agree', async () => {
+  await home(page);
+  const seen = [['Home', 'Chats', /18444\/$/], ...PLACES];
+  for (const [name, list, url] of PLACES) {
+    await rail(page, name).click();
+    await at(page, name, list, url);
+    await page.reload();
+    await at(page, name, list, url);
+  }
+  for (const place of seen.slice(0, -1).reverse()) { await page.goBack(); await at(page, ...place); }
+  for (const place of seen.slice(1)) { await page.goForward(); await at(page, ...place); }
+});
+await check('a reload of files or of a past chat keeps its own list', async () => {
+  await home(page, '?path=');
+  await at(page, 'Files', 'Files', /path=/);
+  await rail(page, 'History').click();
+  await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
+  await at(page, 'Chats', 'Chats', /chat=/);
+  await page.reload();
+  await at(page, 'Chats', 'Chats', /chat=/);
+});
+await check('Chats opens the chat or terminal had open last, and puts the files away', async () => {
+  await home(page, `?s=${live}`);
+  await rail(page, 'Board').click();
+  await rail(page, 'Chats').click();
+  await at(page, 'Chats', 'Chats', new RegExp(`s=${live}`));
+  await home(page, '?term=navterm');
+  await rail(page, 'Files').click();
+  await shows(page, [[files(page), true], [term(page), true]]);
+  await rail(page, 'Chats').click();
+  await at(page, 'Chats', 'Chats', /\?term=navterm$/);
+  await shows(page, [[files(page), false], [term(page), true]]);
+});
+await check('Chats with nothing had open starts a new chat', async () => {
+  await home(page);
+  await page.evaluate(() => localStorage.removeItem('homebot-talks'));
+  await rail(page, 'Chats').click();
+  await at(page, 'Chats', 'Chats', /new=1/);
+});
+await check('the phone\'s links open the same place on a desktop, and narrowing keeps it', async () => {
+  for (const [query, name, list, url] of [['?tab=board', 'Board', 'Chats', /app=_tasks/], ['?tab=apps', 'Apps', 'Apps', /app=_apps/], ['?tab=settings', 'Settings', 'Settings', /tab=settings/], ['?project=notes', 'Files', 'Files', /path=/]]) {
+    await home(page, query);
+    await at(page, name, list, url);
+  }
+  await home(page, '?app=_tasks');
+  await page.setViewportSize({ width: 900, height: 860 });
+  await page.waitForURL(/tab=board/);
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await at(page, 'Board', 'Chats', /app=_tasks/);
 });
 
 // below 1000px it is the phone: the lists are the Projects tab, and what opens is pushed over it
@@ -225,6 +282,11 @@ for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 
     await shows(small, [[files(small), true]]);
     await closeFiles(small);
     await shows(small, [[term(small), true]]);
+  });
+  await check(`${label}: the desktop's Board link opens its tab, not a screen over it`, async () => {
+    await home(small, '?app=_tasks');
+    assert.match(small.url(), /tab=board/);
+    await small.getByRole('navigation', { name: 'Tabs' }).locator('[aria-current="page"]', { hasText: 'Board' }).waitFor();
   });
   await small.context().close();
 }

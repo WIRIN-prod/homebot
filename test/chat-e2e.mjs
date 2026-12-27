@@ -74,18 +74,17 @@ try {
     assert.equal(await dialog(page).getByLabel('Name').inputValue(), "it's ü");
     await dialog(page).getByLabel('Name').fill('Notes');
     await dialog(page).getByRole('button', { name: 'Create project' }).click();
-    await project(page, 'Notes').waitFor({ timeout: 8000 });
+    await side(page).getByRole('button', { name: 'Notes', exact: true }).waitFor({ timeout: 8000 });
     await page.getByRole('button', { name: 'Make this folder a project' }).waitFor({ state: 'detached' });
   });
   await check('make a project by browsing to a folder', async () => {
+    await page.goto(BASE); // New project is in the Chats list
     await side(page).getByRole('button', { name: 'New project' }).first().click();
     const browser_ = dialog(page).getByRole('group', { name: 'Folders' });
-    await browser_.getByRole('button', { name: 'Up' }).click();
-    await browser_.getByRole('button', { name: 'Up' }).click();
     await browser_.getByRole('button', { name: 'a b', exact: true }).click();
     assert.equal(await dialog(page).getByLabel('Folder', { exact: true }).inputValue(), `${STAGE}/docs/a b`);
     await dialog(page).getByRole('button', { name: 'Create project' }).click();
-    await project(page, 'a b').waitFor({ timeout: 8000 });
+    await side(page).getByRole('button', { name: 'a b', exact: true }).first().waitFor({ timeout: 8000 });
     await page.waitForURL(/path=a\+b/);
   });
   await check('a project opens as its files; open Claude there and approve with a button', async () => {
@@ -96,6 +95,7 @@ try {
     await page.locator('.file-card', { hasText: 'note.md' }).waitFor({ timeout: 8000 });
     await page.getByRole('button', { name: 'Open Claude here' }).click();
     await page.waitForURL(/s=s_/);
+    await tab(page, 'Chats'); // the files stay beside it, and with them the Files list: Chats puts them away
     await side(page).locator('.chat-row', { hasText: 'Claude' }).waitFor({ timeout: 8000 });
     await send(page, 'please run the tests');
     await pane(page).getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 8000 });
@@ -225,8 +225,7 @@ try {
     await dialog(page).getByRole('button', { name: 'Close session' }).click();
     await side(page).locator('.chat-row', { hasText: 'second opinion' }).waitFor({ state: 'detached' });
     await tab(page, 'History');
-    await side(page).locator('.past-row', { hasText: 'hello codex' }).click();
-    await tab(page, 'Chats');
+    await side(page).locator('.past-row', { hasText: 'hello codex' }).click(); // a past chat is a chat: its list comes with it
     await said(page, 'You said: hello codex');
     assert.equal(await pane(page).getByRole('textbox', { name: 'Message' }).count(), 0);
     await pane(page).getByRole('button', { name: 'Reopen as session' }).click();
@@ -495,7 +494,7 @@ try {
     await send(page, 'run it from the list');
     const card = side(page).locator('.waiting-card', { hasText: 'wants to run a command' });
     await card.getByText('npm test').waitFor({ timeout: 8000 });
-    await page.goto(`${BASE}/?path=`); // away from that chat
+    await page.goto(BASE); // away from that chat
     await card.getByRole('button', { name: 'Allow', exact: true }).click();
     await card.waitFor({ state: 'detached', timeout: 8000 });
     await side(page).locator('.chat-row', { hasText: 'run it from the list' }).locator('.session-open').click();

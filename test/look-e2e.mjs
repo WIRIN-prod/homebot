@@ -86,6 +86,11 @@ try {
       });
     }
     if (size === 'desktop') await check('an open terminal changes at once, on the same connection', async () => {
+      // Settings is a page of its own, so the terminal that stays on show is the one in the bottom panel
+      await page.evaluate(() => localStorage.setItem('homebot-panel', 'look'));
+      await page.goto(BASE);
+      await page.locator('.xterm-scrollable-element').waitFor();
+      await page.waitForTimeout(800);
       let sockets = 0;
       page.on('websocket', () => sockets++);
       await page.locator('.xterm-scrollable-element').evaluate((el) => { el.dataset.same = '1'; });
