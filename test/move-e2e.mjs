@@ -111,11 +111,11 @@ try {
   // ---- a one-person Homebot in its host workspace ----
   systemctl('start', UNIT);
   owner = await request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { origin: HOME } });
-  await until(async () => (await owner.fetch(`${HOME}/agents/api/auth/state`)).ok(), 'the agent service');
-  await call('/agents/api/auth/setup', { passphrase: PASSWORD, email: 'owner@example.test', password: PASSWORD });
+  await until(async () => (await owner.fetch(`${HOME}/api/auth/state`)).ok(), 'the agent service');
+  await call('/api/auth/setup', { passphrase: PASSWORD, email: 'owner@example.test', password: PASSWORD });
   sql('update orgs set host_workspace = true');
   systemctl('restart', UNIT);
-  await until(async () => (await owner.fetch(`${HOME}/agents/api/auth/state`)).ok(), 'the agent service');
+  await until(async () => (await owner.fetch(`${HOME}/api/auth/state`)).ok(), 'the agent service');
   await api('secrets', { kind: 'org', name: 'ANTHROPIC_API_KEY', value: 'sk-standin-for-workspaces' });
   await api('projects', { projects: [{ id: SHOP, label: 'Homebot', cwd: INSTALL }] });
   const first = await say('PLAN:[]END hello before the move', null, INSTALL);
@@ -204,7 +204,7 @@ try {
   systemctl('stop', UNIT);
   upgrade('back');
   systemctl('start', UNIT);
-  await until(async () => (await owner.fetch(`${HOME}/agents/api/auth/state`)).ok(), 'the agent service');
+  await until(async () => (await owner.fetch(`${HOME}/api/auth/state`)).ok(), 'the agent service');
   assert.deepEqual(serverHas(), { env: envWas, host: 't' });
   assert.ok(!fs.existsSync(`${STATE}/move.json`));
   const back = await seen();
