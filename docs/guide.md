@@ -351,13 +351,17 @@ A subagent appears as a card with its type, task, tool count, time and current a
 
 ### Settings
 
-On a computer the gear at the bottom of the left rail lists the settings screens beside the page, in the groups **Agents**, **Admin** and **This app** (with **Lock** at the end), and opens the first one. On a phone it is the **Settings** tab. Every screen has an address (`?set=connectors`, `?set=appearance` and so on) that works by link, reload and Back.
+On a computer the gear at the bottom of the left rail lists the settings screens beside the page, in the groups **Agents**, **Admin** and **This app** (with **Lock** at the end), and opens the first one. On a phone it is the **Settings** tab. Every screen has an address (`?set=providers`, `?set=appearance` and so on) that works by link, reload and Back.
 
-### Settings: MCP servers, skills, plugins
+### Connectors: MCP servers, skills, plugins
 
-**Settings** → **Connectors** (MCP servers) and **Plugins & skills** list and change what Claude and Codex can use. It runs `claude mcp`, `claude plugin` and `codex mcp`, so the app and a terminal share one set of settings. Variable values, header values and address paths are never sent to the browser. Open chats restart on the same conversation at their next message when MCP or plugin settings have changed (not while a background task runs). Note that `claude mcp add` without `-s user` applies only to the folder you run it in. Adding a server or installing a plugin runs code on this machine, with your rights. Browser sign-ins (OAuth) are still done in a terminal.
+On a computer the **Connectors** button (the plug above the gear) lists **MCP servers**, **Skills** and **Plugins** beside the page. On a phone it is the **Connectors** row in **Settings**, with the three as a switch at the top. Their addresses are `?set=connectors`, `?set=skills` and `?set=plugins`; `/mcp` and `/plugin` in a chat, and the command palette, open them.
 
-OpenCode's MCP servers are on the same **MCP servers** tab; its sign-ins are done there, after **Check connections**. Everything else of OpenCode's is under its [own tabs](#opencode-your-own-key-or-model).
+The page lists and changes what the agents can use. It runs `claude mcp`, `claude plugin` and `codex mcp`, so the app and a terminal share one set of settings. MCP servers and skills have a search box (name, address or command, description) and a filter by agent; plugins, which are Claude's only, have the search box. Variable values, header values and address paths are never sent to the browser. Open chats restart on the same conversation at their next message when MCP or plugin settings have changed (not while a background task runs). Note that `claude mcp add` without `-s user` applies only to the folder you run it in. Adding a server or installing a plugin runs code on this machine, with your rights. Claude's browser sign-ins (OAuth) are still done in a terminal.
+
+Each server says **Connected**, **Failed** (with the reason), **Sign-in needed** or **Not checked**. They are checked once, in the background, when the page is first opened in a browser session, and again with **Check connections**; there is no timer, because a check starts the servers' commands. Claude servers that belong to one folder are checked only by the button. Codex has no check, and its rows say so.
+
+**Add server** opens a form at the top. OpenCode's servers are on the same **MCP servers** list: **Edit** and **Sign in** open under the server's row, and it can be switched off there. Everything else of OpenCode's is under its [own settings](#opencode-your-own-key-or-model).
 
 **Memory and rules** (a project's ⋯ menu, the chat panel, or **Show memory** in the command palette) shows what the agents read for that project, and lets you edit it: your `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md`, the project's `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules/*.md` and `AGENTS.md` (Claude Code reads it too), your `~/.codex/AGENTS.md`, your `~/.config/opencode/AGENTS.md`, and Claude's auto memory for the project. **+** starts a new rule file or memory. Files are written only by name from that list, never through a symlink, and their text never goes into the browser's storage. Running chats keep what they read when they started.
 

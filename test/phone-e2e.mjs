@@ -441,7 +441,6 @@ await check('every Settings row opens its screen and Back returns', async () => 
     const tab = p.locator('.phone-pager section[aria-label=Settings]');
     await tab.locator('.settings-row').first().waitFor();
     const rows = [['Connectors', 'connectors', (s) => s.getByRole('button', { name: 'Add server' })],
-      ['Plugins & skills', 'plugins', (s) => s.getByRole('tab', { name: 'Skills' })],
       ['OpenCode providers', 'providers', (s) => s.locator('.providers')],
       ['OpenCode settings', 'opencode', (s) => s.locator('.opencode-settings, .opencode-setup').or(s.getByRole('button', { name: 'Forms' }))],
       ['Shared with agents', 'shared', (s) => s.locator('.shared-defaults')],
@@ -470,6 +469,16 @@ await check('every Settings row opens its screen and Back returns', async () => 
       await p.locator('.phone-stack .phone-screen').waitFor({ state: 'detached' });
       assert.equal(await bar(p).getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-current'), 'page');
     }
+    // Connectors: one row, the three parts as a switch, each with its address; Back returns to Settings
+    await tab.locator('.settings-row', { hasText: 'Connectors' }).tap();
+    for (const [label, key, box] of [['Skills', 'skills', 'Search skills'], ['Plugins', 'plugins', 'Search installed plugins'], ['MCP servers', 'connectors', 'Search MCP servers']]) {
+      await p.locator('.phone-stack').getByRole('group', { name: 'Show' }).getByRole('button', { name: label }).tap();
+      await p.waitForFunction((k) => new URLSearchParams(location.search).get('set') === k, key, { timeout: 5000 });
+      await p.locator('.phone-stack').getByLabel(box).waitFor({ timeout: 8000 });
+    }
+    await p.reload();
+    await p.locator('.phone-stack').getByRole('heading', { name: 'Connectors', exact: true }).waitFor();
+    await p.goto(`${BASE}/?tab=settings`);
     // Appearance switches the theme
     await tab.locator('.settings-row', { hasText: 'Appearance' }).tap();
     const pick = (name) => p.locator('.phone-stack').getByRole('button', { name, exact: true }).or(p.locator('.phone-stack').getByRole('radio', { name, exact: true })).first().tap();

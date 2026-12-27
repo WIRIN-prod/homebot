@@ -107,11 +107,11 @@ try {
   await check('/plugin and /mcp alone open their screens', async () => {
     const from = page.url();
     await send(page, '/plugin');
-    await page.getByRole('tab', { name: 'Plugins', selected: true }).waitFor();
+    await page.locator('.settings-screen').getByRole('heading', { name: 'Plugins', exact: true }).waitFor();
     await page.goBack();
     await page.waitForURL(from);
     await send(page, '/mcp');
-    await page.locator('.settings-screen').getByRole('heading', { name: 'Connectors', exact: true }).waitFor();
+    await page.locator('.settings-screen').getByRole('heading', { name: 'MCP servers', exact: true }).waitFor();
     await page.goBack();
     await page.waitForURL(from);
     assert.equal(new URL(page.url()).searchParams.get('s'), null, 'no chat was started for them');
@@ -160,7 +160,7 @@ try {
     await page.locator('.chat-pane').getByRole('textbox', { name: 'Message' }).fill('/mcp');
     await page.keyboard.press('Escape');
     await page.locator('.chat-pane').getByLabel('Send', { exact: true }).click();
-    await page.locator('.settings-screen').getByRole('heading', { name: 'Connectors', exact: true }).waitFor();
+    await page.locator('.settings-screen').getByRole('heading', { name: 'MCP servers', exact: true }).waitFor();
     await page.goBack();
     await page.locator('.chat-pane').waitFor();
   });

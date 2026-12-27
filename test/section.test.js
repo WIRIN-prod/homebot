@@ -8,7 +8,7 @@ test('the address names one section', () => {
   for (const [route, section] of [[{}, 'home'], [{ tab: 'overview' }, 'home'], [{ path: '' }, 'files'], [{ file: 'a.md' }, 'files'], [{ path: 'x', s: 'c1' }, 'files'], [{ file: 'a.md', app: '_tasks' }, 'files'],
     [{ s: 'c1' }, 'chats'], [{ term: 't' }, 'chats'], [{ chat: 'p' }, 'chats'], [{ new: '1' }, 'chats'], [{ memory: '/x' }, 'chats'],
     [{ app: '_tasks', ticket: 't_1' }, 'board'], [{ app: '_apps' }, 'apps'], [{ app: 'weather' }, 'apps'],
-    [{ set: 'connectors' }, 'settings'], [{ tab: 'settings' }, 'settings'], [{ set: 'history' }, 'chats']]) {
+    [{ set: 'connectors' }, 'connectors'], [{ set: 'skills' }, 'connectors'], [{ set: 'plugins' }, 'connectors'], [{ set: 'providers' }, 'settings'], [{ tab: 'settings' }, 'settings'], [{ set: 'history' }, 'chats']]) {
     assert.equal(sectionOf(at(route)), section, JSON.stringify(route));
   }
 });
@@ -45,8 +45,8 @@ test('the chats and terminals had open, newest first', () => {
 test('the old names of the pop-up’s tabs lead to their settings screens', () => {
   for (const narrow of [true, false]) {
     assert.equal(fitRoute(at({ set: 'mcp' }), narrow).set, 'connectors');
-    assert.equal(fitRoute(at({ set: 'skills' }), narrow).set, 'plugins');
+    assert.equal(fitRoute(at({ set: 'skills' }), narrow).set, 'skills');
     assert.equal(fitRoute(at({ set: 'security' }), narrow).set, 'security');
-    assert.equal(sectionOf(fitRoute(at({ set: 'mcp' }), narrow)), 'settings');
+    assert.equal(sectionOf(fitRoute(at({ set: 'mcp' }), narrow)), 'connectors');
   }
 });

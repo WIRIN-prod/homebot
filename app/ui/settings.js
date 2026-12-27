@@ -1,9 +1,10 @@
 'use client';
 
 // The settings screens, one set for both sizes: a phone lists them in its Settings tab and pushes one (?set=),
-// a desktop lists them in the side panel and shows one as the page.
+// a desktop lists them in the side panel and shows one as the page. Connectors is a page of its own on a desktop,
+// with its own rail button, and one row of the phone's list.
 import dynamic from 'next/dynamic';
-import { Activity, Building2, Boxes, Bell, Blocks, Info, Plug, SunMoon, Cpu, SlidersHorizontal, Users, UsersRound, ShieldCheck, Share2, KeyRound, MessagesSquare, ScrollText, Database } from 'lucide-react';
+import { Activity, Building2, Boxes, Bell, Blocks, Info, Plug, Sparkles, SunMoon, Cpu, SlidersHorizontal, Users, UsersRound, ShieldCheck, Share2, KeyRound, MessagesSquare, ScrollText, Database } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SidebarMenu } from '@/components/ui/sidebar';
 import { Switch } from '@/components/ui/switch';
@@ -15,10 +16,13 @@ import { firstScreen, settingsGroups } from '../../lib/admin';
 import { native } from '../../lib/app';
 import { PhoneHeader } from './phone/phone-shell';
 
+const Connectors = dynamic(() => import('./connectors'), { ssr: false });
 const CustomizeTabs = dynamic(() => import('./customize').then((m) => m.CustomizeTabs), { ssr: false });
 
+// the three parts of Connectors, each with its own ?set= address
+export const CONNECTOR_PARTS = [['connectors', 'MCP servers', Plug], ['skills', 'Skills', Sparkles], ['plugins', 'Plugins', Blocks]];
 export const SETTINGS = [
-  ['connectors', 'Connectors', Plug], ['plugins', 'Plugins & skills', Blocks], ['providers', 'OpenCode providers', Cpu], ['opencode', 'OpenCode settings', SlidersHorizontal],
+  ['connectors', 'Connectors', Plug], ['providers', 'OpenCode providers', Cpu], ['opencode', 'OpenCode settings', SlidersHorizontal],
   ['shared', 'Shared with agents', Share2], ['people', 'People', Users], ['teams', 'Teams', UsersRound], ['organisation', 'Organisation', Building2], ['workspaces', 'Workspaces', Boxes], ['secrets', 'Secrets', KeyRound], ['members', 'Members’ chats', MessagesSquare], ['audit', 'Audit log', ScrollText], ['data', 'Data', Database], ['status', 'Status', Activity], ['security', 'Account', ShieldCheck], ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
 ];
 // [group, rows of SETTINGS] this person has
@@ -26,15 +30,21 @@ export function useSettingsGroups() {
   const me = useMe();
   return settingsGroups(SETTINGS.map(([id]) => id), me).filter(([, ids]) => ids.length).map(([label, ids]) => [label, SETTINGS.filter(([id]) => ids.includes(id))]);
 }
-export const useFirstScreen = () => firstScreen(SETTINGS.map(([id]) => id), useMe());
+export const useFirstScreen = () => firstScreen(SETTINGS.map(([id]) => id).filter((id) => id !== 'connectors'), useMe());
 
 // id: one of SETTINGS; notify: useAgents' on, toggle, off, toggleKind, canAllow, allow
-export function SettingsScreen({ id, onBack, nav, notify, theme, onTheme, look, onLook }) {
-  const title = SETTINGS.find(([key]) => key === id)?.[1] || 'Settings';
+// onPart(id): the phone's switch between the parts of Connectors
+export function SettingsScreen({ id, onBack, onPart, nav, notify, theme, onTheme, look, onLook }) {
+  const part = CONNECTOR_PARTS.find(([key]) => key === id);
+  // a phone has one screen for the three parts; a desktop names the one chosen beside it
+  const title = part ? (onBack ? 'Connectors' : part[1]) : SETTINGS.find(([key]) => key === id)?.[1] || 'Settings';
   const app = native();
-  const body = {
-    connectors: <CustomizeTabs only={['mcp']}/>,
-    plugins: <CustomizeTabs tab="plugins" only={['plugins', 'skills']}/>,
+  const body = part ? <>
+    {onBack && <ToggleGroup variant="outline" className="mb-2" value={[id]} onValueChange={([v]) => v && onPart(v)} aria-label="Show">
+      {CONNECTOR_PARTS.map(([key, label]) => <ToggleGroupItem key={key} value={key}>{label}</ToggleGroupItem>)}
+    </ToggleGroup>}
+    <Connectors part={id}/>
+  </> : {
     providers: <CustomizeTabs only={['providers']}/>,
     opencode: <CustomizeTabs only={['opencode']}/>,
     shared: <CustomizeTabs only={['shared']}/>,
@@ -72,7 +82,7 @@ export function SettingsScreen({ id, onBack, nav, notify, theme, onTheme, look, 
   return <section className="settings-screen flex size-full min-h-0 flex-1 flex-col" aria-label={title}>
     {onBack ? <PhoneHeader title={title} onBack={onBack}/> : <header className="flex h-(--tabs) shrink-0 items-center gap-1 border-b px-3.5">{nav}<h1 className="truncate font-semibold">{title}</h1></header>}
     <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4 [scrollbar-gutter:stable]">
-      {/* keyed: two screens share CustomizeTabs, which must not keep the other's tab */}
+      {/* keyed: screens share CustomizeTabs and Connectors, which must not keep the other's state */}
       <div key={id} className={onBack ? 'contents' : 'mx-auto flex max-w-3xl flex-col'}>{body || <p className="text-sm text-muted-foreground">Nothing here.</p>}</div>
     </div>
   </section>;

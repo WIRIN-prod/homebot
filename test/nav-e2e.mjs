@@ -175,7 +175,7 @@ const at = async (p, name, list, url) => {
   await p.waitForFunction((name) => [...document.querySelectorAll('nav[aria-label="Sections"] [aria-current="page"]')].map((b) => b.getAttribute('aria-label')).join() === name, name);
   assert.match(p.url(), url);
 };
-const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Chats', /app=_tasks/], ['Settings', 'Settings', /set=connectors/], ['Home', 'Chats', /18444\/$/]];
+const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Chats', /app=_tasks/], ['Connectors', 'Connectors', /set=connectors/], ['Settings', 'Settings', /set=providers/], ['Home', 'Chats', /18444\/$/]];
 await check('every rail button opens its page with its list, and Back, Forward and reload agree', async () => {
   await home(page);
   const seen = [['Home', 'Chats', /18444\/$/], ...PLACES];
@@ -246,7 +246,7 @@ await check('a settings screen is a page: by link and reload, in one place, and 
   const box = chat(page).getByRole('textbox', { name: 'Message' });
   await box.fill('half a thought');
   await rail(page, 'Settings').click();
-  await at(page, 'Settings', 'Settings', /\?set=connectors$/);
+  await at(page, 'Settings', 'Settings', /\?set=providers$/);
   const screen = page.locator('.settings-screen');
   const header = screen.locator('header');
   const first = await header.boundingBox();
@@ -261,7 +261,7 @@ await check('a settings screen is a page: by link and reload, in one place, and 
   await shows(page, [[chat(page), true]]);
   assert.equal(await box.inputValue(), 'half a thought');
   await box.fill('');
-  for (const [old, title] of [['mcp', 'Connectors'], ['security', 'Account']]) {
+  for (const [old, title] of [['mcp', 'MCP servers'], ['skills', 'Skills'], ['security', 'Account']]) {
     await home(page, `?set=${old}`);
     await screen.getByRole('heading', { name: title, exact: true }).waitFor();
   }

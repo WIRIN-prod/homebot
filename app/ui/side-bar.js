@@ -2,16 +2,16 @@
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
 import { useEffect } from 'react';
-import { Folder, House, LogOut, MessageCircle, Plus, Search, Settings, SquareTerminal, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
+import { Folder, House, LogOut, MessageCircle, Plug, Plus, Search, Settings, SquareTerminal, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
 import Costs from './costs';
 import { useWhy } from './me';
-import { useSettingsGroups } from './settings';
+import { CONNECTOR_PARTS, useSettingsGroups } from './settings';
 
-const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], apps: ['Apps', Workflow], settings: ['Settings', Settings] };
+const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], apps: ['Apps', Workflow], connectors: ['Connectors', Plug], settings: ['Settings', Settings] };
 // Home has the chats beside it, and so does the Board until it has a list of its own
 const LIST = { home: 'chats', board: 'chats' };
 
@@ -34,7 +34,8 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
 export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, screen, onScreen, onLock, onSearch, onStart, onTerminal, onProject, apps }) {
   const tab = LIST[section] || section;
   const noChat = useWhy('chat'), noTerminal = useWhy('terminal');
-  const settings = useSettingsGroups();
+  // Connectors has its own button, so it is not a row here
+  const settings = useSettingsGroups().map(([label, rows]) => [label, rows.filter(([id]) => id !== 'connectors')]).filter(([, rows]) => rows.length);
   const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="px-4" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
   const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={section === key} onClick={go[key]} {...extra}/>;
   return <>
@@ -47,7 +48,8 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
           {rail('files')}
           {rail('apps')}
           <RailButton label="Board" icon={SquareKanban} active={section === 'board'} count={asking} onClick={go.board}/>
-          {rail('settings', { short: 'More', className: 'md:mt-auto' })}
+          {rail('connectors', { className: 'md:mt-auto' })}
+          {rail('settings', { short: 'More' })}
         </nav>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="flex h-(--tabs) shrink-0 items-center gap-1 pr-2 pl-4">
@@ -72,6 +74,7 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
             {tab === 'chats' && chats}
             {tab === 'files' && files}
             {tab === 'apps' && apps}
+            {tab === 'connectors' && <SidebarMenu>{CONNECTOR_PARTS.map(([id, title, Icon]) => row(id, title, Icon, () => onScreen(id), { isActive: screen === id, 'aria-current': screen === id ? 'page' : undefined }))}</SidebarMenu>}
             {tab === 'settings' && <>
               {settings.map(([label, rows]) => <SidebarGroup key={label} className="px-0 py-0.5">
                 <SidebarGroupLabel className="h-(--row) px-4 text-xs font-medium text-muted-foreground">{label}</SidebarGroupLabel>

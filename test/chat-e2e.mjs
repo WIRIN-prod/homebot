@@ -417,11 +417,11 @@ try {
     });
     assert.ok(Math.max(...gaps) <= 32 && Math.min(...gaps) >= 20, `gaps: ${gaps}`);
   });
-  await check('Settings: add and remove an MCP server without showing its secret; plugins and skills', async () => {
+  await check('Connectors: add, search, filter and remove an MCP server without showing its secret; plugins and skills', async () => {
     const chatAt = page.url();
-    await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Connectors', exact: true }).click();
     const custom = page.locator('.settings-screen'), screen = (name) => page.locator('[data-sidebar="sidebar"]').getByRole('button', { name, exact: true }).click();
-    await screen('Connectors');
+    await screen('MCP servers');
     await custom.getByRole('button', { name: 'Add server' }).click();
     await custom.getByLabel('Name').fill('notes');
     await custom.getByLabel('Command', { exact: true }).fill('npx -y notes-server --api-key hunter2secret');
@@ -433,14 +433,30 @@ try {
     assert.match(shown, /notes[\s\S]*TOKEN set/);
     assert.doesNotMatch(shown, /hunter2secret|topsecret/);
     await custom.getByRole('button', { name: 'Check connections' }).click();
-    await custom.getByText('Connected').first().waitFor({ timeout: 8000 });
+    await custom.getByText('Connected', { exact: true }).first().waitFor({ timeout: 8000 });
+    await custom.getByText('No check for Codex').waitFor();
+    // the search and the filter by agent
+    await custom.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'Codex' }).click();
+    await custom.getByText('1 of 2 match').waitFor();
+    await custom.getByLabel('Search MCP servers').fill('no-such-server');
+    await custom.getByText('Nothing matches.').waitFor();
+    await custom.getByRole('button', { name: 'Clear' }).click();
+    assert.equal(await custom.locator('.config-server').count(), 2);
+    // typed text in the form is not lost without asking
+    await custom.getByRole('button', { name: 'Add server' }).click();
+    await custom.getByLabel('Name').fill('half');
+    await screen('Skills');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Stay' }).click();
+    assert.equal(await custom.getByLabel('Name').inputValue(), 'half');
+    await custom.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), 'Add server');
     await page.screenshot({ path: `${SHOTS}/customize-mcp.png` });
     for (let left = await custom.locator('.config-server').count(); left > 0; left--) {
       await custom.getByRole('button', { name: 'Remove notes' }).first().click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
       await page.waitForFunction((n) => document.querySelectorAll('.config-server').length < n, left, { timeout: 8000 });
     }
-    await screen('Plugins & skills');
+    await screen('Plugins');
     await custom.getByRole('switch', { name: 'Use sample@market' }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Use sample@market"]')?.getAttribute('aria-checked') === 'false', null, { timeout: 8000 });
     await custom.getByLabel('Find a plugin').fill('chart');
@@ -448,11 +464,14 @@ try {
     await custom.locator('.config-found').getByRole('button', { name: 'Install' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Install' }).click();
     await custom.locator('.config-plugin', { hasText: 'charts@market' }).waitFor({ timeout: 8000 });
-    await custom.getByRole('tab', { name: 'Skills' }).click();
+    await screen('Skills');
+    await custom.getByLabel('Search skills').waitFor();
     await custom.getByRole('button', { name: 'Reload in open chats' }).click();
     await custom.getByText(/Reloaded in|No chat is running/).waitFor({ timeout: 8000 });
-    // Back through the three screens to the chat it was opened from
-    for (let i = 0; i < 3; i++) await page.goBack();
+    // Back through the four screens to the chat it was opened from: each has its address, and reload keeps it
+    await page.reload();
+    await custom.getByRole('heading', { name: 'Skills', exact: true }).waitFor();
+    for (let i = 0; i < 4; i++) await page.goBack();
     await custom.waitFor({ state: 'detached' });
     assert.equal(page.url(), chatAt);
     // opened again, a long chat starts at its end: the checks below want all of it
