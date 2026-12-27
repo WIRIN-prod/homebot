@@ -149,7 +149,6 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
   useEffect(() => { setNotices((old) => old.filter((n) => !n.session || n.session !== term)); }, [term]);
 
   const waiting = agents.filter((a) => a.state === 'blocked').length;
-  useEffect(() => { document.title = waiting ? `(${waiting}) Homebot Library` : 'Homebot Library'; }, [waiting]);
 
   return { agents, waiting, notices, dismiss, on, toggle, off, toggleKind, canAllow: on && asked === 'default', allow };
 }

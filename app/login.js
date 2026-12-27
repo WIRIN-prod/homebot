@@ -59,6 +59,9 @@ export default function Login({ join = false }) {
     authCall('/api/auth/state', undefined, 'GET').then((r) => { setMail(r.mail); setScreen(STEPS[r.step] || (r.setUp ? 'login' : 'setup')); }, (e) => { setError(e.message); setScreen('login'); });
   }, [join]);
 
+  // the screen's heading only: never the address it was opened for
+  useEffect(() => { const [heading] = SCREENS[screen] || SCREENS.login; document.title = heading.includes('Homebot') ? heading : `${heading} · Homebot`; }, [screen]);
+
   const go = (next) => { setError(''); setNote(''); setScreen(next); };
   const enter = () => { if (join) window.location.replace('/'); else window.location.reload(); };
   // gives up a half-finished sign-in

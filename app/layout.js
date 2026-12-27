@@ -3,7 +3,7 @@ import './globals.css';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 export const metadata = {
-  title: 'Homebot Library',
+  title: 'Homebot',
   description: 'A quiet, fast reader for your local files.',
   icons: { icon: '/icon.svg' },
 };

@@ -10,6 +10,7 @@ import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarMenu, 
 import Costs from './costs';
 import { keptScroll } from '../../lib/keep';
 import { useWhy } from './me';
+import Boundary from './boundary';
 import { CONNECTOR_PARTS, useSettingsGroups } from './settings';
 
 const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], apps: ['Apps', Workflow], board: ['Board', SquareKanban], connectors: ['Connectors', Plug], settings: ['Settings', Settings] };
@@ -72,6 +73,7 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
             </DropdownMenu>}
           </header>
           <SidebarContent ref={keptScroll(`list:${tab}`)} className="gap-1">
+            <Boundary key={tab}>
             {tab === 'chats' && chats}
             {tab === 'files' && files}
             {tab === 'apps' && apps}
@@ -85,6 +87,7 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
               </SidebarGroup>)}
               <SidebarMenu>{row('lock', 'Lock', LogOut, onLock)}</SidebarMenu>
             </>}
+            </Boundary>
           </SidebarContent>
         </div>
       </div>

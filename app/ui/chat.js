@@ -215,7 +215,7 @@ function Older({ onLoad }) {
   return <Button ref={here} variant="ghost" size="sm" className="older-messages self-center" busy={busy} onClick={() => load.current()}>Show older messages</Button>;
 }
 
-export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, hello, phone, project, onTicket, reading }) {
+export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, onMemory, refresh, nav, side, hello, phone, project, onTicket, reading, onName }) {
   const [view, setView] = useState(null);
   const why = useWhy('chat');
   const [started, setStarted] = useState('');
@@ -247,6 +247,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     agentApi('chats').then((d) => { if (!stale) setPast(d.chats.find((c) => c.id === chatId) || null); }, () => {});
     return () => { stale = true; };
   }, [!!session, chatId]);
+  useEffect(() => { if (!session && past?.title) onName?.(chatId, past.title); }, [past?.title]); // eslint-disable-line react-hooks/exhaustive-deps
   const id = session?.chat || started || chatId || '';
   const provider = session?.provider || id.split(':')[0];
   const cwd = session?.cwd || past?.cwd || '';

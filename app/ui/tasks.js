@@ -608,7 +608,7 @@ function Columns({ board, tickets, narrow, place, onOpen, onMove }) {
 
 // ticket, view and bproject are the address's (the open ticket, the screen, the project filtered by), so links, reload and Back work.
 // beside: a desktop's list is beside the board, which has the screens and the projects while the panel is open.
-export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAnswer, ticket, onTicket, view: screen, onView, onBoard, bproject, onProject, onProjects, drawChat, refresh }) {
+export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAnswer, ticket, onTicket, view: screen, onView, onBoard, bproject, onProject, onProjects, onName, drawChat, refresh }) {
   const noWork = useWhy('work');
   const { data, error, load, setData } = useBoard();
   const narrow = useNarrow();
@@ -638,6 +638,9 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
   const tickets = useMemo(() => (data?.tasks || []).filter((t) => t.scope === scope && (!project || t.project === project) && (!query || `#${t.n} ${t.title} ${(t.labels || []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))), [data, scope, project, query]);
   const move = (id, column) => movable(data?.tasks, id) && agentApi(`tasks/${id}/move`, { column }).then(() => { setProblem(''); load(); }, (e) => setProblem(e.message));
   const place = `${scope}:${project}`;
+  const open = data?.tasks.find((t) => t.id === ticket);
+  const openName = open ? `#${open.n} ${open.title}` : '';
+  useEffect(() => { if (openName) onName?.(ticket, openName); }, [ticket, openName]); // eslint-disable-line react-hooks/exhaustive-deps
   return <section className="tasks-pane pane-in flex h-full min-h-0 flex-col" aria-label="Board">
     <header className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
       {nav}

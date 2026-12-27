@@ -34,13 +34,13 @@ import ChatPane from './chat';
 import HomeScreen from './home';
 import { useMe } from './me';
 import OverviewTab from './phone/overview-tab';
-import { AppList, APPS, OVERVIEW, TASKS, useApps } from './apps';
+import { AppList, APPS, FLOWS, OVERVIEW, RUNS, TASKS, useApps } from './apps';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
 import { ChatDialog, ChatList, PastSection, ProjectDialog, useWorkspace } from './projects';
 import PhoneShell, { BackButton, isPushed, phoneTab, TabPage, tabInView } from './phone/phone-shell';
 import SettingsTab from './phone/settings-tab';
-import { SettingsScreen, useFirstScreen } from './settings';
+import { CONNECTOR_PARTS, SETTINGS, SettingsScreen, useFirstScreen } from './settings';
 import { ADMIN, areas } from '../../lib/admin';
 import ProjectsTab from './phone/projects-tab';
 import ProjectScreen from './phone/project-screen';
@@ -51,6 +51,7 @@ import { Sure } from './confirm';
 import { useSpace } from './space-switch';
 import { inSpace } from '../../lib/space';
 import { forgetKept } from '../../lib/keep';
+import Boundary, { Where } from './boundary';
 
 // fetched when first opened: most visits need neither the terminal nor the board
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
@@ -104,6 +105,13 @@ const entry = (to, step = 0) => { entryAt += step; boardEntry = boardAt(to, entr
 const push = (to, url) => { history.replaceState({ ...history.state, hb: 1, hbi: entryAt, boardAt: boardEntry }, ''); history.pushState(entry(to, 1), '', url); };
 const arrived = () => { entryAt = history.state?.hbi || 0; boardEntry = history.state?.boardAt; };
 const readTalks = () => { try { return JSON.parse(localStorage.getItem('homebot-talks')) || []; } catch { return []; } };
+const APP_TITLES = { [OVERVIEW]: 'Dashboard', [TASKS]: 'Board', [RUNS]: 'Runs', [FLOWS]: 'Flows' };
+const BOARD_TITLES = { workflows: 'Workflows', pipelines: 'Pipelines', settings: 'Board settings', new: 'New ticket' };
+// the browser's tab and history: the page's name, after how many agents wait for you
+function PageTitle({ name, waiting }) {
+  useEffect(() => { document.title = `${waiting ? `(${waiting}) ` : ''}${name ? `${name} · ` : ''}Homebot`; }, [name, waiting]);
+  return null;
+}
 function useNarrow() {
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
@@ -124,6 +132,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const [search, setSearch] = useState('');
   const [boardTickets, setBoardTickets] = useState([]);
   const [boardProjects, setBoardProjects] = useState([]); // of the board on show, for the list beside it
+  const [names, setNames] = useState({}); // of tickets and past chats, as the screens showing them read them
+  const onName = useCallback((id, name) => setNames((old) => (old[id] === name ? old : { ...old, [id]: name })), []);
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -487,9 +497,21 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const toggleTheme = () => setTheme(theme === 'dark' ? 'light' : 'dark');
   const groups = activeTabs(route);
   const tabTitle = (t) => (t.kind === 's' ? workspace.all.find((x) => x.id === t.id)?.name || 'Chat'
-    : t.kind === 'chat' ? 'Past chat' : t.kind === 'new' ? 'New chat'
-      : t.kind === 'app' ? appsData.apps?.find((a) => a.id === t.id)?.name || (t.id === OVERVIEW ? 'Dashboard' : t.id === TASKS ? 'Board' : t.id.startsWith('_') ? 'Apps' : t.id)
+    : t.kind === 'chat' ? names[t.id] || 'Past chat' : t.kind === 'new' ? 'New chat'
+      : t.kind === 'app' ? appsData.apps?.find((a) => a.id === t.id)?.name || APP_TITLES[t.id] || (t.id.startsWith('_run.') ? 'Run' : t.id.startsWith('_') ? 'Apps' : t.id)
         : t.kind === 'memory' ? `Memory · ${baseName(t.id)}` : t.kind === 'path' ? baseName(t.id) || 'All files' : t.kind === 'file' ? baseName(t.id) : t.id);
+  // what the title names: the same section rule as the list and the rail
+  const pageName = () => {
+    if (section === 'files') return tabTitle(groups.files);
+    if (groups.side && section !== 'board') return tabTitle(groups.side);
+    if (section === 'chats') return 'Chats';
+    const set = narrow ? route.set : screenId;
+    if (set) return (CONNECTOR_PARTS.find(([id]) => id === set) || SETTINGS.find(([id]) => id === set))?.[1] || 'Settings';
+    if (section === 'settings') return 'Settings';
+    if (route.project) return projects.find((p) => p.id === route.project)?.label || 'Project';
+    if (onBoard(route)) return route.ticket.startsWith('p_') ? 'Pipelines' : names[route.ticket] || BOARD_TITLES[route.view] || 'Board';
+    return { apps: 'Apps', overview: 'Overview' }[route.tab] || '';
+  };
   const needsYou = (t) => (t.kind === 's' ? workspace.all.find((x) => x.id === t.id)?.state === 'needs'
     : t.kind === 'term' && !!sessions.find((x) => x.name === t.id)?.windows.some((w) => (w.panes || []).some((p) => p.prompt || p.agent?.state === 'blocked')));
   // tab strips only where both groups fit; a phone keeps one thing at a time
@@ -517,7 +539,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const filesPane = <Files space={space} switcher path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
             nav={narrow ? paneNav : navFor} actions={here} onClose={side ? () => navigate({ path: null, file: '' }) : null}/>;
   const sideKey = fresh ? 'new' : term ? `term:${term}` : sid || past ? `chat:${sid || past}` : appId ? `app:${appId}` : `memory:${route?.memory}`;
-  const boardProps = { projects, loaded: workspace.loaded, onSession: openChat, onAnswer: answer, ticket: route.ticket, onTicket: (id, how) => navigate({ ticket: id }, how), view: route.view, onView: (view) => visit({ view, ticket: '' }), onBoard: toBoard, bproject: route.bproject, onProject: (bproject) => navigate({ bproject }, { replace: true }), onProjects: setBoardProjects, refresh: workspace.refresh,
+  const boardProps = { projects, loaded: workspace.loaded, onSession: openChat, onAnswer: answer, ticket: route.ticket, onName, onTicket: (id, how) => navigate({ ticket: id }, how), view: route.view, onView: (view) => visit({ view, ticket: '' }), onBoard: toBoard, bproject: route.bproject, onProject: (bproject) => navigate({ bproject }, { replace: true }), onProjects: setBoardProjects, refresh: workspace.refresh,
     drawChat: (id, hello = 'Say what this workflow should do or what to change. You see each change on the graph, and nothing counts until you save it.') => { const s = workspace.all.find((x) => x.id === id); return s && <ChatPane key={id} side session={s} hello={hello} onCustomize={openSettings} hostRoot={hostRoot} home={home} refresh={workspace.refresh}/>; } };
   const askAgent = (text) => { setShared({ messages: [text] }); newChat(); };
   // New app: the chat is made and told at once, so the agent starts without another click
@@ -536,7 +558,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
           {fresh&&<NewChat shared={shared} where={fresh} projects={projects} loaded={workspace.loaded} hostRoot={hostRoot} ready={workspace.ready} nav={paneNav} onCustomize={openSettings}
             onWhere={(where)=>navigate({new:where},{replace:true})}
             onCreated={async(id)=>{await workspace.refresh();navigate({s:id,new:''},{replace:true});}}/>}
-          {(chatSession||past)&&<ChatPane key={sid||past} onMemory={(cwd)=>navigate({memory:cwd})} session={chatSession||null} chatId={past} onCustomize={openSettings} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}
+          {(chatSession||past)&&<ChatPane key={sid||past} onMemory={(cwd)=>navigate({memory:cwd})} session={chatSession||null} chatId={past} onCustomize={openSettings} onName={onName} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}
             nav={paneNav} phone={narrow} project={projects.find((p)=>p.id===chatSession?.project)?.label} onTicket={chatSession?.ticket?()=>openTicket(chatSession.ticket):null}
             onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
             onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
@@ -560,19 +582,21 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     onOpenChat={openChat} onOpenTerm={openSession} onTermMade={refresh} onGo={openAgent} onEditChat={setChatDialog} onEditTerm={setDialog} onFlag={flagSession} onAnswer={answer}
     onArrange={arrangeProject} onEditProject={setProjectDialog} onMemory={(cwd) => navigate({ memory: cwd })} onCustomize={openSettings}/>;
   const phoneTabs = {
-    projects: <ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })} onAccount={() => openSettings('security')} onNewChat={newChat} past={pastChats}/>,
-    overview: <OverviewTab workspace={workspace} terminals={{ sessions, error }} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}
-      onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onOpenTicket={openTicket}/>,
-    apps: <TabPage title="Apps">{appsHome({ title: false })}</TabPage>,
-    board: <div className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div>,
-    settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,
+    projects: <Boundary><ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })} onAccount={() => openSettings('security')} onNewChat={newChat} past={pastChats}/></Boundary>,
+    overview: <Boundary><OverviewTab workspace={workspace} terminals={{ sessions, error }} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}
+      onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onOpenTicket={openTicket}/></Boundary>,
+    apps: <Boundary><TabPage title="Apps">{appsHome({ title: false })}</TabPage></Boundary>,
+    board: <Boundary><div className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div></Boundary>,
+    settings: <Boundary><SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/></Boundary>,
   };
   const settingsProps = { notify: agentList, theme, onTheme: toggleTheme, look, onLook: setLook };
   const settingsScreen = route.set && route.set !== 'history' && <SettingsScreen id={route.set} onBack={() => history.back()} onPart={(set) => navigate({ set }, { replace: true })} {...settingsProps}/>;
 
-  return <SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
+  const pushed = showFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{filesPane}</div> : side ? <div className="flex min-h-0 flex-1 flex-col">{sidePane}</div> : route.project ? projectScreen : settingsScreen || null;
+  const broken = { at: toUrl(route), home: () => navigate(HOME), retry: () => Promise.allSettled([workspace.refresh(), appsData.reload(), refresh()]) };
+  return <Where.Provider value={broken}><SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
     {narrow ? <PhoneShell route={route} navigate={navigate} tabs={phoneTabs} onBack={() => history.back()}
-      screen={showFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{filesPane}</div> : side ? <div className="flex min-h-0 flex-1 flex-col">{sidePane}</div> : route.project ? projectScreen : route.set ? settingsScreen : null}
+      screen={pushed && <Boundary back={() => history.back()}>{pushed}</Boundary>}
       screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${CONNECTORS.includes(route.set) ? 'connectors' : route.set}`}/> : <>
     <SideBar section={section} go={rail} moves={moves} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} screen={screenId} onScreen={openSettings} onLock={logout} onSearch={openSearch}
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
@@ -588,6 +612,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1"
         onLayoutChanged={(layout) => { if (layout.editor && layout.panel) try { localStorage.setItem('homebot-panel-size', layout.panel); } catch {} }}>
       <ResizablePanel key="editor" id="editor" minSize="15%" defaultSize={panelOn ? `${100 - readPanelSize()}%` : '100%'} className="min-h-0">
+      <Boundary nav={<NavButton waiting={agentList.waiting} top/>}>
       {screenId ? <SettingsScreen id={screenId} nav={<NavButton waiting={agentList.waiting} top/>} {...settingsProps}/>
       : atHome ? <HomeScreen hostRoot={hostRoot} workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
         onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onArrange={arrangeProject} onFlag={flagSession} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer} onOpenTicket={openTicket} onAccount={() => openSettings('security')}/>
@@ -596,25 +621,26 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>
         {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0"><div className="flex size-full flex-col">
           {strip('files')}
-          <div className="min-h-0 flex-1">{filesPane}</div>
+          <div className="min-h-0 flex-1"><Boundary nav={navFor}>{filesPane}</Boundary></div>
         </div></ResizablePanel>}
         {filesShown && sideShown && <ResizableHandle key="divider" withHandle aria-label={term ? 'Resize files and terminal' : 'Resize files and chat'}/>}
         {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0"><div className="flex size-full flex-col">
           {strip('side')}
           <div className="min-h-0 flex-1">
-          {sidePane}
+          <Boundary nav={paneNav}>{sidePane}</Boundary>
         </div></div></ResizablePanel>}
       </ResizablePanelGroup>}
+      </Boundary>
       </ResizablePanel>
       {panelOn && <ResizableHandle key="panel-divider" aria-label="Resize panel"/>}
       {panelOn && <ResizablePanel key="panel" id="panel" minSize="15%" defaultSize={`${readPanelSize()}%`} className="min-h-0">
-        <div role="region" aria-label="Panel" className="size-full border-t">
+        <div role="region" aria-label="Panel" className="size-full border-t"><Boundary>
           {/* one session in one place: a second view of the tab on show would fight it over the window size */}
           {panel === term ? <Empty className="h-full"><EmptyHeader><EmptyTitle>{panel} is open as a tab.</EmptyTitle></EmptyHeader></Empty>
             : <TerminalPane key={panel} session={panel} autoFocus={false} data={sessions.find((s) => s.name === panel) || null} refresh={refresh} sessions={sessions} tabs={null}
               nav={<><span className="truncate text-xs font-semibold">Terminal · {panel}</span><Button variant="ghost" size="icon-xs" onClick={() => setPanel('')} aria-label="Close panel" title="Close panel (Ctrl+`)"><X/></Button></>}
               onGone={() => { showToast(`Session ${panel} ended`); setPanel(''); }} onWent={() => {}} toast={showToast}/>}
-        </div>
+        </Boundary></div>
       </ResizablePanel>}
       </ResizablePanelGroup>
       <StatusBar connected={workspace.loaded && !workspace.error} branch={git.info?.branch} provider={chatSession?.provider} theme={theme} onTheme={toggleTheme} notify={agentList} panel={panelOn} onPanel={togglePanel}/>
@@ -673,5 +699,6 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     }}/>
     <Notices notices={notices} onOpen={openAgent} onDismiss={dismiss}/>
     <Toaster theme={theme || 'dark'} position="bottom-center"/>
-  </SidebarProvider>;
+    <PageTitle name={pageName()} waiting={agentList.waiting}/>
+  </SidebarProvider></Where.Provider>;
 }
