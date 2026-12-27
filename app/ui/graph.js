@@ -2,7 +2,7 @@
 
 // What the graphs share: the wheel and touch rules, the zoom buttons with Fit and Full view, the full view and the height handle.
 // With the rules on a ReactFlow, the box around it needs `graphClass(pan)`.
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ControlButton, Controls } from '@xyflow/react';
 import { Expand, Maximize } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -18,6 +18,14 @@ export const usePan = (zoomed, full = false) => useMedia('(pointer: fine)') || z
 export const graphRules = (pan) => ({ zoomOnScroll: true, preventScrolling: true, zoomOnDoubleClick: false, panOnDrag: pan });
 // .still: the finger is the page's (globals.css); .graph-pan: it is the graph's, so the phone's pager holds (./phone/pager.js)
 export const graphClass = (pan) => (pan ? 'graph-pan' : 'still');
+
+// For a graph React Flow places itself: `place` shows it the first way, and zoomed in is measured from there
+export function useStartView(place) {
+  const flow = useRef(null), from = useRef(Infinity);
+  const [zoomed, setZoomed] = useState(false);
+  const onInit = async (instance) => { flow.current = instance; from.current = Infinity; setZoomed(false); await place(instance); from.current = instance.getZoom(); };
+  return { flow, zoomed, onInit, onMove: (event, view) => setZoomed(view.zoom > from.current * 1.01) };
+}
 
 export function GraphButtons({ onZoom, onFit, onFull }) {
   return <Controls showInteractive={false} showFitView={false} orientation="horizontal" onZoomIn={onZoom} onZoomOut={onZoom}>

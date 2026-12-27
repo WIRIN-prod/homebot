@@ -3,7 +3,7 @@
 // A workflow as a graph, and its editor: pick what each step runs on from what is really there, or say in the chat beside it what you want.
 // The editor and the chat change the same draft, kept by the service (agents/workflow-drafts.js); only Save makes it count.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Background, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider } from '@xyflow/react';
+import { Background, Handle, MarkerType, Position, ReactFlow } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Hand, MessageSquarePlus, Plus, Trash2, Undo2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Problem } from './forms';
+import { FullView, graphClass, graphRules, GraphButtons, HeightHandle, useGraphHeight, usePan, usePhone, useStartView } from './graph';
 import StatusDot from './status-dot';
 import useAutoConfirm from './auto-confirm';
 import { agentApi, modesFor, PROVIDERS, STEP_SETUP, switchSteps, hasOpencodeAuto } from '../../lib/chat';
@@ -53,8 +54,8 @@ const TYPES = { step: StepNode };
 
 const without = (wf, ids) => ({ ...wf, nodes: wf.nodes.filter((n) => !ids.includes(n.id)).map((n) => (ids.includes(n.back) ? { ...n, back: '' } : n)), edges: wf.edges.filter((e) => !ids.includes(e.from) && !ids.includes(e.to)) });
 
-// states: a ticket's steps, to show where it is
-export function Graph({ wf, board, states = null, selected = '', onSelect, onChange }) {
+// states: a ticket's steps, to show where it is. full: it fills the full view; behind: the full view is open over it
+export function Graph({ wf, board, states = null, selected = '', onSelect, onChange, full = false, behind = false, onFull }) {
   const theme = useTheme();
   const editable = !!onChange;
   const name = (c) => board?.columns.find((x) => x.id === c)?.name || '';
@@ -79,15 +80,23 @@ export function Graph({ wf, board, states = null, selected = '', onSelect, onCha
     const gone = new Set(changes.filter((c) => c.type === 'remove').map((c) => c.id));
     if (gone.size) onChange({ ...wf, edges: wf.edges.filter((e) => !gone.has(`${e.from}>${e.to}`)) });
   };
-  return <div className="h-64 min-h-0 shrink-0 overflow-hidden rounded border md:h-80">
-    <ReactFlow key={wf.nodes.map((n) => n.id).join()} nodes={nodes} edges={edges} nodeTypes={TYPES} colorMode={theme} fitView minZoom={0.2} proOptions={{ hideAttribution: true }}
-      nodesDraggable={editable} nodesConnectable={editable} elementsSelectable deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
+  const { flow, zoomed, onInit, onMove } = useStartView((f) => f.fitView());
+  const pan = usePan(zoomed, full);
+  const phone = usePhone();
+  const [own, setOwn] = useGraphHeight();
+  const height = phone || full ? 0 : own;
+  const box = <div className={`workflow-graph min-h-0 overflow-hidden rounded border ${full ? 'min-w-0 flex-1' : 'h-64 shrink-0 md:h-80'} ${graphClass(pan)}`} style={height ? { height } : undefined}
+    onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('react-flow__node')) { e.preventDefault(); onSelect?.(e.target.dataset.id); } }}>
+    <ReactFlow key={wf.nodes.map((n) => n.id).join()} id={full ? 'workflow-full' : 'workflow'} nodes={nodes} edges={edges} nodeTypes={TYPES} colorMode={theme} fitView onInit={onInit} onMove={onMove} minZoom={0.2} proOptions={{ hideAttribution: true }}
+      {...graphRules(pan)} nodesDraggable={editable} nodesConnectable={editable} elementsSelectable deleteKeyCode={editable && !behind ? ['Backspace', 'Delete'] : null}
       onNodeClick={(_, n) => onSelect?.(n.id)} onPaneClick={() => onSelect?.('')}
       onNodesChange={editable ? onNodesChange : undefined} onEdgesChange={editable ? onEdgesChange : undefined}
       onConnect={editable ? ({ source, target }) => source !== target && !wf.edges.some((e) => e.from === source && e.to === target) && onChange({ ...wf, edges: [...wf.edges, { from: source, to: target }] }) : undefined}>
-      <Background/><Controls showInteractive={false}/>
+      <Background/><GraphButtons onFit={() => flow.current.fitView()} onFull={onFull}/>
     </ReactFlow>
   </div>;
+  if (full || phone) return box;
+  return <div className="shrink-0">{box}<HeightHandle height={own || 320} onChange={setOwn}/></div>;
 }
 
 // ---------- a step's settings ----------
@@ -275,6 +284,7 @@ function One({ id, scope, saved, start, workflows, board, options, narrow, onPic
   const [selected, setSelected] = useState('');
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState('graph');
+  const [full, setFull] = useState(false);
   const [guard, confirmAuto] = useAutoConfirm();
   // where Claude is not set up, its steps cannot run: they can be moved in one go, as a change you still save
   const stuck = options?.helper === 'opencode' && wf.nodes.some((n) => n.provider === 'claude');
@@ -294,6 +304,8 @@ function One({ id, scope, saved, start, workflows, board, options, narrow, onPic
     setSelected(n.id);
   };
   const edited = !saved || !!draft?.workflow;
+  const form = node && <StepForm key={node.id} wf={wf} node={node} board={board} options={options} onChange={(n) => change({ ...wf, nodes: wf.nodes.map((x) => (x.id === n.id ? n : x)) })}
+    onRemove={() => { change(without(wf, [node.id])); setSelected(''); }}/>;
   const graph = <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-auto">
     <div className="flex flex-wrap items-end gap-2">
       <Field id="wf-pick" label="Workflow" className="min-w-40 flex-1"><Pick id="wf-pick" value={id} onChange={onPick} items={[...workflows.map((w) => [w.id, w.name]), ...(saved ? [] : [[id, `${wf.name} (not saved yet)`]])]}/></Field>
@@ -312,10 +324,15 @@ function One({ id, scope, saved, start, workflows, board, options, narrow, onPic
       <Button size="sm" variant="outline" onClick={switchAll}>Switch all to OpenCode</Button>
     </div>}
     {confirmAuto}
-    <ReactFlowProvider><Graph wf={wf} board={board} selected={selected} onSelect={setSelected} onChange={change}/></ReactFlowProvider>
+    <Graph wf={wf} board={board} selected={selected} onSelect={setSelected} onChange={change} behind={full} onFull={() => setFull(true)}/>
     <p className="text-xs text-muted-foreground">Select a step to change it. Drag from a step’s right edge to another step to make it wait for the first. Select a link or step and press Delete to remove it. Steps with nothing between them run at the same time.</p>
-    {node && <StepForm key={node.id} wf={wf} node={node} board={board} options={options} onChange={(n) => change({ ...wf, nodes: wf.nodes.map((x) => (x.id === n.id ? n : x)) })}
-      onRemove={() => { change(without(wf, [node.id])); setSelected(''); }}/>}
+    {!full && form}
+    <FullView open={full} onClose={() => setFull(false)} label={wf.name}>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 min-[1000px]:flex-row">
+        <Graph wf={wf} board={board} selected={selected} onSelect={setSelected} onChange={change} full/>
+        {form && <div className="flex max-h-[55%] min-h-0 shrink-0 flex-col overflow-auto min-[1000px]:max-h-none min-[1000px]:w-[36rem] min-[1000px]:max-w-[55%]">{form}</div>}
+      </div>
+    </FullView>
     <Toggle id="wf-worktree" label="Each ticket gets its own worktree and branch (turn off for read-only workflows, which then work in the project folder)" checked={wf.worktree !== false} onChange={(v) => change({ ...wf, worktree: v })}/>
     <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={add}><Plus/>Add step</Button>
       {saved && <Button variant="ghost" onClick={remove}><Trash2/>Remove workflow</Button>}</div>

@@ -3,7 +3,7 @@
 // An app's flow as n8n shows one: triggers and steps, left to right, with what one run did to each. A view of the code
 // (lib/canvas.js places it): nothing is dragged, added or connected here.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Background, BackgroundVariant, BaseEdge, Controls, EdgeLabelRenderer, Handle, Position, ReactFlow } from '@xyflow/react';
+import { Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, Handle, Position, ReactFlow } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Bell, Braces, Check, Clock, Cog, Database, Globe, Loader, MousePointerClick, Play, Sparkles, Webhook, X } from 'lucide-react';
 import { cn } from 'cn';
@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Problem } from './forms';
 import AppPanel from './app-panel';
 import { Pick, useTheme } from './workflow-editor';
+import { FullView, graphClass, graphRules, GraphButtons, usePan, useStartView } from './graph';
 import { agentApi } from '../../lib/chat';
 import { CARD, COL, layout, runState, took } from '../../lib/canvas';
 import { when } from './apps';
@@ -88,7 +89,7 @@ function pickedId(graph, sel) {
   return node ? `${i}:${node.id}` : null;
 }
 
-function Flow({ graph, run, picked, onPick }) {
+function Flow({ graph, run, picked, onPick, full = false, onFull }) {
   const theme = useTheme();
   const box = useRef(null);
   const placed = useMemo(() => layout(graph), [graph]);
@@ -104,18 +105,19 @@ function Flow({ graph, run, picked, onPick }) {
   const edges = placed.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, type: 'wire', focusable: false, animated: states[e.target]?.state === 'running',
     data: { rows: e.rows, label: e.label, on: states[e.target]?.state === 'running' } }));
   // the whole flow when it stays readable, else its start at a readable size
-  const start = (flow) => {
+  const { flow, zoomed, onInit, onMove } = useStartView((f) => {
     const { clientWidth: w, clientHeight: h } = box.current;
-    if (Math.min(w / (placed.width + 140), h / (placed.height + 40)) >= 0.6) flow.fitView(FIT);
-    else flow.setViewport({ x: 48, y: 32, zoom: 0.7 });
-  };
+    if (Math.min(w / (placed.width + 140), h / (placed.height + 40)) >= 0.6) return f.fitView(FIT);
+    return f.setViewport({ x: 48, y: 32, zoom: 0.7 });
+  });
+  const pan = usePan(zoomed, full);
   const open = (id) => { const n = placed.nodes.find((x) => x.id === id); if (n) onPick(picks(graph, n)); };
-  return <div ref={box} className="min-h-0 min-w-0 flex-1" onKeyDown={(e) => {
+  return <div ref={box} className={`min-h-0 min-w-0 flex-1 ${graphClass(pan)}`} onKeyDown={(e) => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('react-flow__node')) { e.preventDefault(); open(e.target.dataset.id); }
   }}>
-    <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODES} edgeTypes={EDGES} colorMode={theme} style={THEME} onInit={start} onNodeClick={(e, node) => open(node.id)} minZoom={0.15} maxZoom={1.5} proOptions={{ hideAttribution: true }}
-      nodesDraggable={false} nodesConnectable={false} edgesFocusable={false} deleteKeyCode={null} ariaLabelConfig={ARIA}>
-      <Background variant={BackgroundVariant.Dots} gap={16} size={1.5}/><Controls showInteractive={false} fitViewOptions={FIT}/>
+    <ReactFlow id={full ? 'canvas-full' : 'canvas'} nodes={nodes} edges={edges} nodeTypes={NODES} edgeTypes={EDGES} colorMode={theme} style={THEME} onInit={onInit} onMove={onMove} onNodeClick={(e, node) => open(node.id)} minZoom={0.15} maxZoom={1.5} proOptions={{ hideAttribution: true }}
+      {...graphRules(pan)} nodesDraggable={false} nodesConnectable={false} edgesFocusable={false} deleteKeyCode={null} ariaLabelConfig={ARIA}>
+      <Background variant={BackgroundVariant.Dots} gap={16} size={1.5}/><GraphButtons onFit={() => flow.current.fitView(FIT)} onFull={onFull}/>
     </ReactFlow>
   </div>;
 }
@@ -125,6 +127,7 @@ function Flow({ graph, run, picked, onPick }) {
 export default function AppCanvas({ app, chosen, onChoose, nudge, onNews, onSaved, onAsk }) {
   const id = app.id;
   const [sel, setSel] = useState(null); // the trigger or step whose panel is open
+  const [full, setFull] = useState(false);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const newest = useRef(null);
@@ -158,6 +161,7 @@ export default function AppCanvas({ app, chosen, onChoose, nudge, onNews, onSave
   const picked = graph ? pickedId(graph, sel) : null;
   const path = picked && graph.paths.find((p) => p.name === sel.path);
   const at = (picked && runState(graph, run)[picked]?.at) || [];
+  const shape = graph && JSON.stringify([graph.version, graph.paths.map((p) => [p.name, p.triggers.length, p.nodes.length])]); // a new one is placed afresh
   return <div className="app-canvas flex min-h-0 flex-1 flex-col">
     <div className="flex flex-wrap items-center gap-2 border-b px-3.5 py-1.5">
       <div className="w-full max-w-72"><Pick id="canvas-run" label="Run shown on the canvas" value={chosen || 'latest'} items={runsOf} onChange={(v) => onChoose(v === 'latest' || v === '-' ? '' : v)}/></div>
@@ -171,7 +175,10 @@ export default function AppCanvas({ app, chosen, onChoose, nudge, onNews, onSave
     {!graph ? <Empty className="canvas-empty"><EmptyHeader><EmptyTitle>No canvas for this version</EmptyTitle><EmptyDescription>It was made before the canvas, or is no longer kept.</EmptyDescription></EmptyHeader></Empty>
       : !graph.paths.length ? <Empty className="canvas-empty"><EmptyHeader><EmptyTitle>No steps to show</EmptyTitle><EmptyDescription>This app is only a page: it has no backend routes and no flows.</EmptyDescription></EmptyHeader></Empty>
       : <div className="flex min-h-0 flex-1">
-        <Flow key={JSON.stringify([graph.version, graph.paths.map((p) => [p.name, p.triggers.length, p.nodes.length])])} graph={graph} run={run} picked={picked} onPick={setSel}/>
+        <Flow key={shape} graph={graph} run={run} picked={picked} onPick={setSel} onFull={() => setFull(true)}/>
+        <FullView open={full} onClose={() => setFull(false)} label={`Canvas of ${app.name}`}>
+          <div className="flex min-h-0 flex-1 rounded-xl border"><Flow key={shape} graph={graph} run={run} picked={picked} onPick={(s) => { setFull(false); setSel(s); }} full/></div>
+        </FullView>
         {picked && <AppPanel key={`${picked} ${graph.version}`} app={app} graph={graph} run={run} sel={sel} path={path} at={at} onClose={() => setSel(null)} onSaved={onSaved} onAsk={onAsk}/>}
       </div>}
   </div>;

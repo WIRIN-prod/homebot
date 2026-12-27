@@ -452,6 +452,63 @@ await check('board settings and workflows open, and a bad board is refused with 
 const saved = async (id = 'software-factory') => (await post('/agents/api/tasks')).workflows.find((w) => w.id === id);
 const original = await saved();
 const bar = page.locator('.workflow-draft');
+const view = (flow) => flow.locator('.react-flow__viewport').evaluate((v) => { const m = new DOMMatrix(getComputedStyle(v).transform); return { zoom: m.a, x: m.e, y: m.f }; });
+const buttons = (flow) => flow.locator('.react-flow__controls button').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')));
+await check('the workflow graph zooms and moves like the live graph, has a height you can change, and is edited in full view by mouse and keyboard', async () => {
+  const flow = page.locator('.workflow-graph').first(), step = (where, name) => where.locator('.react-flow__node', { hasText: name });
+  await step(flow, 'Implement').waitFor();
+  assert.deepEqual(await buttons(flow), ['Zoom In', 'Zoom Out', 'Fit', 'Full view']);
+  await flow.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  const box = await flow.boundingBox(), before = await view(flow);
+  await page.mouse.move(box.x + box.width / 2, box.y + 30);
+  await page.mouse.wheel(0, -200);
+  await page.waitForTimeout(300);
+  const zoomed = await view(flow);
+  assert.ok(zoomed.zoom > before.zoom, `${before.zoom} to ${zoomed.zoom}`);
+  await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 - 100, box.y + 30, { steps: 5 }); await page.mouse.up();
+  assert.ok((await view(flow)).x < zoomed.x - 50, 'the background drags the graph');
+  await flow.getByRole('button', { name: 'Fit', exact: true }).click();
+  const handle = page.getByRole('separator', { name: 'Graph height' });
+  const high = async () => Math.round((await flow.boundingBox()).height), start = await high();
+  await handle.press('ArrowDown');
+  assert.equal(await high(), start + 40);
+  assert.equal(await page.evaluate(() => Number(localStorage.getItem('homebot-graph-height'))), start + 40);
+  await page.evaluate(() => localStorage.removeItem('homebot-graph-height'));
+
+  const full = page.getByRole('dialog'), button = flow.getByRole('button', { name: 'Full view' });
+  await button.press('Enter');
+  await step(full, 'Implement').waitFor();
+  const b = await full.first().boundingBox();
+  assert.deepEqual([Math.round(b.width), Math.round(b.height)], [1440, 900]);
+  await page.waitForTimeout(500);
+  // by keyboard: Enter chooses a step and shows its form beside the graph, Delete removes it
+  const count = await full.locator('.react-flow__node').count(), links = await full.locator('.react-flow__edge').count();
+  await step(full, 'Plan').press('Enter');
+  await full.locator('#step-name').waitFor();
+  assert.equal(await page.locator('#step-name').count(), 1, 'one form');
+  await page.screenshot({ path: `${SHOTS}/workflow-full.png` });
+  // by mouse: a step is dragged, a link is drawn and deleted
+  const from = await step(full, 'Plan').boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 90, { steps: 5 }); await page.mouse.up();
+  await page.waitForTimeout(300);
+  assert.ok((await step(full, 'Plan').boundingBox()).y > from.y + 50, 'the step moved');
+  const middle = async (l) => { const r = await l.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+  const port = (name, kind) => step(full, name).locator(`.react-flow__handle.${kind}.react-flow__handle-${kind === 'source' ? 'right' : 'left'}`);
+  await page.mouse.move(...await middle(port('Plan', 'source'))); await page.mouse.down();
+  await page.mouse.move(...await middle(port('Review', 'target')), { steps: 8 }); await page.mouse.up();
+  await page.waitForFunction((n) => document.querySelector('[role=dialog]').querySelectorAll('.react-flow__edge').length === n + 1, links);
+  await step(full, 'Plan').press('Enter');
+  await page.keyboard.press('Delete');
+  await page.waitForFunction((n) => document.querySelector('[role=dialog]').querySelectorAll('.react-flow__node').length === n - 1, count);
+  await full.getByRole('button', { name: 'Close' }).click();
+  await full.waitFor({ state: 'detached' });
+  assert.equal(await flow.locator('.react-flow__node').count(), count - 1);
+  await bar.getByRole('button', { name: 'Discard' }).click();
+  await step(flow, 'Plan').waitFor();
+});
+
 await check('a step is set with pickers; a value that is not offered any more is shown and kept; nothing counts before Save', async () => {
   await bar.getByText('Saved.', { exact: false }).waitFor();
   await page.locator('.react-flow__node', { hasText: 'Implement' }).click();
@@ -701,6 +758,42 @@ await check('the phone has a Board tab listing every status, with headings that 
   await phone.getByRole('button', { name: 'Workflows' }).click();
   await phone.locator('.react-flow__node', { hasText: 'Review' }).first().waitFor();
   await phone.screenshot({ path: `${SHOTS}/workflow-phone.png` });
+  // the graph: the same buttons; one finger scrolls past it until it is zoomed in, and still drags a step
+  const flow = phone.locator('.workflow-graph');
+  assert.deepEqual(await buttons(flow), ['Zoom In', 'Zoom Out', 'Fit', 'Full view']);
+  assert.equal(await phone.getByRole('separator', { name: 'Graph height' }).count(), 0);
+  const cdp = await phone.context().newCDPSession(phone);
+  const swipe = async (x, y, dx, dy) => {
+    const at = (type, i) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: i === undefined ? [] : [{ x: x + (dx * i) / 8, y: y + (dy * i) / 8 }] });
+    await at('touchStart', 0);
+    for (let i = 1; i <= 8; i++) { await at('touchMove', i); await phone.waitForTimeout(16); }
+    await at('touchEnd');
+    await phone.waitForTimeout(800);
+  };
+  await flow.scrollIntoViewIfNeeded();
+  await phone.waitForTimeout(500);
+  const top = await flow.boundingBox(), was = await view(flow);
+  await swipe(top.x + 20, top.y + 40, 0, -120);
+  assert.ok((await flow.boundingBox()).y < top.y - 40, 'the page scrolled');
+  assert.deepEqual(await view(flow), was);
+  await flow.scrollIntoViewIfNeeded();
+  const card = flow.locator('.react-flow__node', { hasText: 'Implement' }), here = await card.boundingBox(), frame = await flow.boundingBox();
+  await swipe(here.x + here.width / 2, here.y + here.height / 2, 0, 40);
+  assert.equal(Math.round((await flow.boundingBox()).y), Math.round(frame.y), 'the page stayed');
+  assert.ok((await card.boundingBox()).y > here.y + 15, 'a finger drags a step');
+  await flow.getByRole('button', { name: 'Zoom In' }).tap();
+  await phone.waitForTimeout(500);
+  const zoomed = await view(flow);
+  await swipe(frame.x + 15, frame.y + 30, 0, 80);
+  assert.ok((await view(flow)).y > zoomed.y + 30, 'zoomed in, a finger moves the graph');
+  await flow.getByRole('button', { name: 'Full view' }).tap();
+  const full = phone.getByRole('dialog');
+  await full.locator('.react-flow__node', { hasText: 'Review' }).tap();
+  await full.locator('#step-name').waitFor();
+  await phone.screenshot({ path: `${SHOTS}/workflow-full-phone.png` });
+  await full.getByRole('button', { name: 'Close' }).tap();
+  await full.waitFor({ state: 'detached' });
+  await phone.locator('.workflow-draft').getByRole('button', { name: 'Discard' }).tap();
   // the step form and its advanced settings on the phone
   await phone.locator('.react-flow__node', { hasText: 'Review' }).first().click();
   await phone.getByRole('button', { name: 'Advanced', exact: true }).click();

@@ -54,7 +54,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
     assert.equal(await canvas.locator('.react-flow__edge').count(), 9);
   });
   await check(`${size}: it has zoom and fit controls, a dotted background, and names for a keyboard and a screen reader`, async () => {
-    for (const name of ['Zoom In', 'Zoom Out', 'Fit View']) await canvas.getByRole('button', { name }).waitFor();
+    assert.deepEqual(await canvas.locator('.react-flow__controls button').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label'))), ['Zoom In', 'Zoom Out', 'Fit', 'Full view']);
     await canvas.locator('.react-flow__background circle').first().waitFor({ state: 'attached' });
     const node = canvas.locator('.react-flow__node[aria-label^="Trigger Schedule"]');
     assert.match(await node.getAttribute('aria-label'), /Every day at 07:00.*Then fetch forecast/);
@@ -64,6 +64,23 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
     const before = await canvas.locator('.react-flow__viewport').getAttribute('style');
     await canvas.getByRole('button', { name: 'Zoom In' }).press('Enter');
     await page.waitForFunction((b) => document.querySelector('.react-flow__viewport').getAttribute('style') !== b, before);
+  });
+  await check(`${size}: full view takes the whole window, and choosing a step there leaves it for the panel`, async () => {
+    await open('weather');
+    await step('save').waitFor();
+    const button = canvas.getByRole('button', { name: 'Full view' }), full = page.getByRole('dialog', { name: 'Canvas of Morning weather' });
+    await button.press('Enter');
+    await full.locator('.canvas-step').first().waitFor();
+    const b = await full.boundingBox(), v = page.viewportSize();
+    assert.deepEqual([Math.round(b.width), Math.round(b.height)], [v.width, v.height]);
+    assert.equal(await full.getByRole('button', { name: 'Full view' }).count(), 0);
+    await page.screenshot({ path: `${SHOTS}/canvas-full-${size}.png` });
+    await page.keyboard.press('Escape');
+    await full.waitFor({ state: 'detached' });
+    await button.press('Enter');
+    await full.locator('.react-flow__node[aria-label^="Trigger Schedule"]').press('Enter');
+    await full.waitFor({ state: 'detached' });
+    await page.locator('.app-panel').waitFor();
   });
   await check(`${size}: a run is seen moving from step to step`, async () => {
     await open('weather');
@@ -118,15 +135,31 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
     assert.deepEqual(await overlaps(), []);
     const xs = await canvas.locator('.react-flow__node').evaluateAll((all) => all.map((n) => new DOMMatrix(n.style.transform).m41));
     assert.ok(Math.max(...xs) > 10 * CARD);
-    const viewport = canvas.locator('.react-flow__viewport'), before = await viewport.getAttribute('style');
+    const viewport = canvas.locator('.react-flow__viewport'), at = () => viewport.getAttribute('style');
+    const changed = (b) => page.waitForFunction((b) => document.querySelector('.app-canvas .react-flow__viewport').getAttribute('style') !== b, b);
     const box = await canvas.locator('.react-flow__pane').boundingBox(), x = box.x + box.width / 2, y = box.y + box.height - 40;
-    if (size === 'phone') { // a finger, through the browser itself
+    const before = await at();
+    if (size === 'phone') { // a finger, through the browser itself: it is the page's until you zoom in
       const cdp = await context.newCDPSession(page);
-      for (const [type, at] of [['touchStart', x], ['touchMove', x - 60], ['touchMove', x - 140], ['touchEnd']]) await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at, y }] : [] });
-    } else { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 140, y, { steps: 4 }); await page.mouse.up(); }
-    await page.waitForFunction((b) => document.querySelector('.react-flow__viewport').getAttribute('style') !== b, before);
+      const swipe = async () => { for (const [type, to] of [['touchStart', x], ['touchMove', x - 60], ['touchMove', x - 140], ['touchEnd']]) await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: to ? [{ x: to, y }] : [] }); };
+      await swipe();
+      await page.waitForTimeout(400);
+      assert.equal(await at(), before, 'one finger does not move it yet');
+      await canvas.getByRole('button', { name: 'Zoom In' }).tap();
+      await changed(before);
+      await page.waitForTimeout(300);
+      const zoomed = await at();
+      await swipe();
+      await changed(zoomed);
+    } else {
+      await page.mouse.move(x, y); await page.mouse.wheel(0, -200);
+      await changed(before);
+      const zoomed = await at();
+      await page.mouse.down(); await page.mouse.move(x - 140, y, { steps: 4 }); await page.mouse.up();
+      await changed(zoomed);
+    }
     await shot('20-steps');
-    await canvas.getByRole('button', { name: 'Fit View' }).click();
+    await canvas.getByRole('button', { name: 'Fit', exact: true }).click();
     await page.waitForTimeout(500);
     await page.screenshot({ path: `${SHOTS}/canvas-20-steps-fit-${size}.png` });
     await open('weather');

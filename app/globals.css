@@ -338,3 +338,5 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
 
 /* a graph until you zoom in (app/ui/graph.js): one finger on it scrolls the page, two still zoom the graph */
 .still .react-flow__pane { touch-action: pan-x pan-y; }
+/* a step you can drag (the workflow editor) keeps the finger for itself */
+.still .react-flow__node.draggable { touch-action: none; }
