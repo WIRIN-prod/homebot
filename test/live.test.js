@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { place, ticketGraph } from '../lib/live.js';
+import { place, READABLE, startView, ticketGraph } from '../lib/live.js';
 
 const link = (from, to) => ({ from, to });
 
@@ -58,4 +58,22 @@ test('a fix shows the builder working and the checker waiting; after it, checkin
 
 test('a gated building step stays one node', () => {
   assert.equal(of(ticketGraph(ticket({ state: 'gated' }, [sub(1)]), 'done'), 'build').state, 'needs');
+});
+
+test('a graph starts whole while its text stays readable, else readable on the nodes at work, inside its edges', () => {
+  const view = (more) => startView({ width: 1000, limit: 356, pad: 12, foot: 44, ...more });
+  const small = view({ cw: 408, ch: 88 });
+  assert.deepEqual([small.zoom, small.height, small.x, small.y], [1, 144, 296, 12]);
+  assert.deepEqual(small.fit, { zoom: 1, x: 296, y: 12 });
+  const node = (x) => ({ x, y: 0, w: 184, h: 88 });
+  const long = view({ cw: 3000, ch: 88, focus: [node(1500)] });
+  assert.equal(long.zoom, READABLE);
+  assert.equal(long.x + (1500 + 92) * long.zoom, 500, 'the working node in the middle');
+  assert.equal(long.fit.zoom, 976 / 3000);
+  assert.equal(view({ cw: 3000, ch: 88, focus: [node(0)] }).x, 12, 'not past the start');
+  assert.equal(view({ cw: 3000, ch: 88, focus: [node(2816)] }).x, 988 - 3000 * READABLE, 'nor past the end');
+  const tall = view({ cw: 408, ch: 1600 });
+  assert.deepEqual([tall.zoom, tall.height, tall.y], [READABLE, 356, 12]);
+  assert.equal(view({ cw: 408, ch: 1600, height: 700 }).height, 700, 'a height you gave is kept');
+  assert.equal(view({ cw: 408, ch: 88, height: 700 }).zoom, 1, 'and nothing grows past its own size');
 });
