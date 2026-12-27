@@ -15,9 +15,10 @@ import { useMe } from './me';
 import { firstScreen, settingsGroups } from '../../lib/admin';
 import { native } from '../../lib/app';
 import { PhoneHeader } from './phone/phone-shell';
+import { Rows } from './placeholders';
 
-const Connectors = dynamic(() => import('./connectors'), { ssr: false });
-const CustomizeTabs = dynamic(() => import('./customize').then((m) => m.CustomizeTabs), { ssr: false });
+const Connectors = dynamic(() => import('./connectors'), { ssr: false, loading: Rows });
+const CustomizeTabs = dynamic(() => import('./customize').then((m) => m.CustomizeTabs), { ssr: false, loading: Rows });
 
 // the three parts of Connectors, each with its own ?set= address
 export const CONNECTOR_PARTS = [['connectors', 'MCP servers', Plug], ['skills', 'Skills', Sparkles], ['plugins', 'Plugins', Blocks]];
@@ -34,7 +35,7 @@ export const useFirstScreen = () => firstScreen(SETTINGS.map(([id]) => id).filte
 
 // id: one of SETTINGS; notify: useAgents' on, toggle, off, toggleKind, canAllow, allow
 // onPart(id): the phone's switch between the parts of Connectors
-export function SettingsScreen({ id, onBack, onPart, nav, notify, theme, onTheme, look, onLook }) {
+export function SettingsScreen({ id, onBack, onPart, bodyRef, nav, notify, theme, onTheme, look, onLook }) {
   const part = CONNECTOR_PARTS.find(([key]) => key === id);
   // a phone has one screen for the three parts; a desktop names the one chosen beside it
   const title = part ? (onBack ? 'Connectors' : part[1]) : SETTINGS.find(([key]) => key === id)?.[1] || 'Settings';
@@ -81,7 +82,7 @@ export function SettingsScreen({ id, onBack, onPart, nav, notify, theme, onTheme
   // the same header and width for every screen, so nothing jumps between them
   return <section className="settings-screen flex size-full min-h-0 flex-1 flex-col" aria-label={title}>
     {onBack ? <PhoneHeader title={title} onBack={onBack}/> : <header className="flex h-(--tabs) shrink-0 items-center gap-1 border-b px-3.5">{nav}<h1 className="truncate font-semibold">{title}</h1></header>}
-    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4 [scrollbar-gutter:stable]">
+    <div ref={bodyRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4 [scrollbar-gutter:stable]">
       {/* keyed: screens share CustomizeTabs and Connectors, which must not keep the other's state */}
       <div key={id} className={onBack ? 'contents' : 'mx-auto flex max-w-3xl flex-col'}>{body || <p className="text-sm text-muted-foreground">Nothing here.</p>}</div>
     </div>

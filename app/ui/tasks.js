@@ -16,6 +16,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { useSidebar } from '@/components/ui/sidebar';
 import { Spinner } from '@/components/ui/spinner';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Columns as BoardShape } from './placeholders';
 import { Problem, Rows } from './forms';
 import { useKept } from './keep';
 import { keptScroll } from '../../lib/keep';
@@ -641,7 +642,7 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
   const open = data?.tasks.find((t) => t.id === ticket);
   const openName = open ? `#${open.n} ${open.title}` : '';
   useEffect(() => { if (openName) onName?.(ticket, openName); }, [ticket, openName]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <section className="tasks-pane pane-in flex h-full min-h-0 flex-col" aria-label="Board">
+  return <section className="tasks-pane flex h-full min-h-0 flex-col" aria-label="Board">
     <header className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
       {nav}
       {view !== 'board' ? <Button size="sm" variant="ghost" onClick={onBoard} aria-label="Back to the board"><ChevronLeft/>Board</Button> : <><SquareKanban className="size-4 text-muted-foreground"/><h2 className="font-semibold">Board</h2></>}
@@ -662,7 +663,7 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
     <div ref={keptScroll(data && narrow && view === 'board' ? `board:${place}:list` : '')} className={`min-h-0 flex-1 p-3 ${view === 'workflows' || view === 'new' || (view === 'board' && !narrow) ? 'overflow-hidden' : 'overflow-auto'}`}>
       <Problem onRetry={error ? load : undefined}>{error || problem}</Problem>
       {data && !data.ready && <Problem>Workflows run on Prefect, which reaches Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide). You can still plan on the board.</Problem>}
-      {!data && !error && <div className="flex gap-3">{[0, 1, 2].map((i) => <div key={i} className="flex w-72 flex-col gap-2 rounded-xl bg-muted/40 p-2"><Skeleton className="h-6 w-24"/><Skeleton className="h-20"/><Skeleton className="h-20"/></div>)}</div>}
+      {!data && !error && <BoardShape/>}
       {data && view === 'board' && (data.tasks.some((t) => t.scope === scope) ? <Columns board={board} tickets={tickets} narrow={narrow} place={place} onOpen={openTicket} onMove={move}/>
         : <Empty className="tickets-empty border"><EmptyHeader><EmptyMedia variant="icon"><SquareKanban/></EmptyMedia><EmptyTitle>No tickets yet</EmptyTitle><EmptyDescription>Say what you want and start it. The AI plans it, asks what it needs to know, builds and reviews it, and opens a pull request.</EmptyDescription></EmptyHeader><EmptyContent>{noWork && <p className="text-sm text-muted-foreground">{noWork}</p>}<Button disabled={!!noWork} onClick={() => setView('new')}><Plus data-icon="inline-start"/>New ticket</Button></EmptyContent></Empty>)}
       {data && !loaded && (view === 'new' || view === 'pipelines') && <Rows n={3} className="h-20"/>}

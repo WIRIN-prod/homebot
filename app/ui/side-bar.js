@@ -33,7 +33,7 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, screen, onScreen, onLock, onSearch, onStart, onTerminal, onProject, apps, board }) {
+export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, screen, onScreen, onLock, onSearch, onStart, onTerminal, onProject, apps, board, listRef }) {
   const tab = LIST[section] || section;
   const noChat = useWhy('chat'), noTerminal = useWhy('terminal');
   // Connectors has its own button, so it is not a row here
@@ -53,7 +53,7 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
           {rail('connectors', { className: 'md:mt-auto' })}
           {rail('settings', { short: 'More' })}
         </nav>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div ref={listRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="flex h-(--tabs) shrink-0 items-center gap-1 pr-2 pl-4">
             <h2 className="flex-1 text-base font-semibold tracking-tight">{TABS[tab][0]}</h2>
             {(tab === 'chats' || tab === 'files') && <Button variant="ghost" size="icon-sm" onClick={onSearch} aria-label="Search" title="Search ( / )"><Search/></Button>}

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
-import { Skeleton } from '@/components/ui/skeleton';
+import { AppCards } from './placeholders';
 import { Textarea } from '@/components/ui/textarea';
 import { addresses } from './app-forms';
 import { PROVIDERS } from '../../lib/chat';
@@ -93,7 +93,7 @@ export default function AppsHome({ apps, error, reload, onOpen, onAsk, onBuild, 
     </header>
     <div className="@container min-h-0 flex-1 overflow-auto p-3.5">
       <Problem onRetry={reload}>{error}</Problem>
-      {!apps && <div className="grid gap-3 @lg:grid-cols-2" role="status" aria-label="Loading"><Skeleton className="h-36"/><Skeleton className="h-36"/></div>}
+      {!apps && <div role="status" aria-label="Loading"><AppCards/></div>}
       {apps && !apps.length && !error && <div className="apps-none mx-auto flex max-w-lg flex-col gap-4 py-4"><div><h3 className="text-base font-semibold">No apps yet</h3><p className="text-sm text-muted-foreground">Describe one, and it gets a page and an address of its own.</p></div>{form}</div>}
       {apps?.length > 0 && <ul className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3">{apps.map((a) => <li key={a.id} className="flex min-w-0 *:w-full"><AppCard a={a} onOpen={onOpen} onAsk={onAsk}/></li>)}</ul>}
     </div>

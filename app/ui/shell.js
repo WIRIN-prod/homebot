@@ -17,7 +17,6 @@ import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '@/components/ui/em
 import { Kbd } from '@/components/ui/kbd';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarInset, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarProvider } from '@/components/ui/sidebar';
-import { Skeleton } from '@/components/ui/skeleton';
 import { Toaster } from '@/components/ui/sonner';
 import NavButton from './nav';
 import Files, { FILE_ICON, parentOf } from './files';
@@ -52,15 +51,17 @@ import { useSpace } from './space-switch';
 import { inSpace } from '../../lib/space';
 import { forgetKept } from '../../lib/keep';
 import Boundary, { Where } from './boundary';
+import { Fade } from './fade';
+import { AppPage, AppsPage, BoardPage, ChatPage, DashboardPage, ListPage, MemoryPage, TerminalPage } from './placeholders';
 
 // fetched when first opened: most visits need neither the terminal nor the board
-const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const MemoryPane = dynamic(() => import('./memory'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const AppPane = dynamic(() => import('./apps-screens').then((m) => m.AppPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const TasksPane = dynamic(() => import('./tasks').then((m) => m.TasksPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const PrefectView = dynamic(() => import('./prefect-views').then((m) => m.PrefectView), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const AppsHome = dynamic(() => import('./apps-home'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
+const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: TerminalPage });
+const MemoryPane = dynamic(() => import('./memory'), { ssr: false, loading: MemoryPage });
+const AppPane = dynamic(() => import('./apps-screens').then((m) => m.AppPane), { ssr: false, loading: AppPage });
+const TasksPane = dynamic(() => import('./tasks').then((m) => m.TasksPane), { ssr: false, loading: BoardPage });
+const PrefectView = dynamic(() => import('./prefect-views').then((m) => m.PrefectView), { ssr: false, loading: ListPage });
+const AppsHome = dynamic(() => import('./apps-home'), { ssr: false, loading: AppsPage });
+const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: DashboardPage });
 const parseRoute = () => { const q = new URLSearchParams(location.search);
   if (/^[tp]_/.test(q.get('s') || '')) { q.set('ticket', q.get('s')); q.delete('s'); q.set('app', TASKS); } // a ticket's notice links like a chat's
   return { ticket: q.get('ticket') || '', path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', app: q.get('app') || '', s: q.get('s') || '', new: q.get('new') || '', memory: q.get('memory') || '', tab: q.get('tab') || '', project: q.get('project') || '', set: q.get('set') || '', view: q.get('view') || '', bproject: q.get('bproject') || '' }; };
@@ -141,6 +142,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const [tabs, setTabs] = useState(null);
   const [goto, setGoto] = useState(null);
   const [panel, setPanel] = useState(null); // the terminal session in the bottom panel, '' when it is closed
+  // what fades when you move (./fade): the page, its two halves, the side list, and on a phone what changes without a slide
+  const pageRef = useRef(null), filesRef = useRef(null), sideRef = useRef(null), listRef = useRef(null), boardRef = useRef(null), partRef = useRef(null);
   const panelKey = useRef(null);
   const narrow = useNarrow();
   const seen = useRef(new Set());
@@ -552,7 +555,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const sidePane = <>
           {sid&&!chatSession&&(workspace.loaded
             ? <Empty className="chat-pane h-full"><EmptyHeader><EmptyTitle>That session is closed.</EmptyTitle></EmptyHeader><EmptyContent><Button variant="outline" onClick={()=>navigate({s:'',path:''},{replace:true})}>Back to files</Button></EmptyContent></Empty>
-            : <div className="flex flex-col gap-3 p-4"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24"/></div>)}
+            : <ChatPage phone={narrow}/>)}
           {fresh&&<NewChat shared={shared} where={fresh} projects={projects} loaded={workspace.loaded} hostRoot={hostRoot} ready={workspace.ready} nav={paneNav} onCustomize={openSettings}
             onWhere={(where)=>navigate({new:where},{replace:true})}
             onCreated={async(id)=>{await workspace.refresh();navigate({s:id,new:''},{replace:true});}}/>}
@@ -584,19 +587,29 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     overview: <Boundary><OverviewTab workspace={workspace} terminals={{ sessions, error }} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}
       onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onOpenTicket={openTicket}/></Boundary>,
     apps: <Boundary><TabPage title="Apps">{appsHome({ title: false })}</TabPage></Boundary>,
-    board: <Boundary><div className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div></Boundary>,
+    board: <Boundary><div ref={boardRef} className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div></Boundary>,
     settings: <Boundary><SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/></Boundary>,
   };
   const settingsProps = { notify: agentList, theme, onTheme: toggleTheme, look, onLook: setLook };
-  const settingsScreen = route.set && route.set !== 'history' && <SettingsScreen id={route.set} onBack={() => history.back()} onPart={(set) => navigate({ set }, { replace: true })} {...settingsProps}/>;
+  const settingsScreen = route.set && route.set !== 'history' && <SettingsScreen id={route.set} onBack={() => history.back()} onPart={(set) => navigate({ set }, { replace: true })} bodyRef={partRef} {...settingsProps}/>;
 
   const pushed = showFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{filesPane}</div> : side ? <div className="flex min-h-0 flex-1 flex-col">{sidePane}</div> : route.project ? projectScreen : settingsScreen || null;
   const broken = { at: toUrl(route), home: () => navigate(HOME), retry: () => Promise.allSettled([workspace.refresh(), appsData.reload(), refresh()]) };
+  // by the page's key, outermost first: only what changed fades, so a list or half that stays does not flash
+  const fades = [
+    [pageRef, screenId ? `set:${screenId}` : atHome ? 'home' : 'work'],
+    [filesRef, showFiles ? 'files' : ''],
+    [sideRef, !side ? '' : appId === TASKS ? `${sideKey}:${route.view}:${route.ticket}` : sideKey],
+    [listRef, section === 'home' ? 'chats' : section],
+    // a phone's pushed screens slide and its tabs swipe; these two change with neither
+    [boardRef, onBoard(route) && !isPushed(route) ? `${route.view}:${route.ticket}` : undefined],
+    [partRef, CONNECTORS.includes(route.set) ? route.set : undefined],
+  ];
   return <Where.Provider value={broken}><SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
     {narrow ? <PhoneShell route={route} navigate={navigate} tabs={phoneTabs} onBack={() => history.back()}
       screen={pushed && <Boundary back={() => history.back()}>{pushed}</Boundary>}
       screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${CONNECTORS.includes(route.set) ? 'connectors' : route.set}`}/> : <>
-    <SideBar section={section} go={rail} moves={moves} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} screen={screenId} onScreen={openSettings} onLock={logout} onSearch={openSearch}
+    <SideBar listRef={listRef} section={section} go={rail} moves={moves} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} screen={screenId} onScreen={openSettings} onLock={logout} onSearch={openSearch}
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={<>{chatList}{pastChats}</>}
       files={filesList}
@@ -610,7 +623,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1"
         onLayoutChanged={(layout) => { if (layout.editor && layout.panel) try { localStorage.setItem('homebot-panel-size', layout.panel); } catch {} }}>
       <ResizablePanel key="editor" id="editor" minSize="15%" defaultSize={panelOn ? `${100 - readPanelSize()}%` : '100%'} className="min-h-0">
-      <Boundary nav={<NavButton waiting={agentList.waiting} top/>}>
+      <div ref={pageRef} className="size-full min-h-0"><Boundary nav={<NavButton waiting={agentList.waiting} top/>}>
       {screenId ? <SettingsScreen id={screenId} nav={<NavButton waiting={agentList.waiting} top/>} {...settingsProps}/>
       : atHome ? <HomeScreen hostRoot={hostRoot} workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
         onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onArrange={arrangeProject} onFlag={flagSession} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer} onOpenTicket={openTicket} onAccount={() => openSettings('security')}/>
@@ -619,16 +632,16 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>
         {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0"><div className="flex size-full flex-col">
           {strip('files')}
-          <div className="min-h-0 flex-1"><Boundary nav={navFor}>{filesPane}</Boundary></div>
+          <div ref={filesRef} className="min-h-0 flex-1"><Boundary nav={navFor}>{filesPane}</Boundary></div>
         </div></ResizablePanel>}
         {filesShown && sideShown && <ResizableHandle key="divider" withHandle aria-label={term ? 'Resize files and terminal' : 'Resize files and chat'}/>}
         {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0"><div className="flex size-full flex-col">
           {strip('side')}
-          <div className="min-h-0 flex-1">
+          <div ref={sideRef} className="min-h-0 flex-1">
           <Boundary nav={paneNav}>{sidePane}</Boundary>
         </div></div></ResizablePanel>}
       </ResizablePanelGroup>}
-      </Boundary>
+      </Boundary></div>
       </ResizablePanel>
       {panelOn && <ResizableHandle key="panel-divider" aria-label="Resize panel"/>}
       {panelOn && <ResizablePanel key="panel" id="panel" minSize="15%" defaultSize={`${readPanelSize()}%`} className="min-h-0">
@@ -699,5 +712,6 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     <Toaster theme={theme || 'dark'} position="bottom-center"/>
     {/* React's own <title>, not document.title: Next's would be written back over that as the page hydrates */}
     <title>{title}</title>
+    <Fade parts={fades}/>
   </SidebarProvider></Where.Provider>;
 }

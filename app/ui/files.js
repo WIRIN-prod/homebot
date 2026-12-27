@@ -3,6 +3,7 @@
 // Browsing and reading the library.
 import { said } from '@/lib/said';
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import useFade from './fade';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
@@ -195,6 +196,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
   const [sourceMode, setSourceMode] = useState(false);
   const [filter, setFilter] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const body = useRef(null);
   const path = filePath ? parentOf(filePath.replace(/\/$/, '')) : folderPath;
 
   const here = `${path}\n${filePath}`;
@@ -222,6 +224,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
   }, [path, filePath, hidden, space, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { loading, entries, file, error } = view;
+  useFade([[body, view.at]]); // another folder or file fades in; the header stays
   // a folder's list comes back where it was, once it is this folder's list that is showing
   const listed = !filePath && !loading && !error && view.at === here;
   const filteredEntries = useMemo(() => entries.filter((item) => item.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase())), [entries, filter]);
@@ -249,7 +252,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
       </div>
     </header>
 
-    <div ref={keptScroll(listed ? `files:${space}:${path}` : '')} className="min-h-0 flex-1 overflow-auto">
+    <div ref={body} className="flex min-h-0 flex-1 flex-col"><div ref={keptScroll(listed ? `files:${space}:${path}` : '')} className="min-h-0 flex-1 overflow-auto">
       {!file?<section className="@container flex w-full flex-col">
         {error&&<Alert variant="destructive" className="m-3 w-auto"><AlertDescription>{error}</AlertDescription><AlertAction><Button variant="outline" size="xs" onClick={()=>setAttempt((n)=>n+1)}>Try again</Button></AlertAction></Alert>}
         {loading?<div className="flex flex-col gap-2 p-3">{Array.from({length:8},(_,i)=><Skeleton className="h-8" key={i}/>)}</div>:filteredEntries.length?<table className="file-grid w-full table-fixed text-sm">
@@ -284,6 +287,6 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
           </CardContent>
         </Card>
       </section>}
-    </div>
+    </div></div>
   </div>;
 }

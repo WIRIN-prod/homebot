@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { AppPage, Charts } from './placeholders';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -62,7 +63,7 @@ export function AppsDashboard({ apps, onOpen, nav }) {
     </header>
     <div className="min-h-0 flex-1 overflow-auto p-3.5">
       <Problem>{error}</Problem>
-      {!data && !error && <div className="grid gap-3 md:grid-cols-2"><Skeleton className="h-56"/><Skeleton className="h-56"/></div>}
+      {!data && !error && <Charts/>}
       {data && <div className="grid items-start gap-3 @container lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Card className="flow-runs-card">
           <CardHeader><CardTitle className="flex items-baseline justify-between"><span>Runs</span><span className="text-sm font-normal text-muted-foreground">{runs.length} total</span></CardTitle></CardHeader>
@@ -165,7 +166,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, view
   }, [id]);
   useEffect(() => { setApp(null); setLast(null); setChosen(''); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
   const act = async (name, fn) => { setBusy(name); setError(''); try { await fn(); await load(); onReload(); } catch (e) { setError(e.message); } finally { setBusy(''); } };
-  if (!app) return <div className="flex flex-col gap-3 p-4">{nav}<Problem>{error}</Problem>{!error && <Skeleton className="h-24"/>}</div>;
+  if (!app) return error ? <div className="flex flex-col gap-3 p-4">{nav}<Problem>{error}</Problem></div> : <AppPage nav={nav}/>;
 
   const old = !!app.notMoved; // still on the old platform: it runs as before, and can't be changed until moved
   const upcoming = (old ? app.runs.filter((r) => r.state === 'SCHEDULED') : app.upcoming).slice().sort((a, b) => a.at - b.at);
