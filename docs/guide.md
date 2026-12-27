@@ -25,7 +25,16 @@ A new company install, from an empty Linux server to the first people. Every com
 - Linux with systemd, Docker Engine with Compose v2 (your user in the `docker` group), Node.js 20.9 or newer at `/usr/bin/node`, `git`, `curl`, `openssl`, tmux 3.2 or newer, and a C/C++ toolchain with Python (`build-essential python3` on Debian and Ubuntu) for the terminal server.
 - **Size:** Homebot itself needs about 1 GB of memory. Add about 1.5 GB for each agent that runs at the same time (more wait in line) and 10 GB of disk for each person's workspace. 8 cores and 16 GB suit a handful of people; [the benchmark](benchmark.md) ran 200 people's pages with stand-in agents on 16 cores and 23 GB, and met every target there.
 - A name for the server, `homebot.local` below, that your network's DNS (or each device's hosts file) points at it. See [HTTPS setup](#https-setup).
-- **gVisor**, which keeps each person's workspace apart from the server: [install `runsc`](https://gvisor.dev/docs/user_guide/install/), then `sudo runsc install && sudo systemctl reload docker` (reload, not restart). See [Workspaces](#workspaces).
+- **gVisor**, which keeps each person's workspace apart from the server. On Debian and Ubuntu, from [gVisor's apt repository](https://gvisor.dev/docs/user_guide/install/):
+
+  ```sh
+  sudo apt-get update && sudo apt-get install -y apt-transport-https ca-certificates curl gnupg
+  curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list > /dev/null
+  sudo apt-get update && sudo apt-get install -y runsc
+  ```
+
+  The package adds `runsc` to Docker's runtimes and reloads Docker by itself. Installed some other way, run `sudo runsc install && sudo systemctl reload docker`. **Reload Docker, never restart it:** without live restore a restart stops every container on the server. It works when `docker info | grep -i runtimes` lists `runsc` and `docker run --rm --runtime=runsc hello-world` prints its greeting. See [Workspaces](#workspaces).
 
 ### 1. Get Homebot and set its secrets
 
@@ -828,11 +837,11 @@ A workspace is a container where one person's (or one team project's) commands r
 - **Set-up:** memory, rules, skills, MCP servers, plugins and OpenCode’s settings are each workspace’s own. An administrator (for everyone) or a team admin (for a team) can give shared rules and MCP servers under **Shared** (on a phone, **Shared with agents**). People see them and cannot change them; they reach agents in workspaces, and chats already open after a restart. Put no personal key in them: everyone they apply to can read the values.
 - **GitHub in a workspace:** its owner's own: `gh auth login` there, or a secret called `GH_TOKEN` (a person's; for a team project's board, the project's, else the team's). The server's own `gh` sign-in is never used.
 
-- **Runtime:** workspaces run under [gVisor](https://gvisor.dev/docs/user_guide/install/). Install `runsc`, add it to Docker (`sudo runsc install`), then reload Docker, not restart it (`sudo systemctl reload docker`). Without it the manager starts none. `HOMEBOT_WORKSPACE_RUNTIME=runc` in `agents.env` allows a plain hardened container instead, which shares the server's kernel; Codex's own sandbox does not work there, so it is off and the chat says so: the workspace's walls are what protect you.
+- **Runtime:** workspaces run under [gVisor](https://gvisor.dev/docs/user_guide/install/). Install it as under [Server](#server). Without it the manager starts none. `HOMEBOT_WORKSPACE_RUNTIME=runc` in `agents.env` allows a plain hardened container instead, which shares the server's kernel; Codex's own sandbox does not work there, so it is off and the chat says so: the workspace's walls are what protect you.
 - **Checking real chats:** `test/stage.sh agents-real` runs all three agents in throwaway workspaces against a stand-in model.
 - **Disk:** 10 GB each. On XFS with project quotas the limit is hard. Elsewhere (ext4 too) it is measured every 5 minutes, and a workspace over it gets no new work.
 - **Other settings**, in `agents.env`: `HOMEBOT_WORKSPACE_NET` (default `10.215`, the first half of a /16 for their networks) and `HOMEBOT_WORKSPACE_DNS` (default: the DNS servers this machine uses).
-- **Checking the walls:** `test/stage.sh workspaces` and `test/stage.sh agents-real` also try to get out, from a terminal and from an agent in Auto: other workspaces' files, processes, keys and ports, the server, Docker, the database, the manager and Homebot's ports. Run them with `STAGE_WORKSPACE_RUNTIME=runsc` where gVisor is installed.
+- **Checking the walls:** `test/stage.sh workspaces` and `test/stage.sh agents-real` also try to get out, from a terminal and from an agent in Auto: other workspaces' files, processes, keys and ports, the server, Docker, the database, the manager and Homebot's ports. Where gVisor is installed, `export STAGE_WORKSPACE_RUNTIME=runsc` first, so every stage command uses it.
 
 ### The host workspace
 
@@ -947,7 +956,7 @@ npm test                      # the web app
 test/agent-tests.sh           # agents/, with a throwaway Postgres in Docker (without one, its database tests are skipped)
 CHROME_PATH=… test/all.sh     # everything, twice, each time from a clean stage that is taken down again
 test/stage.sh up && test/stage.sh company   # one company from its first account to a removal, on a phone and a desktop
-test/stage.sh up && test/stage.sh upgrade   # a one-person Homebot made by `UPGRADE_FROM` (main), upgraded, compared and taken back
+test/stage.sh up && test/stage.sh upgrade   # a one-person Homebot made by `UPGRADE_FROM` (the last version without accounts), upgraded, compared and taken back
 ```
 
 `test/all.sh` needs `npm ci` in the root, `agents/` and `tmuxlab/`, Docker, and about an hour a round. The real-OpenCode suite is skipped unless `OPENCODE_DOWNLOAD=1` or `OPENCODE_DIR` is set.

@@ -5,7 +5,7 @@
 #   | gate (apps at their own addresses, in a browser; needs `up` first) | move (an old app moved over, on a throwaway Prefect)
 #   | whole (one app's whole life with real containers, in a browser; needs `up` first)
 #   | company (one company from its first account to a removal: real workspaces, a stand-in model; needs `up` first)
-#   | upgrade (a one-person Homebot made by main, upgraded, compared, taken back; needs `up` first)
+#   | upgrade (a one-person Homebot made by old code, upgraded, compared, taken back; needs `up` first)
 #   | upgrade-move (`upgrade.js move` for real, as throwaway systemd units: failures, a kill, a move, and back; needs `up` first)
 #   | boundaries (every route tried through Caddy signed out, as a viewer and from another site; needs `up` first)
 #   | costs: node test/costs-e2e.mjs (the cost screens with known figures; needs `up` first)
@@ -172,7 +172,7 @@ AGENT
     manager_stop; sleep 1 # nothing may start a container while they are removed
     workspaces_down && apps_down || ok=1
     empty; agents_start; exit $ok ;;
-  upgrade) # the code of UPGRADE_FROM (main), filled, upgraded to this one and taken back; leaves a fresh stage
+  upgrade) # the code of UPGRADE_FROM (the last one-person version), filled, upgraded to this one and taken back; leaves a fresh stage
     empty; workspaces_down; manager_start
     ok=0; node test/upgrade-e2e.mjs || ok=1
     manager_stop; sleep 1
