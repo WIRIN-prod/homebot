@@ -480,6 +480,42 @@ try {
     await menu('Reload skills and plugins');
     await pane(page).getByText('Skills and plugins reloaded.').waitFor({ timeout: 8000 });
   });
+  await check('Connectors: an OpenCode server is edited, switched off, signed in to and removed under its row', async () => {
+    const tab = await page.context().newPage(), loaded = /\/api\/config\/opencode\/loaded/; // the chat under test is left as it is
+    await tab.route(loaded, (route) => route.fulfill({ json: { mcp: [{ name: 'oc-notes', status: 'needs_auth', integrationID: 'oc-notes', methods: [{ id: 'oauth', type: 'external', label: 'Browser', fields: [] }] }] } }));
+    await tab.goto(`${BASE}/?set=connectors`);
+    const custom = tab.locator('.settings-screen'), mine = custom.locator('.config-server', { hasText: 'oc-notes' });
+    const focused = () => tab.evaluate(() => document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent.trim());
+    await custom.getByRole('button', { name: 'Add server' }).click();
+    await custom.getByLabel('Name').fill('oc-notes');
+    await custom.getByLabel('Command', { exact: true }).fill('npx -y notes-server');
+    await custom.getByLabel('Variables').fill('TOKEN=topsecret');
+    await custom.getByRole('switch', { name: 'Add for OpenCode' }).click();
+    await custom.getByRole('switch', { name: 'Add for Claude' }).click();
+    await custom.getByRole('button', { name: 'Add', exact: true }).click();
+    await mine.waitFor({ timeout: 8000 });
+    await custom.getByRole('button', { name: 'Edit oc-notes' }).click();
+    assert.equal(await custom.getByLabel('Variables').inputValue(), 'TOKEN=', 'a saved value is not shown');
+    await custom.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await focused(), 'Edit oc-notes');
+    await custom.getByRole('button', { name: 'Edit oc-notes' }).click();
+    await custom.getByLabel('Command', { exact: true }).fill('npx -y other-server');
+    await custom.getByLabel('Variables').fill('TOKEN=again'); // a changed command takes its secrets anew
+    await custom.getByRole('button', { name: 'Save' }).click();
+    await mine.getByText('npx -y other-server').waitFor({ timeout: 8000 });
+    await custom.getByRole('button', { name: 'Check connections' }).click();
+    await mine.getByText('Sign-in needed').waitFor({ timeout: 8000 });
+    await mine.getByRole('button', { name: 'Sign in' }).click();
+    await custom.getByRole('button', { name: 'Connect', exact: true }).waitFor();
+    await custom.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await focused(), 'Sign in');
+    await custom.getByRole('switch', { name: 'Use oc-notes' }).click();
+    await tab.waitForFunction(() => document.querySelector('[aria-label="Use oc-notes"]')?.getAttribute('aria-checked') === 'false', null, { timeout: 8000 });
+    await custom.getByRole('button', { name: 'Remove oc-notes' }).click();
+    await tab.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+    await mine.waitFor({ state: 'detached', timeout: 8000 });
+    await tab.close();
+  });
   await check('MCP servers, restart, changes', async () => {
     await menu('MCP servers');
     await dialog(page).getByRole('switch', { name: 'Use notes' }).click();

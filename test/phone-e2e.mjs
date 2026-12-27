@@ -469,16 +469,6 @@ await check('every Settings row opens its screen and Back returns', async () => 
       await p.locator('.phone-stack .phone-screen').waitFor({ state: 'detached' });
       assert.equal(await bar(p).getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-current'), 'page');
     }
-    // Connectors: one row, the three parts as a switch, each with its address; Back returns to Settings
-    await tab.locator('.settings-row', { hasText: 'Connectors' }).tap();
-    for (const [label, key, box] of [['Skills', 'skills', 'Search skills'], ['Plugins', 'plugins', 'Search installed plugins'], ['MCP servers', 'connectors', 'Search MCP servers']]) {
-      await p.locator('.phone-stack').getByRole('group', { name: 'Show' }).getByRole('button', { name: label }).tap();
-      await p.waitForFunction((k) => new URLSearchParams(location.search).get('set') === k, key, { timeout: 5000 });
-      await p.locator('.phone-stack').getByLabel(box).waitFor({ timeout: 8000 });
-    }
-    await p.reload();
-    await p.locator('.phone-stack').getByRole('heading', { name: 'Connectors', exact: true }).waitFor();
-    await p.goto(`${BASE}/?tab=settings`);
     // Appearance switches the theme
     await tab.locator('.settings-row', { hasText: 'Appearance' }).tap();
     const pick = (name) => p.locator('.phone-stack').getByRole('button', { name, exact: true }).or(p.locator('.phone-stack').getByRole('radio', { name, exact: true })).first().tap();
@@ -557,6 +547,23 @@ await check('Past chats, under Projects, lists them and opens one read-only', as
     await p.goto(`${BASE}/?set=history`);
     await list.locator('.past-row', { hasText: title }).first().waitFor({ timeout: 8000 });
     assert.equal(await p.locator('.phone-stack .phone-screen').count(), 0);
+  } finally { await c.close(); }
+});
+
+await check('Connectors: one row in Settings, the three parts as a switch, each with its address', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=settings`);
+    await p.locator('.phone-pager section[aria-label=Settings] .settings-row', { hasText: 'Connectors' }).tap();
+    for (const [label, key, box] of [['Skills', 'skills', 'Search skills'], ['Plugins', 'plugins', 'Search installed plugins'], ['MCP servers', 'connectors', 'Search MCP servers']]) {
+      await p.locator('.phone-stack').getByRole('group', { name: 'Show' }).getByRole('button', { name: label }).tap();
+      await p.waitForFunction((k) => new URLSearchParams(location.search).get('set') === k, key, { timeout: 5000 });
+      await p.locator('.phone-stack').getByLabel(box).waitFor({ timeout: 8000 });
+    }
+    await p.reload();
+    await p.locator('.phone-stack').getByRole('heading', { name: 'Connectors', exact: true }).waitFor();
+    await p.goBack();
+    await p.waitForFunction(() => !/set=/.test(location.search), null, { timeout: 5000 });
   } finally { await c.close(); }
 });
 
