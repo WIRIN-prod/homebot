@@ -139,11 +139,14 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
     return found ? { id: found.id, org: found.org_id, user: found.user_id, done: found.done, step: found.step, token } : null;
   }
 
+  const wrongPassword = () => fail(401, 'That email and password did not match.');
   const hasTwoStep = async (c, user) => !!(await c.query('select 1 from two_step where user_id = $1 and confirmed is not null', [user])).rows.length;
 
-  async function start({ org_id: org, user_id: user }, { address, agent }) {
+  async function start({ org_id: org, user_id: user }, { address, agent }, checked) {
     const token = newToken();
     const owes = await db.as({ org, user }, async (c) => {
+      // the lock holds off a change or reset until the session is in, so that it ends it; one already made finds no row
+      if (checked !== undefined && !(await c.query("select 1 from identities where user_id = $1 and provider = $2 and secret = $3 for share", [user, checked.provider, checked.secret])).rowCount) throw wrongPassword();
       const code = await hasTwoStep(c, user);
       await c.query('delete from auth_sessions where user_id = $1 and expires < now()', [user]);
       await c.query('insert into auth_sessions (token_hash, org_id, user_id, expires, address, agent, pending) values ($1, $2, $3, now() + make_interval(secs => $4), $5, $6, $7)',
@@ -218,10 +221,10 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       const clear = await attempt([[`address:${from.address}`, LIMITS.address], [`account:${subject}`, LIMITS.account]]);
       const [found] = await query('select * from homebot_identity($1, $2)', [method.name, subject]);
       const proven = await method.verify(body, found?.secret ?? await dummy());
-      if (!found || !proven) throw fail(401, 'That email and password did not match.');
+      if (!found || !proven) throw wrongPassword();
       await clear();
       await before?.({ org: found.org_id, user: found.user_id });
-      return start(found, from);
+      return start(found, from, { provider: method.name, secret: found.secret });
     },
     // the first account: whoever knows the passphrase Homebot had before accounts makes it, once
     async firstAdmin(body, from, before) {
@@ -441,7 +444,8 @@ export function createAuth(db, { passphrase = '', cost = COST, mail = null, site
       await clear();
       const hashed = await hashPassword(next, cost);
       await db.as(session, async (c) => {
-        await c.query("update identities set secret = $2 where user_id = $1 and provider = 'password'", [session.user, hashed]);
+        // only over the password that was checked: a reset made meanwhile stays
+        if (!(await c.query("update identities set secret = $2 where user_id = $1 and provider = 'password' and secret = $3", [session.user, hashed, secret])).rowCount) throw fail(403, 'That password did not match.');
         await c.query('delete from resets where user_id = $1', [session.user]);
         await endOthers(c, session);
       });

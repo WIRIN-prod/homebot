@@ -24,9 +24,9 @@ export function createSpaceRules(db) {
       await db.as(who, async (c) => {
         const at = [who.org, team || null];
         if (team && !(await c.query('select 1 from teams where org_id = $1 and id = $2', at)).rowCount) throw fail(404, 'No such team.');
-        const old = (await c.query('select rules from space_rules where org_id = $1 and team_id is not distinct from $2', at)).rows[0]?.rules || {};
-        const rules = { limits: admin ? limits : old.limits, only: choice.only, allow: choice.allow };
-        await c.query('insert into space_rules (org_id, team_id, rules) values ($1, $2, $3) on conflict (org_id, team_id) do update set rules = $3', [...at, JSON.stringify(rules)]);
+        const rules = { limits: admin ? limits : undefined, only: choice.only, allow: choice.allow };
+        // one statement, merged over the row as it is then: limits left out stay, even ones being saved just now
+        await c.query('insert into space_rules (org_id, team_id, rules) values ($1, $2, $3) on conflict (org_id, team_id) do update set rules = space_rules.rules || excluded.rules', [...at, JSON.stringify(rules)]);
       });
     },
   };
