@@ -172,3 +172,16 @@ test('the app platform hands on its box, which the server rekeys through', () =>
   const box = {};
   assert.equal(createAppApi({ box, old: {} }).box, box);
 });
+
+test('an old app’s page file list does not enter linked folders', async (t) => {
+  const dir = tmp(), outside = tmp(), ui = path.join(dir, 'todo', 'ui');
+  t.after(() => [dir, outside].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  fs.mkdirSync(path.join(ui, 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'todo', 'app.json'), '{"name":"Todo"}');
+  fs.writeFileSync(path.join(ui, 'sub', 'a.js'), '');
+  fs.writeFileSync(path.join(outside, 'private.txt'), '');
+  fs.symlinkSync(outside, path.join(ui, 'linked'));
+  fs.symlinkSync(outside, path.join(ui, 'sub', 'linked'));
+  const fetcher = async (url) => Response.json(url.endsWith('/deployments/filter') ? [{ id: 'd1', name: 'todo' }] : []);
+  assert.deepEqual((await createApps({ dir, fetcher }).get('todo')).uiFiles, ['sub/a.js']);
+});

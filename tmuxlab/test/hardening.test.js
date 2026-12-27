@@ -4,10 +4,12 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { closeForwards, forward } from '../lib/ports.js';
 
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tmuxlab-hard-')));
 const SOCK = `tmuxlab-hard-${process.pid}`;
@@ -289,4 +291,22 @@ test('repeated wrong tokens stop further tries of the server token', async () =>
   const { proves } = await import('../public/js/safe.js');
   assert.equal(await proves(base, TOKEN), false, 'nor can the proof be used to test it');
   assert.equal(await proves(base, dev.token), true);
+});
+
+test('a port preview passes the dev server no other preview’s cookies or keys', async (t) => {
+  process.env.HOST = '127.0.0.1';
+  const open = async (set) => {
+    const seen = [];
+    const dev = http.createServer((req, res) => { seen.push(req.headers.cookie); res.writeHead(200, set ? { 'set-cookie': set } : {}); res.end(); });
+    await new Promise((ok) => dev.listen(0, '127.0.0.1', ok));
+    const f = await forward(dev.address().port);
+    const cookie = `tlfwd${dev.address().port}=${f.key}`;
+    t.after(() => { closeForwards(); dev.closeAllConnections(); dev.close(); });
+    return { cookie, get: async (cookies) => { assert.equal((await fetch(`http://127.0.0.1:${f.port}/`, { headers: { cookie: cookies } })).status, 200); return seen.at(-1); } };
+  };
+  const a = await open(['sid=1; Path=/', 'theme_a=x']), b = await open();
+  const jar = `${a.cookie}; ${b.cookie}; sid=1; theme_a=x; mine=2`;
+  assert.equal(await a.get(jar), 'sid=1; theme_a=x; mine=2', 'its own, and what no preview’s server set');
+  assert.equal(await b.get(jar), 'mine=2', 'not what another preview’s server set');
+  assert.equal(await b.get(b.cookie), undefined);
 });

@@ -150,6 +150,7 @@ class Run:
         self.trigger, self.name, self.id = trigger, name, run
         self.prints = prints  # a flow's own prints are part of it; a page request's are not
         self.record, self.seq, self.file = None, 0, None
+        self.over = False
 
     def open(self):
         global _beating
@@ -159,6 +160,9 @@ class Run:
             name = self.name() if callable(self.name) else self.name
             self.record = {"run": self.id or uuid.uuid4().hex, "trigger": self.trigger, "name": name,
                            "version": int(os.environ.get("HOMEBOT_VERSION") or 0), "status": "running", "started": _now(), "steps": []}
+            if self.over:  # first step after end(): nothing will end it again, so it is kept as ended
+                self.record.update(status="ok", ended=self.record["started"])
+                return
             _open.add(self)
             if not _beating:
                 _beating = True
@@ -182,6 +186,8 @@ class Run:
             self.record.update(status="failed", error=_safe(error)[:10 * TEXT])
 
     def end(self):
+        with _lock:  # a step in another thread may be opening the run
+            self.over = True
         if self.record is None:
             return
         if self.record["status"] == "running":
