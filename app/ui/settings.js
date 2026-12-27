@@ -18,7 +18,7 @@ import { PhoneHeader } from './phone/phone-shell';
 import { Rows } from './placeholders';
 
 const Connectors = dynamic(() => import('./connectors'), { ssr: false, loading: Rows });
-const CustomizeTabs = dynamic(() => import('./customize').then((m) => m.CustomizeTabs), { ssr: false, loading: Rows });
+const SettingsPane = dynamic(() => import('./customize'), { ssr: false, loading: Rows });
 
 // the three parts of Connectors, each with its own ?set= address
 export const CONNECTOR_PARTS = [['connectors', 'MCP servers', Plug], ['skills', 'Skills', Sparkles], ['plugins', 'Plugins', Blocks]];
@@ -46,19 +46,6 @@ export function SettingsScreen({ id, onBack, onPart, bodyRef, nav, notify, theme
     </ToggleGroup>}
     <Connectors part={id}/>
   </> : {
-    providers: <CustomizeTabs only={['providers']}/>,
-    opencode: <CustomizeTabs only={['opencode']}/>,
-    shared: <CustomizeTabs only={['shared']}/>,
-    people: <CustomizeTabs only={['people']}/>,
-    teams: <CustomizeTabs only={['teams']}/>,
-    organisation: <CustomizeTabs only={['organisation']}/>,
-    workspaces: <CustomizeTabs only={['workspaces']}/>,
-    secrets: <CustomizeTabs only={['secrets']}/>,
-    members: <CustomizeTabs only={['members']}/>,
-    audit: <CustomizeTabs only={['audit']}/>,
-    data: <CustomizeTabs only={['data']}/>,
-    status: <CustomizeTabs only={['status']}/>,
-    security: <CustomizeTabs only={['security']}/>,
     notifications: <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs">
       <label className="flex items-center gap-3 text-sm"><span className="flex-1">Notifications</span>
         <Switch checked={notify.on} onCheckedChange={notify.toggle} aria-label="Notifications"/></label>
@@ -78,12 +65,12 @@ export function SettingsScreen({ id, onBack, onPart, bodyRef, nav, notify, theme
       <p className="text-xs text-muted-foreground">{app ? `Android app ${app.version()}` : 'In the browser'}</p>
       <SidebarMenu className="mt-2 -mx-2"><AppMenu/></SidebarMenu>
     </div>,
-  }[id];
+  }[id] || (SETTINGS.some(([key]) => key === id) && <SettingsPane id={id}/>);
   // the same header and width for every screen, so nothing jumps between them
   return <section className="settings-screen flex size-full min-h-0 flex-1 flex-col" aria-label={title}>
     {onBack ? <PhoneHeader title={title} onBack={onBack}/> : <header className="flex h-(--tabs) shrink-0 items-center gap-1 border-b px-3.5">{nav}<h1 className="truncate font-semibold">{title}</h1></header>}
     <div ref={bodyRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4 [scrollbar-gutter:stable]">
-      {/* keyed: screens share CustomizeTabs and Connectors, which must not keep the other's state */}
+      {/* keyed: screens share SettingsPane and Connectors, which must not keep the other's state */}
       <div key={id} className={onBack ? 'contents' : 'mx-auto flex max-w-3xl flex-col'}>{body || <p className="text-sm text-muted-foreground">Nothing here.</p>}</div>
     </div>
   </section>;

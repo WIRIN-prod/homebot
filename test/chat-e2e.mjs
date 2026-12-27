@@ -450,7 +450,7 @@ try {
     assert.equal(await custom.getByLabel('Name').inputValue(), 'half');
     await custom.getByRole('button', { name: 'Cancel' }).click();
     assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), 'Add server');
-    await page.screenshot({ path: `${SHOTS}/customize-mcp.png` });
+    await page.screenshot({ path: `${SHOTS}/connectors-mcp.png` });
     for (let left = await custom.locator('.config-server').count(); left > 0; left--) {
       await custom.getByRole('button', { name: 'Remove notes' }).first().click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();

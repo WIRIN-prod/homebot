@@ -26,7 +26,9 @@ Files, AI agents, terminals and your own apps: in your browser, on your network,
 | **Real terminals** | tmux sessions that keep running after you close the tab. It knows when an agent needs you. |
 | **Your own web apps** | Describe one: an agent builds it, and Homebot runs it in a container of its own, at its own address, on a canvas you can read. |
 | **Your own key** | No subscription needed: add a provider, a company gateway or a local model in Homebot, and chat through [OpenCode](docs/guide.md#opencode-your-own-key-or-model). |
-| **Settings** | MCP servers, skills and plugins, shared with your terminal setup, and how Homebot is run. |
+| **Connectors** | MCP servers, skills and plugins, shared with your terminal setup, with search and whether each server is connected. |
+| **Settings** | A page of its own for how Homebot is run. Every page has an address, and Back and reload keep your place. |
+| **Graphs** | A ticket’s live view, the workflow editor and an app’s canvas zoom with the wheel, move by dragging and open in full view. |
 | **On your phone** | Phone-friendly layout, a terminal key bar, and an Android app you build yourself. |
 
 <img src="docs/screenshots/files.png" alt="A Markdown file with a diagram and table in one tab group, a live terminal in the other" width="100%">

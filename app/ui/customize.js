@@ -2,7 +2,6 @@
 
 // The settings screens that are more than a switch: OpenCode's providers and settings, people, secrets and the rest. MCP servers, skills and plugins are in ./connectors.
 import { useState } from 'react';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Muted } from './forms';
 import OpencodeSettings from './opencode-settings';
 import People from './people';
@@ -22,31 +21,25 @@ import { Confirm } from './confirm';
 import Providers from './providers';
 import { Refused, useSpaces, useWhy } from './me';
 
-// each tab's name, screen, and the permission it takes to show it
-const PANES = { providers: ['Providers', Providers, 'providers'], opencode: ['OpenCode', OpencodeSettings, 'tools'], people: ['People', People, 'people'], teams: ['Teams', Teams, 'see'], organisation: ['Organisation', Organisation, 'people'], workspaces: ['Workspaces', Workspaces, 'team.members'], shared: ['Shared', SharedDefaults, 'tools'], secrets: ['Secrets', Secrets, 'secrets'], status: ['Status', Status, 'server'], members: ['Members’ chats', MemberChats, 'chats.others'], audit: ['Audit log', Audit, 'audit'], data: ['Data', Data, 'account'], security: ['Account', Account, 'account'] };
-// the tabs that show one workspace's own set-up
+// each screen, and the permission it takes to show it
+const PANES = { providers: [Providers, 'providers'], opencode: [OpencodeSettings, 'tools'], people: [People, 'people'], teams: [Teams, 'see'], organisation: [Organisation, 'people'], workspaces: [Workspaces, 'team.members'], shared: [SharedDefaults, 'tools'], secrets: [Secrets, 'secrets'], status: [Status, 'server'], members: [MemberChats, 'chats.others'], audit: [Audit, 'audit'], data: [Data, 'account'], security: [Account, 'account'] };
+// the screens that show one workspace's own set-up
 const PER_SPACE = ['providers', 'opencode'];
 
 // without workspaces what is set up is everyone's: OpenCode settings change for all only by an administrator
-function Pane({ tab, onAsk }) {
-  const [, Screen, permission] = PANES[tab];
+function Pane({ id, onAsk }) {
+  const [Screen, permission] = PANES[id];
   const own = !!useSpaces(), space = useSpace();
   const why = useWhy(permission), shared = useWhy('providers');
   if (why) return <Refused>{why}</Refused>;
-  return <>{tab === 'opencode' && shared && !own && <Muted>What is set up for all projects can be changed by an administrator only.</Muted>}<Screen key={space} onAsk={onAsk}/></>;
+  return <>{id === 'opencode' && shared && !own && <Muted>What is set up for all projects can be changed by an administrator only.</Muted>}<Screen key={space} onAsk={onAsk}/></>;
 }
 
-// what a settings screen shows; with one tab there is no tab list
-export function CustomizeTabs({ tab, only }) {
+export default function SettingsPane({ id }) {
   const [ask, setAsk] = useState(null);
-  const [open, setOpen] = useState(only.includes(tab) ? tab : only[0]);
   return <>
-    {PER_SPACE.includes(open) && <SpaceSwitch className="mb-2 self-start" onChange={(next) => { mayLeave(() => chooseSpace(next)); return false; }}/>}
-    <Tabs value={open} onValueChange={(next) => mayLeave(() => setOpen(next))} className="min-h-0 flex-1">
-      {only.length > 1 && <TabsList className="max-w-full justify-start overflow-x-auto">{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
-      {only.map((key) => <TabsContent key={key} value={key} className="min-h-0 overflow-auto"><Pane tab={key} onAsk={setAsk}/></TabsContent>)}
-    </Tabs>
+    {PER_SPACE.includes(id) && <SpaceSwitch className="mb-2 self-start" onChange={(next) => { mayLeave(() => chooseSpace(next)); return false; }}/>}
+    <div className="min-h-0 flex-1 overflow-auto text-sm"><Pane id={id} onAsk={setAsk}/></div>
     <Confirm ask={ask} onClose={() => setAsk(null)}/>
   </>;
 }
-

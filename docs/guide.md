@@ -12,7 +12,7 @@ A self-hosted web OS for your home server: browse your files, chat with Claude C
 
 **Install and upgrade:** [Install](#install) · [Upgrade a one-person Homebot](#upgrade-a-one-person-homebot) · [Getting back in when locked out](#getting-back-in-when-locked-out) · [HTTPS setup](#https-setup) · [Backups and updates](#backups-and-updates)
 
-**User guide:** [Your account](#your-account) · [Look and motion](#look-and-motion) · [Needs you and Finished](#needs-you-and-finished) · [Files](#files) · [Chats](#chats) · [OpenCode: your own key or model](#opencode-your-own-key-or-model) · [Terminal](#terminal) · [Apps](#apps) · [Board](#board) · [Pipelines](#pipelines) · [Android](#android) · [Supported previews](#supported-previews)
+**User guide:** [Your account](#your-account) · [Look and motion](#look-and-motion) · [Getting around](#getting-around) · [Needs you and Finished](#needs-you-and-finished) · [Files](#files) · [Chats](#chats) · [OpenCode: your own key or model](#opencode-your-own-key-or-model) · [Terminal](#terminal) · [Apps](#apps) · [Board](#board) · [Pipelines](#pipelines) · [Android](#android) · [Supported previews](#supported-previews)
 
 **Admin guide:** [Admin](#admin) · [Workspaces](#workspaces) · [Export, deletion and retention](#export-deletion-and-retention) · [Waiting in line](#waiting-in-line) · [Health, metrics and alerts](#health-metrics-and-alerts) · [Tracing](#tracing) · [Security notes](#security-notes)
 
@@ -266,6 +266,16 @@ Homebot has two looks: **VS Code** (the default) and **Graphite**, with neutral 
 - **Choose it:** **Settings** → **Appearance** → **Look**. Each device keeps its own choice.
 - The look covers the terminal (light in Graphite light), code, diagrams, the live view and the phone browser's bar.
 - **Motion** is the same in both looks. If your device asks for reduced motion, nothing moves.
+
+## Getting around
+
+On a computer the rail on the far left has **Home**, **Chats**, **Files**, **Apps**, **Board**, **Connectors** and **Settings**. Each opens its page together with its list beside it, and the marked button is always the page you are on. **Chats** opens the chat or terminal you had open last, or a new chat; [Past chats](#chats) are at the bottom of its list. **Ctrl+B** hides the rail and the list. A phone has the same pages behind five tabs.
+
+- **Every page has an address**, so a link, a reload, **Back** and **Forward** return to it, and the same link opens on a computer and a phone. `?app=_tasks` is the Board (with `view=workflows`, `pipelines`, `settings` or `new`, and `bproject=` for one project), `?set=` a [Settings](#settings) or [Connectors](#connectors-mcp-servers-skills-plugins) screen, `?path=` files and `?s=` a chat. Old links to History still work.
+- **Your place is kept** in this browser tab: where the Board, a list, a folder or an app was scrolled to, and the filters.
+- **The browser's tab** is named after the page, with the number of agents waiting for you in front.
+- **Unsaved text** is never dropped without asking, whichever way you leave.
+- **If a screen breaks**, the rail and the list stay, and **Try again** reads it again.
 
 ## Needs you and Finished
 
@@ -769,7 +779,7 @@ Markdown (`.md`, `.mdx`, `.rst`, and related formats), Mermaid diagrams, common 
 
 ## Admin
 
-Once a second person or a team exists, administrators and team admins get an **Admin** group under **Settings**: People, Teams, Organisation, Workspaces, and links to cost, the audit log, members' chats and status. A team admin sees only their team. Before an action that cuts something off, the screen says what it will end. Saving a workspace's limits or network rules restarts the running workspaces it affects. Alone, none of this is shown, and the rest stays under **Customize** (**Settings**).
+Once a second person or a team exists, administrators and team admins get an **Admin** group under **Settings**: People, Teams, Organisation, Workspaces, and links to cost, the audit log, members' chats and status. A team admin sees only their team. Before an action that cuts something off, the screen says what it will end. Saving a workspace's limits or network rules restarts the running workspaces it affects. Alone, none of this is shown, and there is no **Admin** group.
 
 ### Roles
 
