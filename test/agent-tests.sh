@@ -18,7 +18,8 @@ until docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null; do
   sleep 1
 done
 port=$(docker port "$db" 5432/tcp | sed 's/.*://;q')
-TEST_DATABASE_URL="postgres://postgres:test@127.0.0.1:$port/postgres" HOMEBOT_DB_CONTAINER="$db" \
+# a dead Prefect, never the live one or the shell's: the stand-ins only answer under /prefect/api
+PREFECT_API=http://127.0.0.1:9/prefect/api TEST_DATABASE_URL="postgres://postgres:test@127.0.0.1:$port/postgres" HOMEBOT_DB_CONTAINER="$db" \
   node --require ../test/tmp-dir.js --test --test-concurrency=4 test/*.test.js &
 tests=$!
 wait "$tests"

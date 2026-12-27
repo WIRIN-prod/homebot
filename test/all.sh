@@ -19,6 +19,7 @@ for round in $(seq "${1:-2}"); do
   test/stage.sh down > "$LOGS/$round-down.log" 2>&1 || { echo "the stage cannot be taken: see $LOGS/$round-down.log"; exit 1; }
   run unit 600 npm test
   run unit-agents 1200 test/agent-tests.sh
+  run unit-tmuxlab 600 npm test --prefix tmuxlab
   run stage-up 1800 test/stage.sh up
   # the browser suites, each on an empty database
   for suite in home nav chat quick workbench panel ui-elements look motion app apps canvas new-app board together admin costs html opencode-screens opencode-editor e2e phone opencode; do
@@ -27,7 +28,7 @@ for round in $(seq "${1:-2}"); do
     run "$name" 900 node "test/$name.mjs"
   done
   test/stage.sh fresh > "$LOGS/$round-fresh.log" 2>&1 || failed="$failed $round-fresh"
-  for check in boundaries gate company upgrade whole move apps workspaces agents-real; do
+  for check in boundaries gate company upgrade upgrade-move whole move apps workspaces agents-real; do
     run "$check" 1800 test/stage.sh "$check"
   done
   run stage-down 600 test/stage.sh down
