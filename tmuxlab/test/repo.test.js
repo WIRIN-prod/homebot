@@ -47,3 +47,31 @@ test('config behind an include, a local push target and connection settings', as
   assert.equal((await gitEnv(repo, env)).GIT_NO_LAZY_FETCH, '1');
   await safeGit(repo, ['status'], env);
 });
+
+test('a submodule\'s own programs are not run, by staging or by diffing', async (t) => {
+  const { safeGit } = await import('../lib/git-safe.js');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tmuxlab-sub-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+  const g = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'protocol.file.allow=always', ...a], { cwd, env, stdio: 'pipe' }).toString();
+  const top = path.join(dir, 'top'), ran = path.join(dir, 'ran');
+  const make = (name) => { const at = path.join(dir, name); g(dir, 'init', '-q', '-b', 'main', at); fs.writeFileSync(path.join(at, 'f'), 'a\n'); g(at, 'add', 'f'); g(at, 'commit', '-qm', name); return at; };
+  const inner = make('inner'), middle = make('middle');
+  g(middle, 'submodule', '--quiet', 'add', inner, 'in'); g(middle, 'commit', '-qm', 'in');
+  make('top'); g(top, 'submodule', '--quiet', 'add', middle, 'mid'); g(top, 'submodule', '--quiet', 'update', '--init', '--recursive');
+  g(top, 'commit', '-qm', 'mid');
+  g(top, 'clone', '-q', inner, 'loose dir'); g(top, 'add', 'loose dir'); g(top, 'commit', '-qm', 'no .gitmodules entry');
+  g(top, 'config', 'diff.submodule', 'diff'); g(top, 'config', 'submodule.mid.ignore', 'none');
+  const subs = ['mid', 'mid/in', 'loose dir'].map((s) => path.join(top, s));
+  for (const sub of subs) {
+    for (const key of ['filter.x.clean', 'core.fsmonitor', 'diff.external']) g(sub, 'config', key, `echo '${key} ${path.basename(sub)}' >> ${ran}; cat`);
+    const gitDir = path.resolve(sub, g(sub, 'rev-parse', '--git-dir').trim());
+    fs.mkdirSync(path.join(gitDir, 'info'), { recursive: true }); fs.writeFileSync(path.join(gitDir, 'info', 'attributes'), '* filter=x\n');
+  }
+  const touch = () => { const at = new Date(Date.now() - Math.random() * 1e8); for (const sub of subs) fs.utimesSync(path.join(sub, 'f'), at, at); };
+  const safe = async (cwd, ...args) => { touch(); const s = await safeGit(cwd, args, env); return execFileSync('git', ['-C', cwd, ...s.args], { env: s.env, stdio: 'pipe' }).toString(); };
+  for (const cwd of [top, path.join(top, 'mid')]) {
+    await safe(cwd, 'add', '-A'); await safe(cwd, 'status', '--porcelain'); await safe(cwd, 'diff', 'HEAD'); await safe(cwd, 'diff', '--cached');
+  }
+  assert.equal(fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8') : '', '');
+});

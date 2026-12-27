@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runTests, secretsIn } from '../branch-check.js';
+import { SECRETS, runTests, secretsIn } from '../branch-check.js';
+import { hide } from '../hide.js';
 import { checkBranch } from './via.js';
 
 const TOKEN = `ghp_${'a1B2'.repeat(9)}`; // put together here, so this file holds no token itself
@@ -88,4 +89,37 @@ test('a commit made while the check runs fails it', async () => {
   commit({ 'a.js': 'x\n' });
   const r = await checkBranch(cwd, 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m late');
   assert.deepEqual([r.ok, r.broken, r.tested], [false, true, '']);
+});
+
+test('the secret patterns take linear time on repeated key prefixes', () => {
+  const prefixes = ['sk-', 'sk-ant-', 'xoxb-', 'ghp_', '-ghp_', 'github_pat_', 'AKIA', 'AIza', '-sk_live_', '-----BEGIN '];
+  for (const p of prefixes) {
+    const text = p.repeat(Math.ceil(1_000_000 / p.length)), started = Date.now();
+    hide(text);
+    for (const [, re] of SECRETS) re.test(text);
+    assert.ok(Date.now() - started < 1000, `${p}: ${Date.now() - started} ms`);
+  }
+  for (const key of [`sk-${'ab-'.repeat(20)}1${'c'.repeat(20)}`, `xoxb-${'ab-'.repeat(20)}1`]) assert.equal(hide(key), '•••', 'a digit late in a key still counts');
+});
+
+for (const [name, key, value] of [['root commits hidden', 'log.showRoot', 'false'], ['another output encoding', 'i18n.logOutputEncoding', 'UTF-16'],
+  ['paths relative to the folder', 'diff.relative', 'true']]) test(`the secret scan is not blinded by the repository's own settings: ${name}`, async () => {
+  const cwd = dir();
+  const git = (...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  fs.mkdirSync(path.join(cwd, 'sub'));
+  fs.writeFileSync(path.join(cwd, 'a.txt'), `${TOKEN}\n`); fs.writeFileSync(path.join(cwd, 'sub', 'b.txt'), 'x\n');
+  git('add', '-A'); git('commit', '-qm', `start\n\n${TOKEN}`);
+  git('config', key, value);
+  const found = await secretsIn(key === 'diff.relative' ? path.join(cwd, 'sub') : cwd);
+  assert.deepEqual(found.map((f) => f.file).sort(), ['a.txt', 'the commit message']);
+});
+
+test('a replaced commit is scanned as it would be pushed', async () => {
+  const { cwd, git, commit } = repository();
+  commit({ 'a.js': `${TOKEN}\n` });
+  const head = git('rev-parse', '--short', 'HEAD');
+  git('replace', 'HEAD', git('commit-tree', 'main^{tree}', '-p', 'main', '-m', 'clean'));
+  git('reset', '-q'); fs.rmSync(path.join(cwd, 'a.js')); // nothing uncommitted, so only the log can tell
+  assert.deepEqual((await secretsIn(cwd)).filter((f) => f.commit === head).map((f) => f.file), ['a.js']);
 });

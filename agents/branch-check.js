@@ -5,13 +5,14 @@ import path from 'node:path';
 import { environ } from './check.js';
 import { safeGit } from '../tmuxlab/lib/git-safe.js';
 
+// each must stay linear on any text (hide() runs on everyone's): a lookahead looks a bounded way ahead
 export const SECRETS = [
   ['a private key', /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY/],
   ['an AWS access key', /\bAKIA(?![0-9A-Z]{9}EXAMPLE)[0-9A-Z]{16}\b/],
   ['a GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})/],
   ['an Anthropic API key', /\bsk-ant-[A-Za-z0-9_-]{20,}/],
-  ['an OpenAI API key', /\bsk-(?!ant-)(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{32,}/],
-  ['a Slack token', /\bxox[abprs]-(?=[A-Za-z-]*\d)[A-Za-z0-9-]{10,}/],
+  ['an OpenAI API key', /\bsk-(?!ant-)(?=[A-Za-z_-]{0,100}\d)[A-Za-z0-9_-]{32,}/],
+  ['a Slack token', /\bxox[abprs]-(?=[A-Za-z-]{0,100}\d)[A-Za-z0-9-]{10,}/],
   ['a Google API key', /\bAIza[A-Za-z0-9_-]{35}/],
   ['a Stripe live key', /\b[rs]k_live_[A-Za-z0-9]{20,}/],
 ];
@@ -24,9 +25,10 @@ export const OWN_ENV = /^(AGENTS_|ASK_|DATABASE_URL$|PREFECT_API_AUTH)/; // this
 
 // one git command, line by line, so a branch of any size can be read; the repository's own settings run no program
 async function git(cwd, args, onLine = () => {}) {
-  const safe = await safeGit(cwd, ['-c', 'core.quotePath=false', ...args], environ());
+  // the scan reads what a push would send, whatever the repository's own log and diff settings say
+  const safe = await safeGit(cwd, ['-c', 'core.quotePath=false', '-c', 'log.showRoot=true', '-c', 'diff.relative=false', ...args], environ());
   return new Promise((resolve, reject) => {
-    const child = spawn('git', ['-C', cwd, ...safe.args], { env: safe.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('git', ['-C', cwd, '--no-replace-objects', ...safe.args], { env: safe.env, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
     child.stderr.on('data', (d) => { if (err.length < 2000) err += d; });
     // git ends lines with LF only; a lone CR or a Unicode separator is part of the line it is in
@@ -46,7 +48,7 @@ async function git(cwd, args, onLine = () => {}) {
   });
 }
 const linesOf = async (cwd, ...args) => { const out = []; await git(cwd, args, (l) => out.push(l)); return out; };
-const PATCH = ['--no-color', '--default-prefix', '--text']; // --text: a file git calls binary is read too
+const PATCH = ['--no-color', '--default-prefix', '--text', '--submodule=short']; // --text: a file git calls binary is read too
 
 // what HEAD holds that was never pushed; without a remote, what no other branch has
 async function unpublished(cwd) {
@@ -69,9 +71,9 @@ export async function secretsIn(cwd) {
     };
   };
   const range = await unpublished(cwd);
-  await git(cwd, ['log', '-p', '--cc', ...PATCH, '--format=%x00%h', ...range], reader());
+  await git(cwd, ['log', '-p', '--cc', '--encoding=none', ...PATCH, '--format=%x00%h', ...range], reader());
   let commit = '';
-  await git(cwd, ['log', '--format=%x00%h%n%B', ...range], (line) => {
+  await git(cwd, ['log', '--encoding=none', '--format=%x00%h%n%B', ...range], (line) => {
     if (line.startsWith('\0')) commit = line.slice(1);
     else for (const [what, re] of SECRETS) if (re.test(line)) add(what, 'the commit message', commit);
   });

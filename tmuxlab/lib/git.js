@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { httpErr, resolveCwd } from './util.js';
-import { gitEnv, ownKeys, safeGit } from './git-safe.js';
+import { allKeys, gitEnv, safeGit } from './git-safe.js';
 
 const run = promisify(execFile);
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', NO_COLOR: '1' };
@@ -12,7 +12,7 @@ const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1',
 const PROGRAM = /^(filter\..*\.(clean|smudge|process)|core\.(sshcommand|askpass|gitproxy|alternaterefscommand)|credential\.(.*\.)?helper|gpg\.(.*\.)?(program|defaultkeycommand)|remote\..*\.(receivepack|uploadpack|vcs)|protocol\.(.*\.)?allow)$/;
 
 async function ownPrograms(cwd) {
-  const keys = await ownKeys(cwd, ENV).catch(() => []); // not a repository
+  const keys = await allKeys(cwd, ENV).catch(() => []); // not a repository
   return [...keys].filter((k) => PROGRAM.test(k));
 }
 
