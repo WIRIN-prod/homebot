@@ -163,8 +163,20 @@ try {
       await page.waitForTimeout(1000);
     }
     await value.fill('abc');
+    // the card’s reload after Save is dropped on purpose, once: it has to say so and offer it again, not stay as it was
+    let dropped = false;
+    await page.route('**/agents/api/apps/shopping-list', (r) => { if (dropped || r.request().method() !== 'GET') return r.continue(); dropped = true; return r.abort(); });
     await ready.getByRole('button', { name: 'Save' }).click();
-    await ready.locator('.app-open').waitFor();
+    await retry.click();
+    const open = ready.locator('.app-open');
+    for (let tries = 1; ; tries++) {
+      await open.or(retry).first().waitFor();
+      if (await open.isVisible() || tries === 5) break;
+      await retry.click();
+      await page.waitForTimeout(1000);
+    }
+    await open.waitFor();
+    await page.unroute('**/agents/api/apps/shopping-list');
     const m = box.find({ id: 'shopping-list' });
     byPort = `https://localhost:${m.port}`; byName = 'https://shopping-list.localhost:18444';
   });
