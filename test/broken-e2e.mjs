@@ -20,6 +20,7 @@ async function open(options, signIn = true) {
 }
 const post = (page, path, body) => page.evaluate(([p, b]) => fetch(p, { method: b ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }).then((r) => r.json().catch(() => ({}))), [path, body]);
 const check = async (name, fn) => {
+  for (const page of [desk, phone]) await page?.unrouteAll({ behavior: 'ignoreErrors' }); // a failed check must not spoil the next
   try { await fn(); console.log('ok -', name); }
   catch (e) { failed.push(name); console.log('NOT OK -', name, '::', e.stack.split('\n').slice(0, 5).join(' | ')); }
 };
@@ -67,6 +68,7 @@ await check('desktop: a broken Board keeps the side panel; Try again recovers, a
   await desk.goto(`${BASE}/?app=_tasks`);
   await broken(desk).first().waitFor();
   assert.doesNotMatch(await broken(desk).first().innerText(), /Objects are not valid|not.*text/i);
+  if (process.env.SHOTS) await desk.screenshot({ path: `${process.env.SHOTS}/broken-desktop.png` });
   await desk.getByRole('navigation', { name: 'Sections' }).waitFor();
   await desk.getByRole('button', { name: 'Board settings' }).first().waitFor(); // the list beside it
   await off();
@@ -86,7 +88,7 @@ await check('desktop: a broken list and page of Apps leave the rest working; Try
   await desk.goto(`${BASE}/?app=_apps`);
   await broken(desk).nth(1).waitFor(); // the list and the page
   await rail(desk, 'Chats');
-  await desk.locator('.chat-pane').waitFor();
+  await desk.getByRole('textbox', { name: 'Message' }).waitFor();
   assert.equal(await broken(desk).count(), 0);
   await rail(desk, 'Apps');
   await broken(desk).nth(1).waitFor();
@@ -114,6 +116,7 @@ await check('phone: a broken tab keeps the tab bar; Try again recovers, and othe
   let off = await spoil(phone, '/agents/api/tasks', badTickets);
   await phone.goto(`${BASE}/?tab=board`);
   await broken(phone).first().waitFor();
+  if (process.env.SHOTS) await phone.screenshot({ path: `${process.env.SHOTS}/broken-phone.png` });
   await tab(phone, 'Settings');
   await phone.locator('.settings-row').first().waitFor();
   await tab(phone, 'Board');
@@ -175,6 +178,7 @@ await check('phone: the title names tabs and pushed screens, and follows Back an
   await phone.goBack(); await titled(phone, 'Settings');
   await tab(phone, 'Apps'); await titled(phone, 'Apps');
   await tab(phone, 'Overview'); await titled(phone, 'Overview');
+  await phone.waitForTimeout(600); // the swipe to Overview settles, or it cancels the next load
   await phone.goto(`${BASE}/?project=docs`); await titled(phone, 'Docs');
   await phone.goto(`${BASE}/?tab=board&ticket=${ticket.id}`); await titled(phone, `#${ticket.n} Fix the sign-in`);
 });

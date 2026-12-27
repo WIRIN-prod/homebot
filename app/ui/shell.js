@@ -107,11 +107,6 @@ const arrived = () => { entryAt = history.state?.hbi || 0; boardEntry = history.
 const readTalks = () => { try { return JSON.parse(localStorage.getItem('homebot-talks')) || []; } catch { return []; } };
 const APP_TITLES = { [OVERVIEW]: 'Dashboard', [TASKS]: 'Board', [RUNS]: 'Runs', [FLOWS]: 'Flows' };
 const BOARD_TITLES = { workflows: 'Workflows', pipelines: 'Pipelines', settings: 'Board settings', new: 'New ticket' };
-// the browser's tab and history: the page's name, after how many agents wait for you
-function PageTitle({ name, waiting }) {
-  useEffect(() => { document.title = `${waiting ? `(${waiting}) ` : ''}${name ? `${name} · ` : ''}Homebot`; }, [name, waiting]);
-  return null;
-}
 function useNarrow() {
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
@@ -376,7 +371,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const termCwd = sessions.find((s) => s.name === term)?.windows.find((w) => w.active)?.cwd;
   const git = useGit(workspace.all.find((s) => s.id === sid)?.cwd || termCwd || (route && (route.path != null || route.file) ? hostPath(hostRoot, route.file ? parentOf(route.file) : route.path) : ''));
 
-  if (!route) return <div className="h-dvh bg-background"/>;
+  if (!route) return <><title>Homebot</title><div className="h-dvh bg-background"/></>;
   const { file } = route;
   const path = route.path || '';
   const fresh = route.new;
@@ -512,6 +507,9 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     if (onBoard(route)) return route.ticket.startsWith('p_') ? 'Pipelines' : names[route.ticket] || BOARD_TITLES[route.view] || 'Board';
     return { apps: 'Apps', overview: 'Overview' }[route.tab] || '';
   };
+  // the browser's tab and history: the page's name, after how many agents wait for you
+  const named = pageName();
+  const title = `${agentList.waiting ? `(${agentList.waiting}) ` : ''}${named ? `${named} · ` : ''}Homebot`;
   const needsYou = (t) => (t.kind === 's' ? workspace.all.find((x) => x.id === t.id)?.state === 'needs'
     : t.kind === 'term' && !!sessions.find((x) => x.name === t.id)?.windows.some((w) => (w.panes || []).some((p) => p.prompt || p.agent?.state === 'blocked')));
   // tab strips only where both groups fit; a phone keeps one thing at a time
@@ -699,6 +697,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     }}/>
     <Notices notices={notices} onOpen={openAgent} onDismiss={dismiss}/>
     <Toaster theme={theme || 'dark'} position="bottom-center"/>
-    <PageTitle name={pageName()} waiting={agentList.waiting}/>
+    {/* React's own <title>, not document.title: Next's would be written back over that as the page hydrates */}
+    <title>{title}</title>
   </SidebarProvider></Where.Provider>;
 }

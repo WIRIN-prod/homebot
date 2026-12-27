@@ -5,5 +5,5 @@ import { Button } from '@/components/ui/button';
 import { Broken } from './ui/boundary';
 
 export default function PageError() {
-  return <main className="flex h-dvh"><Broken><Button onClick={() => window.location.reload()}>Reload</Button></Broken></main>;
+  return <main className="flex h-dvh"><title>Something went wrong · Homebot</title><Broken><Button onClick={() => window.location.reload()}>Reload</Button></Broken></main>;
 }
