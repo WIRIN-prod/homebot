@@ -68,15 +68,25 @@ const FILES = ['.claude.json', '.gitconfig'];
 const SETTINGS = ['.claude.json', '.gitconfig', '.claude/settings.json', '.claude/plugins/installed_plugins.json', '.claude/plugins/known_marketplaces.json',
   '.codex/config.toml', '.config/opencode/opencode.json', '.config/opencode/opencode.jsonc'];
 
-// every folder, file and link under `dir`, relative to it. `skip(relative, name)` leaves one out, with what is in it
-export function walk(dir, skip = () => false, only = null) {
+// every folder, file and link under `dir`, relative to it. `skip(relative, name)` leaves one out, with what is in it.
+// What may not be read is left out and named in `denied`
+export function walk(dir, skip = () => false, only = null, denied = []) {
   const found = [];
+  const deny = (e, rel) => {
+    if (e.code !== 'EACCES' && e.code !== 'EPERM') throw e;
+    denied.push(`${path.join(dir, rel)}: no permission to read it`);
+  };
   const look = (rel) => {
-    for (const name of rel ? fs.readdirSync(path.join(dir, rel)) : only || fs.readdirSync(dir)) {
+    let names;
+    try { names = rel ? fs.readdirSync(path.join(dir, rel)) : only || fs.readdirSync(dir); } catch (e) { deny(e, rel); if (rel) found.pop(); return; } // pop: the folder's own entry
+    for (const name of names) {
       const at = rel ? `${rel}/${name}` : name;
       if (skip(at, name)) continue;
       let stat;
-      try { stat = fs.lstatSync(path.join(dir, at)); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+      try {
+        stat = fs.lstatSync(path.join(dir, at));
+        if (stat.isFile()) fs.accessSync(path.join(dir, at), fs.constants.R_OK); // or tar stops the whole copy
+      } catch (e) { if (e.code !== 'ENOENT') deny(e, at); continue; }
       if (stat.isDirectory()) { found.push({ rel: at, dir: true, size: 0 }); look(at); } else if (stat.isFile() || stat.isSymbolicLink()) found.push({ rel: at, size: stat.isFile() ? stat.size : null });
     }
   };
@@ -92,6 +102,9 @@ function repository(folder) {
   } catch { return undefined; }
 }
 
+// folders of the system itself: a chat may sit in one, but it is nobody's project
+const SYSTEM = ['/bin', '/boot', '/dev', '/etc', '/lib', '/lib64', '/media', '/mnt', '/opt', '/proc', '/root', '/run', '/sbin', '/snap', '/srv', '/sys', '/tmp', '/usr', '/var'];
+
 export function plan({ home, state, cwds }) {
   const skipped = [], wanted = new Set();
   const own = [state, ...Object.keys(SKIP).map((d) => path.join(home, d))];
@@ -99,6 +112,7 @@ export function plan({ home, state, cwds }) {
     if (!cwd || !path.isAbsolute(cwd)) return;
     const at = path.resolve(cwd);
     if (within(home, at)) return skipped.push(`${at}: the whole home folder (or above it) is not copied; only what is set up in it`);
+    if (SYSTEM.includes(at)) return skipped.push(`${at}: the whole folder ${at} is not copied; only what is set up in it`);
     if (own.some((o) => within(at, o) || within(o, at))) return;
     if (!fs.existsSync(at) || !fs.statSync(at).isDirectory()) return skipped.push(`${at}: the folder is not there any more`);
     if (wanted.has(at)) return;
@@ -119,7 +133,7 @@ export function plan({ home, state, cwds }) {
     items.push({ label: `~/.claude/projects/${name}`, from: path.join(projects, name), to: `.claude/projects/${renamed.get(name) || name}`, skip: () => false });
   }
   items.push({ label: FILES.map((f) => `~/${f}`).join(', '), from: home, to: '', only: FILES.filter((f) => fs.existsSync(path.join(home, f))), skip: () => false });
-  for (const item of items) item.entries = walk(item.from, item.skip, item.only);
+  for (const item of items) item.entries = walk(item.from, item.skip, item.only, skipped);
   return { roots, items: items.filter((i) => i.entries.length), skipped, pairs: [...roots.map((r) => [r, mapped(r, home)]), [home, HOME]] };
 }
 
@@ -173,7 +187,7 @@ export function target(exec, root) {
     },
     // settings files and git's pointers name the server's folders
     async repoint(roots, pairs) {
-      const found = roots.length ? (await sh('for d; do find "$d" \\( -name .git -type f \\) -o -path "*/.git/worktrees/*/gitdir"; done', roots)).split('\n').filter(Boolean) : [];
+      const found = roots.length ? (await sh('for d; do if [ -d "$d" ]; then find "$d" \\( -name .git -type f \\) -o -path "*/.git/worktrees/*/gitdir"; fi; done', roots)).split('\n').filter(Boolean) : [];
       for (const file of [...SETTINGS, ...found]) {
         if (!(await sh('if [ -f "$1" ] && [ ! -L "$1" ]; then echo yes; fi', [file])).startsWith('yes')) continue;
         const was = await sh('cat -- "$1"', [file]), now = rewrite(was, pairs);

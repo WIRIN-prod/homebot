@@ -64,6 +64,22 @@ test('the plan takes projects, the repository of a worktree, and the agents’ f
   assert.ok(found.items.some((i) => i.to === `.claude/projects/${slug(m.app)}`), 'an unused folder keeps its name');
 });
 
+test('the plan leaves out what it may not read, and whole system folders', { skip: process.getuid() === 0 && 'root may read everything' }, (t) => {
+  const m = madeUp(t), shut = path.join(m.app, 'shut'), file = path.join(m.app, 'secret');
+  write(path.join(shut, 'x'), 'x');
+  write(file, 'x');
+  fs.chmodSync(shut, 0);
+  fs.chmodSync(file, 0);
+  try {
+    const found = plan({ home: m.home, state: m.state, cwds: [m.app, '/etc', '/var'] });
+    const all = found.items.flatMap((i) => i.entries.map((e) => e.rel));
+    assert.ok(all.includes('readme.md') && !all.some((f) => f === 'secret' || f.startsWith('shut')), all.join('\n'));
+    for (const p of [shut, file, '/etc', '/var']) assert.ok(found.skipped.some((l) => l.startsWith(`${p}: `)), found.skipped.join('\n'));
+    assert.deepEqual(found.roots, [m.app]);
+    assert.deepEqual(plan({ home: '/h/ann', state: '/h/ann/.config/homebot', cwds: ['/tmp'] }).roots, []);
+  } finally { fs.chmodSync(shut, 0o700); }
+});
+
 test('a made-up one-person Homebot upgrades, goes back and upgrades again, also after being interrupted', { skip: !url }, async (t) => {
   const m = madeUp(t), ws = tmp(t, 'up-ws-');
   const { at, drop } = await fresh();
