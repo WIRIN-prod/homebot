@@ -35,7 +35,7 @@ function setup(t, { sessions = [], tasks } = {}) {
   const oc = { home, installed: () => true, client: async () => client };
   const providers = createProviders({ oc, config, tasks, settle: 0 });
   const file = () => fs.readFileSync(path.join(home, '.config/opencode/opencode.jsonc'), 'utf8');
-  return { providers, config, creds, removed, file, home };
+  return { providers, config, creds, removed, file, home, oc };
 }
 const custom = (more = {}) => ({ custom: true, name: 'My Gateway', address: 'https://gw.example/v1', kind: 'openai', key: KEY, headers: { 'X-Team': HEADER }, models: [{ id: 'm1', name: 'M One' }], ...more });
 
@@ -170,4 +170,14 @@ test('models are read from the address with the key, never following it elsewher
   assert.deepEqual(seen[1][1], { 'x-api-key': KEY, 'anthropic-version': '2023-06-01' });
   await assert.rejects(s.providers.readModels(custom({ address: 'https://bad.example' })), (e) => /key/i.test(e.message) && !e.message.includes(KEY));
   await assert.rejects(s.providers.readModels(custom({ address: 'https://html.example' })), /address/i);
+});
+
+test('a provider is tried out in a private folder under your own, never the shared temporary one', async (t) => {
+  const s = setup(t);
+  let at, mode;
+  s.oc.sandbox = (home) => { at = home; mode = fs.statSync(path.dirname(home)).mode & 0o777; throw new Error('far enough'); };
+  await assert.rejects(s.providers.test(custom()), /far enough/);
+  assert.equal(path.dirname(at), path.join(s.home, '.local/share/homebot/provider-tests'));
+  assert.equal(mode, 0o700);
+  assert.ok(!fs.existsSync(at), 'and it is removed afterwards');
 });

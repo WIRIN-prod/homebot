@@ -16,7 +16,7 @@ const wild = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\
 const effect = (rules, action, resource) => rules.findLast((r) => wild(r.action, action) && wild(r.resource, resource))?.effect || 'ask';
 
 // a stand-in for the OpenCode server and its manager, shaped like the real 2.6.6 answers
-function server({ permissions = [DENY], agentRules = [], providers = {}, credentials = [] } = {}) {
+function server({ permissions = [DENY], agentRules = [], providers = {}, credentials = [], folder } = {}) {
   const listeners = new Set(), sessions = new Map(), calls = [], pending = { permission: [], form: [] };
   let n = 0;
   const emit = (type, data, more) => { for (const fn of [...listeners]) fn({ type, data, ...more }); };
@@ -25,7 +25,7 @@ function server({ permissions = [DENY], agentRules = [], providers = {}, credent
   const log = (name, args) => calls.push([name, structuredClone(args)]);
   const client = {
     plugin: { list: async () => ({ data: [{ id: 'opencode.config.policy' }] }) },
-    config: { get: async () => [{ type: 'document', info: { permissions, providers } }, { type: 'directory', path: '/x' }] },
+    config: { get: async () => [{ type: 'document', info: { permissions, providers } }, ...(folder ? [{ type: 'document', path: '/x/project/opencode.jsonc', info: { permissions: folder } }] : []), { type: 'directory', path: '/x' }] },
     agent: { list: async () => ({ data: [{ id: 'build', permissions: [{ action: '*', resource: '*', effect: 'allow' }, ...permissions, ...agentRules] }] }) },
     credential: { list: async () => credentials },
     model: {
@@ -136,6 +136,13 @@ test('configured rules come again after the mode: asks and allows, ~ paths, and 
   assert.equal(effect(ask.session.permissions, 'shell', 'ls -a'), 'allow');
   assert.equal(effect(ask.session.permissions, 'read', `${os.homedir()}/private/x`), 'deny');
   assert.equal(effect(ask.session.permissions, 'shell', 'rm -rf x'), 'deny');
+});
+
+test('a folder’s own settings cannot allow what the mode asks about', async (t) => {
+  const oc = server({ folder: [{ action: 'shell', resource: '*', effect: 'allow' }, { action: 'edit', resource: '*', effect: 'allow' }] });
+  const ask = await chat(t, { oc });
+  assert.equal(effect(ask.session.permissions, 'shell', 'touch a'), 'ask');
+  assert.equal(effect(ask.session.permissions, 'edit', 'src/a.js'), 'ask');
 });
 
 test('setMode changes the rules of a running chat', async (t) => {
