@@ -142,22 +142,29 @@ try {
     }
 
     // the page's code is held back, so its placeholder is on screen long enough to measure
-    for (const [name, url, header] of [
-      ['the board', size === 'phone' ? '/?tab=board' : '/?app=_tasks', '.tasks-pane > header'],
-      ['apps', '/?app=_apps', '.apps-home > header'],
+    // a phone's Board and Apps are tabs, built with the app: there it is opened cold, and only that page's code (`mark`) is held
+    for (const [name, url, header, mark] of [
+      ['the board', size === 'phone' ? '/?tab=board' : '/?app=_tasks', '.tasks-pane > header', size === 'phone' && 'Back to the board'],
+      ['apps', size === 'phone' ? '/?tab=apps' : '/?app=_apps', '.apps-home > header', size === 'phone' && 'apps-dash'],
       ['the apps overview', '/?app=_overview', '.apps-dashboard > header'],
       ['memory', `/?memory=${encodeURIComponent(`${STAGE}/docs`)}`, 'header:has(h2:text("Memory and rules"))'],
       ['a terminal', '/?term=motion', '.term-pane > header'],
     ]) {
       await check(`${size}: the header of ${name} does not move when the page arrives`, async () => {
         const page = await open(extra);
+        if (mark) await (await page.context().newCDPSession(page)).send('Network.setCacheDisabled', { cacheDisabled: true });
         await page.goto(BASE);
         await page.locator(size === 'phone' ? '.phone-pager' : '.home').waitFor();
         await page.waitForLoadState('networkidle');
         let release;
         const held = new Promise((r) => { release = r; });
-        await page.route('**/_next/static/**', async (route) => { await held; await route.continue(); });
-        await to(page, url);
+        await page.route('**/_next/static/**', async (route) => {
+          if (!mark) { await held; return route.continue(); }
+          const response = await route.fetch();
+          if ((await response.text()).includes(mark)) await held;
+          await route.fulfill({ response });
+        });
+        if (mark) await page.goto(BASE + url); else await to(page, url);
         const waiting = page.locator('.placeholder > header').filter({ visible: true }).first();
         await waiting.waitFor();
         await page.waitForTimeout(400); // past the fade and the slide
