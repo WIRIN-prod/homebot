@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { GitMerge } from 'lucide-react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Problem, Rows } from './forms';
@@ -72,7 +71,7 @@ export default function MergeButton({ cwd, pr = '', onMerged }) {
         <Problem>{problem}</Problem>
         <AlertDialogFooter>
           <AlertDialogCancel>{live ? 'Cancel' : 'Close'}</AlertDialogCancel>
-          {live && <Button onClick={merge} disabled={busy || !method}>{busy && <Spinner data-icon="inline-start"/>}{`${ACT[method] || 'Merge'} into ${d.base}`}</Button>}
+          {live && <Button busy={busy} onClick={merge} disabled={busy || !method}>{`${ACT[method] || 'Merge'} into ${d.base}`}</Button>}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

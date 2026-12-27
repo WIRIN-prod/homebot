@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Muted, Problem, Row, Rows } from './forms';
 import { useWhy } from './me';
@@ -59,7 +58,7 @@ function Exports({ admin }) {
     <Muted>Chats, tickets, files, apps and workspaces as one .tar.gz, described in its README. Secrets are named, not included. Only you can download it, for a limited time.</Muted>
     <div className="flex gap-2">
       {admin && <Whose label="Whose data" value={whose} onChange={setWhose} items={[{ value: 'person ', label: 'My data' }, ...others]}/>}
-      <Button variant="outline" onClick={ask} disabled={making}>{making && <Spinner data-icon="inline-start"/>}{admin ? 'Export' : 'Export my data'}</Button>
+      <Button busy={making} variant="outline" onClick={ask} disabled={making}>{admin ? 'Export' : 'Export my data'}</Button>
     </div>
     <Problem>{error}</Problem>
     {!list && !error && <Rows n={1}/>}

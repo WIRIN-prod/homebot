@@ -8,7 +8,6 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/componen
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { addresses } from './app-forms';
 import { PROVIDERS } from '../../lib/chat';
@@ -50,7 +49,7 @@ function NewApp({ hostRoot, ready, onBuild, onCustomize }) {
       {!ready.length && <Button type="button" size="sm" variant="outline" className="max-md:h-11" onClick={() => onCustomize('providers')}>Provider settings</Button>}
     </p>}
     <Problem>{error}</Problem>
-    <Button type="submit" className="self-start max-md:h-11" disabled={!what.trim() || busy || blocked}>{busy && <Spinner data-icon="inline-start"/>}{busy ? 'Starting' : 'Build it'}</Button>
+    <Button busy={busy} type="submit" className="self-start max-md:h-11" disabled={!what.trim() || busy || blocked}>Build it</Button>
   </form>;
 }
 

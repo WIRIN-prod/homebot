@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Spinner } from '@/components/ui/spinner';
 import { Muted, Problem, Row, Rows } from './forms';
 import { agentApi, ago } from '../../lib/chat';
 import { device } from '../../lib/device';
@@ -130,7 +129,7 @@ export default function People({ onAsk }) {
         <Muted>{leaving.what === 'remove' && `They are signed out, and what they have running stops. ${leaving.ending} `}{leaving.data === 'delete' && 'All their data is deleted for good after 7 days. Until then it can be undone under Data.'}</Muted>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => setLeaving(null)}>Cancel</Button>
-          <Button type="submit" variant={leaving.what === 'remove' || leaving.data === 'delete' ? 'destructive' : 'default'} disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}{leaving.what === 'remove' ? 'Remove' : 'Do it'}</Button>
+          <Button busy={busy} type="submit" variant={leaving.what === 'remove' || leaving.data === 'delete' ? 'destructive' : 'default'} disabled={busy}>{leaving.what === 'remove' ? 'Remove' : 'Do it'}</Button>
         </div>
       </FieldGroup>
     </form>;
@@ -145,7 +144,7 @@ export default function People({ onAsk }) {
         <Field><FieldLabel htmlFor="invite-email">Invite by email</FieldLabel><Input id="invite-email" type="email" autoComplete="off" required value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}/></Field>
         <Field><FieldLabel htmlFor="invite-role">Role</FieldLabel>
           <Select value={form.role} onValueChange={(role) => setForm((f) => ({ ...f, role }))} items={ROLES}><SelectTrigger id="invite-role" className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}</SelectGroup></SelectContent></Select></Field>
-        <Button type="submit" className="self-end" disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}Invite</Button>
+        <Button busy={busy} type="submit" className="self-end" disabled={busy}>Invite</Button>
       </FieldGroup>
     </form>}
     <Problem>{error || sent?.problem}</Problem>

@@ -280,6 +280,138 @@ await check('the live view shows steps and the tickets inside as nodes; a node o
   await page.getByRole('button', { name: 'Back to the board' }).click();
 });
 
+await check('a ticket’s Changes reads the whole branch; on a stopped one, line comments go into Continue’s note and reach the next step', async () => {
+  const column = (await post('/agents/api/tasks')).board.columns.find((c) => c.role === 'work').id;
+  const made = (await post('/agents/api/tasks', { project: 'board', type: 'story', title: 'Read me back', column })).task;
+  const now = async () => (await post('/agents/api/tasks')).tasks.find((x) => x.id === made.id);
+  // the same sign-in, at a phone's size
+  const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark', storageState: await context.storageState() })).newPage();
+  phone.setDefaultTimeout(8000);
+  phone.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await page.goto(`${BASE}/?s=${made.id}`);
+    await page.locator('.ticket-questions').waitFor({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByRole('button', { name: 'Continue' }).waitFor();
+    const { cwd } = await now();
+    writeFileSync(`${cwd}/seen.txt`, 'first\nsecond\n');
+    for (const args of [['add', 'seen.txt'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seen']]) execFileSync('git', args, { cwd });
+    await phone.goto(`${BASE}/?tab=board&ticket=${made.id}`);
+    for (const [p, size, line] of [[page, 'desktop', 'first'], [phone, 'phone', 'second']]) {
+      const note = p.locator('#tk-note');
+      await note.fill('Mind the tests.');
+      await p.getByRole('button', { name: 'Changes', exact: true }).click();
+      const review = p.locator('.review');
+      assert.match(await review.getByRole('combobox', { name: 'What to review' }).innerText(), /Whole branch/);
+      await review.locator('.review-line', { hasText: line }).click();
+      for (const name of ['Commit all', 'Push', 'Open pull request']) assert.equal(await review.getByRole('button', { name }).count(), 0, name);
+      await review.getByRole('textbox', { name: 'Your comment on this line' }).fill(`rename the ${line} one`);
+      await review.getByRole('button', { name: 'Add', exact: true }).click();
+      await p.screenshot({ path: `${SHOTS}/ticket-changes-${size}.png` });
+      await review.getByRole('button', { name: 'Add 1 comment to the note' }).click();
+      await review.waitFor({ state: 'detached' });
+      assert.match(await note.inputValue(), new RegExp(`^Mind the tests\\.\n\nIn seen\\.txt line \\d: \`${line}\`\nrename the ${line} one$`));
+    }
+    // comments that do not fit are refused and kept, the note left as it was
+    await page.locator('#tk-note').fill('n'.repeat(3990));
+    await page.getByRole('button', { name: 'Changes', exact: true }).click();
+    const review = page.locator('.review');
+    await review.locator('.review-line', { hasText: 'first' }).click();
+    await review.getByRole('textbox', { name: 'Your comment on this line' }).fill('too much');
+    await review.getByRole('button', { name: 'Add', exact: true }).click();
+    await review.getByRole('button', { name: 'Add 1 comment to the note' }).click();
+    await review.getByText('The note holds 4,000 characters', { exact: false }).waitFor();
+    await review.locator('.review-comment', { hasText: 'too much' }).waitFor();
+    await page.keyboard.press('Escape');
+    await review.waitFor({ state: 'detached' });
+    assert.equal((await page.locator('#tk-note').inputValue()).length, 3990);
+    await page.locator('#tk-note').fill('In seen.txt line 1: rename the first one');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.locator('.ticket-questions').waitFor({ timeout: 15_000 });
+    // running again: only to read
+    await page.getByRole('button', { name: 'Changes', exact: true }).click();
+    await review.locator('.review-line', { hasText: 'first' }).waitFor();
+    assert.equal(await review.getByRole('button', { name: /Comment on/ }).count(), 0);
+    await page.keyboard.press('Escape');
+    await review.waitFor({ state: 'detached' });
+    await page.getByRole('group', { name: 'Live view of the run' }).getByRole('button', { name: /^Plan,/ }).click();
+    await page.getByRole('region', { name: 'Chat' }).getByText('The user says about this: In seen.txt line 1: rename the first one', { exact: false }).first().waitFor();
+    // a folder that is gone is said in words
+    await post(`/agents/api/tasks/${made.id}/stop`, {});
+    rmSync(cwd, { recursive: true, force: true });
+    await page.goto(`${BASE}/?s=${made.id}`);
+    await page.getByRole('button', { name: 'Changes', exact: true }).click();
+    await page.getByText('This ticket’s folder cannot be read.', { exact: false }).waitFor();
+  } finally {
+    await post(`/agents/api/tasks/${made.id}/stop`, {});
+    await post(`/agents/api/tasks/${made.id}/remove`, {});
+    await phone.context().close();
+    await page.goto(BASE);
+    await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  }
+});
+
+await check('a finished ticket with a failing check is sent back from the phone, with nothing unticked, to the same pull request', async () => {
+  rmSync(`${STAGE}/gh-merged`, { force: true }); // the merge above was another ticket's
+  const column = (await post('/agents/api/tasks')).board.columns.find((c) => c.role === 'work').id;
+  const made = (await post('/agents/api/tasks', { project: 'board', type: 'story', title: 'Send me back', column })).task;
+  const now = () => post(`/agents/api/tasks/${made.id}`);
+  const until = async (ok) => { for (let i = 0; i < 300; i++) { const t = await now(); if (ok(t)) return t; await page.waitForTimeout(200); } throw new Error('the ticket never got there'); };
+  const phone = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark', storageState: await context.storageState() })).newPage();
+  phone.setDefaultTimeout(8000);
+  phone.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await until((t) => t.steps?.plan.state === 'asking');
+    await post(`/agents/api/tasks/${made.id}/answer`, { step: 'plan', answers: ['Green', 'Hello'] });
+    const built = await until((t) => t.state === 'done' && t.pr);
+    writeFileSync(`${built.cwd}/sent.txt`, 'first\n');
+    for (const args of [['add', 'sent.txt'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'sent']]) execFileSync('git', args, { cwd: built.cwd });
+    writeFileSync(`${STAGE}/gh-head`, built.branch);
+    writeFileSync(`${STAGE}/gh-checks`, JSON.stringify([{ name: 'unit', conclusion: 'FAILURE', detailsUrl: 'https://ci.example/1' }]));
+    const threads = [{ id: 'T1', isResolved: false, path: 'sent.txt', line: 1, comments: { totalCount: 1, nodes: [{ author: { login: 'rev' }, body: 'LEFT-OUT comment' }] } }];
+    writeFileSync(`${STAGE}/gh-review`, JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasPreviousPage: false }, nodes: threads }, latestOpinionatedReviews: { nodes: [] } } } } }));
+    for (const [p, size] of [[phone, 'phone'], [page, 'desktop']]) {
+      await p.goto(`${BASE}/?${size === 'phone' ? 'tab=board&ticket' : 's'}=${made.id}`);
+      await p.addStyleTag({ content: '.notice { display: none !important }' }); // "Ticket done" lies over the buttons on a phone
+      // a line comment on a finished ticket goes to Send back, ticked
+      await p.getByRole('button', { name: 'Changes', exact: true }).click();
+      const review = p.locator('.review');
+      await review.locator('.review-line', { hasText: 'first' }).click();
+      await review.getByRole('textbox', { name: 'Your comment on this line' }).fill(`my ${size} note`);
+      await review.getByRole('button', { name: 'Add', exact: true }).click();
+      await review.getByRole('button', { name: 'Add 1 comment to Send back' }).click();
+      await review.waitFor({ state: 'detached' });
+      await p.getByRole('button', { name: 'Send back (1 note)' }).click();
+      const sheet = p.locator('.sendback');
+      const box = (text) => sheet.locator('.sendback-item', { hasText: text }).getByRole('checkbox');
+      await box('LEFT-OUT comment').waitFor();
+      assert.deepEqual(await Promise.all([`my ${size} note`, 'unit', 'LEFT-OUT comment'].map((x) => box(x).isChecked())), [true, false, false]);
+      await box('unit').check();
+      const send = sheet.getByRole('button', { name: 'Send 2 items' });
+      const at = await send.boundingBox();
+      assert.ok(at.y + at.height > p.viewportSize().height - 40, 'Send stays at the bottom');
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing spills sideways');
+      await p.screenshot({ path: `${SHOTS}/send-back-${size}.png` });
+      await send.click();
+      await sheet.waitFor({ state: 'detached' });
+      const t = await until((x) => x.state === 'done' && x.pr && x.steps.review.rounds.filter((r) => r.sent && r.fixed).length === (size === 'phone' ? 1 : 2));
+      const { found } = t.steps.review.rounds.findLast((r) => r.sent);
+      assert.match(found, new RegExp(`my ${size} note[\\s\\S]*> unit\\n> https://ci\\.example/1`));
+      assert.doesNotMatch(found, /LEFT-OUT/);
+      assert.deepEqual([t.branch, t.cwd, t.pr], [built.branch, built.cwd, built.pr]);
+      await p.getByRole('button', { name: /^You sent it back \(\d\): fixed/ }).last().waitFor({ timeout: 8000 });
+    }
+    assert.doesNotMatch(ghLog(), /^pr create/m);
+  } finally {
+    await post(`/agents/api/tasks/${made.id}/stop`, {});
+    await post(`/agents/api/tasks/${made.id}/remove`, {});
+    for (const f of ['gh-head', 'gh-checks', 'gh-review']) rmSync(`${STAGE}/${f}`, { force: true });
+    await phone.context().close();
+    await page.goto(BASE);
+    await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  }
+});
+
 await check('a running epic with ten tickets inside shows what needs you and the live view without scrolling; a long description shows its first lines', async () => {
   const text = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of what done looks like.`).join('\n\n');
   const big = (await post('/agents/api/tasks', { project: 'board', type: 'epic', title: 'Ten at once', text })).task;

@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CircleAlert, Clock, LoaderCircle, X } from 'lucide-react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import { Problem, Rows } from './forms';
 import LiveView from './live-view';
 import { agentApi } from '../../lib/chat';
@@ -68,7 +67,7 @@ function DeployDialog({ id, open, onOpenChange, onDone }) {
       <AlertDialogFooter>
         <AlertDialogCancel>{live ? 'Cancel' : 'Close'}</AlertDialogCancel>
         {live && d.working.length > 0 && <Button variant="outline" onClick={() => give('now')} disabled={busy} className="h-auto min-h-8 whitespace-normal">Deploy now</Button>}
-        {live && <Button onClick={() => give('quiet')} disabled={busy} className="h-auto min-h-8 whitespace-normal">{busy && <Spinner data-icon="inline-start"/>}{d.working.length ? 'Deploy when they are quiet' : `Deploy ${d.label}`}</Button>}
+        {live && <Button busy={busy} onClick={() => give('quiet')} disabled={busy} className="h-auto min-h-8 whitespace-normal">{d.working.length ? 'Deploy when they are quiet' : `Deploy ${d.label}`}</Button>}
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;

@@ -159,7 +159,7 @@ export function mergeProjects(me, old, list) {
     const was = old.find((o) => o.id === p?.id);
     if (was && !me.seeProject(was)) throw fail(409, 'That project id is taken. Give it another name.');
     const team = p?.team === undefined ? was?.team : p.team || undefined;
-    const made = { ...p, by: was ? was.by : me.user, team };
+    const made = { ...p, by: was ? was.by : me.user, team, commands: was?.commands };
     if (was && plain(was) !== plain(made)) mayChange(was);
     if (team !== was?.team) {
       // who sees a project is for whoever it belongs to, or who leads its team

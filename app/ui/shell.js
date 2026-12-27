@@ -110,6 +110,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const [hidden, setHidden] = useState(false);
   const [moves, setMoves] = useState(0);
   const [theme, setTheme] = useState(null);
+  const [look, setLook] = useState(null); // null until read, so it cannot undo what app/layout.js set
   const [recent, setRecent] = useState([]);
   const [dialog, setDialog] = useState(null);
   const [tabs, setTabs] = useState(null);
@@ -164,7 +165,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
 
   useEffect(() => {
     try { claim(localStorage, user); } catch {} // before anything kept here is read
-    try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
+    try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setLook(localStorage.getItem('homebot-look') === 'graphite' ? 'graphite' : 'vscode'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     try { setTabs(loadTabs(localStorage.getItem('homebot-tabs'))); } catch { setTabs([]); }
     try { setPanel(localStorage.getItem('homebot-panel') || ''); } catch { setPanel(''); }
     // a phone opened cold on a screen (a notification, a shared link) gets its tab under it, so Back lands there and not out of the app
@@ -196,6 +197,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   }, []);
 
   useEffect(()=>{if(!theme)return;document.documentElement.classList.toggle('dark',theme==='dark');try{localStorage.setItem('homebot-theme',theme)}catch{}},[theme]);
+  useEffect(()=>{if(!look)return;if(look==='graphite')document.documentElement.dataset.look=look;else delete document.documentElement.dataset.look;try{localStorage.setItem('homebot-look',look)}catch{}},[look]);
   useEffect(()=>{
     setNavChildren({}); setNavExpanded({});
     fetch(inSpace(`/api/files?path=&hidden=${hidden}`,space),{cache:'no-store'}).then(r=>r.json()).then(data=>setRootEntries(data.entries||[])).catch(()=>setRootEntries([]));
@@ -254,8 +256,10 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const sid = route?.s || '';
   const past = route?.chat || '';
   const appId = route?.app || '';
-  // a finished chat counts as seen on this phone once opened, and again on leaving, for what it said meanwhile
+  // a finished chat or ticket counts as seen on this device once opened, and again on leaving, for what it did meanwhile
+  const openedTicket = route?.ticket || '';
   useEffect(() => { if (!sid) return; markSeen(sid); return () => markSeen(sid); }, [sid]);
+  useEffect(() => { if (!openedTicket) return; markSeen(openedTicket); return () => markSeen(openedTicket); }, [openedTicket]);
   const gone = useCallback((name) => { showToast(`Session ${name} ended`); setTabs((old) => old && old.filter((t) => !(t.kind === 'term' && t.id === name))); navigate({ term: '' }, { replace: true }); }, [navigate, showToast]);
   // closed from somewhere else: it was in the list and no longer is
   useEffect(() => {
@@ -485,13 +489,13 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,
   };
   const settingsScreen = route.set && <SettingsScreen id={route.set} onBack={() => history.back()} history={pastChats}
-    notify={agentList} theme={theme} onTheme={toggleTheme}/>;
+    notify={agentList} theme={theme} onTheme={toggleTheme} look={look} onLook={setLook}/>;
 
   return <SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
     {narrow ? <PhoneShell route={route} navigate={navigate} tabs={phoneTabs} onBack={() => history.back()}
       screen={showFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{filesPane}</div> : side ? <div className="flex min-h-0 flex-1 flex-col">{sidePane}</div> : route.project ? projectScreen : route.set ? settingsScreen : null}
       screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${route.set}`}/> : <>
-    <SideBar initialTab={appId ? 'apps' : 'chats'} moves={moves} atHome={atHome} onHome={() => navigate(HOME)} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} notify={agentList} theme={theme} onTheme={toggleTheme} onLock={logout} onSearch={openSearch} onCustomize={customize} onAdmin={admin.length ? () => customize(admin[0]) : null}
+    <SideBar initialTab={appId ? 'apps' : 'chats'} moves={moves} atHome={atHome} onHome={() => navigate(HOME)} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} notify={agentList} theme={theme} onTheme={toggleTheme} look={look} onLook={setLook} onLock={logout} onSearch={openSearch} onCustomize={customize} onAdmin={admin.length ? () => customize(admin[0]) : null}
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={chatList}
       files={filesList}
@@ -508,7 +512,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
         onLayoutChanged={(layout) => { if (layout.editor && layout.panel) try { localStorage.setItem('homebot-panel-size', layout.panel); } catch {} }}>
       <ResizablePanel key="editor" id="editor" minSize="15%" defaultSize={panelOn ? `${100 - readPanelSize()}%` : '100%'} className="min-h-0">
       {atHome ? <HomeScreen hostRoot={hostRoot} workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
-        onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onArrange={arrangeProject} onFlag={flagSession} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer} onAccount={() => customize('security')}/>
+        onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onArrange={arrangeProject} onFlag={flagSession} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer} onOpenTicket={openTicket} onAccount={() => customize('security')}/>
       : <ResizablePanelGroup orientation="horizontal" className="min-h-0"
         defaultLayout={{ files: readSplit(), side: 100 - readSplit() }}
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>

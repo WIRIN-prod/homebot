@@ -41,7 +41,7 @@ export default function SettingsTab({ onOpen, onLock }) {
 }
 
 // id: one of SETTINGS; history: the past chats list; notify: useAgents' on, toggle, off, toggleKind, canAllow, allow
-export function SettingsScreen({ id, onBack, history, notify, theme, onTheme }) {
+export function SettingsScreen({ id, onBack, history, notify, theme, onTheme, look, onLook }) {
   const title = SETTINGS.find(([key]) => key === id)?.[1] || 'Settings';
   const app = native();
   const body = {
@@ -66,9 +66,14 @@ export function SettingsScreen({ id, onBack, history, notify, theme, onTheme }) 
       <div className="flex flex-col gap-3 border-t pt-3"><KindSwitches notify={notify}/></div>
       {notify.canAllow && <Button variant="outline" size="sm" className="w-fit" onClick={notify.allow}><Bell data-icon="inline-start"/>Also notify me outside this tab</Button>}
     </div>,
-    appearance: <ToggleGroup variant="outline" value={[theme || 'dark']} onValueChange={([v]) => v && v !== theme && onTheme()} aria-label="Theme">
-      <ToggleGroupItem value="light">Light</ToggleGroupItem><ToggleGroupItem value="dark">Dark</ToggleGroupItem>
-    </ToggleGroup>,
+    appearance: <div className="flex flex-col items-start gap-4">
+      <ToggleGroup variant="outline" value={[theme || 'dark']} onValueChange={([v]) => v && v !== theme && onTheme()} aria-label="Theme">
+        <ToggleGroupItem value="light">Light</ToggleGroupItem><ToggleGroupItem value="dark">Dark</ToggleGroupItem>
+      </ToggleGroup>
+      <ToggleGroup variant="outline" value={[look || 'vscode']} onValueChange={([v]) => v && onLook(v)} aria-label="Look">
+        <ToggleGroupItem value="vscode">VS Code</ToggleGroupItem><ToggleGroupItem value="graphite">Graphite</ToggleGroupItem>
+      </ToggleGroup>
+    </div>,
     about: <div className="flex flex-col gap-1">
       <p className="text-sm font-semibold">Homebot</p>
       <p className="text-xs text-muted-foreground">{app ? `Android app ${app.version()}` : 'In the browser'}</p>

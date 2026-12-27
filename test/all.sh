@@ -34,7 +34,7 @@ for round in $(seq "${1:-2}"); do
   docker rm -f "$DB" >/dev/null 2>&1
   run stage-up 1800 test/stage.sh up
   # the browser suites, each on an empty database
-  for suite in home nav chat workbench panel ui-elements app apps canvas new-app board admin costs html opencode-screens opencode-editor e2e phone opencode; do
+  for suite in home nav chat quick workbench panel ui-elements look motion app apps canvas new-app board together admin costs html opencode-screens opencode-editor e2e phone opencode; do
     name=$suite-e2e; [ "$suite" = e2e ] && name=e2e
     test/stage.sh fresh > "$LOGS/$round-fresh.log" 2>&1 || { echo "FAILED  $round-fresh before $name"; failed="$failed $round-fresh"; continue; }
     run "$name" 900 node "test/$name.mjs"

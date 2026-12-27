@@ -5,7 +5,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { agentApi } from '../../lib/chat';
 import { Muted, Problem, Rows } from './forms';
@@ -34,7 +33,7 @@ function Editor({ item, onSaved }) {
         <FieldDescription>Values of env and headers are stored as secrets and not shown again: leave one empty to keep it. Everyone these apply to can read them from a workspace, so put no personal key here.</FieldDescription></Field>
     </FieldGroup>
     <Problem>{error}</Problem>
-    <Button type="submit" size="sm" className="mt-2" disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}Save</Button>
+    <Button busy={busy} type="submit" size="sm" className="mt-2" disabled={busy}>Save</Button>
   </form>;
 }
 

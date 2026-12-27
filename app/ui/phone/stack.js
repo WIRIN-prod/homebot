@@ -1,10 +1,10 @@
 'use client';
 
 // The pushed screen over the tabs. A new screen slides in from the right; Back (`back`: the route came from a popstate) slides the old one out to the right.
-// Layers are keyed by screen, so the screen that stays is never remounted, and the one leaving is kept for the 220ms slide.
+// Layers are keyed by screen, so the screen that stays is never remounted, and the one leaving is kept while it slides.
 import { useEffect, useRef, useState } from 'react';
 
-const SLIDE = 220;
+const SLIDE = 150; // --motion-exit, how long .pop-out takes
 
 export default function Stack({ screen, screenKey, back }) {
   const last = useRef(screen); // the node of the screen on show at the last commit

@@ -138,7 +138,7 @@ function Run({ run, url, onOpen, onShow }) {
   useEffect(() => { if (open) agentApi(url).then(setDetail, () => setDetail({ steps: [], logs: [] })); }, [open, url]);
   return <li className="app-run border-b py-2">
     <button type="button" className="flex w-full items-center gap-2 text-left text-sm" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <StatusDot state={dot(run)}/><span className="flex-1">{when(run.at)}</span><span className="text-muted-foreground">{run.name}{run.seconds ? `, ${sec(run.seconds)}` : ''}</span>
+      <StatusDot state={dot(run)} said/><span className="flex-1">{when(run.at)}</span><span className="text-muted-foreground">{run.name}{run.seconds ? `, ${sec(run.seconds)}` : ''}</span>
     </button>
     {open && (detail ? <div className="flex flex-col gap-2 pt-2 pl-4"><Steps steps={detail.steps}/><Log detail={detail}/>
       {onOpen && <Button variant="link" size="sm" className="h-auto w-fit p-0 text-xs" onClick={() => onOpen(runView(run.id))}>Open run</Button>}

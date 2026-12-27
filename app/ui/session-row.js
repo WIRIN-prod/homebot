@@ -23,14 +23,15 @@ function Actions({ name, className, onRename, onClose, extra }) {
 }
 
 // says: the state in words, for those who cannot see which group or dot it is
-export default function SessionRow({ name, title, active, state, says, icon: Icon, tone, time, className, pinned, extra, onOpen, onRename, onClose, children }) {
+// bold: true while unread, false once opened; rows that have no such thing leave it out
+export default function SessionRow({ name, title, active, state, says, icon: Icon, tone, time, className, bold, pinned, extra, onOpen, onRename, onClose, children }) {
   return <SidebarMenuItem className={cn('session-row group/row relative', active && 'session-current', className)}>
     <SidebarMenuButton className="session-open h-auto items-start gap-3 py-2 pr-3 pl-3.5" isActive={active} title={title} onClick={onOpen}>
       <Icon className={cn('mt-0.5 shrink-0', tone)} aria-hidden="true"/>
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-semibold">{name}</span>{pinned && <Pin className="pinned-mark size-3 shrink-0 text-muted-foreground" aria-label="Pinned"/>}<span className="shrink-0 text-xs font-normal text-muted-foreground">{time}</span></span>
+        <span className="flex items-baseline gap-2"><span className={cn('min-w-0 flex-1 truncate', bold === undefined ? 'font-semibold' : bold ? 'unread font-bold' : 'font-normal')}>{name}{bold && <span className="sr-only">, unread</span>}</span>{pinned && <Pin className="pinned-mark size-3 shrink-0 text-muted-foreground" aria-label="Pinned"/>}<span className="shrink-0 text-xs font-normal text-muted-foreground">{time}</span></span>
         <span className="flex items-center gap-1.5 pr-6 text-xs text-muted-foreground">
-          {state && <StatusDot state={state} role="img" aria-label={state === 'running' ? 'Running' : 'Finished'}/>}
+          {state && <StatusDot state={state} said/>}
           {says && <span className="sr-only">{says}</span>}
           <span className="truncate">{children}</span>
         </span>

@@ -73,7 +73,7 @@ export default function TwoStepSetup({ onDone }) {
         <FieldDescription>6 digits</FieldDescription>
       </Field>
       {problem}
-      <Button type="submit" disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}Turn on</Button>
+      <Button busy={busy} type="submit" disabled={busy}>Turn on</Button>
     </FieldGroup>
   </form>;
 }

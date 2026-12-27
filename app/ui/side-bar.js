@@ -2,7 +2,7 @@
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
 import { useEffect, useState } from 'react';
-import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban, ShieldCheck } from 'lucide-react';
+import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban, ShieldCheck, Palette } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -29,7 +29,7 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, asking, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onAdmin, onStart, onTerminal, onProject, apps, onApps, onBoard, boardOpen, initialTab = 'chats' }) {
+export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, asking, chats, files, history, notify, theme, onTheme, look, onLook, onLock, onSearch, onCustomize, onAdmin, onStart, onTerminal, onProject, apps, onApps, onBoard, boardOpen, initialTab = 'chats' }) {
   const [tab, setTab] = useState(initialTab);
   const { isMobile } = useSidebar();
   const noChat = useWhy('chat'), noTerminal = useWhy('terminal');
@@ -83,6 +83,7 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
               {onAdmin && <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="px-3" onClick={onAdmin}><ShieldCheck/><span>Admin</span></SidebarMenuButton></SidebarMenuItem>}
               <AppMenu/>
               {row('theme', theme === 'dark' ? 'Light theme' : 'Dark theme', theme === 'dark' ? Sun : Moon, onTheme)}
+              {row('look', look === 'graphite' ? 'Look: Graphite' : 'Look: VS Code', Palette, () => onLook(look === 'graphite' ? 'vscode' : 'graphite'))}
               {row('lock', 'Lock library', LogOut, onLock)}
             </SidebarMenu>
           </SidebarContent>

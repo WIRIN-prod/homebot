@@ -28,7 +28,7 @@ const PUBLIC = ['* /gate', 'GET /api/busy', 'GET /open-app', 'POST /hook/:app/:t
 const OWN = [
   // lists, cut to what the person sees
   'GET /api/workspace', 'GET /api/chats', 'GET /api/chats/search', 'GET /api/notices', 'GET /api/tasks', 'GET /api/apps', 'GET /api/apps/overview',
-  'GET /api/chats/others', 'GET /api/audit', 'GET /api/audit/export', 'GET /api/teams', 'GET /api/defaults', 'GET /api/pipelines', 'GET /api/build', 'GET /api/git', 'GET /api/secrets', 'GET /api/budgets',
+  'GET /api/chats/others', 'GET /api/audit', 'GET /api/audit/export', 'GET /api/teams', 'GET /api/defaults', 'GET /api/pipelines', 'GET /api/build', 'GET /api/git', 'GET /api/secrets', 'GET /api/budgets', 'GET /api/quick',
   // your own account, and your own organisation's people and teams
   // exports are each person's own; deletions and retention are of your own organisation
   'GET /api/exports', 'GET /api/deletions', 'GET /api/workspaces', 'GET /api/space-rules', 'GET /api/retention', 'POST /api/retention',
@@ -123,6 +123,8 @@ async function belongings(s) {
     const { task } = await s.json(s.ann, '/api/tasks', { project: projectId, title: `zq${word}ticket` });
     assert.equal(await s.status(by, '/api/pipelines', { project: projectId, steps: [{ id: 'test', name: `zq${word}step`, command: 'true', group: 'check' }] }), 200);
     const { run: pipelineRun } = await s.json(s.ann, '/api/pipelines/start', { project: projectId });
+    // a quick command of the project's, and one of ann's own
+    for (const own of [{ project: projectId }, {}]) assert.equal(await s.status(s.ann, '/api/quick', { ...own, label: `zq${word}quick`, kind: 'terminal', text: `zq${word}command` }), 200);
     s.notices.add({ kind: 'board', title: `zq${word}notice`, url: '/', project: projectId, ...(team ? {} : { to: s.ann.id }) });
     // an app of an agent's in that project
     assert.equal(await s.status(s.ann, `/api/sessions/${chat.sid}`, { mode: 'auto' }), 200);

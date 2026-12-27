@@ -12,6 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Spinner } from '@/components/ui/spinner';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Problem, Rows } from './forms';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
@@ -19,6 +21,8 @@ import StatusDot from './status-dot';
 import { when } from './apps';
 import { Preview } from './files';
 import MergeButton from './merge-pr';
+import ReviewSheet from './review';
+import { useGit } from './git-bar';
 import { useShowsAll } from './session-row';
 import { DOT, Field, NONE, Pick, Toggle, useTheme, WorkflowEditor } from './workflow-editor';
 import { AGENT_ICON } from './projects';
@@ -28,6 +32,7 @@ import Pipelines from './pipelines';
 import { mayLeave } from '../../lib/unsaved';
 import { MAX_ROUNDS, roundsNow, ticketGraph } from '../../lib/live';
 import { agentApi, PROVIDERS, movable } from '../../lib/chat';
+import { addNote, commentsText, NOTE_MAX } from '../../lib/diff';
 import { useWhy } from './me';
 import { OwnCost } from './costs';
 
@@ -183,7 +188,7 @@ function Agents({ list }) {
 function Card({ board, t, all, onOpen, onDrag }) {
   const parent = t.parent && all.find((x) => x.id === t.parent);
   return <button type="button" draggable={t.state !== 'running'} onDragStart={(e) => { e.dataTransfer.setData('text/plain', t.id); onDrag?.(t.id); }} onClick={() => onOpen(t.id)}
-    className={`ticket-card flex min-h-[var(--row)] w-full flex-col gap-2 rounded-xl border border-l-2 bg-card p-3 text-left shadow-sm transition-[transform,box-shadow,background-color] duration-150 hover:-translate-y-px hover:bg-accent hover:shadow-md active:scale-[0.98] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100 ${EDGE[typeOf(board, t).color] || ''}`}>
+    className={`ticket-card flex min-h-[var(--row)] w-full flex-col gap-2 rounded-xl border border-l-2 bg-card p-3 text-left shadow-sm transition-[background-color,box-shadow,opacity] hover:bg-accent hover:shadow-md active:opacity-80 ${EDGE[typeOf(board, t).color] || ''}`}>
     <div className="flex items-center gap-1.5">
       <TypeTag board={board} t={t}/>
       {t.points != null && <span className="rounded-full bg-muted px-2 text-xs tabular-nums" title="Story points">{t.points}</span>}
@@ -191,7 +196,7 @@ function Card({ board, t, all, onOpen, onDrag }) {
       <span className="flex-1"/>
       <Agents list={t.agents}/>
       {t.author === 'ai' && <Bot className="size-3.5 text-muted-foreground" aria-label="Added by the AI"/>}
-      {t.state !== 'idle' && <StatusDot state={DOT[t.needs ? 'needs' : t.state]}/>}
+      {t.state !== 'idle' && <StatusDot state={DOT[t.needs ? 'needs' : t.state]} said/>}
     </div>
     <span className="line-clamp-2 text-sm">{t.title}</span>
     {parent && <span className="truncate text-xs text-muted-foreground">in {typeOf(board, parent).name} #{parent.n}</span>}
@@ -348,15 +353,77 @@ function Description({ text, started }) {
 }
 
 // it stopped: carry on where it was, with a word of advice if you like
-function Resume({ t, onSend }) {
+function Resume({ t, note, setNote, onSend }) {
   const why = (t.workflow?.nodes || []).filter((n) => t.steps?.[n.id]?.state === 'failed' && t.steps[n.id].line).map((n) => `${n.name}: ${t.steps[n.id].line}`);
-  const [note, setNote] = useState('');
   return <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3">
     <p className="text-sm">{t.line}</p>
     {why.map((w) => <p key={w} className="text-sm break-words text-destructive">{w}</p>)}
-    <Field id="tk-note" label="Anything it should know? (optional)"><Textarea id="tk-note" rows={2} maxLength={4000} value={note} onChange={(e) => setNote(e.target.value)}/></Field>
+    <Field id="tk-note" label="Anything it should know? (optional)"><Textarea id="tk-note" rows={2} maxLength={NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)}/></Field>
     <div><Button size="sm" onClick={() => onSend(note)}>Continue</Button></div>
   </div>;
+}
+
+// the ticket's branch against main, on the review sheet; mounted on the first press, and kept so typed comments stay
+function TicketChanges({ t, open, into, onClose, onComment }) {
+  const { info, error } = useGit(t.cwd, t.updated);
+  const no = useWhy('files');
+  if (t.removed) return open ? <p className="ticket-removed text-sm text-muted-foreground" role="status">This ticket’s folder was removed, so there are no changes to show here. Its branch <code>{t.branch}</code> is kept.</p> : null;
+  if (info?.repo && !no) return <ReviewSheet ticket into={into} cwd={t.cwd} open={open} info={info} onClose={onClose} onComment={onComment}/>;
+  if (!open) return null;
+  const why = no || (info === undefined ? '' : error && !/does not exist/.test(error) ? error
+    : 'This ticket’s folder cannot be read. It may have been removed, or it is in a workspace you cannot open.');
+  return why ? <Problem>{why}</Problem> : <Rows n={1} className="h-8"/>;
+}
+
+const SOURCE = { check: 'Failing check', comment: 'Review comment', review: 'Changes requested' };
+
+// one thing that can go: its tick box, where it is from and its exact words
+function Tick({ on, onChange, source, text, link }) {
+  return <li className="sendback-item flex flex-col gap-1 rounded-lg border p-2">
+    <label className="flex min-h-7 items-center gap-2 text-xs font-semibold max-md:min-h-11"><input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)}/><span className="min-w-0 wrap-anywhere">{source}</span></label>
+    <pre className="max-h-48 overflow-auto font-sans text-sm whitespace-pre-wrap wrap-anywhere">{text}</pre>
+    {link && <a className="text-xs break-all text-primary underline" href={link} target="_blank" rel="noreferrer noopener">{link}</a>}
+  </li>;
+}
+
+// a finished ticket goes back with what you tick here; mounted on the first press, and kept so ticks and typed words stay
+function SendBack({ t, open, own, onClose, onSent }) {
+  const [got, setGot] = useState(null);
+  const [error, setError] = useState('');
+  const [ticked, setTicked] = useState([]); // id and mark: one that changed comes back unticked
+  const [left, setLeft] = useState([]); // your own notes you unticked, by place
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => { setGot(null); return agentApi(`tasks/${t.id}/feedback`).then(setGot, (e) => setError(e.message)); }, [t.id]);
+  useEffect(() => { if (open) { setError(''); load(); } }, [open, load]);
+  const key = (x) => `${x.id} ${x.mark}`;
+  const items = (got?.items || []).filter((x) => ticked.includes(key(x)));
+  const notes = own.filter((_, i) => !left.includes(i));
+  const count = items.length + notes.length + (note.trim() ? 1 : 0);
+  const send = async () => {
+    setBusy(true); setError('');
+    try { await agentApi(`tasks/${t.id}/sendback`, { items: items.map(({ id, mark }) => ({ id, mark })), notes, note }); onSent(); }
+    catch (e) { setError(e.message); await load(); }
+    setBusy(false);
+  };
+  return <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
+    <SheetContent className="sendback data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+      <SheetHeader><SheetTitle>Send back</SheetTitle><SheetDescription>Only what is ticked goes to the agent. The fix lands on the same pull request.</SheetDescription></SheetHeader>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-4 pb-4">
+        <Problem>{error}</Problem>
+        {!got && !error && <Spinner/>}
+        {got && !got.items.length && <p className="text-sm text-muted-foreground">No failing checks or unresolved review comments on GitHub.</p>}
+        {got?.more && <p className="text-xs text-muted-foreground">There are more review threads than are shown here; these are the latest 100.</p>}
+        <ul className="flex flex-col gap-2 empty:hidden">
+          {own.map((text, i) => <Tick key={`own${i}`} source="Your note" text={text} on={!left.includes(i)} onChange={(on) => setLeft(on ? left.filter((x) => x !== i) : [...left, i])}/>)}
+          {(got?.items || []).map((x) => <Tick key={key(x)} source={[SOURCE[x.kind], x.author && `by ${x.author}`, x.file && `on ${x.file}${x.line ? `:${x.line}` : ''}`, x.cut && '(cut)'].filter(Boolean).join(' ')} text={x.text} link={x.link}
+            on={ticked.includes(key(x))} onChange={(on) => setTicked(on ? [...ticked, key(x)] : ticked.filter((k) => k !== key(x)))}/>)}
+        </ul>
+        <Field id="tk-sendback" label="Anything else to change?"><Textarea id="tk-sendback" rows={3} maxLength={NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)}/></Field>
+      </div>
+      <div className="border-t p-4"><Button busy={busy} className="w-full max-md:h-11" disabled={busy || !got || !count} onClick={send}>Send {count} {count === 1 ? 'item' : 'items'}</Button></div>
+    </SheetContent>
+  </Sheet>;
 }
 
 function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSession, onAnswer, onChanged }) {
@@ -365,6 +432,10 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [sure, setSure] = useState(false);
+  const [note, setNote] = useState(''); // Continue's, which line comments are added to
+  const [changes, setChanges] = useState(); // undefined until first opened
+  const [sending, setSending] = useState(); // the same, for Send back
+  const [own, setOwn] = useState([]); // line comments on a finished ticket, for Send back
   const load = useCallback(() => agentApi(`tasks/${id}`).then(setT, (e) => setError(e.message)), [id]);
   useEffect(() => { setT(null); setEdit(null); load(); const i = setInterval(load, 5000); return () => clearInterval(i); }, [load]);
   // a session that waits for you: the one asking for permission first, as that can be answered here
@@ -385,6 +456,15 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const parent = t.parent && tickets.find((x) => x.id === t.parent);
   const childTypes = board.types.filter((x) => x.parents.includes(t.type));
   const set = (k) => (v) => setEdit({ ...edit, [k]: v });
+  const resumable = t.state === 'failed' || t.state === 'stopped';
+  // says why when the comments do not fit, so the sheet keeps them
+  const addToNote = (text) => {
+    const next = addNote(note, text);
+    if (next.length > NOTE_MAX) return `The note holds ${NOTE_MAX.toLocaleString('en')} characters, and with these comments it would be ${next.length.toLocaleString('en')}. Shorten the note or remove a comment.`;
+    setNote(next);
+  };
+  const sendable = t.state === 'done' && !!t.pr && !t.merged && !!t.cwd && !t.removed;
+  const addOwn = (_, comments) => setOwn((old) => [...old, ...comments.map((c) => commentsText([c]))]);
   // tickets this run gave up on while it carries on with the others
   const lost = t.state === 'running' ? t.inside.filter((k) => k.work?.state === 'failed' && k.column !== done) : [];
   const reported = t.steps ? t.workflow.nodes.filter((n) => t.steps[n.id]?.notes || t.steps[n.id]?.rounds?.length) : [];
@@ -396,8 +476,10 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       {t.author === 'ai' && <Badge variant="outline"><Bot/>Added by the AI</Badge>}
       {['running', 'failed', 'stopped'].includes(t.state) && <Badge variant={t.state === 'failed' ? 'destructive' : 'secondary'}>{board.columns.find((c) => c.id === t.column)?.name} · {t.state}</Badge>}
       <span className="flex-1"/>
+      {t.branch && t.cwd && <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => setChanges(true)}>Changes</Button>}
+      {sendable && <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => setSending(true)}>Send back{own.length ? ` (${own.length} ${own.length === 1 ? 'note' : 'notes'})` : ''}</Button>}
       {t.pr && <a className="text-xs text-primary underline" href={t.pr} target="_blank" rel="noreferrer noopener">{t.merged ? 'Pull request (merged)' : 'Pull request'}</a>}
-      {t.pr && !t.merged && t.cwd && <MergeButton cwd={t.cwd} pr={t.pr} onMerged={() => { onChanged('merge'); load(); }}/>}
+      {t.pr && !t.merged && t.cwd && !t.removed && <MergeButton cwd={t.cwd} pr={t.pr} onMerged={() => { onChanged('merge'); load(); }}/>}
       {!t.steps && firstWork && <div className="w-60 max-w-full"><Pick label="Workflow it runs" value={t.chosen || NONE} onChange={(w) => act('edit', { fields: { workflow: fromPick(w) } })} items={workflowItems(board, workflows, t.type)}/></div>}
       {t.state === 'idle' && runnable && firstWork && <Button size="sm" variant={t.parent ? 'outline' : 'default'} title={t.parent ? 'Its own worktree and pull request, apart from the ticket it is in' : undefined} onClick={() => act('move', { column: firstWork.id })}>{t.parent ? 'Run on its own' : 'Start'}</Button>}
       {t.state === 'running' ? <Button size="sm" variant="outline" onClick={() => act('stop')}>Stop</Button>
@@ -424,6 +506,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         {t.points != null && ` · ${t.points} points`} · {t.priority} priority{t.labels?.length ? ` · ${t.labels.join(', ')}` : ''} · added {when(t.created)}
         {t.branch && <> · branch <code>{t.branch}</code></>}
       </p>
+      {t.setupNote && <p className="ticket-setup text-xs text-muted-foreground">{t.setupNote}</p>}
       {t.after.length > 0 && <p className="ticket-waits text-xs text-muted-foreground"><Waits ids={t.after} tickets={tickets} onOpen={onOpen}/></p>}
       {!t.started && <Description text={t.text}/>}
     </div>}
@@ -434,9 +517,12 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].filter(([d]) => d === 'deny' || !permit.live.ask.detail || askShown).map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
         <Button size="sm" variant="ghost" onClick={() => onSession(permit.session)}>Open chat</Button></div></div>}
     {needy && !permit && <div className="ticket-needs flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm break-words">Needs you: {needy.live.line}</p><Button size="sm" onClick={() => onSession(needy.session)}>Open chat</Button></div>}
-    {fixes.map((n) => { const s = t.steps[n.id]; return <div key={n.id} className="ticket-fix flex flex-wrap items-center gap-2 rounded-xl border p-3"><p className="min-w-0 flex-1 text-sm break-words">{t.workflow.nodes.find((x) => x.id === n.back)?.name} is fixing what {n.name} found, round {roundsNow(s)} of {MAX_ROUNDS}{s.live?.line ? ` · ${s.live.line}` : ''}</p><Button size="sm" className="max-md:h-11" onClick={() => onSession(s.session)}>Open chat</Button></div>; })}
+    {fixes.map((n) => { const s = t.steps[n.id]; return <div key={n.id} className="ticket-fix flex flex-wrap items-center gap-2 rounded-xl border p-3"><p className="min-w-0 flex-1 text-sm break-words">{t.workflow.nodes.find((x) => x.id === n.back)?.name} is fixing what {s.rounds?.at(-1)?.sent ? 'you sent back' : `${n.name} found`}, round {roundsNow(s)} of {MAX_ROUNDS}{s.live?.line ? ` · ${s.live.line}` : ''}</p><Button size="sm" className="max-md:h-11" onClick={() => onSession(s.session)}>Open chat</Button></div>; })}
     {gated.map((n) => <div key={n.id} className="ticket-gate flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm">{n.name} waits for your OK to start.</p><Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button></div>)}
-    {(t.state === 'failed' || t.state === 'stopped') && <Resume t={t} onSend={(note) => act('continue', { note })}/>}
+    {changes !== undefined && t.branch && t.cwd && <TicketChanges t={t} open={changes} into={sendable ? 'Send back' : undefined} onClose={() => setChanges(false)} onComment={resumable ? addToNote : sendable ? addOwn : undefined}/>}
+    {sending !== undefined && <SendBack t={t} open={sending} own={own} onClose={() => setSending(false)} onSent={() => { setSending(undefined); setOwn([]); onChanged('sendback'); load(); }}/>}
+    {resumable && t.removed && <p className="ticket-removed rounded-xl border p-3 text-sm">This ticket cannot continue: its folder was removed. Its branch <code>{t.branch}</code> is kept.</p>}
+    {resumable && !t.removed && <Resume t={t} note={note} setNote={setNote} onSend={(note) => act('continue', { note }).then((ok) => ok && setNote(''))}/>}
     {lost.length > 0 && <p className="ticket-lost rounded-xl border border-l-2 border-l-destructive p-3 text-sm">Could not be built: {lost.map((k, i) => <span key={k.id}>{i > 0 && ', '}<button type="button" className="underline max-md:min-h-11 max-md:px-1" onClick={() => onOpen(k.id)}>#{k.n} {k.title}</button></span>)}</p>}
     <Problem>{error || t.error}</Problem>
     {(t.steps || t.children > 0) && <section className="ticket-run flex flex-col gap-2">
@@ -454,9 +540,9 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
     {(reported.length > 0 || t.work?.notes || t.qa?.length > 0) && <div className="ticket-parts flex flex-col gap-1">
       {reported.map((n) => { const s = t.steps[n.id]; return <Fragment key={n.id}>
         {s.notes && <Part label={`${n.name}’s report`}><Markdown text={s.notes}/></Part>}
-        {s.rounds?.map((r, i) => { const now = fixes.includes(n) && i === s.rounds.length - 1; return <Part key={i} className="ticket-round" label={`${n.name} sent it back (${i + 1}): ${r.fixed ? 'fixed' : now ? 'being fixed' : 'not fixed yet'}`}>
+        {s.rounds?.map((r, i) => { const now = fixes.includes(n) && i === s.rounds.length - 1; return <Part key={i} className="ticket-round" label={`${r.sent ? 'You' : n.name} sent it back (${i + 1}): ${r.fixed ? 'fixed' : now ? 'being fixed' : 'not fixed yet'}`}>
           {now && <Button size="sm" variant="ghost" onClick={() => onSession(s.session)}>Open chat</Button>}
-          <div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {n.name} found</h5>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div><Markdown text={r.found}/>
+          <div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">{r.sent ? 'What you sent' : `What ${n.name} found`}</h5>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div>{r.sent ? <pre className="font-sans text-sm whitespace-pre-wrap wrap-anywhere">{r.found}</pre> : <Markdown text={r.found}/>}
           {r.fixed && <><div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {t.workflow.nodes.find((x) => x.id === n.back)?.name} did about it</h5>{r.fixedBy && <Button size="xs" variant="ghost" onClick={() => onSession(r.fixedBy)}>Open chat</Button>}</div><Markdown text={r.fixed}/></>}
         </Part>; })}
       </Fragment>; })}

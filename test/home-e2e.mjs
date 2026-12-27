@@ -56,7 +56,7 @@ try {
     await page.goto(BASE);
     const home = page.locator('.home');
     await home.locator('.home-project', { hasText: 'Repo' }).getByText('1 uncommitted').waitFor();
-    for (const name of ['Now', 'Projects', 'Recent chats', 'Usage left']) await home.getByRole('region', { name }).waitFor();
+    for (const name of ['Projects', 'Recent chats', 'Usage left']) await home.getByRole('region', { name }).waitFor();
     await page.screenshot({ path: `${SHOTS}/home.png` });
   });
   await check('a project on Home starts a new chat there, with its git details', async () => {
@@ -140,6 +140,16 @@ try {
     await review.waitFor({ state: 'detached' });
     assert.match(await box(page).inputValue(), /a\.txt line 1.*\nuse a better word/);
     await box(page).fill('');
+    // the chat's sheet still commits; undone after, for the checks that follow
+    for (const [key, value] of [['user.name', 't'], ['user.email', 't@example.invalid']]) git('config', key, value); // the server commits with the repository's own name
+    await page.locator('.chat-pane .git-bar').getByRole('button', { name: /uncommitted/ }).click();
+    await review.getByRole('textbox', { name: 'Commit message' }).fill('from the chat');
+    await review.getByRole('button', { name: 'Commit all' }).click();
+    await page.locator('.chat-pane .git-bar .git-changes', { hasText: 'Nothing uncommitted' }).waitFor();
+    assert.equal(git('log', '-1', '--format=%s'), 'from the chat');
+    git('reset', '-q', 'HEAD~1');
+    await page.keyboard.press('Escape');
+    await review.waitFor({ state: 'detached' });
   });
   await check('commands also work inside a chat', async () => {
     await page.locator('.chat-pane').getByRole('textbox', { name: 'Message' }).fill('/mcp');
@@ -356,6 +366,67 @@ try {
     await page.screenshot({ path: `${SHOTS}/home-scheduled.png` });
     await item.getByRole('button', { name: /^Cancel/ }).click();
     await item.waitFor({ state: 'detached' });
+  });
+  await check('a weekday or weekly repeat with a check command can be set at both sizes', async () => {
+    for (const [viewport, repeat, extra] of [[{ width: 1400, height: 860 }, 'Weekdays', {}], [{ width: 390, height: 780 }, 'Every week', { hasTouch: true, isMobile: true }]]) {
+      const c = await open(viewport, extra);
+      try {
+        const phone = viewport.width < 768, list = c.locator(phone ? '.phone-pager .overview-scheduled' : '.home-scheduled');
+        await c.goto(phone ? `${BASE}/?tab=overview` : BASE);
+        await list.getByRole('button', { name: 'Run later' }).click();
+        const dialog = c.getByRole('dialog', { name: 'Run later' });
+        await dialog.getByRole('button', { name: 'A new chat' }).click();
+        await dialog.getByLabel('Message').fill('triage the new issues');
+        await dialog.getByRole('combobox', { name: 'Repeat' }).click();
+        await c.getByRole('option', { name: repeat }).click();
+        await dialog.getByLabel('Check command (optional)').fill('gh issue list | grep .');
+        await c.screenshot({ path: `${SHOTS}/schedule-dialog-${viewport.width}.png` });
+        await dialog.getByRole('button', { name: 'Schedule' }).click();
+        const item = list.locator('.scheduled', { hasText: 'triage the new issues' });
+        await item.getByText(repeat.toLowerCase()).waitFor();
+        await item.getByText('gh issue list | grep .').waitFor();
+        await item.scrollIntoViewIfNeeded();
+        await c.screenshot({ path: `${SHOTS}/schedule-list-${viewport.width}.png` });
+        await item.getByRole('button', { name: /^Cancel/ }).click();
+        await item.waitFor({ state: 'detached' });
+      } finally { await c.context().close(); }
+    }
+  });
+  await check('Home and Overview list the same rows, and opening a finished ticket clears its bold', async () => {
+    const c = await open({ width: 1400, height: 860 });
+    try {
+      // tickets added to what the service says: running a real one is board-e2e's job
+      await c.route('**/agents/api/workspace', async (route) => {
+        const res = await route.fetch(), w = await res.json();
+        const t = (id, name, state, extra = {}) => ({ id, name, state, line: 'A line', ...extra });
+        await route.fulfill({ response: res, json: { ...w, tickets: [t('t_q', '#1 Questions', 'needs'), t('t_bad', '#2 Broken', 'needs', { failed: true }), t('t_done', '#3 Banner', 'finished', { finished: Date.now() - 60_000 }), t('t_run', '#4 Search', 'running')] } });
+      });
+      const rows = async (scope) => {
+        await c.locator(`${scope} .ticket-row`, { hasText: '#3 Banner' }).waitFor();
+        const got = {};
+        for (const name of ['Needs you', 'Finished', 'Running']) got[name] = await c.locator(`${scope} section[aria-label="${name}"] .session-open`).evaluateAll((list) => list.map((b) => b.getAttribute('title') || b.querySelector('.truncate')?.firstChild?.textContent || b.textContent));
+        return got;
+      };
+      const bold = (scope) => c.locator(`${scope} .ticket-row`, { hasText: '#3 Banner' }).locator('.unread').count();
+      const overview = '.phone-pager section[aria-label=Overview]';
+      await c.goto(BASE);
+      const desktop = await rows('.home');
+      assert.equal(await bold('.home'), 1);
+      await c.screenshot({ path: `${SHOTS}/inbox.png` });
+      await c.setViewportSize({ width: 390, height: 780 });
+      await c.goto(`${BASE}/?tab=overview`);
+      assert.deepEqual(await rows(overview), desktop);
+      await c.screenshot({ path: `${SHOTS}/inbox-phone.png` });
+      await c.locator(`${overview} .ticket-row`, { hasText: '#3 Banner' }).locator('.session-open').click();
+      await c.waitForURL(/ticket=t_done/);
+      await c.goBack();
+      await c.waitForURL((u) => !u.search.includes('ticket='));
+      await c.locator(`${overview} .ticket-row`, { hasText: '#3 Banner' }).locator('.unread').waitFor({ state: 'detached' });
+      await c.setViewportSize({ width: 1400, height: 860 });
+      await c.goto(BASE);
+      await rows('.home');
+      assert.equal(await bold('.home'), 0, 'read at both sizes');
+    } finally { await c.context().close(); }
   });
   await check('text and a picture shared from the phone open a new chat with them in the box', async () => {
     const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';

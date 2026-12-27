@@ -1,21 +1,24 @@
 'use client';
 
-// The first screen: what needs you or is running, where each project stands, recent chats and what is left of your plans.
+// The first screen: what needs you, has finished or is running, where each project stands, recent chats and what is left of your plans.
 import { useEffect, useState } from 'react';
-import { Download, ExternalLink, EyeOff, Folder, Plus, Star, X } from 'lucide-react';
+import { Download, ExternalLink, EyeOff, Folder, Plus, Star } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Progress, ProgressLabel } from '@/components/ui/progress';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } from '@/components/ui/sidebar';
 import { MainFacts, PrLink, PullList, useGit, usePulls } from './git-bar';
-import { AGENT_ICON, ChatRows, ProjectMenu, useChats, Waiting } from './projects';
+import { AGENT_ICON, ChatRows, ProjectMenu, useChats } from './projects';
+import Inbox from './inbox';
 import { Problem } from './forms';
 import Welcome from './welcome';
-import { SessionList, terminalState } from './sessions';
-import ScheduleDialog from './schedule-dialog';
+import { terminalState } from './sessions';
+import ScheduleDialog, { ScheduleList } from './schedule-dialog';
 import UsageHistory from './usage-history';
 import { useUsage, windowsOf } from './usage';
 import { agentApi, ago, isClutter, latestByProject, METERED, projectFor, PROVIDERS, relOf, resetsIn, shownProjects } from '../../lib/chat';
+import { overviewGroups } from '../../lib/overview';
+import { loadSeen } from '../../lib/seen';
 
 // a card with a title row
 const Section = ({ title, className, empty, children }) => <section className={cn('flex flex-col rounded-xl border bg-card pb-2 shadow-xs', className)} aria-label={title}>
@@ -123,7 +126,7 @@ function Usage({ provider }) {
   </div>;
 }
 
-export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onFlag, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer, onAccount }) {
+export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onFlag, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer, onAccount, onOpenTicket }) {
   const { projects, loaded, schedules = [] } = workspace;
   const [later, setLater] = useState(null);
   const sessions = workspace.sessions.filter((s) => !s.side);
@@ -131,15 +134,12 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(timer); }, []);
 
-  const by = (state) => sessions.filter((s) => s.state === state);
-  const waiting = by('needs'), running = by('working');
-  const shells = (group) => terminals.sessions.filter((s) => terminalState(s).group === group);
-  const asking = shells('needs'), busy = shells('working');
-  const terminalList = (list) => <SessionList sessions={list} onOpen={onOpenTerm} onGo={onGo}
-    onRename={(s) => onEditTerm({ type: 'rename', name: s.name, project: s.project })} onClose={(s) => onEditTerm({ type: 'close', name: s.name })}/>;
+  // the phone's Overview has the same list; its Idle group is Recent chats here
+  const groups = overviewGroups({ ...workspace, terminals: terminals.sessions }, (t) => terminalState(t).group, { seen: loadSeen(), now }).filter((g) => g.key !== 'idle');
+  const finished = new Set(groups.flatMap((g) => g.rows.map((r) => r.id)));
   // open and quiet ones first, then closed ones, newest first
   const open = new Map(workspace.sessions.map((s) => [s.chat, s]));
-  const quiet = sessions.filter((s) => s.state !== 'needs' && s.state !== 'working' && !s.settled && !(s.snooze > now)).sort((a, b) => b.updated - a.updated).slice(0, 5);
+  const quiet = sessions.filter((s) => s.state !== 'needs' && s.state !== 'working' && !finished.has(s.id) && !s.settled && !(s.snooze > now)).sort((a, b) => b.updated - a.updated).slice(0, 5);
   const closedChats = (chats || []).filter((c) => !open.has(c.id) && !isClutter(c, projects)).sort((a, b) => b.updated - a.updated);
   const pastOf = (p) => closedChats.filter((c) => projectFor(projects, c.cwd)?.id === p.id);
   const [showHidden, setShowHidden] = useState(false);
@@ -148,8 +148,6 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   const folders = shownProjects(projects, showHidden).filter((p) => p.cwd);
   const hiddenCount = projects.filter((p) => p.hidden && p.cwd).length;
   const openChatFor = (chat) => { const s = open.get(chat.id); return s ? onOpenChat(s.id) : onReopen(chat.id, chat.archived || chat.readOnly); };
-  const nothing = loaded && !waiting.length && !asking.length && !running.length && !busy.length;
-
   return <section className="home pane-in flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
     <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-2 pr-3 pl-3">
       {nav}
@@ -161,15 +159,10 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
         <div className="stagger flex min-w-0 flex-col gap-4">
           <Problem onRetry={workspace.refresh}>{workspace.error || failed}</Problem>
           {loaded && chats && !chats.length && !sessions.length && <Welcome onAccount={onAccount} onNewChat={onNewChat}/>}
-          <Section className="home-now" title="Now" empty={nothing && 'Nothing is waiting or running.'}>
-            <SidebarMenu>
-              {!loaded && <SidebarMenuSkeleton/>}
-              {waiting.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
-              {asking.length > 0 && terminalList(asking)}
-              <ChatRows sessions={running} now={now} onOpen={onOpenChat} onEdit={onEditChat}/>
-              {busy.length > 0 && terminalList(busy)}
-            </SidebarMenu>
-          </Section>
+          <div className="home-now flex flex-col rounded-xl border bg-card pb-2 shadow-xs">
+            {!loaded ? <SidebarMenu><SidebarMenuSkeleton/></SidebarMenu> : !groups.length && <p className="px-4 pt-3 pb-1 text-muted-foreground">Nothing needs you, is running or has just finished.</p>}
+            <Inbox groups={groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>
+          </div>
           <Section className="home-projects" title="Projects" empty={loaded && !folders.length && 'No projects yet. Open a folder under Files and choose Add project.'}>
             <SidebarMenu>
               {!loaded && <SidebarMenuSkeleton/>}
@@ -177,22 +170,10 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
               {folders.map((p) => <Project key={p.id} project={p} latest={latest.get(p.id)} past={pastOf(p)} onArrange={onArrange} onReopen={onReopen} now={now} hostRoot={hostRoot} onLater={setLater} onStart={onNewChat} onFiles={onFiles} onOpen={openChatFor} onSay={onSay}/>)}
             </SidebarMenu>
           </Section>
-          <Section className="home-scheduled" title="Scheduled" empty={loaded && !schedules.length && 'Nothing is scheduled. Use Run later on a project.'}>
-            <ul className="flex flex-col">
-              {[...schedules].sort((a, b) => a.at - b.at).map((sc) => <li key={sc.id} className="scheduled flex items-start gap-3 px-3.5 py-1.5">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">{sc.chat ? `Continue ${sc.title}` : `New ${PROVIDERS[sc.provider]} chat in ${sc.title}`}</span>
-                  <span className="block truncate text-xs text-muted-foreground" title={sc.text}>{sc.text}</span>
-                  <span className={cn('block text-xs', sc.failed ? 'text-destructive' : 'text-muted-foreground')}>
-                    {sc.failed ? `Gave up: ${sc.error}` : `${new Date(sc.at).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}${sc.repeat === 'daily' ? ', every day' : ''}${sc.error ? `. Last try failed: ${sc.error}` : ''}`}
-                  </span>
-                </span>
-                <Button variant="ghost" size="icon-xs" aria-label={`Cancel: ${sc.text.slice(0, 40)}`} title="Cancel" onClick={() => agentApi('schedules', { remove: sc.id }).then(workspace.refresh, workspace.refresh)}><X/></Button>
-              </li>)}
-            </ul>
-            <div className="px-3.5"><Button variant="outline" size="sm" onClick={() => setLater({})}>Run later</Button></div>
+          <Section className="home-scheduled" title="Scheduled">
+            <ScheduleList workspace={workspace} onLater={() => setLater({})}/>
           </Section>
-          <Section className="home-recent" title="Recent chats" empty={loaded && chats && !quiet.length && 'No open chats. Past ones are under each project.'}>
+          <Section className="home-recent" title="Recent chats" empty={loaded && chats && !quiet.length && 'No other open chats. Past ones are under each project.'}>
             <SidebarMenu>
               {(!loaded || !chats) && !failed && <SidebarMenuSkeleton/>}
               <ChatRows sessions={quiet} now={now} onOpen={onOpenChat} onEdit={onEditChat} onFlag={onFlag}/>

@@ -48,6 +48,7 @@ import { createPipelines } from './pipelines.js';
 import { fakeApps } from './fake-apps.js';
 import { notify } from './notify.js';
 import { checkBranch } from './branch-check.js';
+import { heldBy, ticketsOf } from './worktrees.js';
 import { createNotices } from './notices.js';
 import { count, exportMetrics, gauge, observe, serveMetrics } from './metrics.js';
 import { auditWhole, createMonitor, diskRoom, errorRate, lastBackup, problem, responds, signInFailures } from './health.js';
@@ -225,6 +226,14 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     return me;
   };
   if (auth) {
+    // a schedule's check command: asked again whether its person may run commands, and run in their workspace
+    workspace.checker?.(async (sc, ms) => {
+      const user = sc.by || workspace.firstUser(), me = acting && await acting(user);
+      if (!me?.can('terminal')) throw fail(403, 'Whoever set this may no longer run commands, so its check was not run.');
+      const org = spaces.isolated && (await db.query('select homebot_org_of($1) as id', [user]))[0]?.id;
+      await record({ action: 'command.run', actor: 'run', user, ref: sc.id, team: projectTeam(sc.project), target: targetOf({ project: sc.project }) });
+      return placeFor(org ? { org, user } : null, me, sc.cwd, true).runCheck(sc.cwd, sc.check, ms);
+    });
     // work starting by itself: a refusal is recorded, and so is each start in Auto mode
     workspace.placing?.(async (user) => { const me = acting && await acting(user); return (p) => !!me?.ownProject(p); });
     workspace.guard?.(async (s) => {
@@ -955,6 +964,44 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     send(res, 200, await at.write({ file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, remove: b.remove === true }));
   });
 
+  // a project's worktrees: those in your own workspace, and in a team project's also those its board made
+  const treesOf = async (c, id, write) => {
+    const mine = await c.me(), p = workspace.projects().find((x) => x.id === id && x.cwd && mine.seeProject(x));
+    if (!p) throw fail(404, 'No such project.');
+    if (write && !mine.useProject(p)) throw fail(403, `You may not change the project ${p.label}.`);
+    const [own, cwd] = await spotFor(c, p.cwd, write), team = spaces.isolated && projectTeam(p.id);
+    const at = [{ ws: own, team: false }, ...(team && (!write || mine.useWork(p.id)) ? [{ ws: spaces.of(c.who, { project: p.id, team }), team: true }] : [])];
+    const why = (ws, dir) => heldBy(dir, { projects: workspace.projects(), sessions: workspace.view().sessions, tickets: tasks?.all() || [], stateOf: (t) => tasks.stateOf(t),
+      pullRequest: (from, pr) => ws.pullRequest(from, pr), seeChat: (s) => mine.seeChat(s.chat, s) });
+    return { mine, p, cwd, at, why };
+  };
+  get('/api/worktrees', 'files', async (c) => {
+    const { mine, cwd, at, why } = await treesOf(c, c.url.searchParams.get('project'));
+    const found = await Promise.all(at.map(async ({ ws, team }) => {
+      // a team's workspace may not have the project cloned yet
+      const trees = await ws.worktrees(cwd).catch((e) => { if (team && e.status === 400) return []; throw e; });
+      return Promise.all(trees.map(async (tree) => {
+        const t = ticketsOf(tasks?.all() || [], tree.dir).find((x) => mine.seeWork(x.project));
+        const chat = workspace.view().sessions.find((s) => s.cwd === tree.dir && mine.seeChat(s.chat, s));
+        return { ...tree, team, label: t ? `#${t.n} ${t.title}` : chat?.name || '', why: await why(ws, tree.dir) || tree.why };
+      }));
+    }));
+    send(c.res, 200, { worktrees: found.flat() });
+  });
+  post('/api/worktrees/remove', 'work', async (c) => {
+    const b = await c.input(), { p, cwd, at, why } = await treesOf(c, b.project, true);
+    const ws = at.find((x) => x.team === (b.team === true))?.ws, dir = String(b.cwd || '');
+    if (!ws) throw fail(403, 'You may see this project, not change it.');
+    if (!Array.isArray(b.ignored) || !b.ignored.every((f) => typeof f === 'string')) throw fail(400, 'Bad request.');
+    // only one of those listed, so a path from the request is never looked at otherwise
+    if (!(await ws.worktrees(cwd)).some((t) => t.dir === dir)) throw fail(404, 'That is not a worktree Homebot made for this project.');
+    const held = await why(ws, dir);
+    if (held) throw fail(409, held);
+    await ws.removeWorktree(cwd, dir, b.ignored);
+    tasks?.folderRemoved(dir, p.id);
+    send(c.res, 200, {});
+  });
+
   get('/api/diff', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, await ws.diffOf(cwd, c.url.searchParams.get('source') || 'uncommitted', c.url.searchParams.get('sha') || '')); });
   get('/api/git/pr', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, { pr: await ws.pullRequest(cwd) }); });
   get('/api/git/prs', 'files', async (c) => { const [ws, cwd] = await spot(c); send(c.res, 200, { pulls: await ws.openPulls(cwd) }); });
@@ -1120,7 +1167,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       const b = await input(), mine = await me();
       myWork(mine, tasks.projectOf(params.id), true, 'ticket');
       // what sets a run going makes it theirs, so that removing them stops it
-      if (who && ['move', 'approve', 'answer', 'continue'].includes(action)) {
+      if (who && ['move', 'approve', 'answer', 'continue', 'sendback'].includes(action)) {
         tasks.mayDrive(params.id, who.user); // before anything of the ticket changes
         tasks.startedBy(params.id, who.user);
       }
@@ -1131,6 +1178,13 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     act('approve', (id, b) => tasks.approve(id, String(b.step || '')));
     act('answer', async (id, b) => ({ task: await tasks.answer(id, String(b.step || ''), b.answers) }));
     act('continue', async (id, b) => ({ task: await tasks.resume(id, b.note ?? '') }));
+    act('sendback', async (id, b) => ({ task: await tasks.sendBack(id, b) }));
+    // read with the owner's GitHub sign-in, in the folder the run works in: whoever may send it back
+    get('/api/tasks/:id/feedback', 'work', async ({ res, me, who, params }) => {
+      myWork(await me(), tasks.projectOf(params.id), true, 'ticket');
+      if (who) tasks.mayDrive(params.id, who.user);
+      send(res, 200, await tasks.feedback(params.id));
+    });
     act('stop', (id) => { tasks.stop(id); return {}; });
     act('remove', (id) => { tasks.remove(id); return {}; });
   }
@@ -1144,10 +1198,11 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       workspace.removeSchedule(id);
       return send(res, 200, {});
     }
-    const chat = String(b.chat || ''), project = String(b.project || '');
+    const chat = String(b.chat || ''), project = String(b.project || ''), check = b.check || '';
+    if (check && !mine.can('terminal')) throw refused('terminal');
     if (chat) myChat(mine, chat, true);
     else if (!w.projects.some((p) => p.id === project && mine.useProject(p))) throw fail(400, 'Choose a project that has a folder.');
-    const schedule = await workspace.addSchedule({ by: who?.user, project, provider: String(b.provider || ''), chat, text: b.text, at: b.at, repeat: b.repeat, mode: b.mode });
+    const schedule = await workspace.addSchedule({ by: who?.user, project, provider: String(b.provider || ''), chat, text: b.text, at: b.at, repeat: b.repeat, zone: b.zone, check, mode: b.mode });
     if (who) workspace.ownSchedule(schedule.id, who.user);
     send(res, 200, { schedule });
   });
@@ -1168,15 +1223,44 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     }
     send(res, 200, {});
   });
+  // quick commands: your own, and those of the project a chat or terminal is in (by name, else by folder)
+  get('/api/quick', 'see', async ({ res, url, me, who }) => {
+    const mine = await me(), seen = workspace.projects().filter(mine.seeProject), cwd = url.searchParams.get('cwd') || '';
+    const p = seen.find((x) => x.id === url.searchParams.get('project'))
+      || seen.filter((x) => x.cwd && cwd && within(path.resolve(cwd), path.resolve(x.cwd))).sort((a, b) => b.cwd.length - a.cwd.length)[0];
+    send(res, 200, { mine: workspace.quickOf(who?.user), project: p ? { id: p.id, label: p.label, commands: p.commands || [], canEdit: mine.useProject(p) } : null });
+  });
+  post('/api/quick', 'chat', async ({ res, me, who, input }) => {
+    const b = await input();
+    if (b.project) {
+      const mine = await me(), p = workspace.projects().find((x) => x.id === b.project && mine.seeProject(x));
+      if (!p) throw fail(404, 'No such project.');
+      if (!mine.useProject(p)) throw fail(403, `You may not change the project ${p.label}.`);
+    }
+    if (b.remove) workspace.removeQuick({ user: who?.user, project: b.project, id: b.remove });
+    else workspace.saveQuick({ user: who?.user, project: b.project, id: b.id, label: b.label, kind: b.kind, text: b.text });
+    send(res, 200, {});
+  });
   post('/api/sessions', 'chat', async ({ res, me, who, input }) => {
     let b = await input();
     if (b.chat && !CHAT_RE.test(b.chat)) throw fail(400, 'Bad request.');
     const mine = await me();
     if (!b.chat) { ownFolder(b.cwd); useProject(mine, b.project); }
     else myChat(mine, b.chat, true);
-    if (!b.chat && b.worktree === true) b = { ...b, cwd: await placeFor(who, mine, folder(b.cwd, mine, true), true).addWorktree(b.cwd, String(b.worktreeName || '')) }; // its own branch and folder
+    let note = '';
+    if (!b.chat && b.worktree === true) { // its own branch and folder, set up as the project says
+      const at = placeFor(who, mine, folder(b.cwd, mine, true), true), cwd = await at.addWorktree(b.cwd, String(b.worktreeName || ''));
+      const p = workspace.projects().find((x) => x.id === b.project && x.cwd);
+      if (p?.copy || p?.setup) {
+        const done = await at.setUp(p.cwd, cwd, { copy: p.copy, command: p.setup, drop: true });
+        if (!done.ok) throw fail(422, done.text);
+        note = done.text;
+      }
+      b = { ...b, cwd };
+    }
     const made = b.chat ? await workspace.reopen(b.chat) : workspace.createSession({ ...b, ticket: '', workflow: '', newTicket: '', setup: null, by: who?.user });
     if (who) workspace.own(made.id, who.user);
+    if (note) notices.add({ kind: 'board', title: `New folder: ${made.name}`, text: note, url: `/?s=${made.id}`, session: made.id, to: who?.user, project: b.project });
     send(res, 200, { session: made });
   });
   // an open session, as the person who may write in it

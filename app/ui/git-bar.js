@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, ExternalLink, GitBranch, GitPullRequest } from 'lucide-react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
-import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import ReviewSheet from './review';
@@ -142,8 +141,8 @@ export default function GitBar({ cwd, round, onComment, project }) {
       {info.ahead > 0 && <span className="px-1">{info.ahead} ahead{project && ' of its remote copy'}</span>}
       {info.behind > 0 && <span className="px-1">{info.behind} behind{project && ' its remote copy'}</span>}
       {project && <MainFacts info={info} className="px-1"/>}
-      {!info.detached && info.origin && (info.ahead > 0 || !info.upstream) && <Button variant="ghost" size="xs" className="git-push" disabled={!!busy} onClick={() => setPushing(true)}>{busy === 'push' ? <Spinner data-icon="inline-start"/> : <ArrowUpFromLine data-icon="inline-start"/>}Push</Button>}
-      {info.behind > 0 && <Button variant="ghost" size="xs" className="git-pull" disabled={!!busy} onClick={() => sync('pull')}>{busy === 'pull' ? <Spinner data-icon="inline-start"/> : <ArrowDownToLine data-icon="inline-start"/>}Pull</Button>}
+      {!info.detached && info.origin && (info.ahead > 0 || !info.upstream) && <Button busy={busy === 'push'} variant="ghost" size="xs" className="git-push" disabled={!!busy} onClick={() => setPushing(true)}><ArrowUpFromLine data-icon="inline-start"/>Push</Button>}
+      {info.behind > 0 && <Button busy={busy === 'pull'} variant="ghost" size="xs" className="git-pull" disabled={!!busy} onClick={() => sync('pull')}><ArrowDownToLine data-icon="inline-start"/>Pull</Button>}
       {info.dirty > 0
         ? <Button variant="ghost" size="xs" className="git-changes text-warning" onClick={() => setChanges(true)}>{info.dirty} uncommitted</Button>
         : <Button variant="ghost" size="xs" className="git-changes" title="Review changes and recent commits" onClick={() => setChanges(true)}>Nothing uncommitted</Button>}

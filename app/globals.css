@@ -68,6 +68,9 @@
     --shadow-md: var(--elev-2);
     --shadow-lg: var(--elev-3);
     --shadow-xl: var(--elev-3);
+    /* hover and press change colour in --motion-fast; the spinner's turn is one of the loops below */
+    --default-transition-duration: var(--motion-fast);
+    --animate-spin: spin var(--loop-spin) linear infinite;
 }
 
 /* VS Code's Light Modern and Dark Modern, values from microsoft/vscode theme-defaults; syntax colours from Light+/Dark+ */
@@ -97,6 +100,11 @@
     --elev-3: 0 12px 32px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
     --glow: 0 0 0 3px rgb(0 95 184 / .25);
     --accent-gradient: linear-gradient(90deg, #005fb8, #0b7a68);
+    /* terminal (lib/terminal/engine.js reads these): VS Code's, dark in light too; the pane round it is Tailwind's neutral-900 */
+    --term-pane: oklch(0.205 0 0);
+    --term-background: #1e1e1e; --term-foreground: #cccccc; --term-cursor: #cccccc; --term-selection: #264f78;
+    --term-black: #000000; --term-red: #cd3131; --term-green: #0dbc79; --term-yellow: #e5e510; --term-blue: #2472c8; --term-magenta: #bc3fbc; --term-cyan: #11a8cd; --term-white: #e5e5e5;
+    --term-bright-black: #666666; --term-bright-red: #f14c4c; --term-bright-green: #23d18b; --term-bright-yellow: #f5f543; --term-bright-blue: #3b8eea; --term-bright-magenta: #d670d6; --term-bright-cyan: #29b8db; --term-bright-white: #e5e5e5;
 }
 
 .dark {
@@ -123,6 +131,77 @@
     --accent-gradient: linear-gradient(90deg, #3794ff, #4ec9b0);
     --chart-1: #3794ff; --chart-2: #4ec9b0; --chart-3: #d7ba7d; --chart-4: #ce9178; --chart-5: #bd63c5;
     --syn-comment: #6a9955; --syn-keyword: #569cd6; --syn-control: #bd63c5; --syn-string: #ce9178; --syn-number: #b5cea8; --syn-function: #c8c8c8; --syn-type: #4ec9b0; --syn-variable: #9cdcfe;
+}
+
+/* The Graphite look, chosen in Settings: <html data-look="graphite">, beside the VS Code look above.
+   Some values from stablyai/orca, MIT, Copyright (c) 2026 Lovecast Inc. (docs/superpowers/specs/2026-12-26-orca-look-design.md) */
+:root[data-look="graphite"] {
+    color-scheme: light;
+    --background: #ffffff; --foreground: #0a0a0a;
+    --card: #ffffff; --card-foreground: #0a0a0a;
+    --popover: #ffffff; --popover-foreground: #0a0a0a;
+    --primary: #171717; --primary-foreground: #fafafa;
+    --secondary: #f5f5f5; --secondary-foreground: #171717;
+    --muted: #f5f5f5; --muted-foreground: #666666;
+    --accent: #f0f0f0; --accent-foreground: #171717;
+    --destructive: #c10012; --border: #e5e5e5; --input: #8a8a8a; --ring: #737373;
+    --success: #147638; --warning: #855800; --link: #1d4ed8;
+    --claude: #a64b2a; --codex: #0a6e5e; --opencode: #7b3fb2; --shell: #35701f;
+    --sidebar: #fafafa; --sidebar-foreground: #0a0a0a; --sidebar-primary: #171717; --sidebar-primary-foreground: #fafafa;
+    --sidebar-accent: #eaeaea; --sidebar-accent-foreground: #171717; --sidebar-border: #e5e5e5; --sidebar-ring: #737373;
+    --chart-1: #1d4ed8; --chart-2: #0a6e5e; --chart-3: #855800; --chart-4: #a64b2a; --chart-5: #7b3fb2;
+    --syn-comment: #007000; --syn-keyword: #0000ff; --syn-control: #af00db; --syn-string: #a31515; --syn-number: #076e48; --syn-function: #745b22; --syn-type: #1f6b80; --syn-variable: #001080;
+    --bubble: #f2f2f2; --rail: #f5f5f5;
+    --radius: 0.625rem;
+    --elev-0: 0 1px 2px rgb(0 0 0 / .05);
+    --elev-1: 0 1px 2px rgb(0 0 0 / .06), 0 0 0 1px rgb(0 0 0 / .02);
+    --elev-2: 0 10px 24px rgb(0 0 0 / .12);
+    --elev-3: 0 20px 60px rgb(0 0 0 / .18);
+    --glow: 0 0 0 3px rgb(115 115 115 / .35);
+    --accent-gradient: linear-gradient(90deg, #171717, #737373);
+    /* terminal */
+    --term-pane: var(--term-background);
+    --term-background: #ffffff; --term-foreground: #2e3434; --term-cursor: #2e3434; --term-selection: #accef7;
+    --term-black: #2e3436; --term-red: #c00000; --term-green: #356b04; --term-yellow: #7a6500; --term-blue: #2f5a93; --term-magenta: #75507b; --term-cyan: #05727e; --term-white: #666666;
+    --term-bright-black: #555753; --term-bright-red: #c4121a; --term-bright-green: #1b7a1b; --term-bright-yellow: #6d5a00; --term-bright-blue: #204a87; --term-bright-magenta: #8a5a85; --term-bright-cyan: #034b50; --term-bright-white: #3d3d3d;
+}
+
+:root[data-look="graphite"].dark {
+    color-scheme: dark;
+    --background: #0a0a0a; --foreground: #f0f0f0;
+    --card: #171717; --card-foreground: #f0f0f0;
+    --popover: #171717; --popover-foreground: #f0f0f0;
+    --primary: #e5e5e5; --primary-foreground: #171717;
+    --secondary: #262626; --secondary-foreground: #f0f0f0;
+    --muted: #262626; --muted-foreground: #acacac;
+    --accent: #333333; --accent-foreground: #f0f0f0;
+    --destructive: #ff7578; --border: rgb(255 255 255 / .09); --input: #6e6e6e; --ring: #8a8a8a;
+    --success: #86efac; --warning: #eab308; --link: #60a5fa;
+    --claude: #ce9178; --codex: #4ec9b0; --opencode: #cf94ca; --shell: #89d185;
+    --sidebar: #171717; --sidebar-foreground: #f0f0f0; --sidebar-primary: #e5e5e5; --sidebar-primary-foreground: #171717;
+    --sidebar-accent: #262626; --sidebar-accent-foreground: #f0f0f0; --sidebar-border: rgb(255 255 255 / .07); --sidebar-ring: #8a8a8a;
+    --chart-1: #60a5fa; --chart-2: #4ec9b0; --chart-3: #d7ba7d; --chart-4: #ce9178; --chart-5: #cf94ca;
+    --syn-comment: #7aab63; --syn-keyword: #569cd6; --syn-control: #cf94ca; --syn-string: #ce9178; --syn-number: #b5cea8; --syn-function: #dcdcaa; --syn-type: #4ec9b0; --syn-variable: #9cdcfe;
+    --bubble: #262626; --rail: #171717;
+    --elev-0: 0 1px 2px rgb(0 0 0 / .3);
+    --elev-1: 0 1px 3px rgb(0 0 0 / .4), inset 0 1px 0 rgb(255 255 255 / .04);
+    --elev-2: 0 10px 24px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .06);
+    --elev-3: 0 24px 72px rgb(0 0 0 / .55), inset 0 1px 0 rgb(255 255 255 / .08);
+    --glow: 0 0 0 3px rgb(138 138 138 / .4);
+    --accent-gradient: linear-gradient(90deg, #f0f0f0, #8a8a8a);
+    /* terminal */
+    --term-pane: var(--term-background);
+    --term-background: #282c34; --term-foreground: #ffffff; --term-cursor: #ffffff; --term-selection: #48627c;
+    --term-black: #1d1f21; --term-red: #e08080; --term-green: #b5bd68; --term-yellow: #f0c674; --term-blue: #8fb0cd; --term-magenta: #bda2c6; --term-cyan: #8abeb7; --term-white: #c5c8c6;
+    --term-bright-black: #9aa0a8; --term-bright-red: #ee8a8e; --term-bright-green: #b9ca4a; --term-bright-yellow: #e7c547; --term-bright-blue: #8ab4e0; --term-bright-magenta: #c9a0da; --term-bright-cyan: #70c0b1; --term-bright-white: #eaeaea;
+}
+/* --input is also shadcn's fill: with Send disabled the message box would turn solid grey */
+:root[data-look="graphite"].dark [data-slot="input-group"]:has(:disabled) { background-color: var(--card); }
+/* the graphs (live view, workflow editor, app canvas) instead of React Flow's own greys */
+:root[data-look="graphite"] .react-flow {
+    --xy-background-color: var(--background); --xy-edge-stroke: var(--muted-foreground);
+    --xy-controls-button-background-color: var(--card); --xy-controls-button-background-color-hover: var(--accent);
+    --xy-controls-button-color: var(--foreground); --xy-controls-button-border-color: var(--border);
 }
 
 @layer base {
@@ -197,16 +276,18 @@ pre code.hljs { padding: 0; background: transparent; }
 }
 /* extra keys for touch keyboards; a mouse and keyboard don't need them */
 @media (hover: hover) and (pointer: fine) { .term-keys { display: none; } }
+@media not all and (hover: hover) and (pointer: fine) { .term-commands { display: none; } }
 
 /* on a phone the lists are a whole screen, not a drawer over part of one */
 [data-mobile="true"][data-sidebar="sidebar"] { width: 100% !important; max-width: none; }
 
-/* one motion style: 150ms ease-out, shared by popups and sheets; panels and a phone's pushed screens take 220ms on the same curve */
-:root { --motion: 150ms; --motion-panel: 220ms; --ease: cubic-bezier(0.2, 0, 0, 1); }
+/* one motion style for every look (docs/superpowers/specs/2026-12-26-orca-look-design.md): menus and fades take --motion, dialogs, panels,
+   phone screens and folding --motion-panel, and anything closing leaves sooner. Only transform and opacity move. */
+:root { --motion-fast: 100ms; --motion: 150ms; --motion-panel: 200ms; --motion-exit: 150ms; --ease: cubic-bezier(0.16, 1, 0.3, 1); --ease-exit: cubic-bezier(0.7, 0, 0.84, 0); --loop-spin: 1s; --loop-shimmer: 1.45s; }
 @keyframes push-in { from { transform: translateX(100%); } }
 @keyframes pop-out { to { transform: translateX(100%); } }
 .push-in { animation: push-in var(--motion-panel) var(--ease); }
-.pop-out { animation: pop-out var(--motion-panel) var(--ease) forwards; }
+.pop-out { animation: pop-out var(--motion-exit) var(--ease-exit) forwards; } /* app/ui/phone/stack.js waits this long */
 /* tabs: a tap scrolls smoothly; what scrolls sideways itself keeps its swipe, and the terminal keeps its touches */
 .phone-pager { scroll-behavior: smooth; }
 .phone-pager :is(pre, table, .term-keys, .overflow-x-auto) { overscroll-behavior-x: contain; }
@@ -215,9 +296,12 @@ pre code.hljs { padding: 0; background: transparent; }
 html:has(.phone-pager) { overscroll-behavior-x: none; }
 @media (max-width: 999px) { :root { --row: 44px; --tabs: 48px; } }
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  /* none, not merely short: a very short endless animation would still be running */
+  *, ::before, ::after { animation: none !important; transition: none !important; }
   .phone-pager { scroll-behavior: auto; }
-  .stagger > *, .pane-in, .panel-in { animation: none !important; }
+  .pop-out { transform: translateX(100%); }
+  /* a stopped shimmer would leave part of the words faded */
+  .shimmer { background: none !important; -webkit-text-fill-color: currentColor !important; }
 }
 
 /* motion: panes fade in, side panels slide, list items rise and fade (first 8 only, 20ms apart). Reduce-motion above shortens all of them to nothing. */
@@ -228,6 +312,18 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
 .stagger > * { animation: rise-in var(--motion-panel) var(--ease) backwards; }
 .stagger > :nth-child(2) { animation-delay: 20ms; } .stagger > :nth-child(3) { animation-delay: 40ms; } .stagger > :nth-child(4) { animation-delay: 60ms; }
 .stagger > :nth-child(5) { animation-delay: 80ms; } .stagger > :nth-child(6) { animation-delay: 100ms; } .stagger > :nth-child(7) { animation-delay: 120ms; } .stagger > :nth-child(8) { animation-delay: 140ms; }
+/* a status that changes fades in (status-dot.js remounts it); the running ring spins instead */
+.session-dot:not(.running) { animation: fade-in var(--motion) var(--ease); }
+
+/* popups (components/ui) only fade: a dialog takes the panel's time, and anything closing leaves sooner */
+:is([data-slot="dialog-content"], [data-slot="dialog-overlay"], [data-slot="alert-dialog-content"], [data-slot="alert-dialog-overlay"])[data-open] { animation-duration: var(--motion-panel); }
+[data-closed]:is([data-slot$="-content"], [data-slot$="-overlay"]) { animation-duration: var(--motion-exit); animation-timing-function: var(--ease-exit); }
+/* side panels slide (a transition, not an animation); folding sections only fade, as height is not ours to animate */
+[data-slot="sheet-content"] { transition: translate var(--motion-panel) var(--ease), opacity var(--motion-panel) var(--ease); }
+[data-slot="sheet-overlay"], [data-slot="collapsible-content"], [data-slot="trace-collapsible-content"] { transition: opacity var(--motion-panel) var(--ease); }
+:is([data-slot="sheet-content"], [data-slot="sheet-overlay"], [data-slot="collapsible-content"], [data-slot="trace-collapsible-content"])[data-ending-style] { transition-duration: var(--motion-exit); transition-timing-function: var(--ease-exit); }
+:is([data-slot="collapsible-content"], [data-slot="trace-collapsible-content"]):is([data-starting-style], [data-ending-style]) { opacity: 0; }
+[data-slot="trace-collapsible-content"][data-ending-style] { height: var(--collapsible-panel-height); }
 
 /* glass: translucent popover with blur; "glass-lg" is for desktop only, a phone keeps the solid popover colour (no blur cost) */
 @utility glass {
@@ -237,9 +333,8 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
   @media (min-width: 1000px) { @supports (backdrop-filter: blur(1px)) { background-color: color-mix(in oklab, var(--popover) 80%, transparent); backdrop-filter: blur(24px) saturate(1.4); } }
 }
 /* skeleton shimmer; the reduce-motion rule above stops it */
-.skeleton-shimmer { background: linear-gradient(90deg, var(--muted) 25%, color-mix(in oklab, var(--muted), var(--foreground) 8%) 50%, var(--muted) 75%) 0 0 / 200% 100%; animation: shimmer 1.4s linear infinite; }
+.skeleton-shimmer { background: linear-gradient(90deg, var(--muted) 25%, color-mix(in oklab, var(--muted), var(--foreground) 8%) 50%, var(--muted) 75%) 0 0 / 200% 100%; animation: shimmer var(--loop-shimmer) linear infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
-@media (prefers-reduced-motion: reduce) { .skeleton-shimmer { animation: none; } }
 
 /* the live view until you zoom in (app/ui/live-view.js): a finger on it scrolls the page */
 .live-view.still .react-flow__pane { touch-action: auto; }

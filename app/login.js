@@ -122,7 +122,7 @@ export default function Login({ join = false }) {
             {screen !== 'forgot' && !second && <Secret id="password" label={screen === 'reset' ? 'New password' : 'Password'} error={error} autoComplete={choosing ? 'new-password' : 'current-password'} minLength={choosing ? 12 : undefined} hint={choosing ? 'At least 12 characters' : ''} {...field('password')}/>}
             {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
             {note && <Alert role="status"><AlertDescription>{note}</AlertDescription></Alert>}
-            {!asking && <Button type="submit" disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}{action}</Button>}
+            {!asking && <Button busy={busy} type="submit" disabled={busy}>{action}</Button>}
             {screen === 'login' && <Button type="button" variant="link" size="sm" onClick={() => go('forgot')}>Forgot your password?</Button>}
             {screen === 'forgot' && <Button type="button" variant="link" size="sm" onClick={() => go('login')}>Back to sign in</Button>}
             {screen === 'code' && <Button type="button" variant="link" size="sm" onClick={leave}>Back to sign in</Button>}

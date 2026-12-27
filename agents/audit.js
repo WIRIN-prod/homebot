@@ -57,6 +57,8 @@ export const ROUTES = {
   'GET /api/diff': NOT, 'GET /api/git/pr': NOT, 'GET /api/git/prs': NOT, 'GET /api/git/pr/detail': NOT, 'POST /api/git/message': NOT,
   'POST /api/git/commit': 'git.commit', 'POST /api/git/pr/create': 'git.pr', 'POST /api/git/pr/merge': 'merge', 'POST /api/git/switch': 'git.switch', 'POST /api/git/push': 'git.push', 'POST /api/git/pull': 'git.pull',
   'POST /api/shell': 'command.run',
+  'GET /api/worktrees': NOT, 'POST /api/worktrees/remove': 'worktree.remove',
+  'GET /api/quick': NOT, 'POST /api/quick': (b) => (b.remove ? 'quick.remove' : 'quick.save'),
 
   // the agents' tools
   'POST /api/terminal/run': 'command.run', 'POST /api/terminal/read': NOT, 'POST /api/ui/:name': NOT,
@@ -82,9 +84,9 @@ export const ROUTES = {
   'GET /api/secrets': NOT, 'POST /api/secrets': 'secret.set', 'POST /api/secrets/remove': 'secret.remove',
   'GET /api/pipelines': NOT, 'POST /api/pipelines': 'pipeline.edit', 'POST /api/pipelines/start': 'pipeline.start', 'GET /api/pipelines/:id': NOT,
   'POST /api/pipelines/:id/ok': 'deploy.ok', 'POST /api/pipelines/:id/stop': NOT, 'POST /api/pipelines/:id/again': 'pipeline.start',
-  'GET /api/tasks': NOT, 'GET /api/tasks/:id': NOT, 'POST /api/tasks': NOT, 'POST /api/tasks/workflows': NOT, 'POST /api/tasks/board': NOT,
+  'GET /api/tasks': NOT, 'GET /api/tasks/:id': NOT, 'GET /api/tasks/:id/feedback': NOT, 'POST /api/tasks': NOT, 'POST /api/tasks/workflows': NOT, 'POST /api/tasks/board': NOT,
   'POST /api/tasks/:id/edit': NOT, 'POST /api/tasks/:id/move': NOT, 'POST /api/tasks/:id/approve': 'step.approve', 'POST /api/tasks/:id/answer': NOT,
-  'POST /api/tasks/:id/continue': NOT, 'POST /api/tasks/:id/stop': NOT, 'POST /api/tasks/:id/remove': NOT,
+  'POST /api/tasks/:id/continue': NOT, 'POST /api/tasks/:id/sendback': NOT, 'POST /api/tasks/:id/stop': NOT, 'POST /api/tasks/:id/remove': NOT,
   'POST /api/schedules': NOT, 'POST /api/projects': NOT, 'POST /api/sessions': NOT, 'POST /api/sessions/:sid': NOT,
   'POST /api/sessions/:sid/send': NOT, 'POST /api/sessions/:sid/resume': NOT, 'POST /api/sessions/:sid/unwait': NOT, 'POST /api/sessions/:sid/fork': NOT, 'POST /api/sessions/:sid/close': NOT,
 };

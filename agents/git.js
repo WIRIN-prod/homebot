@@ -1,9 +1,11 @@
 // What git says about a session's folder, and the one thing Homebot changes there: the branch.
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gitEnv, safeGit } from '../tmuxlab/lib/git-safe.js';
+import { listPanes } from '../tmuxlab/lib/tmux.js';
 import { environ, fail } from './check.js';
 
 const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
@@ -17,6 +19,7 @@ const run = async (cwd, args, { env, ...options } = {}) => {
   return exec('git', ['-C', cwd, ...safe.args], { ...options, env: safe.env });
 };
 const git = (cwd, ...args) => run(cwd, args);
+export { git as inRepo }; // setup.js reads a repository the same careful way
 // rewriting a branch or a working folder can take a while
 const slow = (cwd, ...args) => run(cwd, args, { timeout: 120_000 });
 // talking to a remote can take a while, and must fail rather than wait for a password nobody can type
@@ -90,6 +93,7 @@ export async function openPulls(cwd, run = ghRun) {
   try { return JSON.parse(await run(cwd, ['pr', 'list', '--state', 'open', '--limit', '20', '--json', 'number,title,url,headRefName,isDraft'])); } catch { return null; }
 }
 
+const FAILED = ['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'];
 const METHODS = { squash: 'squashMergeAllowed', rebase: 'rebaseMergeAllowed', merge: 'mergeCommitAllowed' };
 // all a merge dialog shows: the pull request, where it goes, its checks and what GitHub says, and the ways this repository merges
 export async function prDetail(cwd, pr = '', run = ghRun) {
@@ -108,7 +112,7 @@ export async function prDetail(cwd, pr = '', run = ghRun) {
   for (const c of got.statusCheckRollup || []) {
     const end = String(c.conclusion || c.state || '').toUpperCase(); // check runs say conclusion, older statuses say state
     if (['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(end)) checks.passed++;
-    else if (['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(end)) checks.failed++;
+    else if (FAILED.includes(end)) checks.failed++;
     else checks.pending++;
   }
   return {
@@ -120,6 +124,50 @@ export async function prDetail(cwd, pr = '', run = ghRun) {
 }
 // what GitHub's merge state means, in plain words; CLEAN and UNKNOWN need none
 const blocked = { BEHIND: 'The branch is behind its target.', BLOCKED: 'The target branch\'s rules block it (reviews or required checks).', DIRTY: 'It has conflicts with its target.', DRAFT: 'It is a draft.', UNSTABLE: 'Some checks are failing.', HAS_HOOKS: '' };
+
+// ---- what a finished ticket can be sent back with: the failing checks and the review comments of its pull request
+
+const ITEM_MAX = 4000;
+const FEEDBACK = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+  reviewThreads(last: 100) { pageInfo { hasPreviousPage } nodes { id isResolved path line originalLine comments(first: 50) { totalCount nodes { author { login } body } } } }
+  latestOpinionatedReviews(first: 50) { nodes { id state body url author { login } } } } } }`;
+const webLink = (url) => (/^https:\/\/\S{1,1900}$/.test(url || '') ? url : '');
+// `mark` is taken before the cut: an edit anywhere in it is a different item
+function item(id, kind, text, more = {}) {
+  const full = { author: '', file: '', line: null, link: '', ...more }, cut = text.length > ITEM_MAX || !!more.more;
+  delete full.more;
+  return { id: id.slice(0, 300), kind, ...full, author: full.author.slice(0, 200), file: full.file.slice(0, 4000),
+    mark: crypto.createHash('sha256').update(JSON.stringify([kind, text, full])).digest('hex'), text: cut ? `${text.slice(0, ITEM_MAX)}\n… (cut)` : text, cut };
+}
+
+export async function prFeedback(cwd, pr, run = ghRun) {
+  let got, more;
+  try {
+    got = JSON.parse(await run(cwd, ['pr', 'view', ...which(pr), '--json', 'number,url,state,headRefName,isCrossRepository,statusCheckRollup']));
+    const [, owner, name] = got.url.match(/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\//);
+    more = JSON.parse(await run(cwd, ['api', 'graphql', '-f', `query=${FEEDBACK}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${Number(got.number)}`])).data.repository.pullRequest;
+  } catch (e) { throw fail(409, `GitHub could not be read: ${e.message.slice(0, 500)}`); }
+  const items = [];
+  for (const c of got.statusCheckRollup || []) {
+    const end = String(c.conclusion || c.state || '').toUpperCase();
+    if (!FAILED.includes(end)) continue;
+    const name = [c.workflowName, c.name || c.context].filter(Boolean).join(' / ').slice(0, 300);
+    items.push(item(`check:${name}`, 'check', name, { link: webLink(c.detailsUrl || c.targetUrl) }));
+  }
+  for (const t of more.reviewThreads.nodes) {
+    if (t.isResolved) continue;
+    const said = t.comments.nodes;
+    items.push(item(t.id, 'comment', said.map((c) => `${c.author?.login || 'unknown'}: ${c.body}`).join('\n\n'),
+      { author: said[0]?.author?.login || 'unknown', file: t.path || '', line: t.line || t.originalLine || null, more: t.comments.totalCount > said.length }));
+  }
+  for (const r of more.latestOpinionatedReviews.nodes) {
+    if (r.state === 'CHANGES_REQUESTED' && r.body.trim()) items.push(item(r.id, 'review', r.body, { author: r.author?.login || 'unknown', link: webLink(r.url) }));
+  }
+  // two checks may share a name
+  const seen = new Map();
+  for (const x of items) { const n = seen.get(x.id) || 0; seen.set(x.id, n + 1); if (n) x.id = `${x.id}#${n + 1}`; }
+  return { number: got.number, url: got.url, state: got.state, branch: got.headRefName, fork: !!got.isCrossRepository, more: !!more.reviewThreads.pageInfo.hasPreviousPage, items: items.slice(0, 300) };
+}
 
 // GitHub decides; what it says when it refuses is passed on as it is
 export async function mergePullRequest(cwd, { pr = '', method = 'squash', deleteBranch = false, sha = '', base = '' } = {}, run = ghRun) {
@@ -331,4 +379,75 @@ export function closeWorktree(parent, dir) {
     } catch (e) { return kept(e.message.slice(0, 600)); }
     return { closed: true };
   });
+}
+
+// ---- the worktrees addWorktree made: what each holds, and removing one. Whatever cannot be found out refuses
+
+const MAX_IGNORED = 500;
+const realOf = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } };
+
+// only those beside the project, on a homebot/ branch: never the project's own folder or one made by hand
+async function made(cwd) {
+  const root = (await maybe(cwd, 'rev-parse', '--show-toplevel')).trim();
+  if (!root) return { root, all: [], own: [] };
+  const all = (await git(root, 'worktree', 'list', '--porcelain', '-z')).split('\0\0').filter(Boolean).map((block) => {
+    const at = Object.fromEntries(block.split('\0').map((l) => [l.split(' ')[0], l.slice(l.indexOf(' ') + 1)]));
+    return { dir: at.worktree, branch: (at.branch || '').replace('refs/heads/', ''), locked: 'locked' in at, gone: 'prunable' in at };
+  });
+  const own = [];
+  for (const t of all) {
+    if (path.dirname(t.dir) !== `${root}-worktrees` || t.gone) continue;
+    // mid-rebase there is no current branch; git keeps its name in head-name
+    const branch = t.branch || await gitPath(t.dir, 'rebase-merge/head-name').then((f) => fs.readFileSync(f, 'utf8').trim().replace('refs/heads/', '')).catch(() => '');
+    if (branch.startsWith('homebot/')) own.push({ ...t, branch });
+  }
+  return { root, all, own };
+}
+
+// why it must stay, or ''; and the ignored files that would go with it
+async function check(root, tree, all, panes) {
+  const { dir } = tree, no = (why) => ({ why, ignored: [] });
+  try {
+    if (tree.locked) return no('Git says it is locked.');
+    if (all.some((t) => t.dir.startsWith(`${dir}/`))) return no('Another worktree is inside it.');
+    const open = await Promise.all(['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'].map(async (n) => fs.existsSync(await gitPath(dir, n))));
+    if (open.some(Boolean)) return no('A rebase or merge is open there.');
+    if ((await git(dir, 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none')).trim()) return no('It has uncommitted or untracked files.');
+    // assume-unchanged and skip-worktree hide changes from status
+    if (lines(await git(dir, 'ls-files', '-v')).some((l) => /^[a-zS] /.test(l))) return no('Some files are marked so that git does not see their changes.');
+    const main = (await maybe(root, 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD')).trim().replace(/^origin\//, '');
+    const mains = [];
+    for (const name of main ? [main] : ['main', 'master']) if ((await maybe(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${name}`)).trim()) mains.push(`refs/heads/${name}`);
+    if (Number(await git(dir, 'rev-list', '--count', 'HEAD', '--not', '--remotes', ...mains, '--'))) return no('It has commits that are neither pushed nor in the main branch.');
+    if (!panes) return no('Homebot cannot find out whether a terminal is using it.');
+    const real = realOf(dir);
+    if (panes.some((p) => `${realOf(p.pane_current_path)}/`.startsWith(`${real}/`))) return no('A terminal is in it.');
+    const ignored = (await git(dir, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory')).split('\0').filter(Boolean);
+    if (ignored.length > MAX_IGNORED) return no('It has too many ignored files to list.');
+    return { why: '', ignored };
+  } catch (e) { return no(`Homebot could not check it: ${e.message.slice(0, 300)}`); }
+}
+
+const terminalsNow = () => listPanes().catch(() => null);
+// in KB from du, under a time limit: no size rather than a long wait
+const sizeOf = (dir) => exec('du', ['-sk', '--', dir], { timeout: 10_000 }).then((out) => parseInt(out, 10) * 1024, () => null);
+
+export async function worktrees(cwd) {
+  const { root, all, own } = await made(cwd), panes = own.length ? await terminalsNow() : [];
+  return Promise.all(own.map(async (t) => ({ dir: t.dir, branch: t.branch, size: await sizeOf(t.dir), ...await check(root, t, all, panes) })));
+}
+
+// `shown`: the ignored files you were told about. Everything is checked again; never forced; the branch stays
+export function removeWorktree(cwd, dir, shown) {
+  const work = async () => {
+    const { root, all, own } = await made(cwd), tree = own.find((t) => t.dir === dir);
+    if (!tree) throw fail(404, 'That is not a worktree Homebot made for this project.');
+    const { why, ignored } = await check(root, tree, all, await terminalsNow());
+    if (why) throw fail(409, why);
+    if (JSON.stringify(ignored) !== JSON.stringify(shown)) throw fail(409, 'The ignored files in it changed. Look again, then remove.');
+    try { await slow(root, 'worktree', 'remove', '--', dir); } catch (e) { throw refused(e); }
+  };
+  // in turn with the joins and closes of its own parts, and for a sub-ticket's with its parent's
+  const parent = String(dir).replace(/--\d+$/, '');
+  return parent === dir ? inTurn(dir, work) : inTurn(parent, () => inTurn(dir, work));
 }

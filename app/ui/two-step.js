@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { Spinner } from '@/components/ui/spinner';
 import { Muted, Problem, Row, Rows } from './forms';
 import TwoStepSetup, { RecoveryCodes } from './two-step-setup';
 import { agentApi } from '../../lib/chat';
@@ -62,7 +61,7 @@ export default function TwoStep({ onAsk }) {
         <Field><FieldLabel htmlFor="two-step-proof">Code from the app, or a recovery code</FieldLabel><Input id="two-step-proof" autoComplete="one-time-code" required {...field('code')}/></Field>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => show('')}>Cancel</Button>
-          <Button type="submit" variant={ASKS[open][1]} disabled={busy}>{busy && <Spinner data-icon="inline-start"/>}{ASKS[open][0]}</Button>
+          <Button busy={busy} type="submit" variant={ASKS[open][1]} disabled={busy}>{ASKS[open][0]}</Button>
         </div>
       </FieldGroup>
     </form>}

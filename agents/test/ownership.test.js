@@ -238,3 +238,23 @@ test('a permission check waits only for a change of whose things are', { skip: !
   await s.tables.saved();
   assert.deepEqual(await s.sql("select body->>'title' as title from notices"), [{ title: 'notice 49' }]);
 });
+
+test('a schedule’s check is for those who may run commands, and is asked about again when it runs', { skip: !url }, async (t) => {
+  const s = await setup(t);
+  const cwd = s.folder('ann');
+  await s.status(s.ann, '/api/projects', { projects: [project('mine', cwd)] });
+  await s.status(s.eve, '/api/projects', { projects: [project('theirs', s.folder('eve'))] });
+  const body = (id) => ({ project: id, provider: 'claude', text: 'later', at: Date.now() + 100_000, repeat: 'once', check: 'false' });
+  // another organisation has no terminal on this server
+  assert.equal(await s.status(s.eve, '/api/schedules', body('theirs')), 403);
+  assert.equal(await s.status(s.ann, '/api/schedules', body('mine')), 200);
+  const [sc] = s.workspace.view().schedules;
+  sc.at = Date.now() - 1;
+  await s.workspace.tick();
+  assert.equal(sc.skipped.why, 'the check command failed');
+  // handed to someone who has no terminal: it does not run
+  Object.assign(sc, { by: s.eve.id, skipped: undefined, repeat: 'daily', at: Date.now() - 1 });
+  await s.workspace.tick();
+  assert.match(sc.error, /may no longer/);
+  assert.equal(s.workspace.view().sessions.length, 0);
+});

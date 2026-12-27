@@ -210,6 +210,18 @@ test('a step can still wait for your OK', async (t) => {
   assert.equal(card(tasks, s.id).column, 'building');
 });
 
+test('a ticket whose folder was removed says so instead of continuing into a git error', async (t) => {
+  const { tasks } = setup(t);
+  const s = await story(tasks);
+  await tasks.move(s.id, 'planning');
+  tasks.stop(s.id);
+  const { cwd } = card(tasks, s.id);
+  tasks.folderRemoved(cwd, 'another-project');
+  assert.equal(card(tasks, s.id).removed, undefined);
+  tasks.folderRemoved(cwd, 'p');
+  await assert.rejects(tasks.resume(s.id), /folder was removed. Its branch homebot\/.* is kept/);
+});
+
 test('a failed step sends the card to Needs you; Continue resumes there with your note, in the same worktree', async (t) => {
   const { tasks, hub } = setup(t);
   tasks.saveBoard({ ...BOARD, sessions: 1 }); // one after another, in the shared folder
@@ -387,7 +399,9 @@ test('a finished run says its ticket is done, once; the tickets it worked throug
   await until(() => done().length);
   assert.deepEqual(done(), ['Ticket done: #2 Add dark mode', 'Ticket done: #1 Accounts'], 'the epic had nothing else open');
   assert.deepEqual([notices.list()[0].kind, notices.list()[0].text, notices.list()[0].url], ['board', 'Pull request ready', `/?s=${s.id}`]);
-  assert.ok(tasks.news().every((x) => x.state === 'idle'), 'the page does not announce it a second time');
+  assert.ok(tasks.news().every((x) => x.state !== 'needs'), 'the page does not announce it a second time');
+  assert.ok(tasks.news().find((x) => x.id === s.id).finished, 'a finished run says when');
+  assert.equal(tasks.news().find((x) => x.id === s.id).state, 'finished');
   await tasks.move(s.id, 'done');
   assert.equal(done().length, 2, 'it was already there');
 });
@@ -438,7 +452,8 @@ test('a ticket that fails or is stopped is not told as done', async (t) => {
   await wait(50);
   assert.deepEqual([card(tasks, a.id).state, card(tasks, b.id).state], ['failed', 'stopped']);
   assert.deepEqual(done(), []);
-  assert.deepEqual(tasks.news().map((x) => x.state).sort(), ['idle', 'needs']);
+  assert.deepEqual(tasks.news().map((x) => [x.state, x.failed]), [['needs', true], ['needs', true]]);
+  assert.deepEqual(tasks.news().map((x) => x.state), ['needs', 'needs'], 'and stays so on the next look');
 });
 
 test('a ticket whose pull request was merged, here or on GitHub, is marked merged and goes to Done', async (t) => {

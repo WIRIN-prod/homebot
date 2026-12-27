@@ -3,7 +3,7 @@
 // The Chats and History lists, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
 import { said } from '@/lib/said';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
+import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderGit2, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
 import { cn } from 'cn';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -25,6 +26,7 @@ import { SessionList, terminalState } from './sessions';
 import { wantsHiddenUpdates } from './agents';
 import { setMe } from './me';
 import { useWhy } from './me';
+import Worktrees from './worktrees';
 
 export function useWorkspace() {
   const [state, setState] = useState({ projects: [], sessions: [], steps: [], tickets: [], notices: [], loaded: false, error: '' });
@@ -73,14 +75,15 @@ export function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
   </WaitingRow>;
 }
 
-export function ChatRows({ sessions, active, now, onOpen, onEdit, onFlag }) {
+// unread: given for the rows of the Finished list, which are bold until opened
+export function ChatRows({ sessions, active, now, unread, onOpen, onEdit, onFlag }) {
   const flags = (s) => onFlag && <>
     <DropdownMenuItem onClick={() => onFlag(s, { pinned: !s.pinned }, s.pinned ? 'Unpinned' : 'Pinned')}>{s.pinned ? <PinOff/> : <Pin/>}{s.pinned ? 'Unpin' : 'Pin to top'}</DropdownMenuItem>
     <DropdownMenuItem onClick={() => onFlag(s, { settled: !s.settled, snooze: 0 }, s.settled ? 'Brought back' : 'Settled')}><CheckCheck/>{s.settled ? 'Bring back' : 'Settle'}</DropdownMenuItem>
     <DropdownMenuItem onClick={() => onFlag(s, { snooze: s.snooze > now ? 0 : now + 3_600_000 }, s.snooze > now ? 'Woken' : 'Snoozed for an hour')}><AlarmClock/>{s.snooze > now ? 'Wake now' : 'Snooze 1 hour'}</DropdownMenuItem>
   </>;
   return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} title={s.cwd} active={active === s.id} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} pinned={s.pinned} extra={flags(s)}
-    state={s.state === 'working' ? 'running' : s.state === 'done' ? 'finished' : ''} says={`${PROVIDERS[s.provider]} ${s.state === 'working' ? 'working' : s.state === 'done' ? 'done' : 'idle'}:`} time={ago(s.updated, now)}
+    bold={unread} state={s.state === 'working' ? 'running' : s.state === 'done' || unread !== undefined ? 'finished' : ''} says={`${PROVIDERS[s.provider]} ${s.state === 'working' ? 'working' : s.state === 'done' || unread !== undefined ? 'done' : 'idle'}:`} time={ago(s.updated, now)}
     onOpen={() => onOpen(s.id)} onRename={s.ticket || s.readOnly ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}>
     {s.line || (s.state === 'working' ? 'Working' : PROVIDERS[s.provider])}
   </SessionRow>);
@@ -108,7 +111,9 @@ export function useChats(openChats) {
 
 // favourite, move, hide: what you do to a project from its list
 export function ProjectMenu({ project, onArrange, onEdit, onMemory }) {
-  return <DropdownMenu>
+  const [trees, setTrees] = useState(false);
+  const noFiles = useWhy('files');
+  return <><DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs"/>} aria-label={`Options for ${project.label}`}><MoreHorizontal/></DropdownMenuTrigger>
     <DropdownMenuContent className="w-44">
       <DropdownMenuGroup>
@@ -117,10 +122,12 @@ export function ProjectMenu({ project, onArrange, onEdit, onMemory }) {
         <DropdownMenuItem onClick={() => onArrange(project.id, 'down')}><ArrowDown/>Move down</DropdownMenuItem>
         <DropdownMenuItem onClick={() => onArrange(project.id, 'hide')}>{project.hidden ? <Eye/> : <EyeOff/>}{project.hidden ? 'Show again' : 'Hide'}</DropdownMenuItem>
         {onMemory && project.cwd && <DropdownMenuItem onClick={() => onMemory(project.cwd)}><Brain/>Memory</DropdownMenuItem>}
+        {project.cwd && !noFiles && <DropdownMenuItem onClick={() => setTrees(true)}><FolderGit2/>Worktrees</DropdownMenuItem>}
         {onEdit && <DropdownMenuItem onClick={() => onEdit({ project })}><Pencil/>Edit project…</DropdownMenuItem>}
       </DropdownMenuGroup>
     </DropdownMenuContent>
-  </DropdownMenu>;
+  </DropdownMenu>
+  <Worktrees project={project} open={trees} onClose={() => setTrees(false)}/></>;
 }
 
 const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } };
@@ -349,6 +356,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   const [app, setApp] = useState('');
   const [build, setBuild] = useState('');
   const [test, setTest] = useState('');
+  const [copy, setCopy] = useState('');
+  const [setup, setSetup] = useState('');
   const [team, setTeam] = useState('');
   const [teams, setTeams] = useState([]);
   const [sure, setSure] = useState(false);
@@ -358,7 +367,7 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   useEffect(() => {
     if (!dialog) return;
     const start = dialog.project?.cwd ?? dialog.cwd ?? hostRoot;
-    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setTest(dialog.project?.test || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTeam(dialog.project?.team || ''); agentApi('teams').then((d) => setTeams(d.teams.filter((t) => !t.archived)), () => setTeams([])); setTyped(!!dialog.project); setSure(false); setError('');
+    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setTest(dialog.project?.test || ''); setCopy(dialog.project?.copy || ''); setSetup(dialog.project?.setup || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTeam(dialog.project?.team || ''); agentApi('teams').then((d) => setTeams(d.teams.filter((t) => !t.archived)), () => setTeams([])); setTyped(!!dialog.project); setSure(false); setError('');
   }, [dialog, hostRoot]);
   const label = typed ? name : folderName(cwd);
   const who = [{ value: 'none', label: 'Only me' }, ...teams.map((t) => ({ value: t.id, label: t.name }))];
@@ -369,8 +378,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   function submit(e) {
     e.preventDefault();
     const folder = cwd.trim().replace(/(.)\/+$/, '$1');
-    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim(), test: test.trim(), ...owner } : p)), {});
-    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim(), test: test.trim(), ...owner };
+    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim(), test: test.trim(), copy: copy.trim(), setup: setup.trim(), ...owner } : p)), {});
+    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim(), test: test.trim(), copy: copy.trim(), setup: setup.trim(), ...owner };
     return save([...projects, made], { made });
   }
   const at = editing ? projects.findIndex((p) => p.id === editing.id) : -1;
@@ -395,6 +404,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
           <Field><FieldLabel htmlFor="project-app">Where the app runs</FieldLabel><Input id="project-app" type="url" value={app} onChange={(e) => setApp(e.target.value)} placeholder="https://" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-build">Where builds are saved</FieldLabel><Input id="project-build" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="dist, or the file itself" spellCheck={false}/></Field>
           <Field><FieldLabel htmlFor="project-test">Test command</FieldLabel><Input id="project-test" value={test} onChange={(e) => setTest(e.target.value)} maxLength={500} placeholder="npm test" spellCheck={false} aria-describedby="project-test-hint"/><FieldDescription id="project-test-hint">Homebot runs it on a ticket’s branch before the pull request.</FieldDescription></Field>
+          <Field><FieldLabel htmlFor="project-copy">Files to copy</FieldLabel><Textarea id="project-copy" value={copy} onChange={(e) => setCopy(e.target.value)} maxLength={4000} rows={3} placeholder={'.env'} spellCheck={false} aria-describedby="project-copy-hint"/><FieldDescription id="project-copy-hint">Copied into each new worktree, one path per line, only files git ignores. They may hold secrets, and every agent working in the new folder can read them.</FieldDescription></Field>
+          <Field><FieldLabel htmlFor="project-setup">Setup command</FieldLabel><Input id="project-setup" value={setup} onChange={(e) => setSetup(e.target.value)} maxLength={500} placeholder="npm ci" spellCheck={false} aria-describedby="project-setup-hint"/><FieldDescription id="project-setup-hint">Runs once in each new worktree, before any work starts there.</FieldDescription></Field>
           <Problem>{error || why}</Problem>
           {editing && <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => move(-1)} disabled={at <= 0}>Move up</Button>
