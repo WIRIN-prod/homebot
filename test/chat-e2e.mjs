@@ -455,6 +455,9 @@ try {
     for (let i = 0; i < 3; i++) await page.goBack();
     await custom.waitFor({ state: 'detached' });
     assert.equal(page.url(), chatAt);
+    // opened again, a long chat starts at its end: the checks below want all of it
+    await pane(page).locator('.older-messages').or(pane(page).locator('.msg-user')).first().waitFor({ state: 'attached' });
+    for (const older = pane(page).locator('.older-messages'); await older.count();) { await older.click().catch(() => {}); await page.waitForTimeout(300); }
     await menu('Reload skills and plugins');
     await pane(page).getByText('Skills and plugins reloaded.').waitFor({ timeout: 8000 });
   });

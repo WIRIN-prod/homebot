@@ -105,12 +105,15 @@ try {
     assert.equal(fs.existsSync(`${REPO}/remote.txt`), true);
   });
   await check('/plugin and /mcp alone open their screens', async () => {
+    const from = page.url();
     await send(page, '/plugin');
     await page.getByRole('tab', { name: 'Plugins', selected: true }).waitFor();
-    await page.keyboard.press('Escape');
+    await page.goBack();
+    await page.waitForURL(from);
     await send(page, '/mcp');
-    await page.getByRole('tab', { name: 'MCP servers', selected: true }).waitFor();
-    await page.keyboard.press('Escape');
+    await page.locator('.settings-screen').getByRole('heading', { name: 'Connectors', exact: true }).waitFor();
+    await page.goBack();
+    await page.waitForURL(from);
     assert.equal(new URL(page.url()).searchParams.get('s'), null, 'no chat was started for them');
   });
   await check('/mcp add and remove work from the box', async () => {
@@ -157,8 +160,9 @@ try {
     await page.locator('.chat-pane').getByRole('textbox', { name: 'Message' }).fill('/mcp');
     await page.keyboard.press('Escape');
     await page.locator('.chat-pane').getByLabel('Send', { exact: true }).click();
-    await page.getByRole('tab', { name: 'MCP servers', selected: true }).waitFor();
-    await page.keyboard.press('Escape');
+    await page.locator('.settings-screen').getByRole('heading', { name: 'Connectors', exact: true }).waitFor();
+    await page.goBack();
+    await page.locator('.chat-pane').waitFor();
   });
   await check('Home and Chats on the rail', async () => {
     const side = page.locator('[data-sidebar="sidebar"]');

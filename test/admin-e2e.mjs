@@ -34,7 +34,7 @@ const tab = (name) => row(boss, name);
 await check('alone: no Admin group, and nothing about teams', async () => {
   await gear.click();
   await tab('People').waitFor();
-  assert.equal(await tab('Teams').count(), 0);
+  await tab('Teams').waitFor({ state: 'detached' }); // gone once the page has heard who this is
   assert.equal(await group('Admin').count(), 0);
 });
 
