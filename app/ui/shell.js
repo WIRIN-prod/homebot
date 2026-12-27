@@ -45,7 +45,8 @@ import ProjectsTab from './phone/projects-tab';
 import ProjectScreen from './phone/project-screen';
 import { markSeen } from '../../lib/seen';
 import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from '../../lib/chat';
-import { mayLeave, unsavedAt } from '../../lib/unsaved';
+import { isUnsaved, mayLeave } from '../../lib/unsaved';
+import { Sure } from './confirm';
 import { useSpace } from './space-switch';
 import { inSpace } from '../../lib/space';
 
@@ -91,6 +92,9 @@ function settle() {
   if (toUrl(route) !== toUrl(parseRoute())) history.replaceState(history.state, '', toUrl(route));
   return route;
 }
+// Homebot's own history entries are numbered (hbi), so a Back pressed over unsaved text can be stepped back to where it was
+let entryAt = 0;
+const entry = (step = 0) => { entryAt = (history.state?.hbi || 0) + step; return { hb: 1, hbi: entryAt }; }; // hb: an entry made here, not a cold load
 const readTalks = () => { try { return JSON.parse(localStorage.getItem('homebot-talks')) || []; } catch { return []; } };
 function useNarrow() {
   const [narrow, setNarrow] = useState(false);
@@ -139,8 +143,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const { admin } = areas(Object.keys(ADMIN), useMe()); // the Admin screens this person has, if any
 
   // changes keeps what it does not name, so an open terminal stays while you move around the library, and the reverse
-  const navigate = useCallback((changes, { replace = false } = {}) => {
-    if (!mayLeave()) return;
+  const navigate = useCallback((changes, { replace = false, stay } = {}) => mayLeave(() => {
     let next = { ...readRoute(), ...changes };
     // a terminal, a session's chat, a past chat and a new one share one place
     for (const key of PANES) if (changes[key]) for (const other of PANES) if (other !== key) next[other] = '';
@@ -152,10 +155,10 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     next = fitRoute(next, matchMedia(NARROW).matches);
     // a tap right after a swipe, before the pager settles (120ms): write the tab in view first, so Back lands on it
     const shown = !replace && !('tab' in changes) ? tabInView() : null;
-    if (shown !== null && shown !== readRoute().tab) { history.replaceState({ ...history.state, hb: 1 }, '', toUrl({ ...readRoute(), tab: shown })); next.tab = shown; }
-    history[replace ? 'replaceState' : 'pushState']({ hb: 1 }, '', toUrl(next)); // hb: an entry made here, not a cold load
+    if (shown !== null && shown !== readRoute().tab) { history.replaceState({ ...history.state, ...entry() }, '', toUrl({ ...readRoute(), tab: shown })); next.tab = shown; }
+    history[replace ? 'replaceState' : 'pushState'](entry(replace ? 0 : 1), '', toUrl(next));
     setRoute(next); setMoves((n) => n + 1);
-  }, []);
+  }, stay), []);
   // already looking at it: no extra Back step. Under the files it is not being looked at.
   const show = useCallback((key, value) => {
     const now = readRoute();
@@ -167,7 +170,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const openApp = useCallback((id) => show('app', id), [show]);
   const openPast = useCallback((id) => show('chat', id), [show]);
   const openTicket = useCallback((id) => navigate(matchMedia(NARROW).matches ? { ...HOME, tab: 'board', ticket: id } : { app: TASKS, ticket: id }), [navigate]);
-  const openAgent = useCallback((a) => { if (a.url) { if (!mayLeave()) return; history.pushState({ hb: 1 }, '', a.url); setRoute(settle()); return setMoves((n) => n + 1); } if (/^[tp]_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
+  const openAgent = useCallback((a) => { if (a.url) return mayLeave(() => { history.pushState(entry(1), '', a.url); setRoute(settle()); setMoves((n) => n + 1); }); if (/^[tp]_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
   const openSearch = () => setSearchOpen(true);
   const newChat = useCallback((where) => show('new', where || '1'), [show]);
   const customize = useCallback((tab) => setCustomizing(tab || 'mcp'), []);
@@ -181,14 +184,19 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     const first = settle();
     if (matchMedia(NARROW).matches && isPushed(first) && !history.state?.hb) {
       // Next's own state is kept, or Next reloads the page on Back to these entries
-      history.replaceState({ ...history.state, hb: 1 }, '', toUrl({ ...HOME, tab: phoneTab(first) === 'projects' ? '' : phoneTab(first) }));
-      history.pushState({ ...history.state, hb: 1 }, '', toUrl(first));
+      history.replaceState({ ...history.state, ...entry() }, '', toUrl({ ...HOME, tab: phoneTab(first) === 'projects' ? '' : phoneTab(first) }));
+      history.pushState({ ...history.state, ...entry(1) }, '', toUrl(first));
     }
     setRoute(first);
     try { native()?.setVolumeScroll(localStorage.getItem('homebot-volume') !== 'off'); } catch {}
+    entryAt = history.state?.hbi || 0;
+    let returned = null; // what to do once the step back to the unsaved text has landed
     const onPop = () => {
-      const at = unsavedAt(); // Back already happened: declined, the screen is put back
-      if (!mayLeave()) return history.pushState({ ...history.state, hb: 1 }, '', at);
+      if (returned) { const then = returned; returned = null; return then(); }
+      const to = history.state?.hbi || 0;
+      // Back (or Forward) already happened: return, ask, and go again only on "Leave"
+      if (isUnsaved()) { const step = entryAt - to || 1; returned = () => mayLeave(() => history.go(-step)); return history.go(step); }
+      entryAt = to;
       setRoute({ ...settle(), back: true }); // back: the phone slides the screen out
     };
     const size = matchMedia(NARROW);
@@ -617,6 +625,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     </CommandDialog>
     {customizing && <Customize open tab={customizing} onClose={() => setCustomizing('')}/>}
     <ReadsNotice/>
+    <Sure/>
     <ChatDialog dialog={chatDialog} projects={projects} onDone={(result)=>{
       setChatDialog(null); if(!result)return; workspace.refresh();
       if(result.closed&&result.closed===sid)navigate({s:''},{replace:true});

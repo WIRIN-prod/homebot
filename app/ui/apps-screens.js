@@ -1,6 +1,7 @@
 'use client';
 
 // Apps: small web apps the agents write. The list sits beside the chats; an app opens in the main pane.
+import { sure } from './confirm';
 import { appOutput } from '../../lib/app-state';
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ExternalLink, LayoutDashboard, MessageCircle, MoreHorizontal, Play, Trash2, Workflow } from 'lucide-react';
@@ -216,7 +217,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost"/>} aria-label="More"><MoreHorizontal/></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48"><DropdownMenuGroup>
-          <DropdownMenuItem variant="destructive" onClick={() => { if (confirm(`Delete ${app.name}? Its code${old ? '' : ' and data are'}${old ? ' is' : ''} moved aside, not erased.`)) act('del', async () => { await agentApi(`apps/${id}/delete`, {}); onClose(); }); }}><Trash2/>Delete app</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" onClick={() => sure({ title: `Delete ${app.name}?`, text: `Its code${old ? ' is' : ' and data are'} moved aside, not erased.`, action: 'Delete app', run: () => act('del', async () => { await agentApi(`apps/${id}/delete`, {}); onClose(); }) })}><Trash2/>Delete app</DropdownMenuItem>
         </DropdownMenuGroup></DropdownMenuContent>
       </DropdownMenu>
     </header>

@@ -901,8 +901,8 @@ await check('a pipeline is made, reordered by keyboard, saved, run by hand and k
   await deploys.getByText('This restarts Homebot').click();
   assert.equal(await page.getByRole('button', { name: 'Run now' }).isDisabled(), true, 'only what is saved runs');
   // leaving asks first; saying no keeps the steps
-  page.once('dialog', (d) => d.dismiss());
   await page.getByRole('button', { name: 'Workflows' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Stay' }).click();
   assert.equal(await deploys.getByLabel('Name').inputValue(), 'Ship');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText('Saved.', { exact: true }).waitFor();

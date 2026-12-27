@@ -2,6 +2,7 @@
 
 // The forms of one app (schedule, webhook, settings, secrets, access), used by its Settings tab and by the canvas's panel.
 // act(name, fn) runs a change, then reloads and shows what went wrong.
+import { sure } from './confirm';
 import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -44,7 +45,7 @@ export function Webhook({ app, busy, act }) {
     <p className="text-sm text-muted-foreground">Another program or device can start this app by sending a POST to its address. Anyone who has the address can start it, so keep it private.</p>
     {app.hook && <div className="flex flex-wrap gap-2"><Input readOnly aria-label="Webhook address" className="min-w-48 flex-1 font-mono text-xs" value={url} onFocus={(e) => e.target.select()}/>
       <Button variant="outline" onClick={() => navigator.clipboard?.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>{copied ? 'Copied' : 'Copy'}</Button>
-      <Button variant="outline" disabled={busy === 'hook'} onClick={() => { if (confirm('Make a new address? The old one stops working at once.')) act('hook', () => agentApi(`apps/${app.id}/hook`, { on: true })); }}>New address</Button></div>}</section>;
+      <Button variant="outline" disabled={busy === 'hook'} onClick={() => sure({ title: 'Make a new address?', text: 'The old one stops working at once.', action: 'Make new address', run: () => act('hook', () => agentApi(`apps/${app.id}/hook`, { on: true })) })}>New address</Button></div>}</section>;
 }
 
 // the type of a saved value, where the code's own is not at hand

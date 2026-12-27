@@ -23,7 +23,7 @@ for round in $(seq "${1:-2}"); do
   run unit-agents 1200 test/agent-tests.sh
   run unit-tmuxlab 600 npm test --prefix tmuxlab
   # the browser suites, each on an empty database
-  for suite in home nav chat quick workbench panel graph ui-elements look motion app apps canvas new-app board together admin costs html opencode-screens opencode-editor e2e phone opencode; do
+  for suite in home nav leave chat quick workbench panel graph ui-elements look motion app apps canvas new-app board together admin costs html opencode-screens opencode-editor e2e phone opencode; do
     name=$suite-e2e; [ "$suite" = e2e ] && name=e2e
     test/stage.sh fresh > "$LOGS/$round-fresh.log" 2>&1 || { echo "FAILED  $round-fresh before $name"; failed="$failed $round-fresh"; continue; }
     run "$name" 900 node "test/$name.mjs"

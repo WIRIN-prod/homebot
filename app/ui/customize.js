@@ -3,7 +3,6 @@
 // What the agents are set up with: MCP servers, skills and plugins, changed through `claude` and `codex`, and OpenCode's providers and settings.
 import { useCallback, useEffect, useState } from 'react';
 import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -15,7 +14,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Muted, Problem, Row, Rows, useLast } from './forms';
+import { Muted, Problem, Row, Rows } from './forms';
 import OpencodeSettings from './opencode-settings';
 import People from './people';
 import Teams from './teams';
@@ -30,6 +29,8 @@ import Costs from './costs';
 import SharedDefaults from './shared-defaults';
 import SpaceSwitch, { useSpace } from './space-switch';
 import { mayLeave } from '../../lib/unsaved';
+import { chooseSpace } from '../../lib/space';
+import { Confirm } from './confirm';
 import Providers from './providers';
 import SignIn from './signin';
 import { agentApi, pairs, PROVIDERS, shortened, splitCommand } from '../../lib/chat';
@@ -52,17 +53,6 @@ function useSettings(path) {
     finally { setBusy(''); }
   };
   return { data, error, busy, act };
-}
-
-// ask: { title, text, action, run } or null
-function Confirm({ ask, onClose }) {
-  const shown = useLast(ask);
-  return <AlertDialog open={!!ask} onOpenChange={(next) => !next && onClose()}>
-    <AlertDialogContent>
-      <AlertDialogHeader><AlertDialogTitle>{shown?.title}</AlertDialogTitle><AlertDialogDescription>{shown?.text}</AlertDialogDescription></AlertDialogHeader>
-      <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => { shown.run(); onClose(); }}>{shown?.action}</AlertDialogAction></AlertDialogFooter>
-    </AlertDialogContent>
-  </AlertDialog>;
 }
 
 const where = (server) => (server.scope === 'user' ? 'all projects' : `${shortened(server.cwd, '')}${server.scope === 'project' ? ' · .mcp.json' : ''}`);
@@ -274,8 +264,8 @@ export function CustomizeTabs({ tab = 'mcp', only: given }) {
   const [ask, setAsk] = useState(null);
   const [open, setOpen] = useState(only.includes(tab) ? tab : only[0]);
   return <>
-    {PER_SPACE.includes(open) && <SpaceSwitch className="mb-2 self-start" onChange={() => mayLeave()}/>}
-    <Tabs value={open} onValueChange={(next) => mayLeave() && setOpen(next)} className="min-h-0 flex-1">
+    {PER_SPACE.includes(open) && <SpaceSwitch className="mb-2 self-start" onChange={(next) => { mayLeave(() => chooseSpace(next)); return false; }}/>}
+    <Tabs value={open} onValueChange={(next) => mayLeave(() => setOpen(next))} className="min-h-0 flex-1">
       {only.length > 1 && <TabsList className="max-w-full justify-start overflow-x-auto">{only.map((key) => <TabsTrigger key={key} value={key}>{PANES[key][0]}</TabsTrigger>)}</TabsList>}
       {only.map((key) => <TabsContent key={key} value={key} className="min-h-0 overflow-auto"><Pane tab={key} onAsk={setAsk}/></TabsContent>)}
     </Tabs>
@@ -287,7 +277,7 @@ export function CustomizeTabs({ tab = 'mcp', only: given }) {
 export default function Customize({ open, onClose, tab = 'mcp' }) {
   const { admin } = useAreas();
   const inAdmin = admin.includes(tab);
-  return <Dialog open={open} onOpenChange={(next) => !next && mayLeave() && onClose()}>
+  return <Dialog open={open} onOpenChange={(next) => !next && mayLeave(onClose)}>
     <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-3xl">
       <DialogHeader><DialogTitle>{inAdmin ? 'Admin' : 'Customize'}</DialogTitle><DialogDescription>{inAdmin ? 'People, teams and how this Homebot is run.' : 'What the agents on this server can use, and how people sign in.'}</DialogDescription></DialogHeader>
       {inAdmin && <Costs/>}

@@ -611,9 +611,9 @@ export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSessio
   const [screen, setScreen] = useState('board'); // board | new | workflows | pipelines | settings
   const run = ticket.startsWith('p_') ? ticket : ''; // a notice about a run no ticket started
   const view = run ? 'pipelines' : ticket ? 'ticket' : screen;
-  useEffect(() => { if (newTicket) { if (mayLeave()) setScreen('new'); onNewTicket?.(); } }, [newTicket, onNewTicket]); // the palette's New ticket
-  const setView = (v) => { if (!mayLeave()) return; setScreen(v); if (ticket) onTicket(''); }; // a pipeline's unsaved steps ask first
-  const openTicket = (id) => { setScreen('board'); onTicket(id); };
+  useEffect(() => { if (newTicket) { mayLeave(() => setScreen('new')); onNewTicket?.(); } }, [newTicket, onNewTicket]); // the palette's New ticket
+  const setView = (v) => mayLeave(() => { setScreen(v); if (ticket) onTicket(''); }); // a pipeline's unsaved steps ask first
+  const openTicket = (id) => mayLeave(() => { setScreen('board'); onTicket(id); });
   const [project, setProject] = useState('');
   const [query, setQuery] = useState('');
   const [problem, setProblem] = useState('');

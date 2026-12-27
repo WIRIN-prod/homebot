@@ -93,18 +93,16 @@ async function run(size, page, enter, leave, gone) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'nothing sticks out sideways');
   });
   await check(`${size}: leaving with unsaved text asks first`, async () => {
-    let asked = 0, answer = false;
-    page.on('dialog', (d) => { asked++; answer ? d.accept() : d.dismiss(); });
+    const ask = page.getByRole('alertdialog', { name: 'Leave without saving?' });
+    const answer = async (name) => { await ask.getByRole('button', { name }).click(); await ask.waitFor({ state: 'detached' }); };
     await page.getByRole('button', { name: 'Forms', exact: true }).click();
-    assert.equal(asked, 1);
+    await answer('Stay');
     await leave();
-    await until(() => asked === 2);
-    await page.waitForTimeout(300);
+    await answer('Stay');
     assert.match(await text.inputValue(), /"snapshots": true/, 'declined: still here with the text');
-    answer = true;
     await leave();
+    await answer('Leave without saving');
     await gone();
-    assert.equal(asked, 3);
   });
 }
 

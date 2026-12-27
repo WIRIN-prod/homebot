@@ -48,7 +48,12 @@ export default function PhoneShell({ route, navigate, tabs, screen, screenKey })
   const tab = phoneTab(route);
   const pushed = !!screen;
   // a tab change replaces the entry, so Back never walks through tabs
-  const go = useCallback((to) => { if (to && to !== phoneTab(route)) navigate({ tab: to === 'projects' ? '' : to }, { replace: true }); }, [route, navigate]);
+  // stay: a swipe already moved the pager; declining to leave unsaved text puts it back
+  const go = useCallback((to) => {
+    if (!to || to === phoneTab(route)) return;
+    const stay = () => { const box = document.querySelector('.phone-pager'); box.scrollTo({ left: TABS.indexOf(phoneTab(route)) * box.clientWidth }); };
+    navigate({ tab: to === 'projects' ? '' : to }, { replace: true, stay });
+  }, [route, navigate]);
   return <div className="phone relative flex h-dvh w-full flex-col overflow-hidden bg-background">
     <Pager pages={TABS.map((id) => ({ id, label: LABEL[id], node: tabs[id] }))} active={tab} onSettle={go} locked={pushed}/>
     <nav aria-label="Tabs" className={`grid h-[calc(64px+env(safe-area-inset-bottom))] shrink-0 grid-cols-5 gap-1 border-t bg-sidebar px-2 pt-1.5 pb-[env(safe-area-inset-bottom)] ${pushed ? 'invisible' : ''}`}>

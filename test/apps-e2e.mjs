@@ -289,8 +289,8 @@ await check('pausing shows as paused; the Versions tab shows the program; deleti
   await version.getByText('Created').waitFor();
   await page.locator('.app-code').getByText('def run').first().waitFor();
   await page.getByRole('button', { name: 'More' }).click();
-  page.once('dialog', (d) => d.accept());
   await page.getByRole('menuitem', { name: 'Delete app' }).click();
+  await page.getByRole('alertdialog', { name: 'Delete Morning weather?' }).getByRole('button', { name: 'Delete app' }).click();
   await page.locator('.app-row', { hasText: 'Morning weather' }).waitFor({ state: 'detached' });
 });
 await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/apps.png` });

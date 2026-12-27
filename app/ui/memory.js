@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { agentApi } from '../../lib/chat';
+import { sure } from './confirm';
+import { mayLeave, unsaved } from '../../lib/unsaved';
 import { Problem } from './forms';
 import { Preview } from './files';
 
@@ -26,6 +28,14 @@ export default function MemoryPane({ cwd, nav }) {
     setData(null); setError(''); setOpen(null); setDraft(null); setFresh(null);
     agentApi(`memory?cwd=${encodeURIComponent(cwd)}`).then(setData, (e) => setError(e.message));
   }, [cwd]);
+  const dirty = draft != null && draft !== (open.text ?? open.body);
+  useEffect(() => {
+    if (!dirty) return;
+    unsaved(true);
+    const warn = (e) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => { window.removeEventListener('beforeunload', warn); unsaved(false); };
+  }, [dirty, draft]);
   const theme = typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 
   const write = async (target, body, remove = false) => {
@@ -39,15 +49,15 @@ export default function MemoryPane({ cwd, nav }) {
     const m = open.target.file ? d.memories.find((x) => x.file === open.target.file) : d.instructions.find((x) => x.id === open.target.rule);
     setOpen({ ...open, body: m?.body ?? draft, ...(open.target.file ? { text: m?.text ?? draft } : {}), exists: true }); setDraft(null);
   };
-  const remove = async () => { if (confirm(`Remove ${open.title}?`) && await write(open.target, '', true)) { setOpen(null); setDraft(null); } };
-  const create = async () => {
+  const remove = () => sure({ title: `Remove ${open.title}?`, text: 'The file is deleted, and agents no longer read it.', action: 'Remove', run: async () => { if (await write(open.target, '', true)) { setOpen(null); setDraft(null); } } });
+  const create = () => mayLeave(async () => {
     const name = fresh.name.trim().replace(/\.md$/, '') + '.md';
     const target = fresh.kind === 'memory' ? { file: name } : { rule: `rule:${fresh.kind}:${name}` };
     const body = fresh.kind === 'memory' ? TEMPLATE : '';
     if (await write(target, body)) { setFresh(null); setOpen({ key: fresh.kind + name, title: name, body, target, removable: true, exists: true }); setDraft(body); }
-  };
+  });
 
-  const row = (key, name, note, item) => <button key={key} type="button" aria-pressed={open?.key === key} onClick={() => { setOpen({ key, title: name, ...item }); setDraft(null); }}
+  const row = (key, name, note, item) => <button key={key} type="button" aria-pressed={open?.key === key} onClick={() => mayLeave(() => { setOpen({ key, title: name, ...item }); setDraft(null); })}
     className={`flex min-h-[var(--row)] w-full items-baseline gap-2 rounded-lg px-3 py-1.5 text-left transition-colors hover:bg-accent ${open?.key === key ? 'bg-accent' : ''}`}>
     <span className="shrink-0 font-medium">{name}</span><span className="min-w-0 truncate text-muted-foreground">{note}</span></button>;
   const heading = (label, action) => <div className="flex items-center px-3 pb-1 pt-2"><h3 className="flex-1 text-xs font-medium text-muted-foreground">{label}</h3>{action}</div>;
