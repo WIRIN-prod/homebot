@@ -9,10 +9,14 @@ const BASE = process.env.BASE || 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
 const REPO = `${STAGE}/docs/graph-repo`;
 const SHOTS = process.env.SHOTS || STAGE;
-rmSync(REPO, { recursive: true, force: true });
+// a run fetches main first, so the project is a clone
+const clean = () => { for (const dir of [REPO, `${REPO}.git`, `${REPO}-worktrees`]) rmSync(dir, { recursive: true, force: true }); };
+clean();
 mkdirSync(REPO, { recursive: true });
 writeFileSync(`${REPO}/README.md`, '# Graph repo\n');
 for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'start']]) execFileSync('git', args, { cwd: REPO });
+execFileSync('git', ['clone', '-q', '--bare', REPO, `${REPO}.git`]);
+execFileSync('git', ['remote', 'add', 'origin', `${REPO}.git`], { cwd: REPO });
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
 const errors = [], failed = [];
@@ -100,7 +104,7 @@ await check('the height is changed with the keys and the mouse, and kept after a
   assert.equal(await high(), start + 140);
   await handle.focus();
   await page.keyboard.press('Home');
-  assert.equal(await high(), 200);
+  assert.equal(await high(), 120);
 });
 
 await check('full view opens and closes by keyboard, and opening a node there closes it first', async () => {
@@ -157,7 +161,7 @@ await check('phone: the graph stays under 60% of the screen, and one finger scro
 
 await post(`/agents/api/pipelines/${run.id}/stop`, {});
 await post('/agents/api/pipelines', { project: 'graph', steps: [] });
-rmSync(REPO, { recursive: true, force: true });
+clean();
 await browser.close();
 if (errors.length) console.log('page errors:', errors);
 assert.deepEqual([failed, errors], [[], []]);

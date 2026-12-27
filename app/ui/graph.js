@@ -14,7 +14,7 @@ function useMedia(query) {
 export const usePhone = () => useMedia('(max-width: 999px)'); // as the shell has it (./shell.js)
 
 // a mouse always drags the graph; a finger scrolls the page until you zoom in, unless there is no page behind it (full view)
-export const usePan = (zoomed, full) => useMedia('(pointer: fine)') || zoomed || full;
+export const usePan = (zoomed, full = false) => useMedia('(pointer: fine)') || zoomed || full; // a boolean: React Flow takes undefined as yes
 export const graphRules = (pan) => ({ zoomOnScroll: true, preventScrolling: true, zoomOnDoubleClick: false, panOnDrag: pan });
 // .still: the finger is the page's (globals.css); .graph-pan: it is the graph's, so the phone's pager holds (./phone/pager.js)
 export const graphClass = (pan) => (pan ? 'graph-pan' : 'still');
@@ -35,7 +35,7 @@ export function FullView({ open, onClose, label, children }) {
   </Dialog>;
 }
 
-export const LEAST = 200, MOST = 900;
+export const LEAST = 120, MOST = 900; // a graph of one row is about 130
 const KEY = 'homebot-graph-height';
 const within = (h) => Math.round(Math.min(MOST, Math.max(LEAST, h)));
 
