@@ -6,6 +6,7 @@
 #   | whole (one app's whole life with real containers, in a browser; needs `up` first)
 #   | company (one company from its first account to a removal: real workspaces, a stand-in model; needs `up` first)
 #   | upgrade (a one-person Homebot made by main, upgraded, compared, taken back; needs `up` first)
+#   | upgrade-move (`upgrade.js move` for real, as throwaway systemd units: failures, a kill, a move, and back; needs `up` first)
 #   | boundaries (every route tried through Caddy signed out, as a viewer and from another site; needs `up` first)
 #   | costs: node test/costs-e2e.mjs (the cost screens with known figures; needs `up` first)
 #   | workspaces (real workspace containers: the image, the fence, the limits, sleep and wake)
@@ -129,8 +130,8 @@ empty() {
   tmux -L tlstage kill-server 2>/dev/null || true
 }
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
-case "${1:-}" in up|down|fresh|company|upgrade|apps|gate|move|whole|boundaries|workspaces|agents-real|engine-stop|engine-start) not_taken ;; esac
-case "${1:-}" in apps|move|whole|company|upgrade) no_apps ;; esac
+case "${1:-}" in up|down|fresh|company|upgrade|upgrade-move|apps|gate|move|whole|boundaries|workspaces|agents-real|engine-stop|engine-start) not_taken ;; esac
+case "${1:-}" in apps|move|whole|company|upgrade|upgrade-move) no_apps ;; esac
 case "${1:-}" in
   up)
     claim
@@ -177,6 +178,12 @@ AGENT
     manager_stop; sleep 1
     workspaces_down && apps_down || ok=1
     empty; agents_start; exit $ok ;;
+  upgrade-move) # commit first: it runs a clone of HEAD. Leaves a fresh stage
+    empty; workspaces_down; manager_start
+    ok=0; node test/move-e2e.mjs || ok=1
+    manager_stop; sleep 1
+    workspaces_down && apps_down || ok=1
+    empty; agents_start; exit $ok ;;
   agents) agents_start ;; # the stand-ins again, after test/opencode-e2e.mjs had the port
   agents-stop) agents_stop ;;
   engine-stop) engine_stop ;;
@@ -189,5 +196,5 @@ AGENT
   agents-real) alone test/workspace-agents-real.mjs ;;
   whole) # its own agent service, on the stage's port, with the real app platform
     agents_stop; node test/whole-real.mjs || { agents_start; exit 1; }; agents_start ;;
-  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|fresh|company|upgrade|apps|gate|move|whole|boundaries|workspaces|agents-real" >&2; exit 2 ;;
+  *) echo "usage: $0 up|down|agents|agents-stop|engine-stop|engine-start|fresh|company|upgrade|upgrade-move|apps|gate|move|whole|boundaries|workspaces|agents-real" >&2; exit 2 ;;
 esac

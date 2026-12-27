@@ -11,7 +11,7 @@ import { createDb, migrate } from '../db.js';
 import { hostWorkspace } from '../host-workspace.js';
 import { moveIn } from '../mover.js';
 import { createStore } from '../store.js';
-import { back, backup, check, HOME, mapped, plan, rewrite, run, slug, target, unmapped } from '../upgrade.js';
+import { back, backup, check, envLine, HOME, mapped, moveJob, plan, preflight, rewrite, run, slug, target, unmapped } from '../upgrade.js';
 import { fresh, run as sql, setup, url } from './two-orgs.js';
 
 const tmp = (t, name) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), name)); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -159,6 +159,138 @@ test('a made-up one-person Homebot upgrades, goes back and upgrades again, also 
   const [aside] = fs.readdirSync(ws).filter((n) => n.startsWith('before-'));
   assert.equal(readFile(path.join(ws, aside, 'app/made-in-the-workspace')), 'kept', 'what the workspace had is set aside');
   assert.equal((await q('select host_workspace from orgs'))[0].host_workspace, false);
+});
+
+test('one setting is changed in agents.env, and nothing else, not even the file’s mode', (t) => {
+  const file = path.join(tmp(t, 'up-env-'), 'agents.env');
+  const was = '# mine\nAGENTS_KEY=k\n#HOMEBOT_SERVER_PIPELINE=no\nDATABASE_URL="x y"\n';
+  fs.writeFileSync(file, was);
+  fs.chmodSync(file, 0o640);
+  assert.equal(envLine(file, 'HOMEBOT_SERVER_PIPELINE=app'), null);
+  assert.equal(readFile(file), `${was}HOMEBOT_SERVER_PIPELINE=app\n`);
+  assert.equal(envLine(file), 'HOMEBOT_SERVER_PIPELINE=app', 'with no line it only reads');
+  envLine(file, 'HOMEBOT_SERVER_PIPELINE=other');
+  assert.equal(readFile(file), `${was}HOMEBOT_SERVER_PIPELINE=other\n`);
+  envLine(file, null);
+  assert.equal(readFile(file), was);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o640);
+});
+
+// a one-person Homebot whose project `app` is the folder the service runs from, and stand-ins for systemd and Docker
+async function movable(t) {
+  const m = madeUp(t), ws = tmp(t, 'up-ws-');
+  const { at, drop } = await fresh();
+  t.after(drop);
+  const db = createDb(at);
+  await db.ready();
+  await db.query('select * from homebot_first_admin($1, $2, $3)', ['o@example.test', 'O', 'x']);
+  write(path.join(m.state, 'workspace.json'), JSON.stringify({ projects: [{ id: 'app', label: 'App', cwd: m.app }], sessions: [], schedules: [] }));
+  write(path.join(m.state, 'tasks.json'), JSON.stringify({ tasks: [], workflows: [], board: {}, next: 1 }));
+  await moveIn(db, m.state);
+  await db.close();
+  await sql(at, 'update orgs set host_workspace = true');
+  const envFile = path.join(m.state, 'agents.env'), envWas = 'AGENTS_KEY=k\n';
+  write(envFile, envWas);
+  fs.chmodSync(envFile, 0o600);
+
+  const exec = (args) => spawn(args[0], args.slice(1), { stdio: ['pipe', 'pipe', 'pipe'] });
+  const said = [];
+  const world = { active: true, env: '', failSend: false, sick: false, working: [] };
+  const o = {
+    url: at, home: m.home, state: m.state, repo: m.app, docker: ws, port: 1, key: 'k', envFile, every: 1, patience: 20,
+    log: (line) => said.push(line), backup: async (dir) => write(path.join(dir, 'stand-in'), ''),
+    workspace: async () => {
+      const files = target(exec, ws);
+      return { files: { ...files, send: (...a) => { if (world.failSend) throw new Error('the power went'); return files.send(...a); } }, done() {} };
+    },
+    runtime: 'runsc', runtimes: () => ['runc', 'runsc'], lingers: () => true,
+    busy: async () => world.working.splice(0, 1),
+    healthy: async () => world.active && !(world.sick && world.env), // sick: once it runs with the setting
+    service: {
+      dir: () => path.join(m.app, 'agents'),
+      stop: () => { world.active = false; },
+      start: () => { world.active = true; world.env = /^HOMEBOT_SERVER_PIPELINE=(.*)$/m.exec(readFile(envFile))?.[1] || ''; },
+      env: () => world.env,
+    },
+  };
+  const host = async () => (await sql(at, 'select host_workspace from orgs'))[0].host_workspace;
+  const cwd = async () => (await sql(at, 'select body from projects'))[0].body.cwd;
+  return { m, o, said, world, envFile, envWas, host, cwd, at, result: () => said.filter((l) => l.startsWith('RESULT:')) };
+}
+
+test('move checks first, and says everything that is in the way without changing anything', { skip: !url }, async (t) => {
+  const s = await movable(t);
+  const found = await preflight(s.o);
+  assert.equal(found.project, 'app');
+  await assert.rejects(preflight({ ...s.o, runtimes: () => ['runc'] }), /no runtime called runsc/);
+  await preflight({ ...s.o, runtime: 'runc', runtimes: () => ['runc'] }); // on purpose
+  await assert.rejects(preflight({ ...s.o, healthy: async () => false }), /not healthy/);
+  await assert.rejects(preflight({ ...s.o, lingers: () => false }), /enable-linger/);
+  await assert.rejects(preflight({ ...s.o, repo: s.m.outside }), /homebot-agents runs from/);
+  await assert.rejects(preflight({ ...s.o, service: { ...s.o.service, dir: () => path.join(s.m.outside, 'agents') }, repo: s.m.outside }), /No project of yours has the folder/);
+  await sql(s.at, "insert into pipeline_runs (org_id, id, user_id, body) select org_id, 'r1', user_id, '{\"state\":\"waiting\"}' from memberships limit 1");
+  assert.equal(await moveJob(s.o), false);
+  assert.match(s.result()[0], /^RESULT: nothing was changed\. .*pipeline run/);
+  assert.equal(await s.host(), true);
+  assert.equal(readFile(s.envFile), s.envWas);
+  assert.equal(s.world.active, true);
+});
+
+test('move waits for working chats, switches, names the pipeline’s project, and back takes it out again', { skip: !url }, async (t) => {
+  const s = await movable(t);
+  s.world.working = ['a long answer'];
+  assert.equal(await moveJob(s.o), true, s.said.join('\n'));
+  assert.match(s.said.join('\n'), /Waiting for working chats to finish: a long answer/);
+  assert.deepEqual(s.result().length, 1);
+  assert.match(s.result()[0], /^RESULT: moved/);
+  assert.equal(await s.host(), false);
+  assert.equal(readFile(s.envFile), `${s.envWas}HOMEBOT_SERVER_PIPELINE=app\n`);
+  assert.equal(s.world.env, 'app');
+  assert.equal(await moveJob(s.o), true);
+  assert.match(s.result()[1], /already off: nothing to move/);
+
+  s.o.service.stop();
+  await back(s.o);
+  assert.equal(await s.host(), true);
+  assert.equal(await s.cwd(), s.m.app);
+  assert.equal(readFile(s.envFile), s.envWas);
+});
+
+for (const [when, fault] of [['during the copy', 'failSend'], ['at the check after the start', 'sick']]) {
+  test(`a move that fails ${when} goes back by itself, and works when run again`, { skip: !url }, async (t) => {
+    const s = await movable(t);
+    s.world[fault] = true;
+    assert.equal(await moveJob(s.o), false);
+    assert.match(s.result()[0], /^RESULT: the move failed, and Homebot is back as it was\. /, s.said.join('\n'));
+    assert.equal(await s.host(), true);
+    assert.equal(await s.cwd(), s.m.app);
+    assert.equal(readFile(s.envFile), s.envWas);
+    assert.equal(s.world.active, true);
+
+    s.world[fault] = false;
+    assert.equal(await moveJob(s.o), true, s.said.join('\n'));
+    assert.equal(await s.host(), false);
+  });
+}
+
+test('a move cut off after the switch is finished by running it again', { skip: !url }, async (t) => {
+  const s = await movable(t);
+  const { start } = s.o.service;
+  let reached;
+  const cut = new Promise((ok) => { reached = ok; });
+  // the job stops dead where it stands: no way back is taken
+  s.o.service.start = () => { reached(); return new Promise(() => {}); };
+  moveJob(s.o);
+  await cut;
+  assert.equal(await s.host(), false);
+  assert.equal(s.world.active, false);
+  s.o.service.start = start;
+  assert.equal(await moveJob(s.o), true, s.said.join('\n'));
+  assert.equal(s.world.env, 'app');
+  s.o.service.stop();
+  await back(s.o);
+  assert.equal(await s.host(), true);
+  assert.equal(readFile(s.envFile), s.envWas);
 });
 
 test('the host workspace is kept only for an upgraded one-person install, and is said once', { skip: !url }, async (t) => {

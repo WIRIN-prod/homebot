@@ -1,5 +1,7 @@
-// Moves a one-person Homebot out of the host workspace into its owner's own workspace, and back. Stop the agent
-// service first (the workspace manager keeps running). On the server, from the repository:
+// Moves a one-person Homebot out of the host workspace into its owner's own workspace, and back. On the server, from
+// the folder the services run from, with the workspace manager running:
+//   node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js move    all of it, as its own systemd job
+// The steps on their own want the agent service stopped:
 //   node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js        what it would do; changes nothing
 //   … agents/upgrade.js run      back up, copy, check, and switch the host workspace off
 //   … agents/upgrade.js back     switch the host workspace on again
@@ -17,6 +19,7 @@ import { createDb } from './db.js';
 import { managerClient } from './manager-client.js';
 import { moveIn } from './mover.js';
 import { createPlaces } from './places.js';
+import { healthy as waitHealthy, probes, waitQuiet } from './update.js';
 
 export const HOME = '/home/homebot'; // in a workspace
 const UID = '1000';
@@ -221,14 +224,20 @@ const ask = (port, key) => new Promise((resolve) => {
   req.on('error', (e) => resolve(e.code === 'ECONNREFUSED' ? null : { working: [] }));
 });
 
-async function quiet({ port, key }, found) {
-  const service = await ask(port, key);
+function unfinished(found) {
   const tickets = found.rows.tickets.map((r) => r.body).filter((t) => !t.stopped && Object.values(t.steps || {}).some(stepRuns));
   const runs = found.runs.map((r) => r.body).filter((r) => ACTIVE.includes(r.state));
-  const why = [
-    ...(service?.working.length ? [`${service.working.length} chat(s) are working: ${service.working.slice(0, 5).join(', ')}`] : []),
+  return [
     ...tickets.map((t) => `ticket #${t.n} “${t.title}” is running (wait for it, or stop it)`),
     ...(runs.length ? [`${runs.length} pipeline run(s) are not finished (finish or stop them)`] : []),
+  ];
+}
+
+async function quiet({ port, key }, found) {
+  const service = await ask(port, key);
+  const why = [
+    ...(service?.working.length ? [`${service.working.length} chat(s) are working: ${service.working.slice(0, 5).join(', ')}`] : []),
+    ...unfinished(found),
   ];
   if (why.length) throw new Error(`Not now:\n  ${why.join('\n  ')}`);
   if (service) throw new Error('The agent service is running. Nothing is working in it, so stop it (systemctl --user stop homebot-agents), then run this again.');
@@ -236,9 +245,9 @@ async function quiet({ port, key }, found) {
 
 // ---- the three commands ----
 
-const lost = (found, planned) => [
+const lost = (found, planned, server = process.env.HOMEBOT_SERVER_PIPELINE) => [
   ...planned.skipped,
-  ...found.pipelines.filter((p) => !p.body.project || p.body.project !== process.env.HOMEBOT_SERVER_PIPELINE).flatMap((p) => (p.body.steps || []).filter((s) => /\b(docker|systemctl|sudo)\b/.test(s.command || '')).map((s) => `pipeline step “${s.name || s.command}” needs the server itself, which a workspace does not have`)),
+  ...found.pipelines.filter((p) => !p.body.project || p.body.project !== server).flatMap((p) => (p.body.steps || []).filter((s) => /\b(docker|systemctl|sudo)\b/.test(s.command || '')).map((s) => `pipeline step “${s.name || s.command}” needs the server itself, which a workspace does not have`)),
   'node_modules folders (install again in the workspace)',
   'SSH keys, the GitHub CLI sign-in (run gh auth login in a workspace terminal) and programs you installed on the server',
   'hooks and MCP servers that run a program or name a folder that only the server has',
@@ -358,8 +367,8 @@ export async function run(o) {
     keep({ phase: 'done', was, away, backup: dir, home: o.home });
     await record(o, 'host.off', found.owner, `files=${filesOf(planned.items)}`);
     o.log(`Done: ${counted.projects} projects, ${counted.chats} chats, ${counted.tickets} tickets, ${counted.schedules} scheduled messages and ${counted.apps} apps, all still there.`);
-    o.log('Start the agent service again. The originals on the server were left as they were.');
-    for (const line of lost(found, planned)) o.log(`Not carried over: ${line}`);
+    o.log(`${o.project ? '' : 'Start the agent service again. '}The originals on the server were left as they were.`);
+    for (const line of lost(found, planned, o.project)) o.log(`Not carried over: ${line}`);
   } finally { space.done(); }
 }
 
@@ -378,9 +387,10 @@ async function hostCommands(query) {
 
 export async function back(o) {
   const found = await connected(o.url, read);
-  if (found.kept !== false) return o.log('The host workspace is already on: nothing to do.');
+  if (found.kept !== false) { forget(o); return o.log('The host workspace is already on: nothing to do.'); }
   if (found.people > 1) throw new Error('More than one person has an account. Whatever runs on the server can read everything, so remove the others first.');
-  await quiet(o, found);
+  // going back inside `move`: what it stopped itself is picked up again by the next start
+  await quiet(o, o.goingBack ? { rows: { tickets: [] }, runs: [] } : found);
   // what would now run with the owner's rights is listed first
   const commands = await connected(o.url, async (query) => ((await query('select count(*)::int as n from users'))[0].n > 1 ? hostCommands(query) : []));
   if (commands.length && !o.confirmed) {
@@ -410,8 +420,141 @@ export async function back(o) {
   });
   keep({ ...note(), phase: 'back' });
   await record(o, 'host.keep', found.owner, 'the host workspace is on again');
-  o.log('The host workspace is on again: start the agent service. Invitations are refused while it is.');
+  forget(o);
+  o.log(`The host workspace is on again${o.goingBack ? '' : ': start the agent service'}. Invitations are refused while it is.`);
   o.log('What was done in the workspace since the upgrade stays in the workspace, which is kept.');
+}
+
+// ---- the one command: check, then do all of it in a job of its own ----
+
+const SETTING = 'HOMEBOT_SERVER_PIPELINE';
+const SET_LINE = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${SETTING}=.*$`, 'm');
+
+// The setting's line in agents.env, as it was. With `line`, that line takes its place (null: none); nothing else in the
+// file changes, and it keeps its mode
+export function envLine(file, line) {
+  const real = fs.realpathSync(file), text = fs.readFileSync(real, 'utf8');
+  const was = text.match(SET_LINE)?.[0] ?? null;
+  if (line === undefined || line === was) return was;
+  const next = was === null ? `${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`
+    : line === null ? text.replace(new RegExp(`${SET_LINE.source}\\n?`, 'm'), '') : text.replace(SET_LINE, () => line);
+  fs.writeFileSync(`${real}.tmp`, next);
+  fs.chmodSync(`${real}.tmp`, fs.statSync(real).mode & 0o777);
+  fs.renameSync(`${real}.tmp`, real);
+  return was;
+}
+const valueOf = (line) => line?.slice(line.indexOf('=') + 1).trim().replace(/^(["'])(.*)\1$/, '$2') || '';
+
+// what `move` has begun: { ours: the switch is its own, done, line: the setting's line before it, if it changed it }
+const moveFile = (o) => path.join(o.state, 'move.json');
+function moveNote(o) {
+  try { return JSON.parse(fs.readFileSync(moveFile(o), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; return {}; }
+}
+const keepMove = (o, value) => fs.writeFileSync(moveFile(o), JSON.stringify(value), { mode: 0o600 });
+// takes out what `move` put in
+function forget(o) {
+  const note = moveNote(o);
+  if ('line' in note) envLine(o.envFile, note.line);
+  fs.rmSync(moveFile(o), { force: true });
+}
+
+const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+
+// Everything that is in the way, at once. Changes nothing
+export async function preflight(o) {
+  const found = await connected(o.url, read), note = moveNote(o);
+  if (found.kept === false && (!note.ours || note.done)) return { moved: true };
+  // cut off before: the service may be stopped, and is started again at the end
+  const resumed = note.ours && !note.done;
+  const planned = plan({ home: o.home, state: o.state, cwds: found.cwds });
+  const why = unfinished(found);
+  if (real(o.service.dir()) !== real(path.join(o.repo, 'agents'))) why.push(`run this in the folder homebot-agents runs from (${o.service.dir()}), not in ${o.repo}`);
+  if (!o.runtimes().includes(o.runtime)) why.push(`Docker has no runtime called ${o.runtime}. Install gVisor (runsc) as the guide says, or set HOMEBOT_WORKSPACE_RUNTIME=runc in agents.env on purpose`);
+  if (!o.lingers()) why.push('your services stop when you sign out, and the move with them: run loginctl enable-linger');
+  if (found.people > 1) why.push('more than one person has an account, so this is not a one-person Homebot');
+  if (found.kept !== false) {
+    const bytes = sizeOf(planned.items);
+    for (const f of free(o)) if (f.bytes < bytes + GB) why.push(`not enough room on ${f.at}: ${(bytes / GB).toFixed(1)} GB to copy and ${(f.bytes / GB).toFixed(1)} GB free`);
+  }
+  if (!resumed && !await o.healthy()) why.push('Homebot is not healthy now (see Status)');
+
+  // the project whose folder the service runs from: its pipeline stays on the server. (Its folder is a workspace's once switched)
+  let own = found.rows.projects.filter((p) => p.body.cwd && !p.body.team && real(unmapped(p.body.cwd, o.home)) === real(o.repo)).map((p) => p.id);
+  const set = valueOf(envLine(o.envFile));
+  if (own.length > 1) own = own.filter((id) => (set ? id === set : found.pipelines.some((p) => p.body.project === id)));
+  if (set && !own.includes(set)) why.push(`agents.env already has ${SETTING}=${set}, which is not the project of ${o.repo}. Take that line out`);
+  else if (own.length !== 1) why.push(`${own.length ? 'More than one' : 'No'} project of yours has the folder ${o.repo}. Homebot’s pipeline has to belong to exactly one, that is not a team’s`);
+  else if (!/^[\w-]+$/.test(own[0])) why.push(`the project’s id (${own[0]}) cannot be written to agents.env`);
+  if (why.length) throw new Error(`Not now:\n  ${why.join('\n  ')}`);
+  return { found, planned, project: own[0] };
+}
+
+export async function move(o) {
+  const { moved, found, planned, project } = await preflight(o);
+  if (moved) return o.log('The host workspace is already off: nothing to move.');
+  o.log('Will not carry over:');
+  for (const line of lost(found, planned, project)) o.log(`  - ${line}`);
+  const log = o.startJob();
+  o.log(`The move is under way as a job of its own: losing this connection does not stop it.\nFollow it: tail -f ${log}\nIts last line starts with RESULT:. Homebot is away for part of it.`);
+}
+
+const oneLine = (e) => e.message.replace(/\s*\n\s*/g, '; ');
+
+async function arrived(o, had, owner, project) {
+  await waitHealthy(o);
+  const now = await connected(o.url, counts);
+  const fewer = ['projects', 'open_chats', 'chats', 'tickets'].filter((t) => now[t] < had[t]);
+  if (fewer.length) throw new Error(`There are fewer ${fewer.join(', ')} than before.`);
+  const space = await o.workspace(owner);
+  try {
+    if ((await space.files.sh('echo ok')).trim() !== 'ok') throw new Error('A command in the workspace does not answer.');
+  } finally { space.done(); }
+  if (o.service.env(SETTING) !== project) throw new Error(`The agent service did not start with ${SETTING}=${project}, so the pipeline is not on the server.`);
+  o.log(`Checked: ${now.projects} projects, ${now.chats} chats, ${now.tickets} tickets, a command in the workspace, and the pipeline of “${project}” on the server.`);
+}
+
+// the job: true when Homebot is moved. Its last line starts with RESULT:
+export async function moveJob(o) {
+  let ready;
+  try {
+    ready = await preflight(o);
+    if (ready.moved) { o.log('RESULT: the host workspace is already off: nothing to move.'); return true; }
+    await waitQuiet(o);
+    ready = await preflight(o); // what was started while waiting
+  } catch (e) { o.log(`RESULT: nothing was changed. ${oneLine(e)}`); return false; }
+  const { found: { owner }, project } = ready;
+  try {
+    keepMove(o, { ...moveNote(o), ours: true, done: false });
+    o.log('Stopping the agent service …');
+    o.service.stop();
+    const had = await connected(o.url, counts);
+    await run({ ...o, project });
+    const line = envLine(o.envFile);
+    if (valueOf(line) !== project) {
+      const note = moveNote(o);
+      keepMove(o, 'line' in note ? note : { ...note, line }); // noted first, so that it can always be taken out
+      envLine(o.envFile, `${SETTING}=${project}`);
+    }
+    o.log('Starting the agent service …');
+    o.service.start();
+    await arrived(o, had, owner, project);
+    keepMove(o, { ...moveNote(o), done: true });
+    o.log('RESULT: moved. Homebot is in your workspace and its own pipeline stays on the server. In a workspace terminal: gh auth login, then npm ci in your projects; connect your agent accounts under Account.');
+    return true;
+  } catch (e) {
+    o.log(`The move failed: ${e.message}\nGoing back …`);
+    try {
+      o.service.stop();
+      await back({ ...o, confirmed: true, goingBack: true }); // what would run on the server did so until just now
+      o.service.start();
+      await waitHealthy(o);
+      o.log(`RESULT: the move failed, and Homebot is back as it was. ${oneLine(e)}`);
+    } catch (again) {
+      try { o.service.start(); } catch {}
+      o.log(`RESULT: the move failed (${oneLine(e)}) and going back failed too: ${oneLine(again)} Fix that, then: systemctl --user stop homebot-agents; run agents/upgrade.js back; start it again. Backups are in ${path.join(o.state, 'backups')}.`);
+    }
+    return false;
+  }
 }
 
 // ---- on the real server ----
@@ -451,11 +594,39 @@ export function backup({ url, state, repo, env }, dir) {
 export function workspaceOf({ prefix = process.env.HOMEBOT_WORKSPACE_PREFIX || 'homebot-ws', manager = managerClient() } = {}) {
   return async (who, diskGb) => {
     const { id } = createPlaces({ isolated: true, secret: 'upgrade', manager }).of(who);
-    await manager('workspace.make', { id, limits: { diskGb } });
+    if (diskGb) await manager('workspace.make', { id, limits: { diskGb } });
     await manager('workspace.start', { id });
     const awake = setInterval(() => manager('workspace.start', { id }).catch(() => {}), 5 * 60_000);
     const exec = (args) => spawn('docker', ['exec', '-i', '--user', `${UID}:${UID}`, `${prefix}-${id}`, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
     return { files: target(exec, HOME), done: () => clearInterval(awake) };
+  };
+}
+
+// systemd and Docker as `move` uses them. The names are settable, so that a trial cannot stop the live services
+function server(env, state, repo) {
+  const unit = env.HOMEBOT_AGENTS_UNIT || 'homebot-agents', job = env.HOMEBOT_MOVE_UNIT || 'homebot-move';
+  const envFile = path.resolve(env.HOMEBOT_ENV_FILE || path.join(state, 'agents.env'));
+  const out = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+  const show = (property) => out('systemctl', ['--user', 'show', '-p', property, '--value', unit]);
+  return {
+    repo, envFile,
+    runtime: env.HOMEBOT_WORKSPACE_RUNTIME || 'runsc',
+    runtimes: () => out('docker', ['info', '-f', '{{range $name, $r := .Runtimes}}{{$name}} {{end}}']).split(/\s+/),
+    lingers: () => out('loginctl', ['show-user', os.userInfo().username, '-p', 'Linger', '--value']) === 'yes',
+    service: {
+      dir: () => show('WorkingDirectory'),
+      stop: () => out('systemctl', ['--user', 'stop', unit]),
+      start: () => out('systemctl', ['--user', 'start', unit]),
+      env: (name) => fs.readFileSync(`/proc/${Number(show('MainPID'))}/environ`, 'utf8').split('\0').find((v) => v.startsWith(`${name}=`))?.slice(name.length + 1) || '',
+    },
+    startJob() {
+      const log = path.join(state, `move-${new Date().toISOString().replace(/[:.]/g, '-')}.log`);
+      fs.writeFileSync(log, '', { mode: 0o600 });
+      const passed = ['PATH', 'HOME', 'HOMEBOT_AGENTS_UNIT', 'HOMEBOT_MOVE_UNIT', 'HOMEBOT_ENV_FILE'].filter((k) => env[k]).map((k) => `--setenv=${k}=${env[k]}`);
+      out('systemd-run', ['--user', '--quiet', '--collect', `--unit=${job}`, `--working-directory=${repo}`, ...passed, '-p', `StandardOutput=append:${log}`, '-p', `StandardError=append:${log}`,
+        process.execPath, `--env-file=${envFile}`, path.join(repo, 'agents/upgrade.js'), 'move-job']);
+      return log;
+    },
   };
 }
 
@@ -467,13 +638,13 @@ export function options(env = process.env) {
   let docker = '/var/lib/docker';
   try { docker = execFileSync('docker', ['info', '-f', '{{.DockerRootDir}}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || docker; } catch {}
   return { url, home, state, docker, port: Number(env.AGENTS_PORT) || 7690, key: env.AGENTS_KEY || '', log: console.log,
-    backup: (dir) => backup({ url, state, repo, env }, dir), workspace: workspaceOf() };
+    backup: (dir) => backup({ url, state, repo, env }, dir), workspace: workspaceOf(), ...probes(env), ...server(env, state, repo) };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
-  const command = { undefined: check, check, run, back }[process.argv[2]];
+  const command = { undefined: check, check, run, back, move, 'move-job': moveJob }[process.argv[2]];
   try {
-    if (!command) throw new Error('usage: node agents/upgrade.js [check|run|back [--commands-read]]');
-    await command({ ...options(), confirmed: process.argv.includes('--commands-read') });
+    if (!command) throw new Error('usage: node agents/upgrade.js [check|move|run|back [--commands-read]]');
+    if (await command({ ...options(), confirmed: process.argv.includes('--commands-read') }) === false) process.exit(1);
   } catch (e) { console.error(e.message); process.exit(1); }
 }
