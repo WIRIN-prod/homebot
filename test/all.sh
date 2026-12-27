@@ -17,10 +17,11 @@ run() { # name, seconds, command…
 }
 for round in $(seq "${1:-2}"); do
   test/stage.sh down > "$LOGS/$round-down.log" 2>&1 || { echo "the stage cannot be taken: see $LOGS/$round-down.log"; exit 1; }
+  # first, so nothing else takes the stage while the unit tests run
+  run stage-up 1800 test/stage.sh up
   run unit 600 npm test
   run unit-agents 1200 test/agent-tests.sh
   run unit-tmuxlab 600 npm test --prefix tmuxlab
-  run stage-up 1800 test/stage.sh up
   # the browser suites, each on an empty database
   for suite in home nav chat quick workbench panel ui-elements look motion app apps canvas new-app board together admin costs html opencode-screens opencode-editor e2e phone opencode; do
     name=$suite-e2e; [ "$suite" = e2e ] && name=e2e
