@@ -37,7 +37,7 @@ import OverviewTab from './phone/overview-tab';
 import { AppList, APPS, OVERVIEW, TASKS, useApps } from './apps';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
-import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
+import { ChatDialog, ChatList, PastSection, ProjectDialog, useWorkspace } from './projects';
 import PhoneShell, { BackButton, isPushed, phoneTab, TabPage, tabInView } from './phone/phone-shell';
 import SettingsTab, { SettingsScreen } from './phone/settings-tab';
 import { ADMIN, areas } from '../../lib/admin';
@@ -428,7 +428,6 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     chats: () => visit({ ...away, ...(recall(readTalks(), (kind, id) => (kind === 'term' ? !loaded || sessions.some((s) => s.name === id) : kind === 's' ? !workspace.loaded || workspace.all.some((s) => s.id === id) : true)) || { new: readRoute().new || '1' }) }),
     // the folder last open, beside the chat if there is one
     files: () => { if (sectionOf(readRoute()) === 'files') return setMoves((n) => n + 1); let folder = ''; try { folder = localStorage.getItem('homebot-folder') || ''; } catch {} navigate({ path: folder, app: '' }); },
-    history: () => visit({ ...HOME, set: 'history' }),
     apps: () => visit({ ...away, app: APPS }),
     board: () => visit({ ...away, app: TASKS, ticket: '' }),
     settings: () => visit({ ...HOME, tab: 'settings' }),
@@ -476,13 +475,13 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   };
   panelKey.current = togglePanel;
   const commands = [['New chat', Plus, () => newChat()], ['New ticket', Ticket, () => { navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS }); setNewTicket(true); }], ['Open board', SquareKanban, () => navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS })], ['Open settings', Settings, () => (narrow ? navigate({ ...HOME, tab: 'settings' }) : customize())], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel, 'Ctrl `']]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
-    ['Show memory', Brain, showMemory], ['Customize', Blocks, () => customize()], ...(admin.length ? [['Admin', ShieldCheck, () => customize(admin[0])]] : []), ['Toggle theme', SunMoon, toggleTheme], ...(narrow ? [['All files', Folder, () => navigate({ path: '' })]] : [])].filter(([label]) => !words || label.toLowerCase().includes(words));
+    ['Past chats', History, () => navigate({ ...HOME, set: 'history' })], ['Show memory', Brain, showMemory], ['Customize', Blocks, () => customize()], ...(admin.length ? [['Admin', ShieldCheck, () => customize(admin[0])]] : []), ['Toggle theme', SunMoon, toggleTheme], ...(narrow ? [['All files', Folder, () => navigate({ path: '' })]] : [])].filter(([label]) => !words || label.toLowerCase().includes(words));
 
   const chatList = <ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
         onMemory={(cwd) => navigate({ memory: cwd })} onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onFlag={flagSession} onAnswer={answer}/>;
   const appList = <AppList apps={appsData.apps} error={appsData.error} active={appId} onOpen={openApp}/>;
-  const pastChats = <PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>;
+  const pastChats = <PastSection reveal={past || (route.set === 'history' && route)} openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>;
   // on a phone every pushed screen starts with Back; on the workbench the leftmost pane has the navigation button
   const paneNav = narrow ? <BackButton onBack={() => history.back()}/> : filesShown ? null : navFor;
   const filesPane = <Files space={space} switcher path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
@@ -531,14 +530,14 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     onOpenChat={openChat} onOpenTerm={openSession} onTermMade={refresh} onGo={openAgent} onEditChat={setChatDialog} onEditTerm={setDialog} onFlag={flagSession} onAnswer={answer}
     onArrange={arrangeProject} onEditProject={setProjectDialog} onMemory={(cwd) => navigate({ memory: cwd })} onCustomize={customize}/>;
   const phoneTabs = {
-    projects: <ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })} onAccount={() => customize('security')} onNewChat={newChat}/>,
+    projects: <ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })} onAccount={() => customize('security')} onNewChat={newChat} past={pastChats}/>,
     overview: <OverviewTab workspace={workspace} terminals={{ sessions, error }} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}
       onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onOpenTicket={openTicket}/>,
     apps: <TabPage title="Apps">{appsHome({ title: false })}</TabPage>,
     board: <div className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div>,
     settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,
   };
-  const settingsScreen = route.set && <SettingsScreen id={route.set} onBack={() => history.back()} history={pastChats}
+  const settingsScreen = route.set && route.set !== 'history' && <SettingsScreen id={route.set} onBack={() => history.back()}
     notify={agentList} theme={theme} onTheme={toggleTheme} look={look} onLook={setLook}/>;
 
   return <SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
@@ -547,10 +546,9 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${route.set}`}/> : <>
     <SideBar section={section} go={rail} moves={moves} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} notify={agentList} theme={theme} onTheme={toggleTheme} look={look} onLook={setLook} onLock={logout} onSearch={openSearch} onCustomize={customize} onAdmin={admin.length ? () => customize(admin[0]) : null}
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
-      chats={chatList}
+      chats={<>{chatList}{pastChats}</>}
       files={filesList}
-      apps={appList}
-      history={pastChats}/>
+      apps={appList}/>
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
       <div className="title-bar flex h-(--tabs) shrink-0 items-center justify-center border-b bg-sidebar px-2">

@@ -8,7 +8,7 @@ test('the address names one section', () => {
   for (const [route, section] of [[{}, 'home'], [{ tab: 'overview' }, 'home'], [{ path: '' }, 'files'], [{ file: 'a.md' }, 'files'], [{ path: 'x', s: 'c1' }, 'files'], [{ file: 'a.md', app: '_tasks' }, 'files'],
     [{ s: 'c1' }, 'chats'], [{ term: 't' }, 'chats'], [{ chat: 'p' }, 'chats'], [{ new: '1' }, 'chats'], [{ memory: '/x' }, 'chats'],
     [{ app: '_tasks', ticket: 't_1' }, 'board'], [{ app: '_apps' }, 'apps'], [{ app: 'weather' }, 'apps'],
-    [{ set: 'connectors' }, 'settings'], [{ tab: 'settings' }, 'settings'], [{ set: 'history' }, 'history']]) {
+    [{ set: 'connectors' }, 'settings'], [{ tab: 'settings' }, 'settings'], [{ set: 'history' }, 'chats']]) {
     assert.equal(sectionOf(at(route)), section, JSON.stringify(route));
   }
 });
@@ -26,6 +26,9 @@ test('on a desktop the phone links open the matching place', () => {
 test('on a desktop a tab or settings screen under something open is dropped, so closing it does not bring it back', () => {
   assert.deepEqual(fitRoute(at({ tab: 'apps', s: 'c1' }), false), at({ s: 'c1' }));
   assert.deepEqual(fitRoute(at({ tab: 'settings', set: 'history', chat: 'p' }), false), at({ chat: 'p' }));
+});
+test('the old History address is under Projects on a phone, not Settings', () => {
+  for (const narrow of [true, false]) assert.deepEqual(fitRoute(at({ tab: 'settings', set: 'history' }), narrow), at({ set: 'history' }));
 });
 test('the chats and terminals had open, newest first', () => {
   let list = remember([], at({ s: 'a' }));

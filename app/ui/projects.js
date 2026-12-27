@@ -1,6 +1,6 @@
 'use client';
 
-// The Chats and History lists, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
+// The Chats list and its past chats, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
 import { said } from '@/lib/said';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderGit2, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
@@ -8,6 +8,7 @@ import { cn } from 'cn';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -226,7 +227,24 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
   </>;
 }
 
-export function PastChats({ openChats, projects, active, onOpen }) {
+// The folding section at the end of the chats. `reveal` changes when a past chat or the old History address is on show: it opens then.
+export function PastSection({ reveal, ...props }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  useEffect(() => { try { if (localStorage.getItem('homebot-past') === '1') setOpen(true); } catch {} }, []);
+  useEffect(() => { if (reveal) setOpen(true); }, [reveal]);
+  const flip = (next) => { setOpen(next); try { localStorage.setItem('homebot-past', next ? '1' : '0'); } catch {} };
+  // once the rows are there, bring the marked one (or the section) into view
+  const loaded = useCallback(() => { if (reveal) (box.current?.querySelector('[data-active]') || box.current)?.scrollIntoView({ block: 'nearest' }); }, [reveal]);
+  return <Collapsible ref={box} open={open} onOpenChange={flip} className="past-chats">
+    <SidebarGroup className="px-0 py-0.5">
+      <SidebarGroupLabel render={<CollapsibleTrigger/>} className="group/past h-11 cursor-pointer gap-2 rounded-none px-3.5 text-xs font-semibold md:h-8"><span className="flex-1 text-left">Past chats</span><ChevronRight className="group-data-panel-open/past:rotate-90"/></SidebarGroupLabel>
+      <CollapsibleContent><PastChats {...props} onLoaded={loaded}/></CollapsibleContent>
+    </SidebarGroup>
+  </Collapsible>;
+}
+
+function PastChats({ openChats, projects, active, onOpen, onLoaded }) {
   const [everything, setEverything] = useState(false);
   const [chats, setChats] = useState(null);
   const [filter, setFilter] = useState('');
@@ -237,6 +255,8 @@ export function PastChats({ openChats, projects, active, onOpen }) {
     const timer = setInterval(() => { if (!document.hidden) load(); }, 15000);
     return () => clearInterval(timer);
   }, []);
+  const ready = !!chats;
+  useEffect(() => { if (ready) onLoaded(); }, [ready, onLoaded]);
   const want = filter.trim().toLowerCase();
   const closed = (chats || []).filter((c) => !openChats.has(c.id));
   const hidden = closed.filter((c) => isClutter(c, projects)).length;
@@ -249,14 +269,17 @@ export function PastChats({ openChats, projects, active, onOpen }) {
     const timer = setTimeout(() => agentApi(`chats/search?q=${encodeURIComponent(words)}`).then((d) => { if (!stale) setFound({ words, chats: d.chats }); }, (e) => { if (!stale) setFound({ words, error: e.message }); }), 300);
     return () => { stale = true; clearTimeout(timer); };
   }, [words]);
-  const list = closed.filter((c) => (everything || !isClutter(c, projects)) && (!want || `${c.title} ${c.cwd} ${PROVIDERS[c.provider]}`.toLowerCase().includes(want)));
+  const list = closed.filter((c) => (everything || c.id === active || !isClutter(c, projects)) && (!want || `${c.title} ${c.cwd} ${PROVIDERS[c.provider]}`.toLowerCase().includes(want)));
+  const rows = list.slice(0, 40);
+  const marked = !want && list.slice(40).find((c) => c.id === active); // the one on show has its row however old it is
+  if (marked) rows.push(marked);
   return <SidebarGroup className="gap-1 px-0">
     <div className="px-2.5"><Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a past chat or what was said…" aria-label="Find a past chat"/></div>
     {hidden > 0 && <label className="show-clutter flex items-center gap-2 px-3.5 py-1 text-xs text-muted-foreground"><Switch size="sm" checked={everything} onCheckedChange={setEverything}/>Show {hidden} test and cron chats</label>}
     {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
     <SidebarMenu>
       {!chats && !error && <><SidebarMenuSkeleton/><SidebarMenuSkeleton/></>}
-      {list.slice(0, 40).map((c) => { const Icon = AGENT_ICON[c.provider]; return <SidebarMenuItem key={c.id}>
+      {rows.map((c) => { const Icon = AGENT_ICON[c.provider]; return <SidebarMenuItem key={c.id}>
         <SidebarMenuButton className="past-row h-auto items-start gap-3 rounded-none px-3.5 py-2" isActive={active === c.id} onClick={() => onOpen(c.id)} title={c.cwd}>
           <Icon className={cn('mt-0.5', TONES[c.provider])} aria-label={PROVIDERS[c.provider]}/>
           <div className="min-w-0"><div className="truncate font-semibold">{c.title}</div><div className="truncate text-xs text-muted-foreground">{folderName(c.cwd)}</div></div>
@@ -278,7 +301,7 @@ export function PastChats({ openChats, projects, active, onOpen }) {
       </SidebarMenu>
     </SidebarGroup>}
     {chats && !error && !list.length && <p className="px-3.5 text-sm text-muted-foreground">{want ? 'No past chat matches' : 'No past chats'}</p>}
-    {list.length > 40 && <p className="px-3.5 text-xs text-muted-foreground">{list.length - 40} more. Type to narrow them down.</p>}
+    {list.length > rows.length && <p className="px-3.5 text-xs text-muted-foreground">{list.length - rows.length} more. Type to narrow them down.</p>}
   </SidebarGroup>;
 }
 
@@ -301,7 +324,7 @@ export function ChatDialog({ dialog, projects, onDone }) {
   const cancel = (open) => { if (!open) onDone(null); };
   if (closing) return <AlertDialog open={!!dialog} onOpenChange={cancel}>
     <AlertDialogContent>
-      <AlertDialogHeader><AlertDialogTitle className="wrap-anywhere">Close {shown.session.name}?</AlertDialogTitle><AlertDialogDescription>Its agent stops. The conversation stays in History.</AlertDialogDescription></AlertDialogHeader>
+      <AlertDialogHeader><AlertDialogTitle className="wrap-anywhere">Close {shown.session.name}?</AlertDialogTitle><AlertDialogDescription>Its agent stops. The conversation stays in Past chats.</AlertDialogDescription></AlertDialogHeader>
       <Problem>{error}</Problem>
       <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><Button variant="destructive" onClick={submit}>Close session</Button></AlertDialogFooter>
     </AlertDialogContent>

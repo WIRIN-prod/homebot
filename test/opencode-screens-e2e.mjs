@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
+// Past chats is a folding section at the end of the chat list; it stays as it was left
+const unfold = async (side) => { const head = side.getByRole('button', { name: 'Past chats' }); if (await head.getAttribute('aria-expanded') !== 'true') await head.click(); };
 const BASE = 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
 const SHOTS = process.env.SHOTS || STAGE;
@@ -65,7 +67,7 @@ try {
     await desk.locator('.chat-head [aria-label="OpenCode"]').waitFor();
     assert.equal(await desk.locator('.status-bar [aria-label$="usage"]').count(), 0, 'no usage meters for OpenCode');
   });
-  await check('computer: the chat is there after a reload, restarts as OpenCode, and is in History once closed', async () => {
+  await check('computer: the chat is there after a reload, restarts as OpenCode, and is in Past chats once closed', async () => {
     await desk.reload();
     await said(desk, 'You said: hello from the computer');
     await desk.getByRole('button', { name: 'Chat options' }).click();
@@ -74,7 +76,7 @@ try {
     const id = new URL(desk.url()).searchParams.get('s');
     await post(desk, `/agents/api/sessions/${id}/close`, {});
     await desk.goto(BASE);
-    await desk.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'History', exact: true }).click();
+    await unfold(desk.locator('[data-sidebar="sidebar"]'));
     await desk.locator('.past-row', { hasText: 'hello from the computer' }).locator('[aria-label="OpenCode"]').waitFor();
   });
   await check('computer: schedule an OpenCode chat', async () => {

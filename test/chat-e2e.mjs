@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
+// Past chats is a folding section at the end of the chat list; it stays as it was left
+const openPast = async (side) => { const head = side.getByRole('button', { name: 'Past chats' }); if (await head.getAttribute('aria-expanded') !== 'true') await head.click(); };
 const BASE = 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
 const FOLDER = `${STAGE}/docs/a b/it's ü`;
@@ -216,15 +218,15 @@ try {
     await page.screenshot({ path: `${SHOTS}/projects.png` });
     await page.evaluate(() => fetch('/tmux/api/sessions/shell', { method: 'DELETE' }));
   });
-  await check('rename, close, find it in History and reopen it', async () => {
+  await check('rename, close, find it in Past chats and reopen it', async () => {
     await act(page, 'hello codex', 'Rename');
     await dialog(page).getByLabel('Name').fill('second opinion');
     await dialog(page).getByRole('button', { name: 'Save' }).click();
     await act(page, 'second opinion', 'Close');
-    assert.match(await dialog(page).innerText(), /stays in History/);
+    assert.match(await dialog(page).innerText(), /stays in Past chats/);
     await dialog(page).getByRole('button', { name: 'Close session' }).click();
     await side(page).locator('.chat-row', { hasText: 'second opinion' }).waitFor({ state: 'detached' });
-    await tab(page, 'History');
+    await openPast(side(page));
     await side(page).locator('.past-row', { hasText: 'hello codex' }).click(); // a past chat is a chat: its list comes with it
     await said(page, 'You said: hello codex');
     assert.equal(await pane(page).getByRole('textbox', { name: 'Message' }).count(), 0);

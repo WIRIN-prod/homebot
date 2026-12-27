@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
+// Past chats is a folding section at the end of the chat list; it stays as it was left
+const unfold = async (side) => { const head = side.getByRole('button', { name: 'Past chats' }); if (await head.getAttribute('aria-expanded') !== 'true') await head.click(); };
 const BASE = 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
 const SHOTS = process.env.SHOTS || STAGE;
@@ -132,9 +134,9 @@ await check('overlays close and leave the chat where it was', async () => {
   await chat(page).getByRole('button', { name: 'Session panel' }).click();
   await page.locator('aside[aria-label="Session"]').waitFor({ state: 'detached' });
 });
-await check('a past chat from History: its project, close, back to it', async () => {
+await check('a past chat from Past chats: its project, close, back to it', async () => {
   await home(page);
-  await side(page).getByRole('button', { name: 'History', exact: true }).click();
+  await unfold(side(page));
   await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
   await chat(page).getByRole('button', { name: 'Reopen as session' }).waitFor();
   await projectName(page, 'notes').click();
@@ -150,9 +152,9 @@ await check('a search result opens beside the chat and closes back to it', async
   await closeFiles(page);
   await shows(page, [[files(page), false], [chat(page), true]]);
 });
-await check('a closed session is reopened from History, ready to write in', async () => {
+await check('a closed session is reopened from Past chats, ready to write in', async () => {
   await home(page);
-  await side(page).getByRole('button', { name: 'History', exact: true }).click();
+  await unfold(side(page));
   await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
   await chat(page).getByRole('button', { name: 'Reopen as session' }).click();
   await chat(page).locator('.msg-user', { hasText: 'hello from old work' }).waitFor();
@@ -174,7 +176,7 @@ const at = async (p, name, list, url) => {
   await p.waitForFunction((name) => [...document.querySelectorAll('nav[aria-label="Sections"] [aria-current="page"]')].map((b) => b.getAttribute('aria-label')).join() === name, name);
   assert.match(p.url(), url);
 };
-const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['History', 'History', /set=history/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Chats', /app=_tasks/], ['Settings', 'Settings', /tab=settings/], ['Home', 'Chats', /18444\/$/]];
+const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Chats', /app=_tasks/], ['Settings', 'Settings', /tab=settings/], ['Home', 'Chats', /18444\/$/]];
 await check('every rail button opens its page with its list, and Back, Forward and reload agree', async () => {
   await home(page);
   const seen = [['Home', 'Chats', /18444\/$/], ...PLACES];
@@ -190,11 +192,25 @@ await check('every rail button opens its page with its list, and Back, Forward a
 await check('a reload of files or of a past chat keeps its own list', async () => {
   await home(page, '?path=');
   await at(page, 'Files', 'Files', /path=/);
-  await rail(page, 'History').click();
+  await rail(page, 'Chats').click();
+  await unfold(side(page));
   await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
   await at(page, 'Chats', 'Chats', /chat=/);
+  await page.evaluate(() => localStorage.removeItem('homebot-past')); // the address alone opens the section
   await page.reload();
   await at(page, 'Chats', 'Chats', /chat=/);
+  await side(page).locator('.past-row[data-active]', { hasText: 'hello from old work' }).waitFor();
+});
+await check('the old History address opens Chats with Past chats; folded stays folded', async () => {
+  await home(page, '?set=history');
+  await at(page, 'Chats', 'Chats', /set=history/);
+  await side(page).locator('.past-row').first().waitFor();
+  await home(page);
+  await side(page).getByRole('button', { name: 'Past chats' }).click();
+  await side(page).locator('.past-row').first().waitFor({ state: 'detached' });
+  await page.reload();
+  await side(page).getByRole('button', { name: 'Past chats' }).waitFor();
+  assert.equal(await side(page).locator('.past-row').count(), 0);
 });
 await check('Chats opens the chat or terminal had open last, and puts the files away', async () => {
   await home(page, `?s=${live}`);

@@ -2,7 +2,7 @@
 
 // The phone's fourth tab: a list whose rows push ?set= screens, and Lock. SettingsScreen is the screen each row pushes.
 import dynamic from 'next/dynamic';
-import { Activity, Building2, Boxes, Bell, Blocks, ChevronRight, History, Info, LogOut, Plug, SunMoon, Cpu, SlidersHorizontal, Users, UsersRound, ShieldCheck, Share2, KeyRound, MessagesSquare, ScrollText, Database } from 'lucide-react';
+import { Activity, Building2, Boxes, Bell, Blocks, ChevronRight, Info, LogOut, Plug, SunMoon, Cpu, SlidersHorizontal, Users, UsersRound, ShieldCheck, Share2, KeyRound, MessagesSquare, ScrollText, Database } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SidebarMenu } from '@/components/ui/sidebar';
 import { Switch } from '@/components/ui/switch';
@@ -18,11 +18,11 @@ import { PhoneHeader, TabPage } from './phone-shell';
 const CustomizeTabs = dynamic(() => import('../customize').then((m) => m.CustomizeTabs), { ssr: false });
 
 export const SETTINGS = [
-  ['connectors', 'Connectors', Plug], ['plugins', 'Plugins & skills', Blocks], ['providers', 'OpenCode providers', Cpu], ['opencode', 'OpenCode settings', SlidersHorizontal], ['history', 'History', History],
+  ['connectors', 'Connectors', Plug], ['plugins', 'Plugins & skills', Blocks], ['providers', 'OpenCode providers', Cpu], ['opencode', 'OpenCode settings', SlidersHorizontal],
   ['shared', 'Shared with agents', Share2], ['people', 'People', Users], ['teams', 'Teams', UsersRound], ['organisation', 'Organisation', Building2], ['workspaces', 'Workspaces', Boxes], ['secrets', 'Secrets', KeyRound], ['members', 'Members’ chats', MessagesSquare], ['audit', 'Audit log', ScrollText], ['data', 'Data', Database], ['status', 'Status', Activity], ['security', 'Account', ShieldCheck], ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
 ];
 // the rows of an Admin screen are a group of their own; the rest keep their two
-const AGENTS = SETTINGS.slice(0, 6).map(([id]) => id);
+const AGENTS = SETTINGS.slice(0, 5).map(([id]) => id);
 const Label = ({ children }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{children}</h2>;
 const rowClass = 'flex h-11 w-full items-center gap-3 px-4 text-left text-sm transition-colors hover:bg-accent active:bg-accent [&>svg]:size-4 [&>svg]:shrink-0';
 
@@ -40,8 +40,8 @@ export default function SettingsTab({ onOpen, onLock }) {
   </TabPage>;
 }
 
-// id: one of SETTINGS; history: the past chats list; notify: useAgents' on, toggle, off, toggleKind, canAllow, allow
-export function SettingsScreen({ id, onBack, history, notify, theme, onTheme, look, onLook }) {
+// id: one of SETTINGS; notify: useAgents' on, toggle, off, toggleKind, canAllow, allow
+export function SettingsScreen({ id, onBack, notify, theme, onTheme, look, onLook }) {
   const title = SETTINGS.find(([key]) => key === id)?.[1] || 'Settings';
   const app = native();
   const body = {
@@ -82,7 +82,6 @@ export function SettingsScreen({ id, onBack, history, notify, theme, onTheme, lo
   }[id];
   return <div className="flex min-h-0 flex-1 flex-col">
     <PhoneHeader title={title} onBack={onBack}/>
-    {id === 'history' ? <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-2">{history}</div>
-      : <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4">{body || <p className="text-sm text-muted-foreground">Nothing here.</p>}</div>}
+    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4">{body || <p className="text-sm text-muted-foreground">Nothing here.</p>}</div>
   </div>;
 }

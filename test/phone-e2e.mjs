@@ -444,7 +444,6 @@ await check('every Settings row opens its screen and Back returns', async () => 
       ['Plugins & skills', 'plugins', (s) => s.getByRole('tab', { name: 'Skills' })],
       ['OpenCode providers', 'providers', (s) => s.locator('.providers')],
       ['OpenCode settings', 'opencode', (s) => s.locator('.opencode-settings, .opencode-setup').or(s.getByRole('button', { name: 'Forms' }))],
-      ['History', 'history', (s) => s.getByRole('textbox', { name: 'Find a past chat' })],
       ['Shared with agents', 'shared', (s) => s.locator('.shared-defaults')],
       ['People', 'people', (s) => s.getByRole('button', { name: 'Invite' })],
       ['Secrets', 'secrets', (s) => s.getByRole('button', { name: 'Save secret' })],
@@ -514,7 +513,7 @@ await check('Notifications: a switch per kind, kept after a reload; a kind that 
   } finally { await c.close(); }
 });
 
-await check('History lists past chats and opens one read-only', async () => {
+await check('Past chats, under Projects, lists them and opens one read-only', async () => {
   const old = await chatIn('pocket', 'history chat');
   await post(`/agents/api/sessions/${old.id}/send`, { text: 'many' });
   await new Promise((r) => setTimeout(r, 1500));
@@ -524,9 +523,11 @@ await check('History lists past chats and opens one read-only', async () => {
   assert.ok(title, 'the closed chat is a past chat');
   const [c, p] = await cold();
   try {
-    await p.goto(`${BASE}/?tab=settings`);
-    await p.locator('.phone-pager section[aria-label=Settings] .settings-row', { hasText: 'History' }).tap();
-    const row = p.locator('.phone-stack .past-row', { hasText: title }).first();
+    await p.goto(BASE);
+    const list = p.locator('.phone-pager section[aria-label=Projects]');
+    await list.getByRole('button', { name: 'Past chats' }).tap();
+    await list.getByRole('textbox', { name: 'Find a past chat' }).fill(title);
+    const row = list.locator('.past-row', { hasText: title }).first();
     await row.waitFor({ timeout: 8000 });
     await row.tap();
     await p.waitForFunction((id) => new URLSearchParams(location.search).get('chat') === id, chat, { timeout: 5000 });
@@ -534,11 +535,19 @@ await check('History lists past chats and opens one read-only', async () => {
     await pane.getByRole('button', { name: 'Reopen as session' }).waitFor({ timeout: 8000 });
     assert.equal(await pane.locator('textarea').count(), 0, 'read-only: no message box');
     await p.goBack();
-    await p.waitForFunction(() => /set=history/.test(location.search) && !/chat=/.test(location.search), null, { timeout: 5000 });
-    await p.locator('.phone-stack .past-row', { hasText: title }).first().waitFor();
+    await p.waitForFunction(() => !/chat=/.test(location.search), null, { timeout: 5000 });
+    await row.waitFor();
+    // the address alone: a past chat opened cold sits over Projects, and the old History address opens the section
+    await p.evaluate(() => localStorage.removeItem('homebot-past'));
+    await p.goto(`${BASE}/?chat=${chat}`);
+    await pane.getByRole('button', { name: 'Reopen as session' }).waitFor({ timeout: 8000 });
     await p.goBack();
-    await p.waitForFunction(() => !/set=/.test(location.search), null, { timeout: 5000 });
-    assert.equal(await bar(p).getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-current'), 'page');
+    await list.locator('.past-row', { hasText: title }).first().waitFor({ timeout: 8000 });
+    assert.equal(await bar(p).getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-current'), 'page');
+    await p.evaluate(() => localStorage.removeItem('homebot-past'));
+    await p.goto(`${BASE}/?set=history`);
+    await list.locator('.past-row', { hasText: title }).first().waitFor({ timeout: 8000 });
+    assert.equal(await p.locator('.phone-stack .phone-screen').count(), 0);
   } finally { await c.close(); }
 });
 

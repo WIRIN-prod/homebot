@@ -106,7 +106,7 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
         <span className="shrink-0 text-xs text-muted-foreground">{ago(c.updated, now)}</span>
         <Button variant="outline" size="xs" disabled={!!c.archived || c.readOnly} onClick={() => onReopen(c.id, false)} aria-label={`Restart ${c.title}`} title={c.archived ? 'It was deleted, so it can only be read' : 'Open it as a session again'}>Restart</Button>
       </li>; })}
-      {past.length > 20 && <li className="py-1 text-xs text-muted-foreground">{past.length - 20} older ones are under History.</li>}
+      {past.length > 20 && <li className="py-1 text-xs text-muted-foreground">{past.length - 20} older ones are under Past chats.</li>}
     </ul>}
   </SidebarMenuItem>;
 }

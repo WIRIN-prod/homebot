@@ -38,7 +38,7 @@ function Row({ id, label, fav, sessions, seen, now, onOpen }) {
 const Label = ({ children, ...props }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground" {...props}>{children}</h2>;
 
 // workspace: useWorkspace(); terminals: tmux sessions; onOpen(projectId), 'none' for chats in no project
-export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, onAdd, onAccount, onNewChat }) {
+export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, onAdd, onAccount, onNewChat, past }) {
   const { projects, loaded, error } = workspace;
   const { chats } = useChats(workspace.sessions.map((s) => s.chat).filter(Boolean));
   const [open, setOpen] = useState(false);
@@ -74,6 +74,7 @@ export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, on
         </>}
       </>}
       {loaded && !projects.length && !other.length && <p className="p-4 text-sm text-muted-foreground">No projects yet. Tap + to add one.</p>}
+      {past}
     </div>
   </div>;
 }
