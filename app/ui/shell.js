@@ -1,6 +1,6 @@
 'use client';
 
-// The frame around everything: the side bar, the title bar's search, the two tab groups, the status bar and the address bar (?path= ?file= ?term= ?s= ?chat= ?new= ?app= ?memory=, and ?ticket= ?view= ?bproject= on the board). With none of them it is Home.
+// The frame around everything: the side bar, the title bar's search, the two tab groups, the status bar and the address bar (?path= ?file= ?term= ?s= ?chat= ?new= ?app= ?memory=, ?view= (an app’s tab), and ?ticket= ?view= ?bproject= on the board). With none of them it is Home.
 // Below 1000px it is the phone (./phone): ?tab= picks the tab, and the same keys (plus ?project= ?set=) are pushed screens over it.
 import ReadsNotice from './reads-notice';
 import { said } from '@/lib/said';
@@ -50,6 +50,7 @@ import { isUnsaved, mayLeave } from '../../lib/unsaved';
 import { Sure } from './confirm';
 import { useSpace } from './space-switch';
 import { inSpace } from '../../lib/space';
+import { forgetKept } from '../../lib/keep';
 
 // fetched when first opened: most visits need neither the terminal nor the board
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
@@ -273,7 +274,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   // only the agent service can end a sign-in: when it cannot, you stay signed in and are told
   async function logout() {
     if (!await lock({ storage: localStorage })) sonner('The library could not be locked. Try again.');
-    else { native()?.watch?.(false, ''); sessionStorage.removeItem('homebot-connections'); router.refresh(); }
+    else { native()?.watch?.(false, ''); sessionStorage.removeItem('homebot-connections'); forgetKept(); router.refresh(); }
   }
   function choose(result) { setSearchOpen(false);setSearch('');setResults([]);navigate(result.kind==='folder'?{path:result.path}:{file:result.path}); }
   function opened(filePath) {
@@ -544,7 +545,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
           {appId===OVERVIEW&&<AppsDashboard apps={appsData.apps} onOpen={openApp} nav={paneNav}/>}
           {appId===TASKS&&<TasksPane nav={paneNav} beside={!narrow && section === 'board'} {...boardProps}/>}
           {appId.startsWith('_')&&appId!==APPS&&appId!==OVERVIEW&&appId!==TASKS&&<PrefectView id={appId} onOpen={openApp} nav={paneNav}/>}
-          {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={askAgent} onReload={appsData.reload} onOpenChat={openPast} nav={paneNav} onClose={()=>navigate({app:''},{replace:true})}/>}
+          {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={askAgent} onReload={appsData.reload} onOpenChat={openPast} view={route.view} onView={(view) => navigate({ view }, { replace: true })} nav={paneNav} onClose={()=>navigate({app:''},{replace:true})}/>}
           {route?.memory&&<MemoryPane key={route.memory} cwd={route.memory} nav={paneNav}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
             sessions={sessions} tabs={narrow?addTab(tabs||[],{kind:'term',id:term}).filter((t)=>t.kind==='term').map((t)=>t.id):null} onSwitch={openSession} onCloseTab={(id)=>shutTab({kind:'term',id})}

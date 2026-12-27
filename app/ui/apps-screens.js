@@ -147,12 +147,12 @@ function Run({ run, url, onOpen, onShow }) {
   </li>;
 }
 
-export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav }) {
+// view: the open tab, from the address
+export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, view, onView, nav }) {
   const [app, setApp] = useState(null);
   const [last, setLast] = useState(null); // the newest finished run, in full
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const [tab, setTab] = useState('canvas');
   const [chosen, setChosen] = useState(''); // the run on the canvas; '' is the newest
   const [nudge, setNudge] = useState(0);
   const load = useCallback(async () => {
@@ -163,7 +163,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
       setApp(a); setLast(newest ? { run: newest, detail } : null); setError(''); // together, so the status never shows before the last run is known
     } catch (e) { setError(e.message); }
   }, [id]);
-  useEffect(() => { setApp(null); setLast(null); setTab('canvas'); setChosen(''); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { setApp(null); setLast(null); setChosen(''); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
   const act = async (name, fn) => { setBusy(name); setError(''); try { await fn(); await load(); onReload(); } catch (e) { setError(e.message); } finally { setBusy(''); } };
   if (!app) return <div className="flex flex-col gap-3 p-4">{nav}<Problem>{error}</Problem>{!error && <Skeleton className="h-24"/>}</div>;
 
@@ -202,7 +202,8 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
     </div>
   </section>;
   const tabs = old ? [['runs', 'Runs'], ['code', 'Code']] : [['canvas', 'Canvas'], ['runs', 'Runs'], ['settings', 'Settings'], ['versions', 'Versions']];
-  const shown = tabs.some(([v]) => v === tab) ? tab : tabs[0][0];
+  const shown = tabs.some(([v]) => v === view) ? view : tabs[0][0];
+  const setTab = (v) => onView(v === tabs[0][0] ? '' : v);
 
   return <section className="app-pane flex h-full min-h-0 flex-col" aria-label={app.name}>
     <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2">

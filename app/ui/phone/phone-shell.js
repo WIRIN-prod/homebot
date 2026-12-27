@@ -7,6 +7,7 @@ import { ChevronLeft, Folder, LayoutGrid, Settings, SquareKanban, Workflow } fro
 import { Button } from '@/components/ui/button';
 import Pager from './pager';
 import Stack from './stack';
+import { keptScroll } from '../../../lib/keep';
 
 export const TABS = ['overview', 'projects', 'board', 'apps', 'settings'];
 const LABEL = { projects: 'Projects', overview: 'Overview', board: 'Board', apps: 'Apps', settings: 'Settings' };
@@ -39,7 +40,7 @@ export function PhoneHeader({ title, sub, onBack, menu }) {
 // a tab's page: its title bar, and a scroller that never scrolls sideways (that would hold the tab swipe)
 export const TabPage = ({ title, children }) => <div className="flex min-h-0 flex-1 flex-col">
   <header className="flex h-(--tabs) shrink-0 items-center border-b px-4"><h1 className="text-base font-semibold tracking-tight">{title}</h1></header>
-  <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">{children}</div>
+  <div ref={keptScroll(`tab:${title}`)} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">{children}</div>
 </div>;
 
 export const BackButton =({ onBack }) => <Button variant="ghost" size="icon-sm" className="shrink-0" onClick={onBack} aria-label="Back"><ChevronLeft/></Button>;

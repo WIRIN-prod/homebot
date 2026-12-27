@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
 import Costs from './costs';
+import { keptScroll } from '../../lib/keep';
 import { useWhy } from './me';
 import { CONNECTOR_PARTS, useSettingsGroups } from './settings';
 
@@ -70,7 +71,7 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
               </DropdownMenuContent>
             </DropdownMenu>}
           </header>
-          <SidebarContent className="gap-1">
+          <SidebarContent ref={keptScroll(`list:${tab}`)} className="gap-1">
             {tab === 'chats' && chats}
             {tab === 'files' && files}
             {tab === 'apps' && apps}

@@ -48,6 +48,10 @@ await check('an app opens on its status, what it said last time, and what it sti
   assert.equal(await run().isDisabled(), true);
   await tab('Runs');
   assert.match(await page.locator('.app-output').innerText(), /forecast sent to you/);
+  await page.waitForURL(/view=runs/); // the open tab is in the address: it outlives a reload, and Back from elsewhere
+  await page.reload(); await page.locator('.app-output').waitFor();
+  await page.getByRole('button', { name: 'Home', exact: true }).click(); await page.goBack(); await page.locator('.app-output').waitFor();
+  await tab('Canvas'); assert.doesNotMatch(page.url(), /view=/); await tab('Runs');
 });
 await check('a missing secret is added in place, and then it can run', async () => {
   await page.getByLabel('Value for weather-key').fill('abc');

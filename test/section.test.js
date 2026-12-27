@@ -77,3 +77,15 @@ test('“Back to the board” knows the last entry that showed the Board itself'
   assert.equal(boardAt(at({ tab: 'board' }), 6, 3), 6);
   assert.equal(boardAt(at({ s: 'c1' }), 4, 3), undefined, 'left the Board');
 });
+
+test('an app keeps its open tab in the address until another app is opened', () => {
+  const on = { app: 'weather', view: 'runs' };
+  for (const narrow of [false, true]) {
+    assert.equal(fitRoute(at(on), narrow).view, 'runs');
+    assert.equal(fitRoute(at({ app: 'weather', view: 'workflows' }), narrow).view, '');
+    assert.equal(fitRoute(at({ app: '_runs', view: 'runs' }), narrow).view, '');
+  }
+  assert.equal(boardRoute({ view: 'runs' }, at(on)).view, 'runs');
+  assert.equal(boardRoute({ path: null }, at(on)).view, 'runs');
+  assert.equal(boardRoute({ app: 'other' }, at({ ...on, app: 'other' })).view, '');
+});
