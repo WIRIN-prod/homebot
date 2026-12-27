@@ -151,7 +151,7 @@ export function options(env = process.env) {
       const r = await get(o.port, '/api/busy', env.AGENTS_KEY);
       return r?.status === 200 ? JSON.parse(r.body).working : [];
     },
-    healthy: async () => (await get(o.port, '/readyz'))?.status === 200 && (await get(reader, '/api/health'))?.status === 200,
+    healthy: async () => (await get(o.port, '/readyz', env.AGENTS_KEY))?.status === 200 && (await get(reader, '/api/health'))?.status === 200,
     // a new process, so the new version's migrations run with the new version's code
     migrate: () => execFileSync(process.execPath, [path.join(o.repo, 'agents/update.js'), 'migrate'], { env, stdio: 'inherit' }),
   };
