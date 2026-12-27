@@ -238,7 +238,7 @@ async function quiet({ port, key }, found) {
 
 const lost = (found, planned) => [
   ...planned.skipped,
-  ...found.pipelines.flatMap((p) => (p.body.steps || []).filter((s) => /\b(docker|systemctl|sudo)\b/.test(s.command || '')).map((s) => `pipeline step “${s.name || s.command}” needs the server itself, which a workspace does not have`)),
+  ...found.pipelines.filter((p) => !p.body.project || p.body.project !== process.env.HOMEBOT_SERVER_PIPELINE).flatMap((p) => (p.body.steps || []).filter((s) => /\b(docker|systemctl|sudo)\b/.test(s.command || '')).map((s) => `pipeline step “${s.name || s.command}” needs the server itself, which a workspace does not have`)),
   'node_modules folders (install again in the workspace)',
   'SSH keys, the GitHub CLI sign-in (run gh auth login in a workspace terminal) and programs you installed on the server',
   'hooks and MCP servers that run a program or name a folder that only the server has',

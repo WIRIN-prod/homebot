@@ -406,3 +406,87 @@ test('a deploy that cannot be written to the audit log does not happen', async (
   await walk(w.p, id);
   assert.equal(w.shipped(), 1);
 });
+
+// HOMEBOT_SERVER_PIPELINE: the named project's folder is a path in its workspace; its pipeline runs in the folder Homebot runs from
+function served({ steps = STEPS, runTask } = {}) {
+  const w = world({ steps: null }), server = { project: '', dir: w.cwd }, asked = [];
+  const projects = () => ['p', 'q'].map((id) => ({ id, label: id, cwd: '/home/homebot/app' }));
+  const make = () => {
+    const p = createPipelines({ projects, server, apps: { runTask: runTask || (async () => ({ run: 'flow' })) }, detached: true, file: path.join(w.at, 'served.json'), homebot: 'http://gw', key: 'k'.repeat(20) });
+    p.runIn(async (id) => { asked.push(id); throw new Error(`in the workspace of ${id}`); });
+    return p;
+  };
+  const first = make(); // the steps are saved before the setting is there
+  for (const id of ['p', 'q']) first.savePipeline(id, steps);
+  server.project = 'p';
+  return { ...w, server, asked, make, p: make() };
+}
+
+test('with workspaces on, the named project runs on the server in the service’s folder, another in its workspace', async () => {
+  const w = served(), sha = w.merge('feature');
+  w.p.merged(info());
+  const id = await check(w.p);
+  await state(w.p, 'waiting');
+  assert.deepEqual((await w.p.detail(id)).warnings, []);
+  await w.p.ok(id);
+  await walk(w.p, id);
+  assert.equal(runOf(w.p).state, 'deployed', runOf(w.p).line);
+  assert.equal(w.shipped(), 1);
+  assert.equal(git(w.cwd, 'rev-parse', 'HEAD'), sha);
+  assert.match((await w.p.detail(id)).steps[0].log, /tested/);
+  assert.deepEqual(w.asked, []);
+  assert.equal(w.p.view('p').server, true);
+  assert.ok(!('workspaces' in w.p.view('p')));
+
+  w.p.startByHand('q');
+  const other = await until(() => w.p.view('q').runs[0].state === 'failed' && w.p.view('q').runs[0]);
+  assert.match(other.line, /workspace of q/);
+  assert.equal(w.p.view('q').workspaces, true);
+});
+
+test('the named project’s commands cannot be saved, and the refusal says how to change them', () => {
+  const w = served();
+  for (const steps of [STEPS, []]) assert.throws(() => w.p.savePipeline('p', steps), (e) => e.status === 409 && /HOMEBOT_SERVER_PIPELINE.*agents\.env.*restart/.test(e.message));
+  assert.equal(w.p.view('p').steps.length, 2);
+  assert.equal(w.p.savePipeline('q', STEPS).length, 2);
+});
+
+test('a check step of the named project is refused too once its starter may not run it', async () => {
+  const w = served();
+  const asked = [];
+  w.p.guard(async (user) => { asked.push(user); return false; });
+  const run = w.p.startByHand('p', 'u1');
+  await state(w.p, 'checking');
+  await walk(w.p, run.id);
+  assert.equal(runOf(w.p).state, 'failed');
+  assert.match(runOf(w.p).line, /on the server/);
+  assert.deepEqual(asked, ['u1']);
+});
+
+test('a run carries on after its own restart step', async () => {
+  const steps = [{ id: 'restart', name: 'Restart', command: 'sleep 1', group: 'deploy', restarts: true }, { id: 'after', name: 'After', command: 'echo after >> ../shipped', group: 'deploy' }];
+  const w = served({ steps });
+  w.p.startByHand('p');
+  const { id } = await state(w.p, 'waiting');
+  await w.p.ok(id, { when: 'now' });
+  await w.p.start(id, 'restart');
+  const again = w.make(); // the service came back while the step runs
+  await walk(again, id);
+  assert.equal(runOf(again).state, 'deployed', runOf(again).line);
+  assert.equal(w.shipped(), 1);
+  assert.deepEqual(w.asked, []);
+});
+
+test('a run begun before the setting changed goes no further', async () => {
+  const w = served();
+  w.server.project = ''; // taken out: the run is the workspace’s, with whatever commands were saved meanwhile
+  const p = w.make();
+  p.runIn(null);
+  p.startByHand('p');
+  await until(() => p.view('p').runs[0].state === 'failed'); // no such folder here
+  p.startByHand('p');
+  w.server.project = 'p';
+  const after = w.make();
+  assert.equal(after.view('p').runs[0].state, 'stopped');
+  assert.match(after.view('p').runs[0].line, /HOMEBOT_SERVER_PIPELINE/);
+});

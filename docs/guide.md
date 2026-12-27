@@ -712,7 +712,19 @@ Restarting the terminal server cuts open terminals off for a moment, and they re
 
 The Prefect stack (`prefect/docker-compose.yml`) is not in these steps: restarting it would end the run that is deploying. After a change to it, restart it yourself.
 
-**These steps need the server itself** (Docker and `systemctl`), so they work in the [host workspace](#the-host-workspace). They cannot run in a workspace, and the Pipelines screen says so under each. Keep the host workspace to keep this pipeline, or remove its deploy steps and run those commands on the server yourself after a merge, from the project's folder:
+**These steps need the server itself** (Docker and `systemctl`). Without workspaces, or in the [host workspace](#the-host-workspace), that is where they run. A workspace has neither, so to keep this pipeline after [moving into one](#moving-into-a-workspace), name its project on the server:
+
+1. Read its steps under **Pipelines**: they are what will run on the server.
+2. Add `HOMEBOT_SERVER_PIPELINE=<project id>` to `~/.config/homebot/agents.env`. The id is in the pipeline screen's request (`/api/pipelines?project=<id>`), and `docker exec homebot-db psql -U homebot -d homebot -tAc "select body->>'project', body->'steps' from pipelines where body ? 'project'"` lists the ids with their steps.
+3. `systemctl --user restart homebot-agents`.
+
+Then, for that one project:
+
+- Its pipeline runs on the server, in the folder the agent service runs from, whatever the project's folder is set to. The server fetches `main` with its own git sign-in, and takes nothing from the workspace's copy of the repository. Every other project's pipeline stays in its workspace.
+- **The steps are locked**, and the Pipelines screen shows them read-only with **Runs on the server**. To change them: take the setting out, restart, save, and put it back. A run that was not over when the setting changed is stopped.
+- Only an organisation administrator can start a run, run it again, give the OK or stop it, and the project must be private to an administrator, not a team's. This is asked again before every step.
+
+Without the setting, remove its deploy steps and run those commands on the server yourself after a merge, from the folder Homebot runs from:
 
 ```bash
 git pull --ff-only && docker compose up -d --build --remove-orphans && (cd agents && npm ci) && (cd tmuxlab && npm ci) && systemctl --user restart homebot-workspaces && systemctl --user restart tmuxlab && systemctl --user restart homebot-agents
@@ -720,7 +732,7 @@ git pull --ff-only && docker compose up -d --build --remove-orphans && (cd agent
 
 ### With workspaces
 
-In [workspaces](#workspaces), the board and pipelines run in one too: a team project's in that project's own workspace, any other in the workspace of the project's owner (a ticket: of whoever started it, and only they can continue it).
+In [workspaces](#workspaces), the board and pipelines run in one too (but for [Homebot's own](#a-pipeline-for-homebot-itself), if named on the server): a team project's in that project's own workspace, any other in the workspace of the project's owner (a ticket: of whoever started it, and only they can continue it).
 
 - **The project's folder must be in that workspace.** Clone it there, under `/home/homebot`, with a terminal; for a team project a team administrator does it at `/tmux/p/<project id>/`. The folder's path on the project must be the one in the workspace.
 - A ticket's worktrees, its steps, Homebot's own branch check, and a pipeline's clean copy, commands and logs are all there.
@@ -838,7 +850,7 @@ node --env-file="$HOME/.config/homebot/agents.env" agents/upgrade.js run
 systemctl --user start homebot-agents
 ```
 
-`run` backs up the database, `~/.config/homebot`, `.env` and the version in use to `~/.config/homebot/backups/`, copies your project folders, Claude, Codex and OpenCode sign-ins, chats, memory, skills, settings and uploads into your workspace, checks that every file arrived, and switches the host workspace off. Nothing on the server is changed or removed. If it is interrupted, run it again. It does not copy `node_modules`, SSH keys, the GitHub CLI's sign-in or programs installed on the server, and pipeline steps that use Docker or `systemctl` cannot run afterwards; the command lists what it leaves.
+`run` backs up the database, `~/.config/homebot`, `.env` and the version in use to `~/.config/homebot/backups/`, copies your project folders, Claude, Codex and OpenCode sign-ins, chats, memory, skills, settings and uploads into your workspace, checks that every file arrived, and switches the host workspace off. Nothing on the server is changed or removed. If it is interrupted, run it again. It does not copy `node_modules`, SSH keys, the GitHub CLI's sign-in or programs installed on the server, and pipeline steps that use Docker or `systemctl` cannot run afterwards, except those of the project named as [Homebot's own pipeline](#a-pipeline-for-homebot-itself) (`HOMEBOT_SERVER_PIPELINE`); the command lists what it leaves.
 
 **Back:** stop the agent service, run `agents/upgrade.js back` the same way, and start it. It only works while you are the only person. If others have had accounts, it first lists the commands and messages that would now run on the server; read them, then run it again with `--commands-read`. Starting with `HOMEBOT_WORKSPACES=on`, or a second account, also switches the host workspace off for good: `back` is what switches it on again. What you did in the workspace meanwhile stays in the workspace. Running `run` again copies the server's files over once more; project folders the workspace already had are set aside under `before-upgrade-…` there, and the whole workspace is in the backup.
 

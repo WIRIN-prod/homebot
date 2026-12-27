@@ -39,4 +39,6 @@ An app's webhook is the one address of an app that works without signing in. It 
 
 A pipeline's commands (build, test and deploy) run in the project's workspace with the project's secrets, or on the server with the host workspace. They run the code of the branch that was merged; only the deploy waits for an OK. Homebot's own keys are not passed to them.
 
+One project can be named on the server (`HOMEBOT_SERVER_PIPELINE`, for Homebot's own) to keep its pipeline on the server after the move into a workspace. Its commands cannot be changed through Homebot while it is named, and only an organisation administrator can run it, in a project private to an administrator. **Whoever can merge to that repository's `main` can run code on the server**: the merged code's tests run there before the OK.
+
 Their logs are cleaned before they are written. Hidden are: the values, of 8 characters or more, in the project's `.env` files (up to three folders deep), its stored secrets and Homebot's own keys; private keys; and AWS, GitHub, Anthropic, OpenAI, Slack, Google and Stripe keys in their known formats. A line over 100,000 characters is left out. **Not** caught: any other secret a command prints, a shorter one, or one that was encoded, split or changed on the way. Do not print secrets in a command.

@@ -31,7 +31,7 @@ function Editor({ project, onOpen }) {
   const [busy, setBusy] = useState('');
   const load = useCallback(() => agentApi(`pipelines?project=${encodeURIComponent(project.id)}`).then((d) => {
     // your unsaved edits stay; otherwise a change made elsewhere shows
-    setS((now) => ({ saved: d.steps, draft: now && !same(now.draft, now.saved) ? now.draft : d.steps, runs: d.runs, workspaces: !!d.workspaces }));
+    setS((now) => ({ saved: d.steps, draft: now && !same(now.draft, now.saved) ? now.draft : d.steps, runs: d.runs, workspaces: !!d.workspaces, server: !!d.server }));
     setLoadError('');
   }, (e) => setLoadError(e.message)), [project.id]);
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
@@ -45,7 +45,7 @@ function Editor({ project, onOpen }) {
   }, [dirty, s?.draft]);
   if (!s) return loadError ? <Problem onRetry={load}>{loadError}</Problem> : <Rows n={3} className="h-20"/>;
 
-  const { draft, runs, workspaces } = s;
+  const { draft, runs, workspaces, server } = s;
   const edit = (change) => setS((now) => ({ ...now, draft: change(now.draft) }));
   const act = async (what, call) => {
     setBusy(what); setError('');
@@ -59,17 +59,21 @@ function Editor({ project, onOpen }) {
   const run = () => act('run', async () => { await agentApi('pipelines/start', { project: project.id }); await load(); });
 
   return <div className="flex flex-col gap-4">
-    {!draft.length && <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed p-3">
+    {server && <Muted><strong>Runs on the server</strong>, in the folder Homebot runs from. The commands are locked: take HOMEBOT_SERVER_PIPELINE out of agents.env there, restart, save, and put it back.</Muted>}
+    {!server && !draft.length && <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed p-3">
       <Muted>A pipeline builds and tests {project.label} once a ticket’s pull request is merged, then waits for your OK to deploy it.</Muted>
       {project.test && <Button size="sm" variant="outline" className={`h-auto min-h-7 max-w-full whitespace-normal break-all text-left ${tall}`} onClick={() => edit((d) => addStep(d, 'check', 'Tests', project.test))}><Plus/>Add its test command, {project.test}, as the first step</Button>}
     </div>}
-    <Muted>{workspaces ? 'Commands run in this project’s workspace, with the project’s secrets as variables. It has no Docker, systemd or sudo, and cannot reach this server.' : 'Commands run on this machine with your rights.'}</Muted>
+    {!server && <Muted>{workspaces ? 'Commands run in this project’s workspace, with the project’s secrets as variables. It has no Docker, systemd or sudo, and cannot reach this server.' : 'Commands run on this machine with your rights.'}</Muted>}
     {GROUPS.map(([group, title, where]) => {
       const steps = draft.filter((x) => x.group === group);
       return <section key={group} aria-label={title} className="flex flex-col gap-2">
         <h3 className="font-semibold">{title}</h3>
-        <p className="text-xs text-muted-foreground">{where}</p>
-        <ol className="flex flex-col gap-2">{steps.map((x, i) => {
+        <p className="text-xs text-muted-foreground">{server && group === 'deploy' ? 'Runs in the folder Homebot runs from, on main, at exactly the tested commit.' : where}</p>
+        {server ? <ol className="flex flex-col gap-2">{steps.map((x) => <li key={x.id} className="pipeline-step flex flex-col gap-1 rounded-lg border p-2 text-sm">
+          <span className="font-medium">{x.name}{x.restarts && <span className="font-normal text-muted-foreground"> · restarts Homebot</span>}</span>
+          <code className="whitespace-pre-wrap break-all text-xs">{x.command}</code>
+        </li>)}</ol> : <><ol className="flex flex-col gap-2">{steps.map((x, i) => {
           const label = x.name || `step ${i + 1}`;
           const set = (change) => edit((d) => setStep(d, x.id, change));
           return <li key={x.id} className="pipeline-step flex flex-col gap-2 rounded-lg border p-2">
@@ -87,15 +91,15 @@ function Editor({ project, onOpen }) {
             {group === 'deploy' && <Toggle id={`pl-restarts-${x.id}`} label="This restarts Homebot" checked={x.restarts} onChange={(restarts) => set({ restarts })}/>}
           </li>;
         })}</ol>
-        <div><Button size="sm" variant="outline" className={tall} disabled={draft.length >= 20} onClick={() => edit((d) => addStep(d, group))}><Plus/>Add {group === 'check' ? 'a build or test' : 'a deploy'} step</Button></div>
+        <div><Button size="sm" variant="outline" className={tall} disabled={draft.length >= 20} onClick={() => edit((d) => addStep(d, group))}><Plus/>Add {group === 'check' ? 'a build or test' : 'a deploy'} step</Button></div></>}
       </section>;
     })}
     <div className="flex flex-col gap-2">
       <Problem>{error}</Problem>
       <div className="flex flex-wrap items-center gap-2">
-        <Button className={tall} disabled={!dirty || !!busy} onClick={save}>Save</Button>
+        {!server && <Button className={tall} disabled={!dirty || !!busy} onClick={save}>Save</Button>}
         <Button variant="outline" className={tall} disabled={dirty || !s.saved.length || !!busy} onClick={run}><Play/>Run now</Button>
-        <span role="status" className="text-xs text-muted-foreground">{dirty ? 'Not saved yet.' : s.saved.length ? 'Saved.' : ''}</span>
+        <span role="status" className="text-xs text-muted-foreground">{server ? '' : dirty ? 'Not saved yet.' : s.saved.length ? 'Saved.' : ''}</span>
       </div>
     </div>
     <section aria-label="Last runs" className="flex flex-col gap-2">
