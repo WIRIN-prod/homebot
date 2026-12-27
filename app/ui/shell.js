@@ -39,6 +39,7 @@ import { native } from '../../lib/app';
 import { ChatDialog, ChatList, PastSection, ProjectDialog, useWorkspace } from './projects';
 import PhoneShell, { BackButton, isPushed, phoneTab, TabPage, tabInView } from './phone/phone-shell';
 import SettingsTab from './phone/settings-tab';
+import { OpenCosts } from './costs';
 import { CONNECTOR_PARTS, SETTINGS, SettingsScreen, useFirstScreen } from './settings';
 import { ADMIN, areas } from '../../lib/admin';
 import ProjectsTab from './phone/projects-tab';
@@ -605,7 +606,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     [boardRef, onBoard(route) && !isPushed(route) ? `${route.view}:${route.ticket}` : undefined],
     [partRef, CONNECTORS.includes(route.set) ? route.set : undefined],
   ];
-  return <Where.Provider value={broken}><SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
+  return <Where.Provider value={broken}><OpenCosts.Provider value={() => openSettings('costs')}><SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
     {narrow ? <PhoneShell route={route} navigate={navigate} tabs={phoneTabs} onBack={() => history.back()}
       screen={pushed && <Boundary back={() => history.back()}>{pushed}</Boundary>}
       screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${CONNECTORS.includes(route.set) ? 'connectors' : route.set}`}/> : <>
@@ -713,5 +714,5 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     {/* React's own <title>, not document.title: Next's would be written back over that as the page hydrates */}
     <title>{title}</title>
     <Fade parts={fades}/>
-  </SidebarProvider></Where.Provider>;
+  </SidebarProvider></OpenCosts.Provider></Where.Provider>;
 }

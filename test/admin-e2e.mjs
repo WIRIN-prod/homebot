@@ -64,7 +64,7 @@ await check('with a second person there is an Admin group, reached by keyboard',
   await gear.focus();
   await boss.keyboard.press('Enter');
   await group('Admin').waitFor();
-  assert.deepEqual(await group('Admin').locator('[data-sidebar="menu-button"]').allInnerTexts(), ['People', 'Teams', 'Organisation', 'Members’ chats', 'Audit log', 'Data', 'Status']);
+  assert.deepEqual(await group('Admin').locator('[data-sidebar="menu-button"]').allInnerTexts(), ['People', 'Teams', 'Organisation', 'Members’ chats', 'Audit log', 'Data', 'Status', 'Usage and costs']);
   assert.equal(await boss.getByRole('dialog').count(), 0, 'no pop-up');
 });
 

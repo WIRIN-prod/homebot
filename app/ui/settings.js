@@ -4,7 +4,7 @@
 // a desktop lists them in the side panel and shows one as the page. Connectors is a page of its own on a desktop,
 // with its own rail button, and one row of the phone's list.
 import dynamic from 'next/dynamic';
-import { Activity, Building2, Boxes, Bell, Blocks, Info, Plug, Sparkles, SunMoon, Cpu, SlidersHorizontal, Users, UsersRound, ShieldCheck, Share2, KeyRound, MessagesSquare, ScrollText, Database } from 'lucide-react';
+import { Activity, Building2, Boxes, Bell, Blocks, Info, Plug, Sparkles, SunMoon, Cpu, SlidersHorizontal, Users, UsersRound, ShieldCheck, Share2, KeyRound, MessagesSquare, ScrollText, Database, CircleDollarSign } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SidebarMenu } from '@/components/ui/sidebar';
 import { Switch } from '@/components/ui/switch';
@@ -24,7 +24,7 @@ const SettingsPane = dynamic(() => import('./customize'), { ssr: false, loading:
 export const CONNECTOR_PARTS = [['connectors', 'MCP servers', Plug], ['skills', 'Skills', Sparkles], ['plugins', 'Plugins', Blocks]];
 export const SETTINGS = [
   ['connectors', 'Connectors', Plug], ['providers', 'OpenCode providers', Cpu], ['opencode', 'OpenCode settings', SlidersHorizontal],
-  ['shared', 'Shared with agents', Share2], ['people', 'People', Users], ['teams', 'Teams', UsersRound], ['organisation', 'Organisation', Building2], ['workspaces', 'Workspaces', Boxes], ['secrets', 'Secrets', KeyRound], ['members', 'Members’ chats', MessagesSquare], ['audit', 'Audit log', ScrollText], ['data', 'Data', Database], ['status', 'Status', Activity], ['security', 'Account', ShieldCheck], ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
+  ['shared', 'Shared with agents', Share2], ['people', 'People', Users], ['teams', 'Teams', UsersRound], ['organisation', 'Organisation', Building2], ['workspaces', 'Workspaces', Boxes], ['secrets', 'Secrets', KeyRound], ['members', 'Members’ chats', MessagesSquare], ['audit', 'Audit log', ScrollText], ['data', 'Data', Database], ['status', 'Status', Activity], ['costs', 'Usage and costs', CircleDollarSign], ['security', 'Account', ShieldCheck], ['notifications', 'Notifications', Bell], ['appearance', 'Appearance', SunMoon], ['about', 'About', Info],
 ];
 // [group, rows of SETTINGS] this person has
 export function useSettingsGroups() {

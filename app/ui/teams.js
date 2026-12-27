@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import Costs from './costs';
+import { CostsButton } from './costs';
 import { Muted, Problem, Row, Rows } from './forms';
 import { useSpaces } from './me';
 import Secrets from './secrets';
@@ -83,7 +83,7 @@ function Team({ team, data, budgets, busy, act, onAsk }) {
       Budget {b.period === 'day' ? 'by the day' : 'by the month'}: {budgetState(b).percent}% of {[b.money !== null && money(b.money), b.tokens !== null && `${tokensText(b.tokens)} tokens`].filter(Boolean).join(' and ')} used.</p>)}
     {team.manage && <div className="flex flex-wrap gap-2">
       <Button size="sm" variant="outline" aria-label={`Keys of ${team.name}`} onClick={() => setOpen('keys')}>Keys</Button>
-      <Costs/>
+      <CostsButton/>
       {spaces && <Button size="sm" variant="outline" aria-expanded={open === 'rules'} aria-label={`Limits and network rules of ${team.name}`} onClick={() => setOpen(open === 'rules' ? '' : 'rules')}>Limits and network</Button>}
     </div>}
     {open === 'rules' && <SpaceRules team={team.id} admin={data.admin} onAsk={onAsk}/>}

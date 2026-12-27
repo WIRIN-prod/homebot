@@ -449,6 +449,7 @@ await check('every Settings row opens its screen and Back returns', async () => 
       ['Audit log', 'audit', (s) => s.locator('.audit')],
       ['Data', 'data', (s) => s.getByRole('button', { name: /Export/ })],
       ['Status', 'status', (s) => s.locator('.status-check')],
+      ['Usage and costs', 'costs', (s) => s.locator('.costs').getByRole('tab', { name: 'Budgets' })],
       ['Account', 'security', (s) => s.getByRole('button', { name: 'Change password' })],
       ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
       ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],

@@ -7,7 +7,6 @@ import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
-import Costs from './costs';
 import { keptScroll } from '../../lib/keep';
 import { useWhy } from './me';
 import Boundary from './boundary';
@@ -82,7 +81,6 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
             {tab === 'settings' && <>
               {settings.map(([label, rows]) => <SidebarGroup key={label} className="px-0 py-0.5">
                 <SidebarGroupLabel className="h-(--row) px-4 text-xs font-medium text-muted-foreground">{label}</SidebarGroupLabel>
-                {label === 'Admin' && <div className="mx-4 mb-1"><Costs/></div>}
                 <SidebarMenu>{rows.map(([id, title, Icon]) => row(id, title, Icon, () => onScreen(id), { isActive: screen === id, 'aria-current': screen === id ? 'page' : undefined }))}</SidebarMenu>
               </SidebarGroup>)}
               <SidebarMenu>{row('lock', 'Lock', LogOut, onLock)}</SidebarMenu>

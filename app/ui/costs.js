@@ -1,11 +1,10 @@
 'use client';
 
-// Usage and cost as you may see it, over a period and split one way, with budgets; and one ticket's or chat's own.
-import { useCallback, useEffect, useState } from 'react';
+// Usage and cost as you may see it, over a period and split one way, with budgets (the ?set=costs screen); and one ticket's or chat's own.
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Download, TriangleAlert } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
@@ -16,6 +15,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Muted, Problem, Rows } from './forms';
 import { agentApi } from '../../lib/chat';
 import { budgetState, costParts, money, tokensText } from '../../lib/costs';
+import { mayLeave, unsaved } from '../../lib/unsaved';
 
 const PERIODS = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, 'A year']];
 const SPLITS = [['person', 'Person'], ['team', 'Team'], ['project', 'Project'], ['ticket', 'Ticket'], ['agent', 'Agent'], ['model', 'Model']];
@@ -133,6 +133,14 @@ function Budgets() {
   const [form, setForm] = useState(BLANK);
   const load = useCallback(() => { setError(''); agentApi('budgets').then(setData, (e) => setError(e.message)); }, []);
   useEffect(() => { load(); }, [load]);
+  const dirty = Object.keys(BLANK).some((k) => form[k] !== BLANK[k]);
+  useEffect(() => {
+    if (!dirty) return;
+    unsaved(true);
+    const warn = (e) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => { window.removeEventListener('beforeunload', warn); unsaved(false); };
+  }, [dirty, form]); // form: set again if a declined question cleared it
   if (!data) return error ? <Problem onRetry={load}>{error}</Problem> : <Rows/>;
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const send = async (body) => {
@@ -169,19 +177,22 @@ function Budgets() {
   </div>;
 }
 
-export default function Costs() {
-  const [open, setOpen] = useState(false);
-  return <>
-    <Button variant="outline" size="sm" className="costs-open w-fit" onClick={() => setOpen(true)}>Usage and costs</Button>
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="costs max-h-[85dvh] overflow-auto sm:max-w-2xl">
-        <DialogHeader><DialogTitle>Usage and costs</DialogTitle><DialogDescription>What the agents used through Homebot, cached reads included. Work in terminals is not counted.</DialogDescription></DialogHeader>
-        <Tabs defaultValue="used">
-          <TabsList><TabsTrigger value="used">Usage</TabsTrigger><TabsTrigger value="budgets">Budgets</TabsTrigger></TabsList>
-          <TabsContent value="used"><Used/></TabsContent>
-          <TabsContent value="budgets"><Budgets/></TabsContent>
-        </Tabs>
-      </DialogContent>
-    </Dialog>
-  </>;
+export default function CostsScreen() {
+  const [tab, setTab] = useState('used');
+  return <div className="costs flex flex-col gap-3">
+    <Muted>What the agents used through Homebot, cached reads included. Work in terminals is not counted.</Muted>
+    {/* the budget form goes with its tab */}
+    <Tabs value={tab} onValueChange={(next) => mayLeave(() => setTab(next))}>
+      <TabsList><TabsTrigger value="used">Usage</TabsTrigger><TabsTrigger value="budgets">Budgets</TabsTrigger></TabsList>
+      <TabsContent value="used"><Used/></TabsContent>
+      <TabsContent value="budgets"><Budgets/></TabsContent>
+    </Tabs>
+  </div>;
+}
+
+// the shell says how to get to that screen, for the buttons deep inside other pages
+export const OpenCosts = createContext(() => {});
+export function CostsButton() {
+  const open = useContext(OpenCosts);
+  return <Button variant="outline" size="sm" className="costs-open w-fit" onClick={open}>Usage and costs</Button>;
 }

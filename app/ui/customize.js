@@ -6,6 +6,7 @@ import { Muted } from './forms';
 import OpencodeSettings from './opencode-settings';
 import People from './people';
 import Teams from './teams';
+import CostsScreen from './costs';
 import Secrets from './secrets';
 import Account from './account';
 import Data from './data';
@@ -22,7 +23,7 @@ import Providers from './providers';
 import { Refused, useSpaces, useWhy } from './me';
 
 // each screen, and the permission it takes to show it
-const PANES = { providers: [Providers, 'providers'], opencode: [OpencodeSettings, 'tools'], people: [People, 'people'], teams: [Teams, 'see'], organisation: [Organisation, 'people'], workspaces: [Workspaces, 'team.members'], shared: [SharedDefaults, 'tools'], secrets: [Secrets, 'secrets'], status: [Status, 'server'], members: [MemberChats, 'chats.others'], audit: [Audit, 'audit'], data: [Data, 'account'], security: [Account, 'account'] };
+const PANES = { providers: [Providers, 'providers'], opencode: [OpencodeSettings, 'tools'], people: [People, 'people'], teams: [Teams, 'see'], costs: [CostsScreen, 'see'], organisation: [Organisation, 'people'], workspaces: [Workspaces, 'team.members'], shared: [SharedDefaults, 'tools'], secrets: [Secrets, 'secrets'], status: [Status, 'server'], members: [MemberChats, 'chats.others'], audit: [Audit, 'audit'], data: [Data, 'account'], security: [Account, 'account'] };
 // the screens that show one workspace's own set-up
 const PER_SPACE = ['providers', 'opencode'];
 

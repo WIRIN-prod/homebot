@@ -44,6 +44,9 @@ test('settings: the groups, and the first screen this person may see', async () 
   const boss = { alone: false, why: {}, spaces: [] };
   assert.deepEqual(settingsGroups(ids, boss), [['Agents', ids.slice(0, 4)], ['Admin', ['people', 'teams', 'data']], ['This app', ['secrets', 'security', 'about']]]);
   assert.deepEqual(settingsGroups(ids, { ...boss, alone: true })[2], ['This app', ['people', 'secrets', 'data', 'security', 'about']], 'alone there is no Admin group');
+  const withCosts = [...ids, 'costs'];
+  assert.ok(settingsGroups(withCosts, boss)[1][1].includes('costs'), 'under Admin for who looks after others');
+  for (const me of [{ ...boss, alone: true }, { ...boss, why: { 'team.members': 'no' } }]) assert.ok(settingsGroups(withCosts, me)[2][1].includes('costs'), 'still there for everyone else');
   assert.equal(firstScreen(ids, null), 'connectors');
   assert.equal(firstScreen(ids, boss), 'connectors');
   const no = (...p) => Object.fromEntries(p.map((k) => [k, 'no']));
