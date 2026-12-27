@@ -34,6 +34,7 @@ const systemctl = (...args) => sh('systemctl', ['--user', ...args]);
 fs.mkdirSync(STATE, { recursive: true });
 sh('git', ['clone', '-q', '--bare', '--no-hardlinks', '.', `${DIR}/origin.git`]);
 sh('git', ['-C', `${DIR}/origin.git`, 'update-ref', 'refs/heads/main', sh('git', ['rev-parse', 'HEAD']).trim()]);
+sh('git', ['-C', `${DIR}/origin.git`, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
 sh('git', ['clone', '-q', '-b', 'main', `${DIR}/origin.git`, INSTALL]);
 sh('cp', ['-a', 'agents/node_modules', `${INSTALL}/agents/node_modules`]);
 fs.writeFileSync(`${ME}/.gitconfig`, '[user]\n\tname = Owner\n\temail = owner@example.test\n');
