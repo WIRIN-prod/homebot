@@ -3,10 +3,11 @@
 // is killed once, moves, works (chat, terminal, file, ticket, pipeline), and goes back.
 // Run it with: test/stage.sh up && test/stage.sh upgrade-move
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { request } from 'playwright-core';
 import { bash, model, plan, prefect } from './stand-ins.mjs';
 
@@ -63,12 +64,13 @@ systemctl('daemon-reload');
 
 // as the owner does it over SSH, with nothing of this shell's but what a login has
 const shellEnv = { PATH: env.PATH, HOME: ME, XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR, HOMEBOT_AGENTS_UNIT: UNIT, HOMEBOT_MOVE_UNIT: JOB };
-const upgrade = (command) => sh(process.execPath, [`--env-file=${ENV}`, 'agents/upgrade.js', command], { cwd: INSTALL, env: shellEnv });
+// not execFileSync: the stand-ins live in this process, and have to go on answering
+const upgrade = (command) => promisify(execFile)(process.execPath, [`--env-file=${ENV}`, 'agents/upgrade.js', command], { cwd: INSTALL, env: shellEnv });
 const logs = () => fs.readdirSync(STATE).filter((f) => /^move-.*\.log$/.test(f)).sort();
 const lastLog = () => fs.readFileSync(`${STATE}/${logs().at(-1)}`, 'utf8');
 const jobOver = () => until(async () => sh('systemctl', ['--user', 'list-units', '--no-legend', `${JOB}.service`]).trim() === '', 'the move job to end', 900);
 async function move() {
-  upgrade('move');
+  await upgrade('move');
   await jobOver();
   const results = lastLog().split('\n').filter((l) => l.startsWith('RESULT:'));
   assert.equal(results.length, 1, lastLog());
@@ -148,7 +150,7 @@ try {
 
   // ---- killed halfway, then run again ----
   const had = logs().length;
-  upgrade('move');
+  await upgrade('move');
   await until(async () => logs().length > had && lastLog().includes('Stopping the agent service'), 'the job to stop the service', 120);
   systemctl('kill', '--signal=KILL', `${JOB}.service`);
   await jobOver();
@@ -202,7 +204,7 @@ try {
 
   // ---- and back ----
   systemctl('stop', UNIT);
-  upgrade('back');
+  await upgrade('back');
   systemctl('start', UNIT);
   await until(async () => (await owner.fetch(`${HOME}/api/auth/state`)).ok(), 'the agent service');
   assert.deepEqual(serverHas(), { env: envWas, host: 't' });
