@@ -84,6 +84,8 @@ async function filled(t) {
   write(path.join(o.repo, '.env'), 'DB_PASSWORD=x\n');
   write(path.join(o.uploads, 'pic.png'), 'a picture');
   write(path.join(o.home, '.claude/projects/p/chat.jsonl'), 'a chat');
+  write(path.join(o.home, '.codex/sessions/s.jsonl'), 'a session');
+  write(path.join(o.home, '.codex/packages/standalone/codex'), 'the program');
   write(path.join(o.home, 'volumes/homebot-ws-u1/readme'), 'in the workspace');
   return { ...made, o };
 }
@@ -121,6 +123,7 @@ test('a filled Homebot comes back whole in an empty one: rows, files, secrets an
   assert.deepEqual(after, before);
   assert.deepEqual(await checkAudit(empty.at), []);
   for (const dir of ['uploads', 'volumes', '.claude']) assert.deepEqual(tree(path.join(b.home, dir === 'uploads' ? 'homebot-uploads' : dir)), tree(path.join(a.home, dir === 'uploads' ? 'homebot-uploads' : dir)), dir);
+  assert.deepEqual(tree(path.join(b.home, '.codex')), [`sessions/s.jsonl=${Buffer.from('a session').toString('base64')}`], 'Codex programs stay behind');
   assert.deepEqual(tree(path.join(b.state, 'webapps')), tree(path.join(a.state, 'webapps')));
   assert.equal(fs.readFileSync(path.join(b.state, 'agents.env'), 'utf8'), 'DB=2\n');
   assert.equal(fs.readFileSync(path.join(b.state, 'agents.env.from-backup'), 'utf8'), 'DB=1\n');

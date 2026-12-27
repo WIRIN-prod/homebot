@@ -26,7 +26,8 @@ const SET = /^homebot-\d{4}-\d\d-\d\dT[\d-]+Z$/;
 const KEEP = 14;
 // the server user's own folders that hold agents' sign-ins, chats and settings (the host workspace's "home")
 const AGENT_PATHS = ['.claude', '.claude.json', '.codex', '.config/opencode', '.local/share/opencode', '.config/tmuxlab', '.gitconfig'];
-const AGENT_SKIP = ['.claude/cache', '.claude/debug', '.claude/shell-snapshots', '.claude/telemetry', '.claude/downloads', '.claude/paste-cache', '.codex/cache', '.codex/log', '.codex/.tmp', '.config/opencode/node_modules', '.local/share/opencode/cache', '.local/share/opencode/log', '.local/share/opencode/bin'];
+// .codex/packages is Codex's own program releases, several GB; its installer brings them back
+const AGENT_SKIP = ['.codex/packages', '.claude/cache', '.claude/debug', '.claude/shell-snapshots', '.claude/telemetry', '.claude/downloads', '.claude/paste-cache', '.codex/cache', '.codex/log', '.codex/.tmp', '.config/opencode/node_modules', '.local/share/opencode/cache', '.local/share/opencode/log', '.local/share/opencode/bin'];
 const DAMAGED = 'The set is damaged';
 
 export const codeVersion = (dir = MIGRATIONS) => Math.max(0, ...fs.readdirSync(dir).map((f) => parseInt(f) || 0));

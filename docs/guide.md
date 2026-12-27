@@ -214,7 +214,7 @@ To serve a different folder, change `DOCS_DIR` in `.env` and run `docker compose
 
 ## Backups and updates
 
-**Back up:** `agents/backup.js` makes one dated set while Homebot runs: the database, `~/.config/homebot` (app data and settings), `.env`, uploads, the agents' own folders, every workspace's volume and Prefect's data. Each part is encrypted and has a checksum.
+**Back up:** `agents/backup.js` makes one dated set while Homebot runs: the database, `~/.config/homebot` (app data and settings), `.env`, uploads, the agents' own folders (not Codex's program releases in `.codex/packages`; its installer brings them back), every workspace's volume and Prefect's data. Each part is encrypted and has a checksum.
 
 ```bash
 node --env-file="$HOME/.config/homebot/agents.env" agents/backup.js                  # make a set
