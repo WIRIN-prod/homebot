@@ -56,7 +56,18 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH 
 const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 860 } });
 const page = await context.newPage();
 page.setDefaultTimeout(30_000);
-const check = async (name, fn) => { const at = Date.now(); await fn(); console.log(`ok - ${name} (${((Date.now() - at) / 1000).toFixed(1)} s)`); };
+// what a failure looked like: the page’s own requests that were dropped or refused, and what it was showing
+const lost = [];
+context.on('requestfailed', (r) => lost.push(`${r.method()} ${r.url()} ${r.failure()?.errorText}`));
+context.on('response', (r) => { if (r.status() >= 400) lost.push(`${r.request().method()} ${r.url()} ${r.status()}`); });
+const check = async (name, fn) => {
+  const at = Date.now();
+  await fn().catch(async (e) => {
+    console.log(`NOT OK - ${name}\ndropped or refused:\n  ${lost.slice(-15).join('\n  ')}\non screen:\n${(await page.locator('body').innerText().catch(String)).slice(-2000)}`);
+    throw e;
+  });
+  console.log(`ok - ${name} (${((Date.now() - at) / 1000).toFixed(1)} s)`);
+};
 const until = async (test, what, seconds = 90) => {
   for (const end = Date.now() + seconds * 1000; ; await new Promise((ok) => setTimeout(ok, 1000))) {
     const value = await test();

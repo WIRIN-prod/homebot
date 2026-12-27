@@ -477,10 +477,11 @@ export function createAppBox({
     if (recent.some((r) => r.status === 'running')) return touch(id);
     touch(id, Math.max(0, ...recent.map((r) => r.ended || r.started)));
     if (!unused()) return;
-    if (await busy(id, m)) return touch(id);
     const scheduled = m.flows && !m.paused && Object.keys(m.schedules || {}).length;
     const due = scheduled ? (await upcoming(id)).filter((r) => Object.hasOwn(m.schedules, r.flow)) : [];
     if (scheduled && !(due[0]?.at - now() > 2 * EARLY)) return; // soon, or not known yet
+    // asked after what is coming: a run Prefect takes up in between would be in neither answer
+    if (await busy(id, m)) return touch(id);
     if (!unused()) return; // visited while we looked
     writeJson(appFile(id, 'app.json'), { ...manifest(id), asleep: true, due }); // from here a visit waits for a wake
     known.delete(id);
