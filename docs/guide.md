@@ -396,7 +396,7 @@ OpenCode in a terminal on this server, run as the same user, uses the same files
 
 **Settings** → **OpenCode settings**. Choose **All projects** or one project, then:
 
-- **Forms:** default and small model, permissions, agents, commands, skills, skill folders, instructions and plugins. MCP servers are under **Settings** → **Connectors**. Forms keep settings they do not know about.
+- **Forms:** default and small model, permissions, agents, commands, skills, skill folders, instructions and plugins. MCP servers are on the **Connectors** page. Forms keep settings they do not know about.
 - **Config file:** the whole file, for every other setting. **All settings** lists them; choosing one adds it to the text or jumps to it. It checks as you type and will not **Save** a file with a mistake. Saved keys show as dots and are kept. **Undo last save** puts the previous file back.
 
 Open chats pick up changes at your next message. Where one may need more, the editor offers **Restart OpenCode**.
