@@ -2,7 +2,7 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Homebot microservices: proposed architecture",
+    "title": "Homebot: projects as workers, proposed architecture",
     "locale": "en",
     "output": ".archify/architecture-homebot-microservices-20261228-1430/homebot-microservices.html",
     "quality_profile": "showcase",
@@ -101,7 +101,7 @@
       "type": "backend",
       "label": "core",
       "sublabel": "Sign-in, chats, board, projects, budgets, notices",
-      "detail": "One process with tested borders inside. If it stops, pages reconnect; agents, terminals, pipeline steps and apps go on, and approvals wait.",
+      "detail": "One process with tested borders inside. Keeps the records of every project. If it stops, pages reconnect; agents, terminals, pipeline steps and apps go on, and approvals wait.",
       "pos": [
         370,
         410
@@ -147,7 +147,7 @@
       "type": "security",
       "label": "manager",
       "sublabel": "The only one with Docker",
-      "detail": "Starts, stops and limits containers from a fixed list of requests, and sets the network fence. Also starts workspaces, and carries connections into them.",
+      "detail": "Starts, wakes, stops and limits workers and apps from a fixed list, and sets the network fence. Carries the gRPC lines into workers.",
       "pos": [
         60,
         610
@@ -190,9 +190,9 @@
     {
       "id": "host",
       "type": "cloud",
-      "label": "Agent host",
+      "label": "Worker program",
       "sublabel": "Event log, limits per chat",
-      "detail": "Runs the agents and keeps every event in a numbered file. Holds open questions while core is away. Stops a chat that uses too much memory.",
+      "detail": "One for each project. Runs its agents, git, terminals and pipeline jobs. Keeps every event in a numbered file, and holds open questions while core is away. Sleeps when unused.",
       "pos": [
         990,
         610
@@ -207,7 +207,7 @@
       "type": "cloud",
       "label": "Agents",
       "sublabel": "Claude, Codex, OpenCode",
-      "detail": "They run their own tools in the workspace, and live as long as the agent host.",
+      "detail": "They work directly on the project files, in the same container.",
       "pos": [
         1340,
         610
@@ -220,9 +220,9 @@
     {
       "id": "appc",
       "type": "cloud",
-      "label": "App containers",
-      "sublabel": "One for each app, fenced",
-      "detail": "edge passes a visit straight to the app once apps has allowed it. That arrow is not drawn.",
+      "label": "Running apps",
+      "sublabel": "Made from a commit, fenced",
+      "detail": "An app is a project: it is built in its own worker, and runs here from a commit. edge passes a visit straight to it once apps has allowed it. That arrow is not drawn.",
       "pos": [
         60,
         820
@@ -250,9 +250,9 @@
     {
       "id": "term",
       "type": "cloud",
-      "label": "Terminals and files",
-      "sublabel": "tmux, git, pipeline jobs",
-      "detail": "Share the home folder with the agents, in the same container.",
+      "label": "Project files",
+      "sublabel": "Git clone, terminals, tmux",
+      "detail": "A clone of the project repository on a volume that stays when the worker sleeps. Also holds what git does not, such as .env files.",
       "pos": [
         990,
         820
@@ -309,7 +309,7 @@
       "id": "cmd",
       "from": "core",
       "to": "host",
-      "label": "Commands, numbered events",
+      "label": "gRPC: work, events",
       "variant": "emphasis",
       "detail": "Commands carry an id. After a restart core asks for every event after the last it has."
     },
@@ -323,7 +323,7 @@
       "id": "ws",
       "from": "core",
       "to": "manager",
-      "label": "Workspaces"
+      "label": "Wake, sleep"
     },
     {
       "id": "run",
@@ -342,8 +342,8 @@
       "id": "line",
       "from": "models",
       "to": "host",
-      "label": "Model requests",
-      "detail": "models opens this line. A workspace can never call Homebot by itself."
+      "label": "gRPC: model requests",
+      "detail": "models opens this line. A worker can never call Homebot by itself."
     },
     {
       "id": "agent",
@@ -355,7 +355,7 @@
       "id": "home",
       "from": "host",
       "to": "term",
-      "label": "Same home"
+      "label": "Same container"
     },
     {
       "id": "backup",
@@ -367,7 +367,7 @@
   "boundaries": [
     {
       "kind": "security-group",
-      "label": "One workspace, under gVisor",
+      "label": "One worker for each project, under gVisor",
       "wraps": [
         "host",
         "agents",
@@ -398,9 +398,9 @@
       "dot": "amber",
       "title": "Measured, and still to prove",
       "items": [
-        "Two gVisor containers sharing a home folder lose data, so a workspace is one container.",
-        "Stopping one greedy chat worked in 6 of 6 runs.",
-        "Still to try: the three real agents through a restart of core."
+        "Two gVisor containers sharing a home folder lose data, so all chats of a project share one worker.",
+        "gRPC transport reaches a gVisor worker in about 1 ms a call.",
+        "Still to try: the real agents through a restart of core, and Docker inside a worker."
       ]
     }
   ]
