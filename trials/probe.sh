@@ -16,6 +16,15 @@ ip=$(docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}
 yes "closed network: the gateway answers, by address" $H --network p-shut alpine wget -q -T 10 -O - http://$ip
 yes "closed network: the gateway answers, by name" $H --network p-shut alpine wget -q -T 10 -O - http://p-gw
 no "closed network: the internet does not" $H --network p-shut alpine wget -q -T 6 -O /dev/null http://1.1.1.1
+# is the network there from a container's first moment? 20 starts on each kind of network, four at a time
+first() { # network, address, port → ms until the first connection, or never
+  docker run --rm --runtime $R --network $1 alpine sh -c "for i in \$(seq 100); do nc -z -w 1 $2 $3 2>/dev/null && { echo \$i; exit; }; sleep 0.05; done; echo never"
+}
+export -f first; export R
+for n in "p-shut $ip 80" "p-net 1.1.1.1 443"; do
+  o=$(seq 20 | xargs -P 4 -I{} bash -c "first $n" 2>&1 | sort | uniq -c | awk '{printf "%s× at try %s; ", $1, $2}')
+  say info "first connection, ${n%% *}, 20 starts" "$o"
+done
 docker volume create p-vol >/dev/null; $H -v p-vol:/v alpine sh -c 'echo kept > /v/f' >/dev/null 2>&1
 yes "a volume outlives its container" $H -v p-vol:/v alpine grep kept /v/f
 docker run -d --name p-long --runtime $R --memory 512m --pids-limit 200 -v p-vol:/v alpine sleep infinity >/dev/null 2>&1
