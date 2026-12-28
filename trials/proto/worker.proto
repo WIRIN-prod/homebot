@@ -1,0 +1,34 @@
+syntax = "proto3";
+package homebot.worker.v1;
+
+// Homebot's line into a worker.
+service Worker {
+  rpc Chat(stream ToChat) returns (stream FromChat);
+  rpc Run(RunRequest) returns (RunReply);
+  rpc Read(ReadRequest) returns (stream Piece);
+}
+
+// a command has an id: the same id again is done once
+message ToChat {
+  string id = 1;
+  string chat = 2;
+  oneof what {
+    string send = 3;
+    uint64 after = 4; // events later than this number, please
+  }
+}
+message FromChat {
+  string chat = 1;
+  uint64 n = 2;
+  string event = 3; // JSON, as the providers give it
+}
+message RunRequest {
+  string command = 1;
+  uint32 limit = 2; // the trial's server is made from a contract without this field
+}
+message RunReply {
+  string out = 1;
+  uint64 memory = 2; // bytes the server holds
+}
+message ReadRequest { uint64 bytes = 1; }
+message Piece { bytes data = 1; }

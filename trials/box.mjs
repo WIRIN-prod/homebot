@@ -12,7 +12,8 @@ let failed = false;
 
 export function check(name, ok, detail = '') {
   failed ||= !ok;
-  console.log(JSON.stringify({ check: name, ok: !!ok, detail: String(detail).slice(-600) }));
+  const d = String(detail);
+  console.log(JSON.stringify({ check: name, ok: !!ok, detail: d.length > 800 ? `${d.slice(0, 400)} … ${d.slice(-400)}` : d }));
 }
 
 // `mounts`: { from, to, readOnly? }. `args`: more for `docker run`. `exec` runs as the user, never as root
