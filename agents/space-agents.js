@@ -85,7 +85,6 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
 
   async function codexServer(space, use, shared, given, owner) {
     const token = crypto.randomBytes(24).toString('base64url');
-    const sandbox = (await space.runtime()) === 'runsc';
     const key = use.keys.openai || (use.proxy.openai && token);
     const set = (k, v) => ['-c', `${k}=${JSON.stringify(v)}`];
     // not its sign-in but a key: a provider of its own, at the provider itself or at this workspace's way to Homebot
@@ -105,14 +104,14 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
       await child.started;
       return child;
     });
-    server.sandbox = sandbox;
+    server.sandbox = false; // it needs user namespaces, which neither gVisor nor a plain hardened container gives
     server.rules = given.rules;
     server.tools = async (terminal) => {
       await server.start();
       return { command: 'node', args: [`${CODE}/terminal-mcp.js`], env: terminalEnv({ ...terminal, url: pipe.url }), default_tools_approval_mode: 'approve', tool_timeout_sec: 86400 };
     };
     const close = () => { server.close(); pipe?.close(); };
-    return { provider: codexProvider(server), close, note: sandbox ? '' : ' · Codex’s own sandbox is off here; the workspace’s walls are what protect you' };
+    return { provider: codexProvider(server), close, note: ' · Codex’s own sandbox is off here; the workspace’s walls are what protect you' };
   }
 
   function opencodeAt(space, use, shared, given = { rules: '', mcp: {} }, owner = null) {

@@ -169,7 +169,7 @@ export function codexProvider(server = rpc()) {
     },
     // setup: a board step's extra settings; Codex takes only its extra instructions (tasks.js checkSetup keeps no more for it)
     async open({ id, cwd, mode, model, effort, setup, terminal, emit, ask }) {
-      // where Codex's own sandbox cannot work (a plain hardened container), it is off and the workspace is the wall;
+      // where Codex's own sandbox cannot work (a workspace), it is off and the workspace is the wall;
       // then only what was read-only can be trusted to run without asking
       const policy = server.sandbox === false ? { approvalPolicy: mode === 'read' ? 'untrusted' : POLICY[mode]?.approvalPolicy, sandbox: 'danger-full-access' } : POLICY[mode];
       const tools = terminal && (server.tools ? await server.tools(terminal) : homebotServer(terminal));

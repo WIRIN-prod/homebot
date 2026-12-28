@@ -263,7 +263,6 @@ export function createPlaces({ isolated = false, secret = '', envFor = async () 
       const id = team ? idOf('p', who.org, team.project) : idOf('u', who.org, who.user);
       return {
         id, team,
-        runtime: async () => (await manager('workspace.status', { id }))?.runtime,
         diskLimit: async () => (await manager('workspace.status', { id }))?.disk?.limit,
         // marks it as in use, waking it if need be
         awake: () => manager('workspace.start', { id }),
