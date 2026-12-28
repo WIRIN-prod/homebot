@@ -63,7 +63,26 @@ Throwaway containers of the workspace image, without network, deleted afterwards
 | Can one chat be held to a memory limit inside a container? | `ulimit -d`: no, it was ignored. A watcher looking every 100 ms: yes, 6 of 6 runs; a program growing fast was stopped at about 740 MB with a 700 MB limit, and its neighbour lived | The worker does the watching |
 | What does one more service cost for each request? | 0.15 ms typical and 0.3 ms p95 alone; 9 ms p95 with 50 at once, on a busy server | One hop is fine, chains are not |
 
-Not covered: real agents, a program that starts many small ones quickly, and memory used through files in `/tmp`.
+Not covered here: real agents, a program that starts many small ones quickly, and memory used through files in `/tmp`. The trials below did.
+
+### Results of stage 0
+
+The code is on the branch `homebot/worker-trials`, never merged. The three real agents ran in gVisor boxes, answered by a stand-in for the models, so nothing was spent.
+
+| Question | Answer | Figures | What it changes |
+|---|---|---|---|
+| Do Claude, Codex and OpenCode go on when the line to Homebot is cut? | **Yes**, 6 checks for each | Cut after event 3, in the middle of an event, before an approval, and with the box restarted: every event came once and in order, an approval was still open and worked, a command sent twice was done once, and the chat knew what was said before | Nothing: section 7 holds |
+| Does a mounted project folder work? | **Yes**, one surprise | Same path, git, worktrees, owner, spaces and letters like ø in the name, stopped in the middle of a write, SQLite 6,000 of 6,000 | A script just written in the worker cannot be run **on the server** for a while ("Text file busy"): gVisor keeps it open until many other files are used or the worker sleeps. Reading it is fine |
+| Does a git hook written in the worker run on the server? | **Yes**, so the warning in section 9 is real | | Homebot never runs git there on the server |
+| Can one gRPC line carry everything? | **Yes** | 1,000 messages each way in 0.15 s; small calls beside 50 MB at 3.5 ms typical, 7 ms p95; a reader that stops for 5 s holds up nothing, the box grows by 42 MB; a cut is noticed in 9 ms, a new line works in 0.5 s; old server with new client works; a breaking contract is refused | The line must run over a real socket on Homebot's side: straight on the pipes of `docker exec`, Node lost small answers (33 of 474). A cut looks like "Canceled" and must not be taken for the person's own cancel |
+| Can the worker hold each chat to its limits? | **Yes for memory, slow for a fork bomb** | One big program: 5 of 5, at about 740 MB with a limit of 700. 60 small ones at once: 5 of 5, at 1.1 to 1.7 GB. Fork bomb: 5 of 5, but after 14 to 30 s; the neighbour never waited over 0.4 s. A real build of Homebot (137 s) was left alone | See section 7. The watcher uses 7 to 8% of one core while a worker is awake, not the 3% aimed at |
+| What about files in `/tmp`? | The watcher does not see them; the size limit of `/tmp` holds | 900 MB written, 5 of 5, neighbour unharmed | `/tmp` keeps its own limit, at most half the worker's memory |
+| Does the present code run under gVisor? | **After three fixes**, one limit open | Fence and process limit fixed. Codex's own sandbox cannot start there, so every Codex command failed: it is now off in all workspaces, as it already was without gVisor. A program that takes all memory still takes the whole workspace down | The fixes are on the trials branch and go to `main` with stage 1. The watcher is the answer to the open one |
+| Docker inside a worker? | Not tried yet | | Waits for the owner: it needs a change to Docker's settings |
+| Your own sign-in in two workers? | Not tried yet | | Waits for the owner: only they can sign in |
+
+**Found on the way: this server's Docker disk is slow.** Docker's data is on a spinning laptop disk (`sdc`). While an image was built or a large container removed, *starting any container* took from 100 seconds to
+several minutes, under gVisor and without. Otherwise it takes about 4 seconds. A worker that wakes at such a moment would seem dead. Moving Docker's data to an SSD solves it; section 10 has it as a risk.
 
 ### From the code
 
@@ -207,6 +226,8 @@ sequenceDiagram
 - **Commands carry an id,** so one sent twice is done once.
 - **Questions wait in the worker.** So do messages waiting behind a running reply, which today are only in memory, and calls to Homebot's own tools, until `core` is back.
 - **It limits each chat.** Each chat is a group of processes. The worker stops the one over its memory or process limit and says so in the chat. The container's own limit stays behind it.
+  All chats of a project share one process limit (256 in the trial), set below the worker's own (512), so the worker can always start a program: the kernel counts by user, not by chat.
+  A program that starts a group of its own is counted apart, so stage 1 has to find a chat's processes by more than the group.
 - **It is not trusted.** The agent can reach the worker program, as it can its own program today. What it says is checked for size, form and project, and it holds no shared key.
   Approvals protect against an agent's mistakes; the wall is gVisor and the network fence. That is so today, too.
 
@@ -214,14 +235,14 @@ sequenceDiagram
 
 | Between | How | Why |
 |---|---|---|
-| `core`, `models` and each worker | gRPC, one lasting line each, streams both ways | Many things at once on one line; replaces our own line-by-line JSON |
+| `core`, `models` and each worker | gRPC, one lasting line each, streams both ways, over a private socket joined to `docker exec` | Many things at once on one line; replaces our own line-by-line JSON |
 | `core`, `apps`, `models`, `jobs`, `manager` | gRPC over a socket or the inner network | One kind of contract everywhere |
 | Browser and Android app to Homebot | HTTPS and live events, as now | Browsers cannot speak gRPC directly, and nothing would be gained |
 | `edge` asking who someone is | HTTP, as now | Caddy asks that way |
 | Prefect, Postgres, model providers | Their own | Not ours to change |
 
 - **Homebot opens the line, never the worker,** through `manager`. The fence keeps no hole, and a worker has no address anyone can call.
-- **Library, my call:** Connect for Node, which speaks gRPC over Node's own HTTP/2.
+- **Library, my call:** Connect for Node, which speaks gRPC over Node's own HTTP/2. It worked in the trial.
 
 gRPC gives the contract. Not breaking things takes these five together:
 
@@ -343,6 +364,7 @@ for memory, CPU, processes and disk (`workspaces.js`). The change is that **ever
 | An agent can change files that later run **on the server**: git hooks, git settings, build scripts. Using `git` or `npm` over SSH in that folder then runs them with your rights | Use the project's terminal in Homebot for that folder. Homebot itself never runs git or a script there on the server |
 | A program on the server and one in the worker using the same SQLite file lose data (section 3) | Stop the one on the server before the project moves |
 | Docker cannot hold a folder to a size | Homebot measures it and refuses new work above the limit, as it does now where there is no hard limit |
+| A script an agent has just written cannot be run on the server for a while | Run it in the project's terminal in Homebot; it can be run on the server once the worker sleeps |
 | A link in the folder that points elsewhere on the server | In the worker it leads nowhere. Backup does not follow links |
 
 ### Who can get in
@@ -406,8 +428,8 @@ State after the clean-up of 28 December. Of the 15 projects in Homebot:
 
 | | |
 |---|---|
-| Committed and pushed | `LLMesh` `MCPMesh` `ai_roadmap` `dashx` `homebot` `ideax` `monkey-bunch` `osx` `specx`, and the new private `dareordrink` and `house_plan` |
-| Committed, not pushed | `buildx`: its GitHub repository is archived. `tmuxlab`: its repository is public, so the owner decides |
+| Committed and pushed | `buildx` `LLMesh` `MCPMesh` `ai_roadmap` `dashx` `homebot` `ideax` `monkey-bunch` `osx` `specx`, and the new private `dareordrink` and `house_plan` |
+| Committed, pushed to a private repository of its own | `tmuxlab`, as its first repository is public |
 | Left as it is, on the owner's word | `zoombiee`, 198 open files. It moves last |
 | Not a project | `/` |
 
@@ -420,6 +442,7 @@ Open work that was on `main` is on the branch `wip/local-changes-2026-12-28` in 
 | A worker for each project uses more memory and disk than one for each person | Sleep, and the limit on how many are awake. Disk is measured before each move |
 | The worker is new, and all chats depend on it | Stage 1 does only this, with a setting to go back |
 | Host and `core` of different versions | Each speaks the version before; a test runs old with new |
+| Starting a worker takes minutes while Docker builds an image or removes a large container (measured here) | Docker's data on an SSD before stage 3; until then no image is built while people work, and the page says that the worker is starting |
 | A program that grows faster than the watcher looks | The container's limit stops it, and all chats there offer **Continue** |
 | `core` grows without borders | The border test, and the three rules in section 6 |
 | `manager` in the path to every workspace | Connections are made again; the trial restarts it, too |
