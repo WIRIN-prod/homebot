@@ -224,9 +224,8 @@ Schedules for *agents*, such as "every Monday, look for outdated packages", are 
 
 - **Kata is the standard (owner's decision)**, for sandboxes, apps, builds and flows. It needs hardware virtualization: switched on in the BIOS of a homelab machine, and in a cloud only on some machine types or on bare metal.
 - **Without it (my call, to be confirmed):** gVisor instead, which the trials have measured. The administrator sees this at setup and has to agree. The runtime's name is a setting, so it needs no second Runner.
-- **Other sandboxes** were compared in `2026-12-28-sandbox-options.md`; its recommendation waits for the owner.
-- **Kata with Docker (trial):** Docker 26 and later broke Kata's networking; Kata has changed for it since. It must be shown to work with the exact versions we ship. If not, Runner starts Kata through containerd, which Docker
-  already brings.
+- **Kata was tested with Docker 29.10** and passes Homebot's whole workspace suite; Docker Sandboxes are proprietary and cannot be used. Figures, needed settings and other sandboxes: `2026-12-28-sandbox-options.md`.
+- **Kata with Docker:** its Rust version, as the older Go version sometimes starts a program before its network is there. The process limit is set for the user, as Docker's own limit does nothing inside Kata. A sandbox needs about 3 s to wake and 175 MB when idle.
 - **Runner** accepts a fixed list of requests with fixed shapes: never a free image, mount or right. On Docker, whoever controls Runner controls the machine; on Kubernetes its rights end at its own namespace.
 - **Between services:** each has its own identity and accepts only the callers it expects. A person's request carries a statement signed by Core, valid for minutes, saying who, which project and which right.
 - **Long work** has a grant from Core that is checked again at each step. Removing a person withdraws it and stops their agents.
