@@ -11,7 +11,9 @@ yes "kernel inside" $H $I uname -r
 yes "no root, read-only system, 512 MB" $H --user 1000:1000 --read-only --tmpfs /tmp --memory 512m --cpus 1 $I sh -c 'id -u; grep MemTotal /proc/meminfo; ! touch /x 2>/dev/null'
 yes "DNS and internet" $H alpine wget -q -T 10 -O /dev/null https://example.com
 docker network create p-net >/dev/null; docker network create --internal p-shut >/dev/null
-docker run -d --name p-gw --network p-shut --runtime runc alpine sh -c 'mkdir /w; echo gateway-ok > /w/index.html; httpd -f -h /w' >/dev/null; sleep 1
+docker run -d --name p-gw --network p-shut --runtime runc busybox sh -c 'mkdir /w; echo gateway-ok > /w/index.html; httpd -f -h /w' >/dev/null; sleep 1
+ip=$(docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}" p-gw)
+yes "closed network: the gateway answers, by address" $H --network p-shut alpine wget -q -T 10 -O - http://$ip
 yes "closed network: the gateway answers, by name" $H --network p-shut alpine wget -q -T 10 -O - http://p-gw
 no "closed network: the internet does not" $H --network p-shut alpine wget -q -T 6 -O /dev/null http://1.1.1.1
 docker volume create p-vol >/dev/null; $H -v p-vol:/v alpine sh -c 'echo kept > /v/f' >/dev/null 2>&1
@@ -30,6 +32,7 @@ yes "docker still answers, and it can be removed" bash -c 'time docker rm -f p-l
 t=(); for i in 1 2 3 4 5 6 7; do s=$(now); docker run --rm --runtime $R alpine true >/dev/null 2>&1; t+=($(( $(now) - s ))); done
 say info "start and end, ms, 7 times" "${t[*]}"
 avail() { sync; sleep 3; awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo; }
+for i in 1 2 3; do s=$(now); docker run -d --name p-s --runtime $R alpine sleep 99 >/dev/null 2>&1; docker exec p-s true; m=$(now); docker rm -f p-s >/dev/null; say info "ready after / removed after, ms" "$((m - s)) / $(( $(now) - m ))"; done
 a=$(avail); for i in 1 2 3 4 5; do docker run -d --name p-m$i --runtime $R --memory 1g alpine sleep infinity >/dev/null 2>&1; done; b=$(avail)
 say info "memory of an idle container, MB (mean of 5)" "$(( (a - b) / 5 )); running: $(docker ps -q --filter name=p-m | wc -l)"
 docker rm -f p-m1 p-m2 p-m3 p-m4 p-m5 >/dev/null

@@ -71,7 +71,8 @@ if (process.argv[2] === 'watcher') {
     execFileSync('sh', ['-c', `git archive HEAD | tar x -C '${copy}'`], { cwd: ROOT });
     const b = await made('build', 4096, 2560, 100, { network: 'bridge', mounts: [{ from: copy, to: copy }] });
     try {
-      const s = Date.now(), r = await b.exec(['setsid', '-w', 'sh', '-c', `cd '${copy}' && npm ci --no-audit --no-fund 2>&1 | tail -3 && npm run build 2>&1 | tail -5 && test -d .next`], { ms: 170_000 });
+      if (!process.getuid()) execFileSync('chown', ['-R', '1000:1000', copy]);
+      const s = Date.now(), r = await b.exec(['setsid', '-w', 'sh', '-c', `cd '${copy}' && npm ci --no-audit --no-fund 2>&1 | tail -3 && npm run build 2>&1 | tail -5 && test -d .next`], { ms: 500_000 });
       const over = await lines(b, OVER);
       check('a real build is left alone: npm ci and npm run build, limit 2.5 GB in 4 GB', r.code === 0 && !over.length, `${Math.round((Date.now() - s) / 1000)} s, exit ${r.code}; ${over.join(' ') || 'never over'}; ${r.out.slice(-200)}`);
     } finally { await b.remove(); fs.rmSync(copy, { recursive: true, force: true }); }

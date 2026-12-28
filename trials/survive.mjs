@@ -70,6 +70,7 @@ function line(b, chat) {
 
 async function trial(agent) {
   const home = fs.mkdtempSync(`/tmp/hbtrial-survive-${agent}-`), chat = `${agent}-1`;
+  if (!process.getuid()) fs.chownSync(home, 1000, 1000); // run as root where nobody is 1000
   const b = await box({ name: `survive-${agent}`, memoryMb: 1536, cmd: ['node', '/opt/trial/trials/host.mjs'], args: ['-e', 'TRIAL_MODEL=1'],
     mounts: [{ from: home, to: HOME }, { from: `${root}/agents`, to: '/opt/trial/agents', readOnly: true }, { from: `${root}/trials`, to: '/opt/trial/trials', readOnly: true }] });
   const l = line(b, chat);

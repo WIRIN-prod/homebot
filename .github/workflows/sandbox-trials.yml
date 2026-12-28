@@ -7,7 +7,7 @@ jobs:
   runtime:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { runtime: [runc, runsc, kata, kata-rs] } }
+    strategy: { fail-fast: false, matrix: { runtime: [runc, runsc, kata, kata-rs], part: [figures, suite, agents, greed, build], include: [{ runtime: nerdbox, part: figures }] } }
     env: { RT: '${{ matrix.runtime }}', KATA: 4.5.0, GH_TOKEN: '${{ github.token }}' }
     steps:
       - uses: actions/checkout@v4
@@ -23,8 +23,13 @@ jobs:
         run: |
           J='{}'
           if [ $RT = runsc ]; then
-            curl -fsSLO https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/runsc && chmod +x runsc && sudo mv runsc /usr/local/bin/
+            curl -fsSL https://github.com/google/gvisor/releases/latest/download/gvisor-x86_64.tar.bz2 | tar -xj -C /tmp
+            find /tmp -name runsc -type f; sudo install $(find /tmp -name runsc -type f | head -1) /usr/local/bin/runsc; runsc --version
             J='{"runtimes":{"runsc":{"path":"/usr/local/bin/runsc","runtimeArgs":["--net-raw"]}}}'
+          fi
+          if [ $RT = nerdbox ]; then
+            curl -fsSL https://github.com/containerd/nerdbox/releases/download/v0.2.7/nerdbox-0.2.7-linux-amd64.tar.gz | sudo tar -xz -C /usr/local/bin --strip-components=1
+            sudo apt-get -qq install -y erofs-utils >/dev/null; J='{"runtimes":{"nerdbox":{"runtimeType":"io.containerd.nerdbox.v1"}}}'
           fi
           if [ $RT = kata ] || [ $RT = kata-rs ]; then
             f=kata-static-$KATA-amd64.tar.zst; [ $RT = kata ] && f=kata-go-static-$KATA-amd64.tar.zst
@@ -39,43 +44,36 @@ jobs:
           fi
           echo "$J" | sudo tee /etc/docker/daemon.json; sudo systemctl restart docker; docker info --format '{{range $n, $r := .Runtimes}}{{$n}} {{end}}'
       - name: Figures
+        if: matrix.part == 'figures'
         run: trials/probe.sh $RT 2>&1 | tee /tmp/probe.txt
       - uses: actions/setup-node@v4
+        if: matrix.part != 'figures'
         with: { node-version: 24 }
       - name: Homebot's workspace image
+        if: matrix.part != 'figures'
         run: |
           (npm ci --no-audit --no-fund --ignore-scripts & (cd agents && npm ci --no-audit --no-fund --ignore-scripts) & wait) | tail -2
           docker build -q -t homebot-stage-workspace --build-context apps=apps-runtime --build-context agents=agents --build-context tmuxlab=tmuxlab workspaces
       - name: Homebot's workspace suite
-        if: always()
+        if: matrix.part == 'suite'
         timeout-minutes: 12
         env: { HOMEBOT_WORKSPACE_PREFIX: ci-stage, HOMEBOT_WORKSPACE_IMAGE: homebot-stage-workspace, HOMEBOT_WORKSPACE_RUNTIME: '${{ matrix.runtime }}' }
         run: node test/workspace-real.mjs
       - name: Claude, Codex and OpenCode with a stand-in model
-        if: always()
+        if: matrix.part == 'agents'
         timeout-minutes: 12
         env: { TRIAL_RUNTIME: '${{ matrix.runtime }}' }
-        run: node trials/survive.mjs
+        run: sudo -E env "PATH=$PATH" node trials/survive.mjs
       - name: One chat's greed
-        if: always()
+        if: matrix.part == 'greed'
         timeout-minutes: 12
         env: { TRIAL_RUNTIME: '${{ matrix.runtime }}' }
         run: node trials/limits.mjs greedy cost
+      - name: A real build, npm ci and next build
+        if: matrix.part == 'build'
+        timeout-minutes: 14
+        env: { TRIAL_RUNTIME: '${{ matrix.runtime }}' }
+        run: sudo -E env "PATH=$PATH" node trials/limits.mjs build
       - name: What went wrong
         if: failure()
         run: sudo journalctl --no-pager -n 3000 | grep -iE 'kata|runsc|dockerd' | grep -iE 'error|warn|fail' | tail -40
-  docker-sandboxes:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Install
-        run: |
-          curl -fsSL https://github.com/docker/sbx-releases/releases/latest/download/DockerSandboxes-linux-amd64-ubuntu2404.deb -o /tmp/sbx.deb
-          dpkg-deb -I /tmp/sbx.deb; sudo apt-get -qq update; sudo apt-get install -y /tmp/sbx.deb | tail -3; sudo chmod 666 /dev/kvm
-          dpkg -L docker-sbx | head -40; cat $(dpkg -L docker-sbx | grep -iE 'copyright|licen' | head -3) 2>/dev/null | head -40
-      - name: Without a Docker account
-        run: |
-          set +e; sbx version; sbx --help
-          mkdir -p /tmp/work; cd /tmp/work
-          for c in "sbx diagnose" "sbx ls" "sbx create --name t shell ." "sbx run --name t shell ."; do echo "--- $c"; timeout 60 $c </dev/null; echo "exit $?"; done
-          sbx login --help

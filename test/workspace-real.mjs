@@ -38,7 +38,7 @@ const standIn = (address) => new Promise((resolve, reject) => {
   const s = http.createServer((req, res) => res.end('stand-in')).once('error', reject);
   s.listen(0, address, () => { servers.push(s); resolve({ address, port: s.address().port }); });
 });
-const addressOf = (name) => Object.entries(os.networkInterfaces()).find(([n]) => name.test(n))?.[1].find((a) => a.family === 'IPv4')?.address;
+const addressOf = (name) => Object.entries(os.networkInterfaces()).filter(([n]) => name.test(n)).flatMap(([, all]) => all).find((a) => a.family === 'IPv4')?.address;
 const home = addressOf(/^(en|eth|wl)/), bridge = addressOf(/^(docker|br-)/), tailnet = addressOf(/^tailscale/);
 assert.ok(home && bridge, 'the fence test needs a home network address and a Docker bridge');
 
