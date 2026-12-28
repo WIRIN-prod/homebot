@@ -1,6 +1,6 @@
 # Homebot: design with seven services
 
-**Status: draft, waits for the owner's approval.** It replaces `2026-12-28-microservices-design.md`. No code or server is changed by it.
+**Status: approved by the owner on 28 December 2026, with Kata, Python 3.14 and the answer on gRPC (section 11) added after that. What to do without hardware virtualization (section 10) waits for the owner.** It replaces `2026-12-28-microservices-design.md`. No code or server is changed by it.
 
 Marked **(my call)**: decided by the writer and open to correction. Marked **(trial)**: must be proven before anything is built on it.
 
@@ -109,7 +109,7 @@ One for each project, and one more for a member who uses their own Claude or Cod
 - **Each ticket has its own worktree.** Chats work in the main copy or in a worktree, as the person chooses.
 - **Each sandbox has its own storage, and never shares it.** Two containers writing to one storage lost data in our tests. On Kubernetes the storage uses the access mode for a single pod.
 - **Limits for each chat.** A small program in the sandbox starts the agents, watches memory and processes, and stops the chat that goes over. In the trials this held for memory; a fork bomb took 14 to 30 s
-  to stop, while its neighbours waited at most 0.4 s. The sandbox's own limit stands behind it.
+  to stop, while its neighbours waited at most 0.4 s. That was on gVisor. Kata has a real Linux kernel inside, so the kernel's own limits for groups of processes may do this better. **(trial)**
 - **What is left to accept:** a program that uses up all memory faster than that takes down the whole project's sandbox. Other projects are not affected.
 - **The line.** That program opens one connection to Agents, with a pass made for this start only. Events are numbered and written down before they are sent, commands carry an id, and questions wait. All three agents
   came through a cut line and a restart in the trials without losing or doubling anything.
@@ -205,7 +205,7 @@ Schedules for *agents*, such as "every Monday, look for outdated packages", are 
 
 | Threat | Answer | What is left |
 |---|---|---|
-| Agent breaks out to the server | No root, no extra rights, read-only system, limits; gVisor or Kata where there | Without them, a hole in the Linux kernel is enough |
+| Agent breaks out to the server | No root, no extra rights, read-only system, limits; Kata: each sandbox is a small virtual machine with its own kernel | A hole in the virtual machine software |
 | Agent reaches other projects or the home or company network | Own network for each project; only Gateway and Agents can be reached | |
 | Keys are stolen | Shared keys never enter; each pass is short-lived and for one container | Development variables can be read by the agent |
 | Text on a page or in a repository misleads the agent | Assume it happens: the walls do not depend on the agent behaving | Bad code in its own branch, for the reviewer to find |
@@ -218,8 +218,12 @@ Schedules for *agents*, such as "every Monday, look for outdated packages", are 
 |---|---|---|---|
 | Internet from a sandbox | Any public address | The list | The list, changed only by administrators |
 | Merge and publish | Owner of the project | A person | A second person |
-| Sandbox without gVisor or Kata | Allowed | Allowed, with a lasting warning | Refused |
+| Machine without hardware virtualization | gVisor | gVisor, with a lasting note | Refused |
 
+- **Kata is the standard (owner's decision)**, for sandboxes, apps, builds and flows. It needs hardware virtualization: switched on in the BIOS of a homelab machine, and in a cloud only on some machine types or on bare metal.
+- **Without it (my call, to be confirmed):** gVisor instead, which the trials have measured. The administrator sees this at setup and has to agree. The runtime's name is a setting, so it needs no second Runner.
+- **Kata with Docker (trial):** Docker 26 and later broke Kata's networking; Kata has changed for it since. It must be shown to work with the exact versions we ship. If not, Runner starts Kata through containerd, which Docker
+  already brings.
 - **Runner** accepts a fixed list of requests with fixed shapes: never a free image, mount or right. On Docker, whoever controls Runner controls the machine; on Kubernetes its rights end at its own namespace.
 - **Between services:** each has its own identity and accepts only the callers it expects. A person's request carries a statement signed by Core, valid for minutes, saying who, which project and which right.
 - **Long work** has a grant from Core that is checked again at each step. Removing a person withdraws it and stops their agents.
@@ -228,7 +232,10 @@ Schedules for *agents*, such as "every Monday, look for outdated packages", are 
 ## 11. Data and contracts
 
 - **One Postgres server, one database and user for each service.** No service reads another's tables.
-- **Calls** between services use gRPC with contracts in `proto/`, each with a version. The browser uses HTTPS and live events.
+- **Calls** between services are plain HTTP with JSON. Each service describes its interface once, in Zod; the types and an OpenAPI file with a version come from that. A merge is refused when the new file breaks the released one.
+- **The line from a sandbox** is one WebSocket, carrying numbered events and commands with ids. The browser uses HTTPS and live events.
+- **Why not gRPC:** it worked in the trials, but is not needed. The traffic is small, six of seven services are TypeScript and can share types, and lasting gRPC connections are not spread over copies by plain Kubernetes. It would add
+  generated code and a second way to describe data. What was wanted from it, contracts that cannot break unnoticed, comes from the check above.
 - **Events:** each service writes what happened ("ticket approved") in the same transaction as the change, numbered. Others ask for everything after the last number they have. Nothing is lost while one is down, and no message
   broker is needed. If this becomes too slow, a broker such as NATS can carry the same events.
 - **Files,** such as uploads, app versions and logs, are on a disk or in S3-compatible storage.
@@ -240,14 +247,14 @@ Schedules for *agents*, such as "every Monday, look for outdated packages", are 
 | | Compose | Helm |
 |---|---|---|
 | Containers | 10: seven services, Prefect, Postgres, HTTPS entry | The same with several copies, and Redis |
-| Needs | Docker; gVisor advised, installed by a separate command with its own explanation | A network plugin that enforces rules, storage, an entry with wildcard addresses; gVisor or Kata advised |
+| Needs | Docker, hardware virtualization, and Kata, installed by a separate command with its own explanation | A network plugin that enforces rules, storage, an entry with wildcard addresses, and nodes that can run Kata |
 | Starts sandboxes through | Docker | Pods and storage claims made by Runner |
 | Login | Password and two-step | Company login (OIDC), groups become teams |
 | Asks for | Address, first administrator, model key | A values file; secrets from the cluster |
 
 Kubernetes has a young project, Agent Sandbox, for exactly such containers with lasting storage. Runner starts with plain pods, which need no extra install with cluster-wide rights, and can take it up later as one more adapter. **(my call)**
 
-Expected need of a homelab, an estimate to be measured: 1 to 1.5 GB for Homebot itself, and 0.3 GB or more for each agent at work. 8 GB is a sensible minimum, with Docker's data on an SSD: on this server's
+Expected need of a homelab, an estimate to be measured: 1 to 1.5 GB for Homebot itself, and 0.3 GB or more for each agent at work, plus what Kata needs for each sandbox. 8 GB is a sensible minimum, with Docker's data on an SSD: on this server's
 spinning disk, starting a container took minutes while an image was being built.
 
 **Backup** pauses new work for a moment, then saves all databases and file storage as one numbered set. Project storage is saved separately, as Git holds what was pushed. The master key is never in the backup.
@@ -311,9 +318,10 @@ Contracts, tracing and the Runner's Kubernetes adapter are tried in a small test
 
 **Trials**
 
+0. **First, as all else rests on it:** Kata with Docker 29. Network and fence, storage, limits, memory for each virtual machine, start time, and the three agents. The earlier trials ran on gVisor and are repeated.
 1. A flow that reports through Workflows and sees no other team's runs.
 2. All three agents, Git, npm and pip through the Gateway, with no key in the sandbox.
-3. A sandbox on Kubernetes: gVisor, storage kept through sleep, closed network, line to Agents.
+3. A sandbox on Kubernetes: Kata, storage kept through sleep, closed network, line to Agents.
 4. Several copies of Agents: one is killed, and another takes over its sandboxes.
 5. A person's own Claude and Codex sign-in in several sandboxes, and the providers' rules read for this product.
 6. OpenRouter with each of the three agents.
@@ -326,7 +334,8 @@ Contracts, tracing and the Runner's Kubernetes adapter are tried in a small test
 | Core grows until it is everything | The module test, and the test in section 2 |
 | Prefect cannot keep teams apart | Trial 1; otherwise one for each team |
 | A homelab finds it heavy | Measured at the end of stage 1, before more is built |
-| Many homelabs have no gVisor | A plain warning, and a command that installs it |
+| Many rented servers and cluster nodes offer no hardware virtualization | gVisor there; the setup check says so before anything is installed |
+| Each virtual machine needs memory of its own | Measured in trial 0; sandboxes sleep when unused |
 
 ## 17. Technology
 
@@ -335,11 +344,12 @@ Contracts, tracing and the Runner's Kubernetes adapter are tried in a small test
 | For | Choice | Today | Why, and what was left out |
 |---|---|---|---|
 | Services | TypeScript on Node.js 24 | JavaScript | One language for six services, and the agents' own kits are for it. Types matter once seven services share contracts. Go for Runner: a second language for little gain |
-| Workflows, flows, Python apps | Python 3.12 | Yes | Prefect needs it |
+| Workflows, flows, Python apps | Python 3.14 | 3.12 | Python has no LTS: each version gets five years. 3.14 has them until October 2030, and Prefect supports it. 3.15 is new, and packages follow later |
 | Pages | Next.js 16, React 19, Tailwind 4, Base UI with shadcn | Yes | No reason to change |
 | Terminal, graphs, diagrams | xterm.js, React Flow, Mermaid | Yes | |
 | Phone | Capacitor, Android | Yes | Same pages |
-| Contracts | Protobuf, gRPC through Connect, checked by Buf | No | Tried in the trials |
+| Between services | HTTP with JSON, contracts in Zod and OpenAPI, checked by oasdiff | HTTP, Zod | gRPC: see section 11 |
+| Line from a sandbox | WebSocket (`ws`) | Yes | |
 | Checking input | Zod | Yes | |
 | Database | PostgreSQL 17, SQL written by hand, numbered migrations | Yes | No ORM: row rules and exact SQL matter here |
 | Events | Tables in Postgres | No | NATS or Kafka only when needed |
@@ -349,7 +359,7 @@ Contracts, tracing and the Runner's Kubernetes adapter are tried in a small test
 | Model access | Own Gateway: OpenRouter, Anthropic, OpenAI; Amazon Bedrock and Google Vertex later | Partly | LiteLLM would be a large part holding all keys |
 | Way out to other addresses | Own small proxy in the Gateway | No | Envoy if it proves too slow |
 | Agents | Claude Agent SDK, Codex app-server, OpenCode | Yes | |
-| Sandbox | Debian image, gVisor; Kata as a choice on Kubernetes | gVisor installed, not in use | Firecracker directly: needs hardware access many clusters do not give |
+| Sandbox | Debian image in Kata Containers 4; gVisor where there is no virtualization | No | Plain containers share the server's kernel |
 | Terminals in the sandbox | tmux, node-pty | Yes | Survive a closed page |
 | Containers | Docker Engine; the official Kubernetes client for Node | Docker | |
 | HTTPS entry | Caddy 2 in Compose; the cluster's own entry with Helm | Caddy | |
@@ -369,6 +379,8 @@ Exact versions are fixed in the first release and moved on purpose, one at a tim
 [Prefect: own workers](https://docs.prefect.io/v3/advanced/developing-a-custom-worker) ·
 [Kubernetes: network policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) ·
 [Prefect's Redis part](https://docs.prefect.io/integrations/prefect-redis) ·
+[Kata's fix for Docker networking](https://github.com/kata-containers/kata-containers/pull/12754) ·
+[Python versions](https://devguide.python.org/versions/) ·
 [Agent Sandbox](https://agent-sandbox.sigs.k8s.io/docs/getting_started/overview/) ·
 [Claude Code: legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) ·
 [Codex sign-in](https://developers.openai.com/codex/cli/reference) ·
