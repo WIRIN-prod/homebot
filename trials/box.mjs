@@ -17,7 +17,7 @@ export function check(name, ok, detail = '') {
 }
 
 // `mounts`: { from, to, readOnly? }. `args`: more for `docker run`. `exec` runs as the user, never as root
-export async function box({ name, image = 'homebot-stage-workspace', runtime = 'runsc', memoryMb = 1024, mounts = [], args = [], user = '1000:1000', network = 'none', cmd = ['sleep', 'infinity'] }) {
+export async function box({ name, image = 'homebot-stage-workspace', runtime = process.env.TRIAL_RUNTIME || 'runsc', memoryMb = 1024, mounts = [], args = [], user = '1000:1000', network = 'none', cmd = ['sleep', 'infinity'] }) {
   const id = `hbtrial-${name}`;
   made.add(id);
   await must(['run', '-d', '--init', '--name', id, '--runtime', runtime, '--network', network, '--user', user, '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`,
