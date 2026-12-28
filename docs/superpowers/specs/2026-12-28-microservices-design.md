@@ -1,6 +1,6 @@
 # Homebot as containers: target architecture
 
-**Status: third draft for the owner's review, 28 December 2026. Nothing is built until it is approved.**
+**Status: approved by the owner on 28 December 2026, with project folders mounted from the server (section 9). Next: the plan for stage 0.**
 
 Asked for by the owner: all of Homebot in Docker containers, working as separate services, designed first and migrated after.
 This draft replaces the first one (ten services, a container for each chat). It was redone after going through every feature,
@@ -10,7 +10,7 @@ a container for each project, projects live in git, gRPC between the parts. **My
 ## 1. The answer in short
 
 - **Each project is a worker:** one container with the project's files, terminals, git and its agents. It sleeps when nothing happens and wakes when needed.
-- **Git is where a project lives.** A worker starts from a clone, and what is not pushed is shown as not safe.
+- **A project is a folder on the server, mounted into its worker, and a git repository.** A new project gets a new folder with a clone in it. What is not pushed is shown as not safe.
 - **An app is a project too.** Its worker is where it is built; the running app is a container of its own, made from a commit.
 - **Seven services around the workers:** `edge`, `web`, `core`, `models`, `apps`, `jobs`, `manager`, with Postgres and Prefect beside them.
 - **`core` stays one service:** sign-in, chats, board and projects share rows, rights and live state in nearly every action. It keeps the records; workers do the work.
@@ -317,17 +317,33 @@ for memory, CPU, processes and disk (`workspaces.js`). The change is that **ever
 |---|---|
 | Wakes for | A message, a ticket step, a schedule, a pipeline, opening files or a terminal. 2.5 s in the benchmark |
 | Stays awake for | A working agent, an open question, a program running in a terminal, a pipeline |
-| Falls asleep | After some time without any of these. Files stay on its volume; programs end |
+| Falls asleep | After some time without any of these. Files stay on the server; programs end |
 | Costs | Nothing but disk asleep; about 18 MB idle; each agent 200 to 290 MB |
 | How many at once | By today's rule, up to 15 awake on this server. A further one waits until an idle one sleeps |
 
-### Git, and what git does not hold
+### Files and git
 
-- A new project is a clone, or a new repository that Homebot makes. Agents work in branches and worktrees, as now.
-- **The volume stays.** Sleeping never deletes it. It holds what git does not: `.env` files, local databases, installed packages and unfinished work.
-- **Not pushed is shown,** on the project and before a worker is removed. Homebot does not commit by itself, as that would put half-done work and maybe secrets into history.
-- **Settings and passwords** come from Homebot's secrets, not from the repository.
-- **The clone is the only working copy.** Over SSH you use your own clone and push and pull. This also ends the danger of two programs in one SQLite file.
+| In the worker | Comes from | Holds |
+|---|---|---|
+| The project folder, at the same path as on the server | Mounted from the server, for example `/home/w1/dashx` | The repository, `.env` files, local databases, packages, unfinished work |
+| The home folder | A volume of its own for each project | Tool settings, agent history, the worker's event files |
+
+- **Current projects stay where they are.** Their folder is mounted, and nothing is copied. A new project gets a new folder, and the repository is cloned there.
+- **Only that folder.** A worker sees no other project and nothing else of the server. The same path inside and outside keeps git worktrees and the agents' chat history working.
+- **Files keep their owner.** The user in the container and yours on the server have the same number, 1000. An install where they differ must be refused with a clear message.
+- **Worktrees move inside.** `buildx`, `homebot` and `LLMesh` have some outside their folder. They get a folder of their own for each project, mounted with it.
+- **Sleeping or removing a worker never deletes the folder.** Deleting it is a separate question to you.
+- **Not pushed is shown,** on the project and before it is removed. Homebot does not commit by itself, as that would put half-done work and maybe secrets into history.
+- **Passwords for the work** come from Homebot's secrets where possible, not from files in the folder.
+
+**What mounting costs, against a volume of its own:**
+
+| Risk | Answer |
+|---|---|
+| An agent can change files that later run **on the server**: git hooks, git settings, build scripts. Using `git` or `npm` over SSH in that folder then runs them with your rights | Use the project's terminal in Homebot for that folder. Homebot itself never runs git or a script there on the server |
+| A program on the server and one in the worker using the same SQLite file lose data (section 3) | Stop the one on the server before the project moves |
+| Docker cannot hold a folder to a size | Homebot measures it and refuses new work above the limit, as it does now where there is no hard limit |
+| A link in the folder that points elsewhere on the server | In the worker it leads nowhere. Backup does not follow links |
 
 ### Who can get in
 
@@ -378,7 +394,7 @@ Each stage is useful by itself and is deployed from `main`. The first real gain 
 | **0. Trials** | A worker with the three real agents through a restart of `core`; one gRPC line for everything; your own sign-in in two workers; Docker inside gVisor; merge `homebot/gvisor-fence-net-raw` | A yes or no for each; this design corrected | Nothing live changes |
 | **1. Worker** | The worker program and its contract, first on the server as its own unit | A restart in the middle of a reply and of an approval loses neither, on the live Homebot | A setting starts agents the old way |
 | **2. Compose** | Images for `core`, `web`, `jobs`, `manager`, Prefect; Prefect on Postgres; borders inside `core` with their test; restore tested | A clean stage installs with one command; the live Homebot runs from Compose, projects untouched | Old units are kept, stopped |
-| **3. A worker for each project** | Clone, volume, sleep, limits. One small project first, then one at a time | The gVisor checks pass, `agents-real` included; the project's chats, git and terminals work in its worker | Point the project back at its old folder |
+| **3. A worker for each project** | Mounted folder, sleep, limits. One small project first, then one at a time | The gVisor checks pass, `agents-real` included; the project's chats, git and terminals work in its worker | Point the project back at its old folder |
 | **4. Models and apps** | `models`; `apps` with apps as projects; database users; a key for each holder | Stopping each does only what section 6 says; the permission check stays under 20 ms | Each can run inside `core` again until stage 5 |
 | **5. Clean up** | Remove the worker on the server, old units and the ways back; update the guide and `SECURITY.md` | Nothing runs on the server itself but Docker | From backup |
 
@@ -386,19 +402,16 @@ Until stage 5 the server keeps one worker of its own, for projects that have not
 
 ### Before a project can move
 
-Checked on 28 December, without changing anything. Of the 15 projects in Homebot:
+State after the clean-up of 28 December. Of the 15 projects in Homebot:
 
 | | |
 |---|---|
-| Not in git | `dareordrink`, `house_plan`, and `/` |
-| In git, with uncommitted files | 9 of 12: `zoombiee` 198, `monkey-bunch` 25, `ai_roadmap` 20, `LLMesh` 8, `buildx` 6, `MCPMesh` and `tmuxlab` 5, `osx` and `specx` 4 |
-| Commits not pushed | `MCPMesh` 43, `LLMesh` 10, `specx` 2 |
-| Ready | `dashx`, `homebot`, `ideax` |
+| Committed and pushed | `LLMesh` `MCPMesh` `ai_roadmap` `dashx` `homebot` `ideax` `monkey-bunch` `osx` `specx`, and the new private `dareordrink` and `house_plan` |
+| Committed, not pushed | `buildx`: its GitHub repository is archived. `tmuxlab`: its repository is public, so the owner decides |
+| Left as it is, on the owner's word | `zoombiee`, 198 open files. It moves last |
+| Not a project | `/` |
 
-Each is committed and pushed first, after a look for secrets and big files. `.env` files and local databases are carried over separately. The old folder is kept until you delete it.
-
-**#205** was stopped today and is no longer on the board. Its work on images and one-command installs fits stage 2; copies, Kubernetes and Helm come after stage 5. The owner's answers there still hold:
-Prefect stays, a person's interrupted chat shows **Continue**, public images only for tagged versions, updating by one command with an optional small service that is off by default.
+Open work that was on `main` is on the branch `wip/local-changes-2026-12-28` in each. Before a move: stop its programs on the server, bring worktrees inside, measure its size.
 
 ### Risks
 
@@ -419,9 +432,10 @@ Prefect stays, a person's interrupted chat shows **Continue**, public images onl
 
 ## 12. Decisions
 
-**Made by the owner, 28 December:** seven services with one `core`; a container for each project, asleep when unused; projects live in git; an app is a project; gRPC where it fits.
+**Made by the owner, 28 December:**
 
-**Open:**
-
-1. **The running app apart from the app's worker?** Proposed: yes, for the reasons in section 9.
-2. **Docker inside a worker, for the projects that need it?** Proposed: try it in stage 0 and keep it off unless a project turns it on. If the trial fails, those projects build on GitHub, or by SSH.
+- Seven services with one `core`, and gRPC where it fits.
+- A container for each project, asleep when unused.
+- A project is a git repository in a folder on the server, mounted into its worker. Current folders are mounted as they are; a new project gets a new folder with a clone.
+- An app is a project, and the running app is a container apart from its worker.
+- Docker inside a worker: tried in stage 0, off unless a project turns it on. If the trial fails, those projects build on GitHub.

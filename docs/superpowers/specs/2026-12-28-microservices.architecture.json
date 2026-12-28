@@ -251,8 +251,8 @@
       "id": "term",
       "type": "cloud",
       "label": "Project files",
-      "sublabel": "Git clone, terminals, tmux",
-      "detail": "A clone of the project repository on a volume that stays when the worker sleeps. Also holds what git does not, such as .env files.",
+      "sublabel": "Mounted folder, terminals",
+      "detail": "The project folder on the server, mounted into this worker only, at the same path. It stays when the worker sleeps, and also holds what git does not, such as .env files.",
       "pos": [
         990,
         820
