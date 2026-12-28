@@ -136,10 +136,12 @@ export function createWorkspaces({
     const { cpus, memoryMb, processes } = ask.limits;
     // under gVisor iptables-legacy needs NET_RAW too; the fence drops them all before anything of the user's runs
     const caps = ['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP', ...(runtime === 'runsc' ? ['NET_RAW'] : [])];
+    // at the container's own limit gVisor itself crashes and takes the workspace along, so there the user is held instead
+    const most = runtime === 'runsc' ? ['--ulimit', `nproc=${processes}:${processes}`, '--pids-limit', String(Math.max(2048, processes + 1024))] : ['--pids-limit', String(processes)];
     const args = ['--runtime', runtime, '--init=false', '--user', '0:0', '--read-only', '--tmpfs', `/tmp:exec,size=${Math.min(1024, memoryMb >> 1)}m`, // held in memory, so never enough to starve what runs
       '--tmpfs', '/run:size=16m',
       '--cap-drop', 'ALL', ...caps.flatMap((cap) => ['--cap-add', cap]), '--security-opt', 'no-new-privileges',
-      '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`, '--cpus', String(cpus), '--pids-limit', String(processes),
+      '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`, '--cpus', String(cpus), ...most,
       '--log-driver', 'json-file', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=2',
       '--network', name, '-v', `${name}:${HOME}`, '-v', `${resolv}:/etc/resolv.conf:ro`,
       '-e', `HOMEBOT_UID=${UID}`, '-e', `HOMEBOT_GID=${UID}`, '-e', `HOMEBOT_OPEN=${open.join(' ')}`,

@@ -79,7 +79,7 @@ test('a workspace is made held to its limits, with no host folder, no socket and
   assert.deepEqual(made.disk, { used: null, limit: 10 * 2 ** 30, hard: false, over: false });
   const { args, env } = docker.containers.get('t-ana');
   const line = args.join(' ');
-  for (const flag of ['--runtime runsc', '--read-only', '--cap-drop ALL', '--security-opt no-new-privileges', '--memory 4096m', '--memory-swap 4096m', '--cpus 2', '--pids-limit 512', '--network t-ana']) assert.ok(line.includes(flag), flag);
+  for (const flag of ['--runtime runsc', '--read-only', '--cap-drop ALL', '--security-opt no-new-privileges', '--memory 4096m', '--memory-swap 4096m', '--cpus 2', '--ulimit nproc=512:512', '--pids-limit 2048', '--network t-ana']) assert.ok(line.includes(flag), flag);
   assert.deepEqual(args.filter((a, i) => args[i - 1] === '-v'), ['t-ana:/home/homebot', `${stateDir}/t-resolv.conf:/etc/resolv.conf:ro`]);
   assert.deepEqual(args.filter((a, i) => args[i - 1] === '--cap-add'), ['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP', 'NET_RAW']);
   assert.ok(!line.includes('docker.sock') && !line.includes('unconfined') && !line.includes('--privileged') && !line.includes('--publish'));
@@ -87,6 +87,18 @@ test('a workspace is made held to its limits, with no host folder, no socket and
   assert.ok(env.includes('HOMEBOT_SHUT=203.0.113.7 168.63.129.16'));
   assert.ok(!env.some((e) => e.startsWith('HOMEBOT_ONLY=')));
   assert.equal(fs.readFileSync(path.join(stateDir, 't-resolv.conf'), 'utf8'), 'nameserver 192.168.1.1\n');
+});
+
+test('under gVisor the process limit is the user’s, with room above it: at the container’s own, gVisor dies', async () => {
+  const line = async (runtime, processes) => {
+    const { docker, call } = setup({ runtime });
+    await call('make', { id: 'ana', limits: { processes } });
+    return docker.containers.get('t-ana').args.join(' ');
+  };
+  const small = await line('runsc', 300), large = await line('runsc', 4000), plain = await line('runc', 300);
+  assert.ok(small.includes('--ulimit nproc=300:300') && small.includes('--pids-limit 2048'), small);
+  assert.ok(large.includes('--ulimit nproc=4000:4000') && large.includes('--pids-limit 5024'), large);
+  assert.ok(plain.includes('--pids-limit 300') && !plain.includes('--ulimit'), plain);
 });
 
 test('make is idempotent; a change replaces the container and keeps the files', async () => {

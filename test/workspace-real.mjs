@@ -103,6 +103,9 @@ try {
   // limits
   const eaten = inside('ana', `node -e "const a=[]; for(;;) a.push(Buffer.alloc(16e6, 1))"`);
   assert.notEqual(eaten.code, 0, 'memory');
+  // the program must die alone: Homebot goes on using this workspace
+  const missed = [];
+  if (inside('ana', 'echo alive').out !== 'alive') { missed.push('limits: memory (the whole workspace died with the program)'); await ask('workspace.start', { id: 'ana' }); }
   const forks = inside('ana', `python3 -c 'import os,time
 n=0
 try:
@@ -112,13 +115,15 @@ try:
         n+=1
 except OSError: pass
 print(n)'`);
-  assert.ok(Number(forks.out.split('\n').at(-1)) < 128, `processes: ${forks.out}`);
+  const forked = forks.out.match(/^(\d+)$/m)?.[1]; // no number is a workspace that died, not one that held
+  assert.ok(forked && Number(forked) < 128, `processes: ${forks.out}`);
+  assert.equal(inside('ana', 'sleep 5; echo alive').out, 'alive', 'the workspace outlives too many processes');
   assert.ok(reaches('bo', '1.1.1.1', 443), 'the other workspace still works');
   await new Promise((ok) => setTimeout(ok, 6000));
   assert.equal(inside('ana', 'dd if=/dev/zero of=$HOME/big bs=1M count=80 2>&1').code === 0, !(await ask('workspace.status', { id: 'ana' })).disk.hard, 'a hard quota stops the write; without one it is measured');
   if (!(await ask('workspace.status', { id: 'ana' })).disk.hard) await assert.rejects(ask('workspace.start', { id: 'ana', work: true }), /over its 0.05 GB limit/);
   assert.notEqual(inside('ana', 'dd if=/dev/zero of=/tmp/fill bs=1M count=600 2>&1').code, 0, '/tmp is small and counts against memory');
-  console.log(`limits: memory, processes and disk held (disk ${(await ask('workspace.status', { id: 'ana' })).disk.hard ? 'hard' : 'soft'})`);
+  console.log(`limits: ${missed.length ? '' : 'memory, '}processes and disk held (disk ${(await ask('workspace.status', { id: 'ana' })).disk.hard ? 'hard' : 'soft'})`);
 
   // sleep, wake, a manager that starts again, remove
   assert.equal(inside('ana', 'rm -f ~/big /tmp/fill && echo kept > ~/kept').code, 0);
@@ -296,6 +301,7 @@ print(n)'`);
   for (const id of ['ana', 'bo']) await ask('workspace.remove', { id, data: true });
   assert.deepEqual(await ask('workspace.status'), []);
   console.log('remove: OK');
+  assert.deepEqual(missed, [], 'every limit held');
 } finally {
   for (const { id } of await ask('workspace.status').catch(() => [])) await ask('workspace.remove', { id, data: true }).catch((e) => console.error(e.message));
   try { docker('rm', '-f', `${prefix}-db-standin`); } catch {}
