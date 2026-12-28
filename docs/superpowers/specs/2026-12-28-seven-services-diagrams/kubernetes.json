@@ -1,0 +1,659 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "Homebot on Kubernetes: the Helm install",
+  "locale": "en",
+  "output": ".archify/architecture-seven-services-20261228-192841/kubernetes.html",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "parentHref": "overview.html",
+  "legend": {
+   "entries": {
+    "cloud": {
+     "label": "Isolated pod (Kata)"
+    },
+    "database": {
+     "label": "Stored data"
+    },
+    "security": {
+     "label": "Guard: holds special rights"
+    },
+    "backend": {
+     "label": "Homebot service"
+    },
+    "external": {
+     "label": "Ready-made or outside"
+    },
+    "frontend": {
+     "label": "What people use"
+    }
+   }
+  }
+ },
+ "components": [
+  {
+   "id": "helm",
+   "type": "external",
+   "label": "Helm chart",
+   "sublabel": "One chart, one values file",
+   "detail": "A release is one tested set of versions with one number. Order: backup, database changes, Gateway, Runner, Agents, Workflows, Board, Apps, Core. A failed health check puts that service back and stops the upgrade.",
+   "pos": [
+    30,
+    40
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "server"
+  },
+  {
+   "id": "people",
+   "type": "frontend",
+   "label": "Staff",
+   "sublabel": "Browser and Android app",
+   "detail": "50 to 500 people in teams (assumed).",
+   "pos": [
+    528,
+    40
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "mobile"
+  },
+  {
+   "id": "login",
+   "type": "external",
+   "label": "Company login",
+   "sublabel": "OpenID Connect",
+   "detail": "Groups become teams.",
+   "pos": [
+    1026,
+    40
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "person"
+  },
+  {
+   "id": "entry",
+   "type": "security",
+   "label": "Cluster entry",
+   "sublabel": "HTTPS, with wildcard addresses for apps",
+   "detail": "Belongs to the cluster; not part of the chart.",
+   "pos": [
+    279,
+    200
+   ],
+   "size": [
+    678,
+    70
+   ],
+   "icon": "gateway"
+  },
+  {
+   "id": "core",
+   "type": "backend",
+   "label": "Core",
+   "sublabel": "2 or more copies",
+   "detail": "Grows with people online.",
+   "pos": [
+    30,
+    370
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "board",
+   "type": "backend",
+   "label": "Board",
+   "sublabel": "2 or more copies",
+   "detail": "Grows with tickets in progress.",
+   "pos": [
+    279,
+    370
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "flows",
+   "type": "backend",
+   "label": "Workflows",
+   "sublabel": "2 or more copies",
+   "detail": "Shows runs with Homebot's permissions and drives Prefect.",
+   "pos": [
+    528,
+    370
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "apps",
+   "type": "backend",
+   "label": "Apps",
+   "sublabel": "2 or more copies",
+   "detail": "Grows with visits and builds.",
+   "pos": [
+    777,
+    370
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "agents",
+   "type": "backend",
+   "label": "Agents",
+   "sublabel": "2 or more copies",
+   "detail": "Grows with running agents. When a copy dies, another takes over its sandboxes (to be proven in trial 4).",
+   "pos": [
+    1026,
+    370
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "bot"
+  },
+  {
+   "id": "gw",
+   "type": "security",
+   "label": "Gateway and Vault",
+   "sublabel": "2 or more copies",
+   "detail": "The only way out for sandboxes, apps, builds and flow runs.",
+   "pos": [
+    1275,
+    370
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "key"
+  },
+  {
+   "id": "pg",
+   "type": "database",
+   "label": "Postgres 17",
+   "sublabel": "In the chart or yours",
+   "detail": "One database and user for each service and for Prefect.",
+   "pos": [
+    30,
+    540
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "files",
+   "type": "database",
+   "label": "File storage",
+   "sublabel": "S3-compatible",
+   "detail": "Uploads, app versions and logs.",
+   "pos": [
+    279,
+    540
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "bucket"
+  },
+  {
+   "id": "prefect",
+   "type": "external",
+   "label": "Prefect 3",
+   "sublabel": "Several servers",
+   "detail": "Not reachable by people, and without container rights.",
+   "pos": [
+    528,
+    540
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "clock"
+  },
+  {
+   "id": "runner",
+   "type": "security",
+   "label": "Runner",
+   "sublabel": "One works, one waits. Its rights end at the work namespace",
+   "detail": "The only service that may create pods and storage claims.",
+   "pos": [
+    777,
+    540
+   ],
+   "size": [
+    429,
+    80
+   ],
+   "icon": "lock"
+  },
+  {
+   "id": "check",
+   "type": "security",
+   "label": "Install check",
+   "sublabel": "Proves the network rules",
+   "detail": "Network rules do nothing if the cluster's network plugin ignores them. This tests that before the install can finish.",
+   "pos": [
+    30,
+    710
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "lock"
+  },
+  {
+   "id": "redis",
+   "type": "database",
+   "label": "Redis",
+   "sublabel": "Used only by Prefect",
+   "detail": "Always in the chart. Lets several Prefect servers share the work.",
+   "pos": [
+    528,
+    710
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "api",
+   "type": "external",
+   "label": "Kubernetes API",
+   "sublabel": "Pods, storage claims, network rules",
+   "detail": "Runner starts with plain pods. The Agent Sandbox project can be added later as one more adapter.",
+   "pos": [
+    777,
+    710
+   ],
+   "size": [
+    429,
+    80
+   ]
+  },
+  {
+   "id": "test",
+   "type": "cloud",
+   "label": "Test containers",
+   "sublabel": "Two, removed afterwards",
+   "detail": "One tries to reach the other and closed addresses.",
+   "pos": [
+    30,
+    930
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "frun",
+   "type": "cloud",
+   "label": "Flow runs",
+   "sublabel": "One pod for each run",
+   "detail": "Runs committed code.",
+   "pos": [
+    279,
+    930
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "build",
+   "type": "cloud",
+   "label": "Builds",
+   "sublabel": "One pod for each build",
+   "detail": "Installs packages, runs the tests and leaves a numbered version.",
+   "pos": [
+    528,
+    930
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "running",
+   "type": "cloud",
+   "label": "Running apps",
+   "sublabel": "One pod for each app",
+   "detail": "Starts beside the old version and takes over only when healthy.",
+   "pos": [
+    777,
+    930
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "box",
+   "type": "cloud",
+   "label": "Project sandboxes",
+   "sublabel": "One pod per project",
+   "detail": "Opens its own line to Agents.",
+   "pos": [
+    1026,
+    930
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "href": "sandbox.html"
+  },
+  {
+   "id": "ovault",
+   "type": "external",
+   "label": "Outside vault",
+   "sublabel": "Optional",
+   "detail": "HashiCorp Vault or OpenBao.",
+   "pos": [
+    1275,
+    930
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "key"
+  },
+  {
+   "id": "adata",
+   "type": "database",
+   "label": "App storage",
+   "sublabel": "A claim for each app",
+   "detail": "Never shared with agents.",
+   "pos": [
+    777,
+    1150
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "claim",
+   "type": "database",
+   "label": "Project storage",
+   "sublabel": "Single-pod access",
+   "detail": "Kept while the project sleeps.",
+   "pos": [
+    1026,
+    1150
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "net",
+   "type": "external",
+   "label": "Outside",
+   "sublabel": "Models, Git, allowed hosts",
+   "detail": "Everything else is closed.",
+   "pos": [
+    1275,
+    1150
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "globe"
+  }
+ ],
+ "connections": [
+  {
+   "id": "a1",
+   "from": "people",
+   "to": "entry",
+   "label": "HTTPS",
+   "variant": "emphasis"
+  },
+  {
+   "id": "a2",
+   "from": "entry",
+   "to": "core",
+   "label": "Pages",
+   "variant": "emphasis"
+  },
+  {
+   "id": "a3",
+   "from": "entry",
+   "to": "apps",
+   "label": "App visits"
+  },
+  {
+   "id": "a4",
+   "from": "people",
+   "to": "login",
+   "label": "Signs in",
+   "variant": "security",
+   "detail": "The browser goes to the company login and returns to Core with a signed answer."
+  },
+  {
+   "id": "t1",
+   "from": "core",
+   "to": "board",
+   "label": "Tickets"
+  },
+  {
+   "id": "a5",
+   "from": "core",
+   "to": "pg",
+   "label": "Own data"
+  },
+  {
+   "id": "a6",
+   "from": "core",
+   "to": "files",
+   "label": "Uploads"
+  },
+  {
+   "id": "a7",
+   "from": "flows",
+   "to": "prefect",
+   "label": "Drives"
+  },
+  {
+   "id": "a8",
+   "from": "prefect",
+   "to": "redis",
+   "label": "Shares work"
+  },
+  {
+   "id": "b1",
+   "from": "flows",
+   "to": "runner",
+   "label": "Start a run"
+  },
+  {
+   "id": "b2",
+   "from": "apps",
+   "to": "runner",
+   "label": "Build, start"
+  },
+  {
+   "id": "b3",
+   "from": "agents",
+   "to": "runner",
+   "label": "Wake, sleep",
+   "variant": "emphasis"
+  },
+  {
+   "id": "b4",
+   "from": "runner",
+   "to": "api",
+   "label": "Creates",
+   "variant": "emphasis"
+  },
+  {
+   "id": "c1",
+   "from": "api",
+   "to": "frun",
+   "label": "Starts"
+  },
+  {
+   "id": "c2",
+   "from": "api",
+   "to": "build",
+   "label": "Starts"
+  },
+  {
+   "id": "c3",
+   "from": "api",
+   "to": "running",
+   "label": "Starts"
+  },
+  {
+   "id": "c4",
+   "from": "api",
+   "to": "box",
+   "label": "Starts",
+   "variant": "emphasis"
+  },
+  {
+   "id": "d1",
+   "from": "running",
+   "to": "adata",
+   "label": "Files"
+  },
+  {
+   "id": "d2",
+   "from": "box",
+   "to": "claim",
+   "label": "Files"
+  },
+  {
+   "id": "e1",
+   "from": "box",
+   "to": "gw",
+   "label": "Only way out",
+   "variant": "security",
+   "detail": "Running apps, builds and flow runs go out the same way; one line is drawn."
+  },
+  {
+   "id": "e2",
+   "from": "gw",
+   "to": "ovault",
+   "label": "Reads secrets"
+  },
+  {
+   "id": "e3",
+   "from": "gw",
+   "to": "net",
+   "label": "If allowed",
+   "variant": "security"
+  },
+  {
+   "id": "f1",
+   "from": "helm",
+   "to": "check",
+   "label": "Runs",
+   "variant": "security",
+   "detail": "If a closed address can be reached, the install refuses to finish."
+  },
+  {
+   "id": "f2",
+   "from": "check",
+   "to": "test",
+   "label": "Starts two",
+   "variant": "security"
+  }
+ ],
+ "boundaries": [
+  {
+   "kind": "security-group",
+   "label": "Homebot namespace",
+   "wraps": [
+    "core",
+    "board",
+    "flows",
+    "apps",
+    "agents",
+    "gw",
+    "pg",
+    "files",
+    "prefect",
+    "runner",
+    "check",
+    "redis",
+    "api"
+   ]
+  },
+  {
+   "kind": "security-group",
+   "label": "Work namespace, on nodes that can run Kata; network closed by default",
+   "wraps": [
+    "test",
+    "frun",
+    "build",
+    "running",
+    "box"
+   ]
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "What the cluster must bring",
+   "items": [
+    "A network plugin that enforces rules.",
+    "Storage for single-pod claims.",
+    "An entry with wildcard addresses.",
+    "Nodes that can run Kata."
+   ]
+  },
+  {
+   "dot": "rose",
+   "title": "When the install refuses",
+   "items": [
+    "A closed address can be reached from a test container.",
+    "Strict level, and the nodes have no hardware virtualization."
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "How Compose differs",
+   "items": [
+    "The same images on one machine, one copy of each.",
+    "Runner speaks to Docker instead of Kubernetes.",
+    "Caddy is the entry, and Redis is a setting."
+   ]
+  }
+ ]
+}

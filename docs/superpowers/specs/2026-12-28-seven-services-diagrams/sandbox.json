@@ -1,0 +1,677 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "Homebot: inside one project sandbox",
+  "locale": "en",
+  "output": ".archify/architecture-seven-services-20261228-192841/sandbox.html",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "parentHref": "overview.html",
+  "legend": {
+   "entries": {
+    "cloud": {
+     "label": "Runs in the sandbox"
+    },
+    "database": {
+     "label": "Stored data"
+    },
+    "security": {
+     "label": "Guard: holds special rights"
+    },
+    "backend": {
+     "label": "Homebot service"
+    },
+    "external": {
+     "label": "Ready-made or outside"
+    },
+    "frontend": {
+     "label": "What people use"
+    }
+   }
+  }
+ },
+ "components": [
+  {
+   "id": "person",
+   "type": "frontend",
+   "label": "Person",
+   "sublabel": "Writes, reads, approves",
+   "detail": "Works in the browser or the Android app.",
+   "pos": [
+    30,
+    40
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "mobile"
+  },
+  {
+   "id": "core",
+   "type": "backend",
+   "label": "Core",
+   "sublabel": "Checks the right first",
+   "detail": "Sends a signed statement: who, which project, which right. Valid for minutes.",
+   "pos": [
+    279,
+    40
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "agents",
+   "type": "backend",
+   "label": "Agents",
+   "sublabel": "Queue, one line each",
+   "detail": "Checks everything the sandbox says for size, form and project.",
+   "pos": [
+    528,
+    40
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "bot"
+  },
+  {
+   "id": "runner",
+   "type": "security",
+   "label": "Runner",
+   "sublabel": "Fixed requests only",
+   "detail": "Never sees a secret. Sets limits, storage, network and the Kata runtime.",
+   "pos": [
+    777,
+    40
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "lock"
+  },
+  {
+   "id": "platform",
+   "type": "external",
+   "label": "Container platform",
+   "sublabel": "Docker or Kubernetes",
+   "detail": "Starts each sandbox in Kata: a small virtual machine with a kernel of its own.",
+   "pos": [
+    1026,
+    40
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "server"
+  },
+  {
+   "id": "prog",
+   "type": "cloud",
+   "label": "Sandbox program",
+   "sublabel": "Fetches secrets, starts agents, numbers events, limits each chat",
+   "detail": "Written by us, but not trusted, as an agent could take it over. It holds no shared key.",
+   "pos": [
+    30,
+    260
+   ],
+   "size": [
+    927,
+    80
+   ]
+  },
+  {
+   "id": "events",
+   "type": "database",
+   "label": "Event log",
+   "sublabel": "Written before sending",
+   "detail": "Kept through a restart, until Agents has received the events.",
+   "pos": [
+    1026,
+    260
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "claude",
+   "type": "cloud",
+   "label": "Claude",
+   "sublabel": "Claude Agent SDK",
+   "pos": [
+    30,
+    430
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "bot"
+  },
+  {
+   "id": "codex",
+   "type": "cloud",
+   "label": "Codex",
+   "sublabel": "Codex app-server",
+   "detail": "Its own sandbox is switched off here, as the whole sandbox is the wall.",
+   "pos": [
+    279,
+    430
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "bot"
+  },
+  {
+   "id": "open",
+   "type": "cloud",
+   "label": "OpenCode",
+   "sublabel": "First to use OpenRouter",
+   "detail": "Whether Claude Code and Codex work well through OpenRouter has to be tried.",
+   "pos": [
+    528,
+    430
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "bot"
+  },
+  {
+   "id": "term",
+   "type": "cloud",
+   "label": "Terminals",
+   "sublabel": "tmux",
+   "detail": "Stay open when the page is closed.",
+   "pos": [
+    777,
+    430
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "terminal"
+  },
+  {
+   "id": "env",
+   "type": "database",
+   "label": ".env values",
+   "sublabel": "In memory only",
+   "detail": "Development values, ignored by Git. The project's agents can read them, so they are for test values only.",
+   "pos": [
+    1026,
+    430
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "key"
+  },
+  {
+   "id": "tools",
+   "type": "cloud",
+   "label": "Shared workspace",
+   "sublabel": "Files, shell, git, node, python: no root, read-only system, memory and process limits",
+   "detail": "What agents and people run. All of it shares the limits of its chat and of the sandbox.",
+   "pos": [
+    30,
+    600
+   ],
+   "size": [
+    927,
+    80
+   ]
+  },
+  {
+   "id": "repo",
+   "type": "database",
+   "label": "Repository",
+   "sublabel": "A worktree per ticket",
+   "detail": "Cloned from Git. The page shows what is not pushed and asks before deleting storage.",
+   "pos": [
+    30,
+    770
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "pkgs",
+   "type": "database",
+   "label": "Packages",
+   "sublabel": "Installed once, kept",
+   "detail": "Installed packages and tool settings.",
+   "pos": [
+    279,
+    770
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "hist",
+   "type": "database",
+   "label": "Agent history",
+   "sublabel": "Chats go on after sleep",
+   "detail": "Each agent's own session files.",
+   "pos": [
+    528,
+    770
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "own",
+   "type": "database",
+   "label": "Personal sign-in",
+   "sublabel": "Only in own sandbox",
+   "detail": "Only when a person uses their own Claude or Codex. In a shared project that person then has a sandbox of their own. The sign-in is not copied to the vault.",
+   "pos": [
+    777,
+    770
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "person"
+  },
+  {
+   "id": "vault",
+   "type": "security",
+   "label": "Vault",
+   "sublabel": "Encrypted, reads logged",
+   "detail": "AES-256-GCM. The master key is outside the database and its backups. An outside vault can take its place.",
+   "pos": [
+    30,
+    1000
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "key"
+  },
+  {
+   "id": "doors",
+   "type": "security",
+   "label": "Doors for models, Git and packages",
+   "sublabel": "Add the key, count cost, hold spending limits, allow only the project's repository",
+   "detail": "A Homebot address for each. The Gateway passes the request on and can see it.",
+   "pos": [
+    279,
+    1000
+   ],
+   "size": [
+    678,
+    80
+   ],
+   "icon": "gateway"
+  },
+  {
+   "id": "pass",
+   "type": "security",
+   "label": "Passage",
+   "sublabel": "By host name",
+   "detail": "Does not open encrypted traffic: it sees only the host name and size.",
+   "pos": [
+    1026,
+    1000
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "closed",
+   "type": "security",
+   "label": "Refused",
+   "sublabel": "Chat offers to ask",
+   "detail": "Not on the list, or a private or cloud metadata address. The attempt is logged.",
+   "pos": [
+    1275,
+    1000
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "lock"
+  },
+  {
+   "id": "models",
+   "type": "external",
+   "label": "Model providers",
+   "sublabel": "OpenRouter and others",
+   "detail": "OpenRouter, Anthropic, OpenAI.",
+   "pos": [
+    279,
+    1200
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "brain"
+  },
+  {
+   "id": "git",
+   "type": "external",
+   "label": "Git host",
+   "sublabel": "Branches are pushed here",
+   "detail": "GitHub first, GitLab second.",
+   "pos": [
+    528,
+    1200
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "reg",
+   "type": "external",
+   "label": "Registries",
+   "sublabel": "npm, PyPI, Debian",
+   "pos": [
+    777,
+    1200
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "allowed",
+   "type": "external",
+   "label": "Allowed address",
+   "sublabel": "On the project's list",
+   "detail": "An allowed address can still be used to send code out. The list makes that harder and visible, not impossible.",
+   "pos": [
+    1026,
+    1200
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "globe"
+  }
+ ],
+ "connections": [
+  {
+   "id": "a1",
+   "from": "person",
+   "to": "core",
+   "label": "Message",
+   "variant": "emphasis"
+  },
+  {
+   "id": "a2",
+   "from": "core",
+   "to": "agents",
+   "label": "Run",
+   "variant": "emphasis"
+  },
+  {
+   "id": "a3",
+   "from": "agents",
+   "to": "runner",
+   "label": "Wake",
+   "variant": "emphasis"
+  },
+  {
+   "id": "a4",
+   "from": "runner",
+   "to": "platform",
+   "label": "Start"
+  },
+  {
+   "id": "a5",
+   "from": "platform",
+   "to": "prog",
+   "label": "One-time pass",
+   "variant": "security",
+   "detail": "The pass is made for this start only and works once."
+  },
+  {
+   "id": "a6",
+   "from": "prog",
+   "to": "agents",
+   "label": "WebSocket",
+   "variant": "emphasis",
+   "detail": "The sandbox opens it. Numbered events go out, commands with ids come in."
+  },
+  {
+   "id": "a7",
+   "from": "prog",
+   "to": "events",
+   "label": "Writes"
+  },
+  {
+   "id": "a8",
+   "from": "prog",
+   "to": "vault",
+   "label": "Own values, once",
+   "variant": "security",
+   "detail": "Fetched with the one-time pass. The vault returns only this project's values."
+  },
+  {
+   "id": "a9",
+   "from": "prog",
+   "to": "env",
+   "label": "Fills"
+  },
+  {
+   "id": "b1",
+   "from": "prog",
+   "to": "claude",
+   "label": "Starts"
+  },
+  {
+   "id": "b2",
+   "from": "prog",
+   "to": "codex",
+   "label": "Starts"
+  },
+  {
+   "id": "b3",
+   "from": "prog",
+   "to": "open",
+   "label": "Starts"
+  },
+  {
+   "id": "b4",
+   "from": "prog",
+   "to": "term",
+   "label": "Opens"
+  },
+  {
+   "id": "c1",
+   "from": "claude",
+   "to": "tools",
+   "label": "Works in"
+  },
+  {
+   "id": "c2",
+   "from": "codex",
+   "to": "tools",
+   "label": "Works in"
+  },
+  {
+   "id": "c3",
+   "from": "open",
+   "to": "tools",
+   "label": "Works in"
+  },
+  {
+   "id": "c4",
+   "from": "term",
+   "to": "tools",
+   "label": "Works in"
+  },
+  {
+   "id": "d1",
+   "from": "tools",
+   "to": "repo",
+   "label": "Edits"
+  },
+  {
+   "id": "d2",
+   "from": "tools",
+   "to": "pkgs",
+   "label": "Installs"
+  },
+  {
+   "id": "d3",
+   "from": "tools",
+   "to": "hist",
+   "label": "Sessions",
+   "detail": "Each of the three agents keeps its own."
+  },
+  {
+   "id": "d4",
+   "from": "tools",
+   "to": "own",
+   "label": "If used",
+   "variant": "dashed",
+   "detail": "For Claude and Codex, only when the person signed in themselves."
+  },
+  {
+   "id": "f1",
+   "from": "tools",
+   "to": "doors",
+   "label": "No key sent",
+   "variant": "security",
+   "detail": "Model requests of the agents, Git and packages all go this way."
+  },
+  {
+   "id": "f2",
+   "from": "tools",
+   "to": "pass",
+   "label": "Other hosts"
+  },
+  {
+   "id": "f3",
+   "from": "vault",
+   "to": "doors",
+   "label": "Keys",
+   "variant": "security"
+  },
+  {
+   "id": "f4",
+   "from": "pass",
+   "to": "closed",
+   "label": "Not listed",
+   "variant": "security"
+  },
+  {
+   "id": "g1",
+   "from": "doors",
+   "to": "models",
+   "label": "Key added",
+   "variant": "security"
+  },
+  {
+   "id": "g2",
+   "from": "doors",
+   "to": "git",
+   "label": "Access added",
+   "variant": "security"
+  },
+  {
+   "id": "g3",
+   "from": "doors",
+   "to": "reg",
+   "label": "Packages"
+  },
+  {
+   "id": "g4",
+   "from": "pass",
+   "to": "allowed",
+   "label": "If listed"
+  }
+ ],
+ "boundaries": [
+  {
+   "kind": "security-group",
+   "label": "Project sandbox: one Kata virtual machine",
+   "wraps": [
+    "prog",
+    "events",
+    "claude",
+    "codex",
+    "open",
+    "term",
+    "env",
+    "tools",
+    "repo",
+    "pkgs",
+    "hist",
+    "own"
+   ]
+  },
+  {
+   "kind": "security-group",
+   "label": "Gateway and Vault: the only way out",
+   "wraps": [
+    "vault",
+    "doors",
+    "pass",
+    "closed"
+   ]
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "Kept or gone after sleep",
+   "items": [
+    "Kept: repository, packages, agent history, unsent events, a personal sign-in.",
+    "Gone: .env values and passes. They are fetched again at the next start."
+   ]
+  },
+  {
+   "dot": "rose",
+   "title": "Never in a sandbox",
+   "items": [
+    "Company model keys and Git access.",
+    "Live app secrets.",
+    "Another person's sign-in or another project's files.",
+    "Container rights."
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "What is left to accept",
+   "items": [
+    "Agents can read development values.",
+    "A program that uses up memory too fast takes down its own project's sandbox, and no other.",
+    "Kata with our Docker version is still to be tried."
+   ]
+  }
+ ]
+}

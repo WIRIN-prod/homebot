@@ -40,6 +40,8 @@ A part is a service only if it needs **other rights**, **scales differently**, o
 
 ## 3. The picture
 
+Detailed, linked diagrams, to open in a browser: [overview](2026-12-28-seven-services-diagrams/overview.html), [inside a sandbox](2026-12-28-seven-services-diagrams/sandbox.html), [from ticket to live app](2026-12-28-seven-services-diagrams/ticket.html), [Kubernetes](2026-12-28-seven-services-diagrams/kubernetes.html).
+
 ```mermaid
 flowchart TB
   People([People and phones]) --> Entry[Entry: HTTPS]
@@ -222,6 +224,7 @@ Schedules for *agents*, such as "every Monday, look for outdated packages", are 
 
 - **Kata is the standard (owner's decision)**, for sandboxes, apps, builds and flows. It needs hardware virtualization: switched on in the BIOS of a homelab machine, and in a cloud only on some machine types or on bare metal.
 - **Without it (my call, to be confirmed):** gVisor instead, which the trials have measured. The administrator sees this at setup and has to agree. The runtime's name is a setting, so it needs no second Runner.
+- **Other sandboxes** were compared in `2026-12-28-sandbox-options.md`; its recommendation waits for the owner.
 - **Kata with Docker (trial):** Docker 26 and later broke Kata's networking; Kata has changed for it since. It must be shown to work with the exact versions we ship. If not, Runner starts Kata through containerd, which Docker
   already brings.
 - **Runner** accepts a fixed list of requests with fixed shapes: never a free image, mount or right. On Docker, whoever controls Runner controls the machine; on Kubernetes its rights end at its own namespace.

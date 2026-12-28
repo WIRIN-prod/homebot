@@ -1,0 +1,597 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "Homebot: seven services, overview",
+  "locale": "en",
+  "output": ".archify/architecture-seven-services-20261228-192841/overview.html",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "legend": {
+   "entries": {
+    "cloud": {
+     "label": "Isolated container (Kata)"
+    },
+    "security": {
+     "label": "Guard: holds special rights"
+    },
+    "external": {
+     "label": "Ready-made or outside"
+    },
+    "frontend": {
+     "label": "What people use"
+    },
+    "backend": {
+     "label": "Homebot service"
+    },
+    "database": {
+     "label": "Stored data"
+    }
+   }
+  }
+ },
+ "components": [
+  {
+   "id": "people",
+   "type": "frontend",
+   "label": "People",
+   "sublabel": "Browser and Android app",
+   "detail": "Homelab: 1 to 5 people. Enterprise: teams, 50 to 500 people (assumed).",
+   "pos": [
+    540,
+    40
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "mobile"
+  },
+  {
+   "id": "entry",
+   "type": "security",
+   "label": "Entry",
+   "sublabel": "HTTPS: Caddy in Compose, the cluster's own entry with Helm",
+   "detail": "The only public door. Sends pages and requests to Core, and visits to apps to the Apps service.",
+   "pos": [
+    30,
+    200
+   ],
+   "size": [
+    1200,
+    70
+   ],
+   "href": "kubernetes.html",
+   "icon": "gateway"
+  },
+  {
+   "id": "login",
+   "type": "external",
+   "label": "Company login",
+   "sublabel": "OpenID Connect, optional",
+   "detail": "Groups become teams. A homelab uses a password with two-step sign-in.",
+   "pos": [
+    1305,
+    195
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "person"
+  },
+  {
+   "id": "core",
+   "type": "backend",
+   "label": "Core",
+   "sublabel": "Pages, people, permissions, projects, chat, notices, audit log",
+   "detail": "Says who may do what, and signs a short-lived statement that other services check. If it stops, running agents, open apps and flows go on.",
+   "pos": [
+    285,
+    360
+   ],
+   "size": [
+    945,
+    80
+   ]
+  },
+  {
+   "id": "pg",
+   "type": "database",
+   "label": "Postgres 17",
+   "sublabel": "One database per service",
+   "detail": "Each service, and Prefect, has its own database and user; none reads another's tables. Events are numbered rows that other services fetch. Only Core's line is drawn.",
+   "pos": [
+    1305,
+    360
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "apps",
+   "type": "backend",
+   "label": "Apps",
+   "sublabel": "Build, publish, visits",
+   "detail": "Checks Homebot's sign-in by itself, so apps stay open while Core restarts. Publishing needs a person's approval.",
+   "pos": [
+    30,
+    550
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "prefect",
+   "type": "external",
+   "label": "Prefect 3",
+   "sublabel": "Redis when it is scaled",
+   "detail": "Never reached by people. It gets no container rights. The Helm chart includes Redis; Compose starts one server without it.",
+   "pos": [
+    285,
+    550
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "clock"
+  },
+  {
+   "id": "flows",
+   "type": "backend",
+   "label": "Workflows",
+   "sublabel": "Schedules, webhooks, runs",
+   "detail": "A small service in front of Prefect. It shows runs and logs with Homebot's permissions, and can open a ticket on the Board.",
+   "pos": [
+    540,
+    550
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "board",
+   "type": "backend",
+   "label": "Board",
+   "sublabel": "Tickets, approvals",
+   "detail": "Writes down each step with an id before asking for it, so a restart neither loses nor repeats it.",
+   "pos": [
+    795,
+    550
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "href": "ticket.html"
+  },
+  {
+   "id": "agents",
+   "type": "backend",
+   "label": "Agents",
+   "sublabel": "Queue and agent runs",
+   "detail": "Copies are added with the number of running agents. It decides who runs and who waits, and also reaches files, Git and terminals in the sandboxes for Core.",
+   "pos": [
+    1050,
+    550
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "bot"
+  },
+  {
+   "id": "files",
+   "type": "database",
+   "label": "File storage",
+   "sublabel": "Disk or S3",
+   "detail": "Uploads from Core, app versions from Apps, and logs. Only Core's line is drawn.",
+   "pos": [
+    1305,
+    550
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "bucket"
+  },
+  {
+   "id": "runner",
+   "type": "security",
+   "label": "Runner",
+   "sublabel": "The only service with container rights: Docker or Kubernetes",
+   "detail": "Accepts a fixed list of requests with fixed shapes, never a free image, mount or right. If it stops, nothing new starts or wakes; what runs goes on.",
+   "pos": [
+    30,
+    740
+   ],
+   "size": [
+    945,
+    70
+   ],
+   "icon": "lock"
+  },
+  {
+   "id": "running",
+   "type": "cloud",
+   "label": "Running apps",
+   "sublabel": "Approved version only",
+   "detail": "Never shared with agents. Live secrets are only here. Sleeps when nobody visits.",
+   "pos": [
+    30,
+    930
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "frun",
+   "type": "cloud",
+   "label": "Flow runs",
+   "sublabel": "One container for each run",
+   "detail": "Runs committed code, so it works while the project sleeps. It reports to Workflows with a pass for this run only; that line is not drawn.",
+   "pos": [
+    540,
+    930
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "prog",
+   "type": "cloud",
+   "label": "Sandbox program",
+   "sublabel": "Starts agents, keeps events, limits each chat",
+   "detail": "Opens the line to Agents itself. Events are numbered and written down before they are sent. It is not trusted with any company key.",
+   "pos": [
+    795,
+    930
+   ],
+   "size": [
+    435,
+    80
+   ],
+   "href": "sandbox.html"
+  },
+  {
+   "id": "cli",
+   "type": "cloud",
+   "label": "Agents at work",
+   "sublabel": "Claude, Codex, OpenCode",
+   "detail": "They work directly on the project's files. Each ticket has its own Git worktree.",
+   "pos": [
+    795,
+    1120
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "terminal"
+  },
+  {
+   "id": "store",
+   "type": "database",
+   "label": "Project storage",
+   "sublabel": "Code, packages, history",
+   "detail": "Lasting volume of this sandbox only. Kept while it sleeps.",
+   "pos": [
+    1050,
+    1120
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "gw",
+   "type": "security",
+   "label": "Gateway and Vault",
+   "sublabel": "The only way out: adds keys, allows addresses, holds spending limits, logs traffic",
+   "detail": "Holds the encrypted secrets. Company keys are added here and never enter a container. Each container fetches its own values once, with a pass for that start.",
+   "pos": [
+    30,
+    1310
+   ],
+   "size": [
+    1200,
+    70
+   ],
+   "icon": "key"
+  },
+  {
+   "id": "models",
+   "type": "external",
+   "label": "Model providers",
+   "sublabel": "OpenRouter and others",
+   "detail": "Paid with company keys set by an administrator, or with a person's own Claude or Codex sign-in for work they start.",
+   "pos": [
+    30,
+    1490
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "brain"
+  },
+  {
+   "id": "git",
+   "type": "external",
+   "label": "Git hosts",
+   "sublabel": "GitHub first, GitLab second",
+   "detail": "Git is the record. The Gateway limits access to the project's own repository.",
+   "pos": [
+    285,
+    1490
+   ],
+   "size": [
+    180,
+    80
+   ]
+  },
+  {
+   "id": "net",
+   "type": "external",
+   "label": "Allowed addresses",
+   "sublabel": "Packages and the internet",
+   "detail": "Closed unless on the list. For these the Gateway sees only the host name and size.",
+   "pos": [
+    540,
+    1490
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "globe"
+  },
+  {
+   "id": "ovault",
+   "type": "external",
+   "label": "Outside vault",
+   "sublabel": "HashiCorp, OpenBao",
+   "detail": "Optional. Homebot then keeps only the path, never the value.",
+   "pos": [
+    1050,
+    1490
+   ],
+   "size": [
+    180,
+    80
+   ],
+   "icon": "key"
+  }
+ ],
+ "connections": [
+  {
+   "id": "enter",
+   "from": "people",
+   "to": "entry",
+   "label": "HTTPS",
+   "variant": "emphasis"
+  },
+  {
+   "id": "req",
+   "from": "entry",
+   "to": "core",
+   "label": "Pages, requests",
+   "variant": "emphasis"
+  },
+  {
+   "id": "visit",
+   "from": "entry",
+   "to": "apps",
+   "label": "App visits"
+  },
+  {
+   "id": "oidc",
+   "from": "core",
+   "to": "login",
+   "label": "Sign-in",
+   "variant": "security"
+  },
+  {
+   "id": "rows",
+   "from": "core",
+   "to": "pg",
+   "label": "Own data"
+  },
+  {
+   "id": "up",
+   "from": "core",
+   "to": "files",
+   "label": "Uploads"
+  },
+  {
+   "id": "sched",
+   "from": "core",
+   "to": "flows",
+   "label": "Schedules"
+  },
+  {
+   "id": "tick",
+   "from": "core",
+   "to": "board",
+   "label": "Tickets"
+  },
+  {
+   "id": "chat",
+   "from": "core",
+   "to": "agents",
+   "label": "Messages",
+   "variant": "emphasis"
+  },
+  {
+   "id": "step",
+   "from": "board",
+   "to": "agents",
+   "label": "Do a step"
+  },
+  {
+   "id": "pre",
+   "from": "flows",
+   "to": "prefect",
+   "label": "Drives"
+  },
+  {
+   "id": "r1",
+   "from": "apps",
+   "to": "runner",
+   "label": "Build, start"
+  },
+  {
+   "id": "r2",
+   "from": "flows",
+   "to": "runner",
+   "label": "Start a run"
+  },
+  {
+   "id": "r3",
+   "from": "agents",
+   "to": "runner",
+   "label": "Wake, sleep",
+   "variant": "emphasis"
+  },
+  {
+   "id": "s1",
+   "from": "runner",
+   "to": "running",
+   "label": "Starts"
+  },
+  {
+   "id": "s2",
+   "from": "runner",
+   "to": "frun",
+   "label": "Starts"
+  },
+  {
+   "id": "s3",
+   "from": "runner",
+   "to": "prog",
+   "label": "Starts",
+   "variant": "emphasis"
+  },
+  {
+   "id": "line",
+   "from": "prog",
+   "to": "agents",
+   "label": "WebSocket",
+   "variant": "emphasis",
+   "detail": "The sandbox opens it. After a cut, delivery goes on from the last event that arrived. Questions wait meanwhile."
+  },
+  {
+   "id": "run",
+   "from": "prog",
+   "to": "cli",
+   "label": "Runs, limits"
+  },
+  {
+   "id": "disk",
+   "from": "prog",
+   "to": "store",
+   "label": "Files"
+  },
+  {
+   "id": "g1",
+   "from": "running",
+   "to": "gw",
+   "label": "Way out"
+  },
+  {
+   "id": "g2",
+   "from": "frun",
+   "to": "gw",
+   "label": "Way out"
+  },
+  {
+   "id": "g3",
+   "from": "cli",
+   "to": "gw",
+   "label": "Model, Git, web",
+   "variant": "security",
+   "detail": "No key is sent along. An address that is not allowed is refused, and the chat offers to ask for it."
+  },
+  {
+   "id": "o1",
+   "from": "gw",
+   "to": "models",
+   "label": "Adds the key",
+   "variant": "security"
+  },
+  {
+   "id": "o2",
+   "from": "gw",
+   "to": "git",
+   "label": "Adds access",
+   "variant": "security"
+  },
+  {
+   "id": "o3",
+   "from": "gw",
+   "to": "net",
+   "label": "If on the list",
+   "variant": "security"
+  },
+  {
+   "id": "o4",
+   "from": "gw",
+   "to": "ovault",
+   "label": "Reads secrets"
+  }
+ ],
+ "boundaries": [
+  {
+   "kind": "security-group",
+   "label": "Project sandbox: one small virtual machine for each project",
+   "wraps": [
+    "prog",
+    "cli",
+    "store"
+   ]
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "Why seven",
+   "items": [
+    "A part is a service only if it needs other rights, scales differently, or must be upgraded without stopping the rest.",
+    "The seven: Core, Agents, Board, Workflows, Apps, Runner, Gateway and Vault.",
+    "Not drawn: Apps passes visits on to running apps, and Core hands new secrets to the vault."
+   ]
+  },
+  {
+   "dot": "rose",
+   "title": "What an agent can and cannot do",
+   "items": [
+    "It can read its project's code and development variables.",
+    "It cannot reach company keys, live app secrets, other projects or closed addresses.",
+    "Merging and publishing need a person by default."
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Still to be proven",
+   "items": [
+    "Kata with our Docker version, and its network fence.",
+    "Flow runs reporting without seeing other teams.",
+    "A person's own Codex sign-in in several sandboxes."
+   ]
+  }
+ ]
+}

@@ -1,0 +1,442 @@
+{
+ "schema_version": 1,
+ "diagram_type": "sequence",
+ "meta": {
+  "title": "Homebot: from ticket to live app",
+  "locale": "en",
+  "output": ".archify/architecture-seven-services-20261228-192841/ticket.html",
+  "quality_profile": "showcase",
+  "feedback_links": false,
+  "parentHref": "overview.html",
+  "legend": {
+   "entries": {
+    "default": {
+     "label": "Request"
+    },
+    "emphasis": {
+     "label": "Main step"
+    },
+    "security": {
+     "label": "Guarded or recovery step"
+    },
+    "dashed": {
+     "label": "Live events"
+    },
+    "return": {
+     "label": "Answer"
+    }
+   }
+  }
+ },
+ "participants": [
+  {
+   "id": "person",
+   "type": "frontend",
+   "label": "Person",
+   "sublabel": "Reviews and approves"
+  },
+  {
+   "id": "core",
+   "type": "backend",
+   "label": "Core",
+   "sublabel": "Rights and pages"
+  },
+  {
+   "id": "board",
+   "type": "backend",
+   "label": "Board",
+   "sublabel": "Steps of a ticket"
+  },
+  {
+   "id": "agents",
+   "type": "backend",
+   "label": "Agents",
+   "sublabel": "Runs and queue"
+  },
+  {
+   "id": "runner",
+   "type": "security",
+   "label": "Runner",
+   "sublabel": "Starts containers"
+  },
+  {
+   "id": "box",
+   "type": "cloud",
+   "label": "Sandbox",
+   "sublabel": "Agent at work"
+  },
+  {
+   "id": "gw",
+   "type": "security",
+   "label": "Gateway",
+   "sublabel": "Keys, models, Git"
+  },
+  {
+   "id": "apps",
+   "type": "backend",
+   "label": "Apps",
+   "sublabel": "Versions, visits"
+  },
+  {
+   "id": "app",
+   "type": "cloud",
+   "label": "New version",
+   "sublabel": "Isolated container"
+  }
+ ],
+ "segments": [
+  {
+   "from": 158,
+   "to": 446,
+   "label": "1. Ask and wake"
+  },
+  {
+   "from": 460,
+   "to": 808,
+   "label": "2. Work"
+  },
+  {
+   "from": 822,
+   "to": 1050,
+   "label": "3. Review and merge"
+  },
+  {
+   "from": 1064,
+   "to": 1532,
+   "label": "4. Publish"
+  }
+ ],
+ "messages": [
+  {
+   "id": "m1",
+   "from": "person",
+   "to": "core",
+   "y": 180,
+   "label": "Start the ticket",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m2",
+   "from": "core",
+   "to": "board",
+   "y": 210,
+   "label": "Ticket, signed grant",
+   "detail": "The grant is checked again at each step. Removing the person withdraws it.",
+   "note": "Writes the step and its id before asking for it"
+  },
+  {
+   "id": "m3",
+   "from": "board",
+   "to": "agents",
+   "y": 276,
+   "label": "Do step 1, with id",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m4",
+   "from": "agents",
+   "to": "runner",
+   "y": 306,
+   "label": "Wake the sandbox"
+  },
+  {
+   "id": "m5",
+   "from": "runner",
+   "to": "box",
+   "y": 336,
+   "label": "Start, one-time pass"
+  },
+  {
+   "id": "m6",
+   "from": "box",
+   "to": "gw",
+   "y": 366,
+   "label": "Fetch own values, once",
+   "variant": "security"
+  },
+  {
+   "id": "m7",
+   "from": "gw",
+   "to": "box",
+   "y": 396,
+   "label": "Development values",
+   "variant": "return"
+  },
+  {
+   "id": "m8",
+   "from": "box",
+   "to": "agents",
+   "y": 426,
+   "label": "Opens the line",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m9",
+   "from": "agents",
+   "to": "box",
+   "y": 482,
+   "label": "Command, with id",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m10",
+   "from": "box",
+   "to": "gw",
+   "y": 512,
+   "label": "Model request, no key",
+   "variant": "security"
+  },
+  {
+   "id": "m11",
+   "from": "gw",
+   "to": "box",
+   "y": 542,
+   "label": "Answer",
+   "variant": "return",
+   "detail": "The Gateway added the key, counted the cost and checked the spending limit."
+  },
+  {
+   "id": "m12",
+   "from": "box",
+   "to": "agents",
+   "y": 572,
+   "label": "Events 1 to 40",
+   "variant": "dashed"
+  },
+  {
+   "id": "m13",
+   "from": "agents",
+   "to": "core",
+   "y": 602,
+   "label": "Live progress",
+   "variant": "dashed"
+  },
+  {
+   "id": "m14",
+   "from": "core",
+   "to": "person",
+   "y": 632,
+   "label": "Live progress",
+   "variant": "dashed"
+  },
+  {
+   "id": "m15",
+   "from": "box",
+   "to": "agents",
+   "y": 662,
+   "label": "After a cut: from 41",
+   "variant": "security",
+   "detail": "Events are written down in the sandbox before they are sent. Agents names the last number it has, so nothing is lost or doubled.",
+   "note": "Line cut or Agents replaced: the agent works on meanwhile"
+  },
+  {
+   "id": "m16",
+   "from": "box",
+   "to": "gw",
+   "y": 728,
+   "label": "Push the branch"
+  },
+  {
+   "id": "m17",
+   "from": "box",
+   "to": "agents",
+   "y": 758,
+   "label": "Step done, tests passed",
+   "variant": "return"
+  },
+  {
+   "id": "m18",
+   "from": "agents",
+   "to": "board",
+   "y": 788,
+   "label": "Step 1 done",
+   "variant": "return"
+  },
+  {
+   "id": "m19",
+   "from": "board",
+   "to": "core",
+   "y": 844,
+   "label": "Needs a person"
+  },
+  {
+   "id": "m20",
+   "from": "core",
+   "to": "person",
+   "y": 874,
+   "label": "Shows the change"
+  },
+  {
+   "id": "m21",
+   "from": "person",
+   "to": "core",
+   "y": 904,
+   "label": "Approve",
+   "variant": "emphasis",
+   "detail": "An administrator can require a second person who did not start the ticket.",
+   "note": "Sent back instead: Board starts another step"
+  },
+  {
+   "id": "m22",
+   "from": "core",
+   "to": "gw",
+   "y": 970,
+   "label": "Merge the branch",
+   "variant": "security",
+   "detail": "The Gateway adds the Git access and allows only this project's repository."
+  },
+  {
+   "id": "m23",
+   "from": "gw",
+   "to": "core",
+   "y": 1000,
+   "label": "Merged",
+   "variant": "return"
+  },
+  {
+   "id": "m24",
+   "from": "core",
+   "to": "board",
+   "y": 1030,
+   "label": "Approved and merged",
+   "variant": "return"
+  },
+  {
+   "id": "m25",
+   "from": "core",
+   "to": "apps",
+   "y": 1086,
+   "label": "Publish this commit",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m26",
+   "from": "apps",
+   "to": "runner",
+   "y": 1116,
+   "label": "Start a build container",
+   "detail": "It installs packages through the Gateway, runs the tests and leaves a numbered version."
+  },
+  {
+   "id": "m27",
+   "from": "runner",
+   "to": "apps",
+   "y": 1146,
+   "label": "Built: version 5",
+   "variant": "return"
+  },
+  {
+   "id": "m28",
+   "from": "apps",
+   "to": "core",
+   "y": 1176,
+   "label": "Needs approval"
+  },
+  {
+   "id": "m29",
+   "from": "core",
+   "to": "person",
+   "y": 1206,
+   "label": "Publish version 5?"
+  },
+  {
+   "id": "m30",
+   "from": "person",
+   "to": "core",
+   "y": 1236,
+   "label": "Approve",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m31",
+   "from": "core",
+   "to": "apps",
+   "y": 1266,
+   "label": "Approved",
+   "variant": "return"
+  },
+  {
+   "id": "m32",
+   "from": "apps",
+   "to": "runner",
+   "y": 1296,
+   "label": "Start 5 beside 4"
+  },
+  {
+   "id": "m33",
+   "from": "runner",
+   "to": "app",
+   "y": 1326,
+   "label": "Start, live secrets pass",
+   "detail": "The container fetches its live secrets from the Gateway itself; Runner does not see them."
+  },
+  {
+   "id": "m34",
+   "from": "apps",
+   "to": "app",
+   "y": 1356,
+   "label": "Health check",
+   "variant": "security"
+  },
+  {
+   "id": "m35",
+   "from": "app",
+   "to": "apps",
+   "y": 1386,
+   "label": "Healthy",
+   "variant": "return",
+   "detail": "Only now do visits go to version 5.",
+   "note": "No healthy answer: version 4 stays open"
+  },
+  {
+   "id": "m36",
+   "from": "apps",
+   "to": "runner",
+   "y": 1452,
+   "label": "Stop version 4"
+  },
+  {
+   "id": "m37",
+   "from": "apps",
+   "to": "core",
+   "y": 1482,
+   "label": "Version 5 is live",
+   "variant": "return"
+  },
+  {
+   "id": "m38",
+   "from": "core",
+   "to": "person",
+   "y": 1512,
+   "label": "Notice: live",
+   "variant": "return"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "What the picture shows",
+   "items": [
+    "One agent step; a real ticket often has several: plan, build, test, review.",
+    "Version numbers and event numbers are examples."
+   ]
+  },
+  {
+   "dot": "rose",
+   "title": "Where a person decides",
+   "items": [
+    "Merging needs a person by default.",
+    "The first publication, and any new secret or address, always needs one."
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "When something stops",
+   "items": [
+    "The step's id prevents doing it twice.",
+    "The event number shows where to go on.",
+    "An unhealthy version never replaces the old one."
+   ]
+  }
+ ]
+}
