@@ -134,9 +134,11 @@ export function createWorkspaces({
     fs.chmodSync(resolv, 0o644);
     const open = [...servers.map((s) => `${s}:53`), ...homeAllowed(ask.allow, { interfaces })];
     const { cpus, memoryMb, processes } = ask.limits;
+    // under gVisor iptables-legacy needs NET_RAW too; the fence drops them all before anything of the user's runs
+    const caps = ['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP', ...(runtime === 'runsc' ? ['NET_RAW'] : [])];
     const args = ['--runtime', runtime, '--init=false', '--user', '0:0', '--read-only', '--tmpfs', `/tmp:exec,size=${Math.min(1024, memoryMb >> 1)}m`, // held in memory, so never enough to starve what runs
       '--tmpfs', '/run:size=16m',
-      '--cap-drop', 'ALL', ...['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP'].flatMap((cap) => ['--cap-add', cap]), '--security-opt', 'no-new-privileges',
+      '--cap-drop', 'ALL', ...caps.flatMap((cap) => ['--cap-add', cap]), '--security-opt', 'no-new-privileges',
       '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`, '--cpus', String(cpus), '--pids-limit', String(processes),
       '--log-driver', 'json-file', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=2',
       '--network', name, '-v', `${name}:${HOME}`, '-v', `${resolv}:/etc/resolv.conf:ro`,

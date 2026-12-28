@@ -81,7 +81,7 @@ test('a workspace is made held to its limits, with no host folder, no socket and
   const line = args.join(' ');
   for (const flag of ['--runtime runsc', '--read-only', '--cap-drop ALL', '--security-opt no-new-privileges', '--memory 4096m', '--memory-swap 4096m', '--cpus 2', '--pids-limit 512', '--network t-ana']) assert.ok(line.includes(flag), flag);
   assert.deepEqual(args.filter((a, i) => args[i - 1] === '-v'), ['t-ana:/home/homebot', `${stateDir}/t-resolv.conf:/etc/resolv.conf:ro`]);
-  assert.deepEqual(args.filter((a, i) => args[i - 1] === '--cap-add'), ['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP']);
+  assert.deepEqual(args.filter((a, i) => args[i - 1] === '--cap-add'), ['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP', 'NET_RAW']);
   assert.ok(!line.includes('docker.sock') && !line.includes('unconfined') && !line.includes('--privileged') && !line.includes('--publish'));
   assert.ok(env.includes('HOMEBOT_UID=1000') && env.includes('HOMEBOT_OPEN=192.168.1.1:53') && env.includes('HOMEBOT_LEGACY=1'));
   assert.ok(env.includes('HOMEBOT_SHUT=203.0.113.7 168.63.129.16'));

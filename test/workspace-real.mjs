@@ -71,7 +71,8 @@ try {
   assert.match(status, /^NoNewPrivs:\s+1$/m);
   if (runtime === 'runc') assert.match(status, /^Seccomp:\s+2$/m);
   assert.match(inside('ana', 'grep -E "^(Uid|CapBnd)" /proc/1/status').out, /Uid:\s+1000[\s\S]*CapBnd:\s+0+$/m, 'what the fence started has no capability to hand on');
-  for (const change of ['iptables -F OUTPUT', 'iptables-legacy -F OUTPUT', 'setpriv --reuid 0 true', 'touch /usr/x', 'touch /opt/homebot/x']) assert.notEqual(inside('ana', change).code, 0, change);
+  for (const change of ['iptables -F OUTPUT', 'iptables-legacy -F OUTPUT', 'setpriv --reuid 0 true', 'touch /usr/x', 'touch /opt/homebot/x',
+    'python3 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_RAW, 1)"']) assert.notEqual(inside('ana', change).code, 0, change);
 
   assert.notEqual(inside('ana', 'ls /var/run/docker.sock /run/docker.sock').code, 0, 'no Docker socket');
   assert.equal(inside('ana', `test -e ${stateDir} -o -e ${os.homedir()}/.config/homebot -o -e ${process.cwd()}`).code, 1, 'no folder of the host');
