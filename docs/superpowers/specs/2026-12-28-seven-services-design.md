@@ -1,0 +1,320 @@
+# Homebot: design with seven services
+
+**Status: draft, waits for the owner's approval.** It replaces `2026-12-28-microservices-design.md`. No code or server is changed by it.
+
+Marked **(my call)**: decided by the writer and open to correction. Marked **(trial)**: must be proven before anything is built on it.
+
+## 1. Who it is for
+
+| | Homelab | Enterprise |
+|---|---|---|
+| Who | 1 to 5 people, one machine | 50 to 500 people in teams (an assumption) |
+| Installs with | One Docker Compose command | One Helm chart, on a cluster they have |
+| Uses it for | Own projects, own apps, automations | A software factory, and internal apps for staff |
+| Brings | A model key | Company login, Git host, model contract, perhaps its own Postgres, storage and vault |
+
+The main path is the same for both: **ask → an agent works → a person reviews → code is merged or an app goes live.**
+
+### Goals
+
+1. One set of images; Compose and Helm differ only in settings.
+2. An agent that goes wrong harms at most its own project.
+3. Each service is upgraded alone, without ending agent runs or closing apps.
+4. A new agent, model provider, Git host or container platform is one adapter, not a rebuild.
+
+### Not goals
+
+- Selling it as one hosted service for many unrelated companies.
+- Several clusters or regions in one install.
+- Hiding from an agent what it needs for its work. It can read its project's code and development variables.
+
+## 2. The ways compared
+
+| | For | Against |
+|---|---|---|
+| A service for each feature, 11 in all | Every part is separate | About 13 containers in a homelab. Most features share people and projects, so much of the traffic would be calls between them |
+| One program | Simplest to run | An upgrade stops everything; the part facing people would also hold container rights and keys |
+| **Seven services by responsibility: chosen by the owner** | Each has its own reason to be apart | More contracts to keep than one program |
+
+A part is a service only if it needs **other rights**, **scales differently**, or **must be upgraded without stopping the rest**. Everything else is a module inside a service.
+
+## 3. The picture
+
+```mermaid
+flowchart TB
+  People([People and phones]) --> Entry[Entry: HTTPS]
+  Entry --> Core
+  Entry --> Apps
+  Core --> Board
+  Core --> Agents
+  Core --> Workflows
+  Board --> Agents
+  Agents --> Runner
+  Apps --> Runner
+  Workflows --> Runner
+  Runner -. starts .-> Sandbox[Project sandboxes]
+  Runner -. starts .-> Running[Running apps]
+  Runner -. starts .-> Flows[Flow runs]
+  Sandbox -- opens its line --> Agents
+  Sandbox --> Gateway
+  Running --> Gateway
+  Flows --> Gateway
+  Gateway --> Out([Models, Git, packages, internet])
+```
+
+Every service also keeps its own data in Postgres; these lines are left out.
+
+## 4. The seven services
+
+| Service | Owns | Why apart | Scales with | Rights nobody else has |
+|---|---|---|---|---|
+| **Core** | Pages, people, teams, permissions, admin rules, projects, chat, notices, audit log | What people see changes most | People online | Says who may do what |
+| **Agents** | Agent runs, the queue, the line to each sandbox; adapters for Claude, Codex and OpenCode | Runs go on while Core is replaced | Running agents | Talks to sandboxes |
+| **Board** | Tickets, pipelines, reviews, approvals of steps | Long work with its own state | Tickets in progress | None |
+| **Workflows** | Prefect, schedules, flow runs and their logs | Prefect has its own versions and load | Flows running | Talks to Prefect |
+| **Apps** | App versions, builds, publishing, going back, the door to each app | Apps stay open while the rest is replaced | Visits and builds | Publishes |
+| **Runner** | Starting, stopping, limits, storage and networks of containers | Has rights over the host or cluster, so it is small and strict | Containers starting | Container rights |
+| **Gateway and Vault** | Secrets, model access, allowed addresses, spending limits, traffic log | Holds the keys | Outgoing traffic | Reads secrets, reaches the internet |
+
+**Agents scales in two places.** The service itself is light: its copies hold lines and queues. The agents run *inside the project sandboxes*, and that is where the memory goes. In a homelab, further
+runs wait in the queue. In a cluster, sandboxes spread over the machines.
+
+**Core has modules** (people, projects, chat, notices, audit). Each has its own tables and is used only through its interface; a test refuses anything else. A module can become a service when it meets
+the test in section 2.
+
+### When one stops
+
+| Stopped | Stops working | Goes on |
+|---|---|---|
+| Core | Pages, sign-in, starting new work | Running agents, open apps, flows |
+| Agents | New messages to agents, files and terminals | Agents already at work; they keep their events until the line is back |
+| Board | Next step of a ticket | The step at work, chats, apps |
+| Workflows | New scheduled runs, which start late | Runs at work, everything else |
+| Apps | Visits to apps, publishing | Everything else |
+| Runner | Waking and starting | What already runs |
+| Gateway | Model answers, Git, internet | Pages, tickets, reading files. Agents try again |
+| Postgres | Nearly everything | Agents at work, until they need an approval |
+
+An enterprise runs at least two copies of each service but Runner, where one works and one waits. A homelab runs one of each and has these pauses.
+
+## 5. The project sandbox
+
+One for each project. It sleeps when unused and wakes on a message, ticket step, terminal or open file.
+
+| On its own storage, kept while asleep | Never there |
+|---|---|
+| Repository and worktrees, installed packages, tool settings, agent history, events not yet delivered | Shared model keys, live app secrets, other projects, container rights |
+
+- **Git is the record.** A project starts by cloning. Work leaves as a branch. The page shows what is not pushed, and asks before deleting storage.
+- **Each ticket has its own worktree.** Chats work in the main copy or in a worktree, as the person chooses.
+- **One sandbox holds a project at a time.** Two containers writing to one storage lost data in our tests. On Kubernetes the storage uses the access mode for a single pod.
+- **Limits for each chat.** A small program in the sandbox starts the agents, watches memory and processes, and stops the chat that goes over. In the trials this held for memory; a fork bomb took 14 to 30 s
+  to stop, while its neighbours waited at most 0.4 s. The sandbox's own limit stands behind it.
+- **What is left to accept:** a program that uses up all memory faster than that takes down the whole project's sandbox. Other projects are not affected.
+- **The line.** That program opens one connection to Agents, with a pass made for this start only. Events are numbered and written down before they are sent, commands carry an id, and questions wait. All three agents
+  came through a cut line and a restart in the trials without losing or doubling anything.
+- **It is not trusted.** An agent could take it over. So Agents checks what it says for size, form and project, and it never holds a shared key.
+- **An existing folder** is brought in through Git, and its `.env` into the vault. Mounting a server folder is not offered, as it works only on one machine and lets agents change files that later run on the
+  server. **(my call)**
+
+## 6. Vault
+
+| Kind | Example | Who can read it |
+|---|---|---|
+| **Project variables** | Development `.env` values | The project's sandbox, so **its agents too**. For test values only; the page says so |
+| **App secrets** | Live database password | Only the running app |
+| **Workflow secrets** | A report's API key | Only that flow's runs |
+| **Shared keys** | Company model key, Git access | Only the Gateway, which adds them to requests |
+
+- **Giving values:** a person pastes a `.env` file or single values. Core passes them on and keeps nothing. Afterwards the page shows names, never values.
+- **Using them:** when a container starts, it fetches its own values from the Gateway with a pass that works once. Runner never sees them. They become environment variables and, if the project wants it, a `.env` file
+  held in memory and ignored by Git. After a change, the page offers a restart.
+- **Keeping them:** encrypted in the Gateway's database. The master key is outside the database and its backups. Losing it loses the secrets, so setup makes the person save it.
+- **An outside vault:** an adapter for the HashiCorp Vault interface, which OpenBao largely shares. **(trial)** Then Homebot keeps only the path, never the value.
+- **Every read is logged:** who or what, which name, when.
+
+## 7. Gateway
+
+Sandboxes, apps and flows have no other way out. It works in two ways:
+
+| For | How | What it can see |
+|---|---|---|
+| Models, Git hosts, package registries | A Homebot address for each. The Gateway adds the key and passes the request on | The request: it can count cost, and limit Git to the project's own repository |
+| Other allowed addresses | A passage by host name | Only the host name and size; it does not open encrypted traffic **(my call)** |
+
+- The default list has the model providers in use, the project's Git host and the common package registries. Everything else is closed until allowed. A blocked address is shown in the chat with a button to ask for it.
+- Private and cloud metadata addresses are always closed, unless an administrator opens one by name.
+- Spending limits hold for a person, project, team or company. A limit reached stops new model requests with a clear message.
+- **An allowed address can still be used to send code out.** The list makes this harder and visible, not impossible.
+
+**Claude and sign-ins.** Anthropic's published rules do not let a product offer claude.ai login to others without approval, or collect and store such sign-ins. So the design uses API keys, or a company's cloud contract for
+the models. A homelab user's own subscription is **not** promised until the rules are read closely for this case. Codex sign-in needs the same check.
+
+## 8. Board and Workflows
+
+| | Board | Workflows |
+|---|---|---|
+| For | Work with people and agents | Code that runs by itself, on a schedule or webhook |
+| Example | "Add a login page": plan, build, test, review, merge | "Every morning at 7, send the sales report" |
+| Runs in | The project's sandbox, in the ticket's worktree | A container of its own for each run, from committed code |
+| Asks people | Yes, that is its purpose | Only by opening a ticket |
+
+**Board** writes down each step before it asks Agents to do it, with an id, so a restart neither loses nor repeats it. Merging needs a person by default. An administrator can require a second person who did not start the ticket.
+
+**Workflows** is a small Homebot service with a Prefect server behind it.
+
+- People never reach Prefect itself. They see runs and logs in Homebot, with Homebot's permissions.
+- A Prefect worker of our own asks Runner for each container, so Prefect gets no container rights.
+- **Open risk (trial):** a flow has to report to Prefect. Prefect's own server is not assumed to keep teams apart. So a run would talk to Workflows with a pass for that run alone, and Workflows would pass on only what
+  belongs to it. If that proves impractical, each team gets a Prefect server of its own.
+- One Prefect server is enough for a homelab. Several need Redis, by Prefect's own guide, so the Helm chart adds it only then.
+
+Schedules for *agents*, such as "every Monday, look for outdated packages", are Workflows runs that open a ticket on the Board.
+
+## 9. Apps
+
+1. An agent, or a person, asks to publish a commit.
+2. Apps starts a build container. It installs packages through the Gateway, runs the tests, and stores the result as a numbered version in file storage.
+3. A person approves. The first publication and any new right, such as a new secret or address, always need this.
+4. Runner starts the version beside the old one. It takes over when it answers its health check; otherwise the old one stays.
+
+- Apps run on Homebot's standard Python and Node images, so no image is built and no registry is needed. An enterprise can name a ready image by its digest instead. **(my call)**
+- Each app has its own address and its own storage. An app that nobody uses sleeps.
+- Visitors go through the Apps service, which checks Homebot's sign-in by itself. So apps stay open while Core restarts.
+- Going back restarts an earlier version. The page asks whether the data should go back too.
+
+## 10. Security
+
+| Threat | Answer | What is left |
+|---|---|---|
+| Agent breaks out to the server | No root, no extra rights, read-only system, limits; gVisor or Kata where there | Without them, a hole in the Linux kernel is enough |
+| Agent reaches other projects or the home or company network | Own network for each project; only Gateway and Agents can be reached | |
+| Keys are stolen | Shared keys never enter; each pass is short-lived and for one container | Development variables can be read by the agent |
+| Text on a page or in a repository misleads the agent | Assume it happens: the walls do not depend on the agent behaving | Bad code in its own branch, for the reviewer to find |
+| Bad code goes live | A person approves merging and publishing | A careless approval |
+| Someone alters history | The audit log can only be added to, is chained, and can be sent to the company's own log system | |
+
+**Three levels, set by the administrator, that users can only make stricter:**
+
+| | Relaxed | Standard (default) | Strict |
+|---|---|---|---|
+| Internet from a sandbox | Any public address | The list | The list, changed only by administrators |
+| Merge and publish | Owner of the project | A person | A second person |
+| Sandbox without gVisor or Kata | Allowed | Allowed, with a lasting warning | Refused |
+
+- **Runner** accepts a fixed list of requests with fixed shapes: never a free image, mount or right. On Docker, whoever controls Runner controls the machine; on Kubernetes its rights end at its own namespace.
+- **Between services:** each has its own identity and accepts only the callers it expects. A person's request carries a statement signed by Core, valid for minutes, saying who, which project and which right.
+- **Long work** has a grant from Core that is checked again at each step. Removing a person withdraws it and stops their agents.
+- **Kubernetes:** network rules do nothing if the cluster's network plugin ignores them. So the install starts two test containers and **refuses to finish** if a closed address can be reached.
+
+## 11. Data and contracts
+
+- **One Postgres server, one database and user for each service.** No service reads another's tables.
+- **Calls** between services use gRPC with contracts in `proto/`, each with a version. The browser uses HTTPS and live events.
+- **Events:** each service writes what happened ("ticket approved") in the same transaction as the change, numbered. Others ask for everything after the last number they have. Nothing is lost while one is down, and no message
+  broker is needed. If this becomes too slow, a broker such as NATS can carry the same events.
+- **Files,** such as uploads, app versions and logs, are on a disk or in S3-compatible storage.
+- **Tracing** goes through all services from the first day: one id from a click to the agent's command.
+- **Deleting a person or project** is an event that every service has to answer with "done". Core shows what is still open.
+
+## 12. Installing
+
+| | Compose | Helm |
+|---|---|---|
+| Containers | 10: seven services, Prefect, Postgres, HTTPS entry | The same, with several copies |
+| Needs | Docker; gVisor advised, installed by a separate command with its own explanation | A network plugin that enforces rules, storage, an entry with wildcard addresses; gVisor or Kata advised |
+| Starts sandboxes through | Docker | Pods and storage claims made by Runner |
+| Login | Password and two-step | Company login (OIDC), groups become teams |
+| Asks for | Address, first administrator, model key | A values file; secrets from the cluster |
+
+Kubernetes has a young project, Agent Sandbox, for exactly such containers with lasting storage. Runner starts with plain pods, which need no extra install with cluster-wide rights, and can take it up later as one more adapter. **(my call)**
+
+Expected need of a homelab, an estimate to be measured: 1 to 1.5 GB for Homebot itself, and 0.3 GB or more for each agent at work. 8 GB is a sensible minimum, with Docker's data on an SSD: on this server's
+spinning disk, starting a container took minutes while an image was being built.
+
+**Backup** pauses new work for a moment, then saves all databases and file storage as one numbered set. Project storage is saved separately, as Git holds what was pushed. The master key is never in the backup.
+
+## 13. Adding and upgrading
+
+| To add | Do |
+|---|---|
+| An agent | Adapter in Agents, program in the sandbox image |
+| A model provider or outside vault | Adapter in Gateway |
+| A Git host | Adapter in Core and Gateway |
+| A container platform | Adapter in Runner |
+| A feature | Module in the service that owns its data |
+| A service | Its own database, a contract, and the events it listens to |
+
+Each adapter kind has one shared set of tests that every adapter must pass.
+
+**Upgrade rules**
+
+1. A release is one tested set of versions with one number.
+2. Each service works with the release before and after its own. A merge that breaks a contract is refused by a check.
+3. A database change only adds. What is old is removed one release later. So going back **one** release is always possible.
+4. Order: backup, database changes, Gateway, Runner, Agents, Workflows, Board, Apps, Core. After each, a health check; if it fails, that service goes back and the upgrade stops.
+5. A sandbox gets its new image the next time it sleeps. One awake for 7 days asks its owner for a restart.
+6. Skipping releases is refused with the name of the one to install first.
+
+## 14. Where each feature goes
+
+| Today | Service |
+|---|---|
+| Sign-in, two-step, invitations, teams, roles, audit, export, deletion | Core |
+| Chats, search, sharing, uploads, notices, phone app | Core |
+| Agent settings, connectors, skills, memory, subagents, queue, steer, fork, scheduled messages | Core shows and keeps; Agents carries out |
+| Files, Git, worktrees, terminals | Core shows; Agents reaches them in the sandbox |
+| Approvals inside a chat | Agents holds; Core asks |
+| Board, pipelines, ticket workflows | Board |
+| Schedules and webhooks of apps | Workflows runs them; Apps keeps which app they belong to |
+| Apps, versions, sleep and wake, access | Apps, through Runner |
+| Workspace limits | Rules in Core, carried out by Runner |
+| Secrets, costs, budgets, prices | Gateway and Vault |
+| Health, metrics, alerts | Each service reports; alerts are sent by Workflows, and Core's absence by the entry's health check |
+
+**Falls away:** a terminal on the server itself. It would go around every wall in this design. **(my call)**
+
+## 15. Building it
+
+Today's code is reused where it fits: the agent adapters, pages, workspace manager, network fence and tests. The new Homebot is installed beside the present one, and projects, chats and tickets are brought over by an import that can be repeated.
+The present one stays untouched until the owner switches.
+
+| Stage | Result that can be used |
+|---|---|
+| **0. Trials** | Answers to the list below; this design corrected |
+| **1. Base** | Core, Runner, Gateway with vault and Agents: one project, one chat, safely, from one Compose command |
+| **2. Factory** | Board, from ticket to merged branch |
+| **3. Apps** | Build, publish, go back |
+| **4. Workflows** | Prefect, schedules, webhooks |
+| **5. Kubernetes** | Helm chart, company login, several copies, strict level |
+| **6. Switch** | Import, a week side by side, then the switch |
+
+Contracts, tracing and the Runner's Kubernetes adapter are tried in a small test cluster from stage 1 on, so stage 5 holds no surprise.
+
+**Trials**
+
+1. A flow that reports through Workflows and sees no other team's runs.
+2. All three agents, Git, npm and pip through the Gateway, with no key in the sandbox.
+3. A sandbox on Kubernetes: gVisor, storage kept through sleep, closed network, line to Agents.
+4. Several copies of Agents: one is killed, and another takes over its sandboxes.
+5. The rules for Claude and Codex sign-ins, read for this product.
+
+## 16. Risks
+
+| Risk | Answer |
+|---|---|
+| Seven services are much for a small team to keep | One repository, one release number, one test install that starts everything |
+| Core grows until it is everything | The module test, and the test in section 2 |
+| Prefect cannot keep teams apart | Trial 1; otherwise one for each team |
+| A homelab finds it heavy | Measured at the end of stage 1, before more is built |
+| Many homelabs have no gVisor | A plain warning, and a command that installs it |
+
+## 17. Sources
+
+[Prefect: scaling a self-hosted server](https://docs.prefect.io/v3/advanced/self-hosted) ·
+[Prefect: own workers](https://docs.prefect.io/v3/advanced/developing-a-custom-worker) ·
+[Kubernetes: network policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) ·
+[Agent Sandbox](https://agent-sandbox.sigs.k8s.io/docs/getting_started/overview/) ·
+[Claude Code: legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) ·
+[OpenBao, a fork of Vault](https://thenewstack.io/meet-openbao-an-open-source-fork-of-hashicorp-vault/).
+Measurements: the branch `homebot/worker-trials` and section 3 of the earlier design.

@@ -1,6 +1,6 @@
 # Homebot as containers: target architecture
 
-**Status: approved by the owner on 28 December 2026, with project folders mounted from the server (section 9). Next: the plan for stage 0.**
+**Status: replaced on 28 December 2026 by [the design with seven services](2026-12-28-seven-services-design.md). Kept for its measurements (section 3). Its approval no longer counts.**
 
 Asked for by the owner: all of Homebot in Docker containers, working as separate services, designed first and migrated after.
 This draft replaces the first one (ten services, a container for each chat). It was redone after going through every feature,
