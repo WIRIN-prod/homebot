@@ -11,7 +11,7 @@ Marked **(my call)**: decided by the writer and open to correction. Marked **(tr
 | Who | 1 to 5 people, one machine | 50 to 500 people in teams (an assumption) |
 | Installs with | One Docker Compose command | One Helm chart, on a cluster they have |
 | Uses it for | Own projects, own apps, automations | A software factory, and internal apps for staff |
-| Brings | A model key | Company login, Git host, model contract, perhaps its own Postgres, storage and vault |
+| Brings | A model key, or their own sign-in | Company login, Git host, model contract, perhaps its own Postgres, storage and vault |
 
 The main path is the same for both: **ask → an agent works → a person reviews → code is merged or an app goes live.**
 
@@ -99,15 +99,15 @@ An enterprise runs at least two copies of each service but Runner, where one wor
 
 ## 5. The project sandbox
 
-One for each project. It sleeps when unused and wakes on a message, ticket step, terminal or open file.
+One for each project, and one more for a member who uses their own Claude or Codex sign-in in a shared project (section 7). It sleeps when unused and wakes on a message, ticket step, terminal or open file.
 
 | On its own storage, kept while asleep | Never there |
 |---|---|
-| Repository and worktrees, installed packages, tool settings, agent history, events not yet delivered | Shared model keys, live app secrets, other projects, container rights |
+| Repository and worktrees, installed packages, tool settings, agent history, events not yet delivered | Company model keys, another person's sign-in, live app secrets, other projects, container rights |
 
 - **Git is the record.** A project starts by cloning. Work leaves as a branch. The page shows what is not pushed, and asks before deleting storage.
 - **Each ticket has its own worktree.** Chats work in the main copy or in a worktree, as the person chooses.
-- **One sandbox holds a project at a time.** Two containers writing to one storage lost data in our tests. On Kubernetes the storage uses the access mode for a single pod.
+- **Each sandbox has its own storage, and never shares it.** Two containers writing to one storage lost data in our tests. On Kubernetes the storage uses the access mode for a single pod.
 - **Limits for each chat.** A small program in the sandbox starts the agents, watches memory and processes, and stops the chat that goes over. In the trials this held for memory; a fork bomb took 14 to 30 s
   to stop, while its neighbours waited at most 0.4 s. The sandbox's own limit stands behind it.
 - **What is left to accept:** a program that uses up all memory faster than that takes down the whole project's sandbox. Other projects are not affected.
@@ -147,8 +147,25 @@ Sandboxes, apps and flows have no other way out. It works in two ways:
 - Spending limits hold for a person, project, team or company. A limit reached stops new model requests with a clear message.
 - **An allowed address can still be used to send code out.** The list makes this harder and visible, not impossible.
 
-**Claude and sign-ins.** Anthropic's published rules do not let a product offer claude.ai login to others without approval, or collect and store such sign-ins. So the design uses API keys, or a company's cloud contract for
-the models. A homelab user's own subscription is **not** promised until the rules are read closely for this case. Codex sign-in needs the same check.
+### Who pays for the model: two ways (owner's decision)
+
+| | Company keys | A person's own sign-in |
+|---|---|---|
+| Set up by | An administrator, once for all or for a team | Each person, for themselves |
+| For example | OpenRouter, Anthropic, OpenAI | Their own Claude or Codex subscription |
+| Used for | Everybody's work, tickets and schedules | **Only work that person starts** |
+| Kept in | The vault; it never enters a sandbox | The storage of that person's own sandbox. Homebot does not copy it into the vault, and nobody else can use it |
+| Costs and limits | Counted and limited by Homebot | The provider's own limits; Homebot shows only what the agent reports |
+
+- The person signs in with the official Claude or Codex program, in a terminal of their sandbox. Homebot shows only whether it is signed in.
+- An administrator can switch personal sign-ins off, or make them the only way.
+- **In a shared project** all members' agents share the project's sandbox, and could read a sign-in kept there. So a person who uses their own sign-in in a shared project gets **a sandbox of their own for that project**, with its own
+  clone. Work meets in Git, as between two developers' computers. The price is more disk. **(my call)**
+- **Tickets and schedules** use company keys, as no single person is behind them. A ticket can run on its starter's own sign-in if they choose so.
+- **Codex renews its sign-in, and users report that one copy cannot serve several machines.** So it may need a sign-in for each project. **(trial)**
+- **To read closely before release:** Anthropic does not let a product offer claude.ai login or handle such sign-ins without approval. Each person signing in to the official program themselves is meant to stay within that; it is not
+  confirmed.
+- **OpenRouter** is planned for OpenCode first. Whether Claude Code and Codex work well through it has to be tried. **(trial)**
 
 ## 8. Board and Workflows
 
@@ -167,7 +184,8 @@ the models. A homelab user's own subscription is **not** promised until the rule
 - A Prefect worker of our own asks Runner for each container, so Prefect gets no container rights.
 - **Open risk (trial):** a flow has to report to Prefect. Prefect's own server is not assumed to keep teams apart. So a run would talk to Workflows with a pass for that run alone, and Workflows would pass on only what
   belongs to it. If that proves impractical, each team gets a Prefect server of its own.
-- One Prefect server is enough for a homelab. Several need Redis, by Prefect's own guide, so the Helm chart adds it only then.
+- **Redis comes with Prefect for scaling (owner's decision).** With it, several Prefect servers and background services share the work. The Helm chart always has it; Compose starts one Prefect server without Redis, and one setting adds it.
+  Only Prefect uses Redis: Homebot's own data and events stay in Postgres.
 
 Schedules for *agents*, such as "every Monday, look for outdated packages", are Workflows runs that open a ticket on the Board.
 
@@ -221,7 +239,7 @@ Schedules for *agents*, such as "every Monday, look for outdated packages", are 
 
 | | Compose | Helm |
 |---|---|---|
-| Containers | 10: seven services, Prefect, Postgres, HTTPS entry | The same, with several copies |
+| Containers | 10: seven services, Prefect, Postgres, HTTPS entry | The same with several copies, and Redis |
 | Needs | Docker; gVisor advised, installed by a separate command with its own explanation | A network plugin that enforces rules, storage, an entry with wildcard addresses; gVisor or Kata advised |
 | Starts sandboxes through | Docker | Pods and storage claims made by Runner |
 | Login | Password and two-step | Company login (OIDC), groups become teams |
@@ -297,7 +315,8 @@ Contracts, tracing and the Runner's Kubernetes adapter are tried in a small test
 2. All three agents, Git, npm and pip through the Gateway, with no key in the sandbox.
 3. A sandbox on Kubernetes: gVisor, storage kept through sleep, closed network, line to Agents.
 4. Several copies of Agents: one is killed, and another takes over its sandboxes.
-5. The rules for Claude and Codex sign-ins, read for this product.
+5. A person's own Claude and Codex sign-in in several sandboxes, and the providers' rules read for this product.
+6. OpenRouter with each of the three agents.
 
 ## 16. Risks
 
@@ -309,12 +328,49 @@ Contracts, tracing and the Runner's Kubernetes adapter are tried in a small test
 | A homelab finds it heavy | Measured at the end of stage 1, before more is built |
 | Many homelabs have no gVisor | A plain warning, and a command that installs it |
 
-## 17. Sources
+## 17. Technology
+
+"Today" means Homebot already uses it.
+
+| For | Choice | Today | Why, and what was left out |
+|---|---|---|---|
+| Services | TypeScript on Node.js 24 | JavaScript | One language for six services, and the agents' own kits are for it. Types matter once seven services share contracts. Go for Runner: a second language for little gain |
+| Workflows, flows, Python apps | Python 3.12 | Yes | Prefect needs it |
+| Pages | Next.js 16, React 19, Tailwind 4, Base UI with shadcn | Yes | No reason to change |
+| Terminal, graphs, diagrams | xterm.js, React Flow, Mermaid | Yes | |
+| Phone | Capacitor, Android | Yes | Same pages |
+| Contracts | Protobuf, gRPC through Connect, checked by Buf | No | Tried in the trials |
+| Checking input | Zod | Yes | |
+| Database | PostgreSQL 17, SQL written by hand, numbered migrations | Yes | No ORM: row rules and exact SQL matter here |
+| Events | Tables in Postgres | No | NATS or Kafka only when needed |
+| Schedules and flows | Prefect 3 | Yes | |
+| Prefect's scaling | Redis | No | Prefect names Redis. Valkey has a freer licence, but Prefect's support for it is not confirmed |
+| Vault | Built in, AES-256-GCM from Node's own crypto; adapter for HashiCorp Vault and OpenBao | Own secrets | A vault server of its own would be one more thing to run and unlock in a homelab |
+| Model access | Own Gateway: OpenRouter, Anthropic, OpenAI; Amazon Bedrock and Google Vertex later | Partly | LiteLLM would be a large part holding all keys |
+| Way out to other addresses | Own small proxy in the Gateway | No | Envoy if it proves too slow |
+| Agents | Claude Agent SDK, Codex app-server, OpenCode | Yes | |
+| Sandbox | Debian image, gVisor; Kata as a choice on Kubernetes | gVisor installed, not in use | Firecracker directly: needs hardware access many clusters do not give |
+| Terminals in the sandbox | tmux, node-pty | Yes | Survive a closed page |
+| Containers | Docker Engine; the official Kubernetes client for Node | Docker | |
+| HTTPS entry | Caddy 2 in Compose; the cluster's own entry with Helm | Caddy | |
+| Login | Password with two-step; OpenID Connect through `openid-client` | Password | Keycloak can be connected, but is not included. SAML later |
+| Files | Disk, or S3-compatible storage | Disk | |
+| Git hosts | GitHub first, GitLab second | GitHub | |
+| Watching | OpenTelemetry, Prometheus figures; Jaeger as an option | Yes | |
+| Installing | Docker Compose, Helm | Compose, partly | |
+| Images | GitHub Actions, GitHub's registry, signed with cosign | No | Companies check where images come from |
+| Tests | Node's own test runner, Playwright, a test cluster with kind | First two | |
+
+Exact versions are fixed in the first release and moved on purpose, one at a time.
+
+## 18. Sources
 
 [Prefect: scaling a self-hosted server](https://docs.prefect.io/v3/advanced/self-hosted) ·
 [Prefect: own workers](https://docs.prefect.io/v3/advanced/developing-a-custom-worker) ·
 [Kubernetes: network policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) ·
+[Prefect's Redis part](https://docs.prefect.io/integrations/prefect-redis) ·
 [Agent Sandbox](https://agent-sandbox.sigs.k8s.io/docs/getting_started/overview/) ·
 [Claude Code: legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) ·
+[Codex sign-in](https://developers.openai.com/codex/cli/reference) ·
 [OpenBao, a fork of Vault](https://thenewstack.io/meet-openbao-an-open-source-fork-of-hashicorp-vault/).
 Measurements: the branch `homebot/worker-trials` and section 3 of the earlier design.
