@@ -54,6 +54,8 @@ not reach, or needs to grow by itself. A is not wasted: it is a stage on the way
 
 ## 3. The whole picture
 
+Interactive version, with details for each service: [2026-12-28-microservices.html](2026-12-28-microservices.html). Its source is the `.architecture.json` file beside it.
+
 ```mermaid
 flowchart TB
   user["Browser and Android app"] -->|HTTPS| edge["edge: Caddy"]

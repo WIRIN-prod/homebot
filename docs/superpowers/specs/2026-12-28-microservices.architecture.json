@@ -1,0 +1,519 @@
+{
+ "schema_version": 1,
+ "diagram_type": "architecture",
+ "meta": {
+  "title": "Homebot microservices: proposed architecture",
+  "locale": "en",
+  "output": ".archify/architecture-homebot-microservices-20261228-1430/homebot-microservices.html",
+  "quality_profile": "showcase",
+  "legend": {
+   "entries": {
+    "cloud": {
+     "label": "Fenced container"
+    },
+    "security": {
+     "label": "Guard"
+    },
+    "external": {
+     "label": "Ready-made or outside"
+    },
+    "frontend": {
+     "label": "What people see"
+    },
+    "backend": {
+     "label": "Homebot service"
+    },
+    "database": {
+     "label": "Stored data"
+    }
+   }
+  },
+  "feedback_links": false
+ },
+ "layout": {
+  "mode": "auto"
+ },
+ "components": [
+  {
+   "id": "client",
+   "type": "frontend",
+   "label": "Browser and Android app",
+   "sublabel": "Chats, board, files, apps",
+   "detail": "People reach Homebot only over HTTPS on the private network.",
+   "icon": "mobile",
+   "pos": [
+    680,
+    40
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "edge",
+   "type": "security",
+   "label": "edge",
+   "sublabel": "Caddy: HTTPS and routing",
+   "detail": "The only service that publishes ports to the network. Refuses requests from other sites and asks identity about every request. If it stops, nothing can be reached; agents go on.",
+   "icon": "gateway",
+   "pos": [
+    60,
+    210
+   ],
+   "size": [
+    1500,
+    70
+   ]
+  },
+  {
+   "id": "identity",
+   "type": "security",
+   "label": "identity",
+   "sublabel": "Accounts, roles, secrets",
+   "detail": "Accounts, teams, roles, projects and secrets. Holds the master key and the signing key. Signs a 60-second note naming the person, organisation, role and session. If it stops, nothing new gets in; running agents go on.",
+   "icon": "key",
+   "pos": [
+    1340,
+    40
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "web",
+   "type": "frontend",
+   "label": "web",
+   "sublabel": "Next.js pages",
+   "detail": "Holds no data and may call no other service. If it stops, open pages go on.",
+   "pos": [
+    60,
+    40
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "chat",
+   "type": "backend",
+   "label": "chat",
+   "sublabel": "Live chats, approvals, schedules",
+   "detail": "Holds no model key. If it stops, pages reconnect, agents go on, and chat asks each agent host for the events it missed.",
+   "pos": [
+    1000,
+    410
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "board",
+   "type": "backend",
+   "label": "board",
+   "sublabel": "Tickets, workflows, pipelines",
+   "detail": "If it stops, running steps go on and no new step starts.",
+   "pos": [
+    680,
+    410
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "apps",
+   "type": "backend",
+   "label": "apps",
+   "sublabel": "App versions, webhooks, records",
+   "detail": "If it stops, running apps go on.",
+   "pos": [
+    370,
+    410
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "spaces",
+   "type": "backend",
+   "label": "spaces",
+   "sublabel": "The only way into workspaces",
+   "detail": "Files, git, terminals, commands and agents all pass through here. What a workspace sends is checked before it is used. If it stops, files and terminals pause; agents go on.",
+   "icon": "gateway",
+   "pos": [
+    1340,
+    410
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "usage",
+   "type": "backend",
+   "label": "usage",
+   "sublabel": "Budgets and shared-key proxy",
+   "detail": "Holds team and organisation model keys in memory only. They never enter a workspace. If it stops, chats on a shared key wait.",
+   "icon": "chart",
+   "pos": [
+    1000,
+    610
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "ops",
+   "type": "backend",
+   "label": "ops",
+   "sublabel": "Notices, health, backup, export",
+   "detail": "If it stops, notices and backups are late.",
+   "icon": "bell",
+   "pos": [
+    60,
+    410
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "manager",
+   "type": "security",
+   "label": "manager",
+   "sublabel": "The only one with Docker",
+   "detail": "Listens on a socket file, with no network port, and takes a fixed list of requests. Only spaces, apps and ops can reach it. If it stops, nothing new starts; what runs goes on.",
+   "icon": "lock",
+   "pos": [
+    370,
+    820
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "postgres",
+   "type": "database",
+   "label": "Postgres",
+   "sublabel": "One schema and user per service",
+   "detail": "identity, chat, board, apps, usage, spaces and ops each open only their own schema. The audit log and the events table are shared and can only be added to. Events ring through NOTIFY.",
+   "pos": [
+    680,
+    820
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "prefect",
+   "type": "external",
+   "label": "Prefect",
+   "sublabel": "Decides the next step",
+   "detail": "Prefect server and worker, ready-made containers with their own database in Postgres.",
+   "icon": "sync",
+   "pos": [
+    680,
+    610
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "agent",
+   "type": "cloud",
+   "label": "Chat container",
+   "sublabel": "One agent, one running chat",
+   "detail": "A small agent host that runs Claude, Codex or OpenCode. One for each running chat, with its own memory and process limit, so running out ends that chat only. The agent host numbers every event and keeps it in a file.",
+   "icon": "bot",
+   "pos": [
+    1340,
+    620
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "base",
+   "type": "cloud",
+   "label": "Base container",
+   "sublabel": "Terminals, files, git",
+   "detail": "Shares the home folder with the chat containers.",
+   "icon": "terminal",
+   "pos": [
+    1340,
+    820
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "appc",
+   "type": "cloud",
+   "label": "App containers",
+   "sublabel": "One for each app",
+   "detail": "Each has its own network, data and secrets.",
+   "pos": [
+    60,
+    820
+   ],
+   "size": [
+    220,
+    80
+   ]
+  },
+  {
+   "id": "models",
+   "type": "external",
+   "label": "Model providers",
+   "sublabel": "Anthropic, OpenAI and others",
+   "detail": "Shared keys are added by usage. A personal sign-in or key is used from inside the workspace directly.",
+   "icon": "ai",
+   "pos": [
+    1000,
+    820
+   ],
+   "size": [
+    220,
+    80
+   ]
+  }
+ ],
+ "connections": [
+  {
+   "id": "enter",
+   "from": "client",
+   "to": "edge",
+   "label": "HTTPS",
+   "variant": "emphasis"
+  },
+  {
+   "id": "who",
+   "from": "edge",
+   "to": "identity",
+   "label": "Who is this?",
+   "variant": "security",
+   "detail": "Asked for every request. Without a valid session the request stops here, apart from sign-in, health checks and app webhooks."
+  },
+  {
+   "id": "pages",
+   "from": "edge",
+   "to": "web",
+   "label": "Pages"
+  },
+  {
+   "id": "msg",
+   "from": "edge",
+   "to": "chat",
+   "label": "Message + signed note",
+   "variant": "emphasis",
+   "detail": "Each service checks the note itself and decides whether this person may do this."
+  },
+  {
+   "id": "tochboard",
+   "from": "edge",
+   "to": "board",
+   "label": "Tickets"
+  },
+  {
+   "id": "toapps",
+   "from": "edge",
+   "to": "apps",
+   "label": "Apps"
+  },
+  {
+   "id": "tospaces",
+   "from": "edge",
+   "to": "spaces",
+   "label": "Files, terminals"
+  },
+  {
+   "id": "tousage",
+   "from": "edge",
+   "to": "usage",
+   "label": "Costs"
+  },
+  {
+   "id": "toops",
+   "from": "edge",
+   "to": "ops",
+   "label": "Notices, status"
+  },
+  {
+   "id": "visit",
+   "from": "edge",
+   "to": "appc",
+   "label": "App visits",
+   "variant": "security",
+   "detail": "identity decides who may open an app before edge passes the visit on."
+  },
+  {
+   "id": "budget",
+   "from": "chat",
+   "to": "usage",
+   "label": "Budget left?",
+   "detail": "Asked before every turn. Without room in the budget the turn does not start."
+  },
+  {
+   "id": "deliver",
+   "from": "chat",
+   "to": "spaces",
+   "label": "Deliver, approve",
+   "variant": "emphasis"
+  },
+  {
+   "id": "reply",
+   "from": "spaces",
+   "to": "chat",
+   "label": "Numbered events",
+   "detail": "After a restart, chat asks for everything after the last number it had."
+  },
+  {
+   "id": "step",
+   "from": "board",
+   "to": "chat",
+   "label": "Start step chat"
+  },
+  {
+   "id": "next",
+   "from": "board",
+   "to": "prefect",
+   "label": "Next step?"
+  },
+  {
+   "id": "tests",
+   "from": "board",
+   "to": "spaces",
+   "label": "Git, tests"
+  },
+  {
+   "id": "run",
+   "from": "spaces",
+   "to": "agent",
+   "label": "Run agent",
+   "variant": "emphasis",
+   "detail": "Messages and approvals go in; numbered events come back on the same connection."
+  },
+  {
+   "id": "shell",
+   "from": "spaces",
+   "to": "base",
+   "label": "Shell, files"
+  },
+  {
+   "id": "proxy",
+   "from": "spaces",
+   "to": "usage",
+   "label": "Shared-key requests",
+   "detail": "Model requests that use a team or organisation key leave the workspace through spaces."
+  },
+  {
+   "id": "model",
+   "from": "usage",
+   "to": "models",
+   "label": "Adds shared key",
+   "variant": "security"
+  },
+  {
+   "id": "wake",
+   "from": "spaces",
+   "to": "manager",
+   "label": "Start, wake"
+  },
+  {
+   "id": "build",
+   "from": "apps",
+   "to": "manager",
+   "label": "Build, run"
+  },
+  {
+   "id": "backup",
+   "from": "ops",
+   "to": "manager",
+   "label": "Run backup"
+  },
+  {
+   "id": "makechat",
+   "from": "manager",
+   "to": "agent",
+   "label": "Create, limit",
+   "variant": "security",
+   "detail": "Runs under gVisor. Without gVisor nothing starts, unless the weaker mode is set on purpose. manager makes the base container the same way."
+  },
+  {
+   "id": "makeapp",
+   "from": "manager",
+   "to": "appc",
+   "label": "Create, limit",
+   "variant": "security"
+  },
+  {
+   "id": "save",
+   "from": "chat",
+   "to": "postgres",
+   "label": "Own schema only",
+   "detail": "Drawn once. identity, board, apps, usage, spaces and ops connect the same way, each to its own schema."
+  }
+ ],
+ "boundaries": [
+  {
+   "kind": "security-group",
+   "label": "One person's workspace, under gVisor",
+   "wraps": [
+    "agent",
+    "base"
+   ]
+  }
+ ],
+ "cards": [
+  {
+   "dot": "cyan",
+   "title": "When a service restarts",
+   "items": [
+    "Agents run in their own containers, so they keep working.",
+    "chat asks each agent for the events it missed, and the reply continues.",
+    "A chat container that dies shows Continue. Board steps carry on by themselves."
+   ]
+  },
+  {
+   "dot": "rose",
+   "title": "Who may do what",
+   "items": [
+    "Every service checks the signed note, and asks identity about projects. These calls are not drawn.",
+    "Only manager can use Docker.",
+    "Shared model keys never enter a workspace."
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Not proven yet",
+   "items": [
+    "Several gVisor containers safely sharing one home folder.",
+    "An agent carrying on through a restart of chat.",
+    "Both are tried in stage 0, before anything depends on them."
+   ]
+  }
+ ]
+}
