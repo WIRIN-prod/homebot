@@ -7,7 +7,38 @@ import net from 'node:net';
 import path from 'node:path';
 
 const SOCKET = '/tmp/host.sock';
-if (process.argv[2] === 'line') {
+
+// tells of each process group in the box that holds more than its share, looking every `every` ms.
+// Reading /proc costs about 0.1 ms a file in gVisor, so all processes are gone over only when the box as a whole has grown
+// by as much as the largest group had left, and every 2 s
+// shortcut: a group is what the kernel calls one; a program that starts a group of its own is counted apart. The worker needs groups by chat
+export function watch({ limitMb, processes, every = 100, onOver }) {
+  const page = 4096, own = +stat(process.pid)[2];
+  function stat(pid) { const text = fs.readFileSync(`/proc/${pid}/stat`, 'latin1'); return text.slice(text.lastIndexOf(')') + 2).split(' '); } // from the state on: the name may hold anything
+  const held = () => { const m = fs.readFileSync('/proc/meminfo', 'latin1'); return (m.match(/MemTotal:\s+(\d+)/)[1] - m.match(/MemFree:\s+(\d+)/)[1]) / 1024; };
+  let last = { at: 0 };
+  const timer = setInterval(() => {
+    const pids = fs.readdirSync('/proc').filter((p) => p > 1), mbNow = held(), now = Date.now();
+    if (now - last.at < 2000 && mbNow - last.mb < limitMb - last.most && pids.length - last.pids < processes - last.many) return;
+    const groups = new Map();
+    for (const pid of pids) {
+      let f;
+      try { f = stat(pid); } catch { continue; } // it has just ended
+      const g = groups.get(f[2]) || { n: 0, mb: 0 };
+      g.n++; g.mb += f[21] * page / 1024 / 1024;
+      groups.set(f[2], g);
+    }
+    last = { at: now, mb: mbNow, pids: pids.length, most: 0, many: 0 };
+    for (const [group, { n, mb }] of groups) {
+      if (+group <= 1 || +group === own) continue;
+      last.most = Math.max(last.most, mb); last.many = Math.max(last.many, n);
+      if (mb > limitMb) onOver(+group, `memory: ${Math.round(mb)} MB`); else if (n > processes) onOver(+group, `processes: ${n}`);
+    }
+  }, every);
+  return () => clearInterval(timer);
+}
+
+if (!import.meta.main) { /* only watch() is wanted */ } else if (process.argv[2] === 'line') {
   const s = net.connect(SOCKET);
   s.on('error', (e) => { console.error(e.message); process.exit(1); }).on('close', () => process.exit(0));
   process.stdin.pipe(s).pipe(process.stdout);
