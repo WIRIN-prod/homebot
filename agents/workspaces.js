@@ -136,8 +136,9 @@ export function createWorkspaces({
     const { cpus, memoryMb, processes } = ask.limits;
     // under gVisor iptables-legacy needs NET_RAW too; the fence drops them all before anything of the user's runs
     const caps = ['NET_ADMIN', 'SETUID', 'SETGID', 'SETPCAP', ...(runtime === 'runsc' ? ['NET_RAW'] : [])];
-    // at the container's own limit gVisor itself crashes and takes the workspace along, so there the user is held instead
-    const most = runtime === 'runsc' ? ['--ulimit', `nproc=${processes}:${processes}`, '--pids-limit', String(Math.max(2048, processes + 1024))] : ['--pids-limit', String(processes)];
+    // at the container's own limit gVisor itself crashes and takes the workspace along, so there the user is held instead.
+    // Kata does not carry the container's limit into its machine at all
+    const most = runtime !== 'runc' ? ['--ulimit', `nproc=${processes}:${processes}`, '--pids-limit', String(Math.max(2048, processes + 1024))] : ['--pids-limit', String(processes)];
     const args = ['--runtime', runtime, '--init=false', '--user', '0:0', '--read-only', '--tmpfs', `/tmp:exec,size=${Math.min(1024, memoryMb >> 1)}m`, // held in memory, so never enough to starve what runs
       '--tmpfs', '/run:size=16m',
       '--cap-drop', 'ALL', ...caps.flatMap((cap) => ['--cap-add', cap]), '--security-opt', 'no-new-privileges',

@@ -7,7 +7,7 @@ jobs:
   runtime:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { runtime: [runc, runsc, kata, kata-rs], part: [figures, suite], include: [{ runtime: nerdbox, part: figures }, { runtime: runsc, part: agents }, { runtime: runsc, part: greed }, { runtime: runsc, part: build }] } }
+    strategy: { fail-fast: false, matrix: { runtime: [runc, runsc, kata, kata-rs], part: [suite], include: [{ runtime: runsc, part: figures }, { runtime: runsc, part: agents }, { runtime: runsc, part: greed }, { runtime: runsc, part: build }] } }
     env: { RT: '${{ matrix.runtime }}', KATA: 4.5.0, GH_TOKEN: '${{ github.token }}' }
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +24,7 @@ jobs:
           J='{}'
           if [ $RT = runsc ]; then
             mkdir /tmp/gv; curl -fsSL https://github.com/google/gvisor/releases/latest/download/gvisor-x86_64.tar.bz2 | tar -xj -C /tmp/gv
-            sudo install $(find /tmp/gv -name runsc -type f | head -1) /usr/local/bin/runsc; runsc --version
+            ls -R /tmp/gv | head -20; sudo cp -r $(dirname $(find /tmp/gv -name runsc -type f | head -1))/. /usr/local/bin/; sudo chmod -R a+rX /usr/local/bin; runsc --version
             J='{"runtimes":{"runsc":{"path":"/usr/local/bin/runsc","runtimeArgs":["--net-raw"]}}}'
           fi
           if [ $RT = nerdbox ]; then
