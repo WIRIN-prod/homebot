@@ -14,6 +14,13 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [ "${HOMEBOT_UID:-0}" -gt 0 ] && [ "${HOMEBOT_GID:-0}" -gt 0 ] || { echo 'fence: no user for the app' >&2; exit 1; }
 ipt="iptables${HOMEBOT_LEGACY:+-legacy}" ip6="ip6tables${HOMEBOT_LEGACY:+-legacy}"
 out() { "$ipt" -w -A OUTPUT "$@"; }
+# refuses what matches: shut <iptables or ip6tables> <match…>. A plain REJECT locks gVisor's network up for good
+shut() {
+  by=$1; shift
+  [ -n "${HOMEBOT_LEGACY:-}" ] || { "$by" -w -A OUTPUT "$@" -j REJECT; return; }
+  "$by" -w -A OUTPUT "$@" -p tcp -j REJECT --reject-with tcp-reset
+  "$by" -w -A OUTPUT "$@" -j DROP
+}
 
 "$ipt" -w -F OUTPUT
 # answers to Caddy and Homebot. gVisor's network tracks no connections, so under it nobody can dial in over TCP
@@ -28,16 +35,16 @@ for server in $(sed -n 's/^# ExtServers: \[\(.*\)\]$/\1/p' /etc/resolv.conf); do
 done
 # private, Tailscale, link-local, multicast, reserved and a cloud's platform address
 for to in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4 168.63.129.16 ${HOMEBOT_SHUT:-}; do
-  out -d "$to" -j REJECT
+  shut "$ipt" -d "$to"
 done
 if [ -n "${HOMEBOT_ONLY+set}" ]; then
   for to in $HOMEBOT_ONLY; do out -d "$to" -j ACCEPT; done
-  out -j REJECT
+  shut "$ipt"
 fi
 # apps get no IPv6 at all: a home device may have a public IPv6 address, which no range would catch
 "$ip6" -w -F OUTPUT
 "$ip6" -w -A OUTPUT -o lo -j ACCEPT
-"$ip6" -w -A OUTPUT -j REJECT
+shut "$ip6"
 
 exec setpriv --reuid "$HOMEBOT_UID" --regid "$HOMEBOT_GID" --clear-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
   -- /usr/bin/env PATH="$user_path" /usr/bin/tini -g -- "$@"
