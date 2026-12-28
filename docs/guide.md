@@ -10,6 +10,8 @@ A self-hosted web OS for your home server: browse your files, chat with Claude C
 | `android/` | The Android app (build it yourself, see [`android/README.md`](../android/README.md)) |
 | `tmuxlab/` | The terminal server Homebot's terminals run on |
 
+How the parts fit together, with diagrams and an index of the code files: [architecture.html](architecture.html) (open it in a browser or in Homebot's file browser).
+
 **Install and upgrade:** [Install](#install) · [Upgrade a one-person Homebot](#upgrade-a-one-person-homebot) · [Getting back in when locked out](#getting-back-in-when-locked-out) · [HTTPS setup](#https-setup) · [Backups and updates](#backups-and-updates)
 
 **User guide:** [Your account](#your-account) · [Look and motion](#look-and-motion) · [Getting around](#getting-around) · [Needs you and Finished](#needs-you-and-finished) · [Files](#files) · [Chats](#chats) · [OpenCode: your own key or model](#opencode-your-own-key-or-model) · [Terminal](#terminal) · [Apps](#apps) · [Board](#board) · [Pipelines](#pipelines) · [Android](#android) · [Supported previews](#supported-previews)

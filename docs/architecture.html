@@ -1,0 +1,1104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Homebot architecture</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#2f2f2f;--dim:#616161;--line:#d9d9d9;--panel:#f8f8f8;--link:#005fb8;--edge:#6b6b6b;
+--client:#e8e8e8;--client-b:#8a8a8a;--web:#dfebf8;--web-b:#005fb8;--svc:#d9efea;--svc-b:#0b7a68;--box:#eee3f7;--box-b:#7b3fb2;--data:#f5ebd0;--data-b:#8f6200;--ext:#f7e4dc;--ext-b:#a64b2a}
+@media (prefers-color-scheme:dark){:root{--bg:#1f1f1f;--fg:#d4d4d4;--dim:#a3a3a3;--line:#3c3c3c;--panel:#262626;--link:#4daafc;--edge:#9a9a9a;
+--client:#333;--client-b:#8a8a8a;--web:#1c3247;--web-b:#4daafc;--svc:#17362f;--svc-b:#4ec9b0;--box:#33243f;--box-b:#c586c0;--data:#393018;--data-b:#d7ba7d;--ext:#3d2a22;--ext-b:#ce9178}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 "Geist Variable",Geist,system-ui,sans-serif;display:grid;grid-template-columns:212px minmax(0,1fr)}
+a{color:var(--link)}
+nav{position:sticky;top:0;height:100vh;overflow:auto;padding:24px 12px 24px 20px;border-right:1px solid var(--line);background:var(--panel)}
+nav b{display:block;margin-bottom:12px}
+nav a{display:block;padding:5px 8px;border-radius:6px;color:var(--fg);text-decoration:none;font-size:14px}
+nav a:hover{background:var(--line)}
+main{padding:32px clamp(16px,3vw,48px) 96px;max-width:1360px;width:100%}
+h1{font-size:32px;line-height:1.2;margin:0 0 8px}
+h2{font-size:23px;margin:64px 0 8px}
+h3{font-size:17px;margin:32px 0 8px}
+p,ul,ol{max-width:76ch;margin:8px 0 16px}
+li{margin:4px 0}
+code,.mono{font-family:"Cascadia Code Variable",ui-monospace,Consolas,monospace;font-size:.86em}
+.dim{color:var(--dim)}
+.scroll{overflow-x:auto;margin:16px 0}
+figure{margin:16px 0 8px}
+figure .scroll{margin:0;border:1px solid var(--line);border-radius:8px;padding:12px}
+figcaption{color:var(--dim);font-size:14px;margin-top:8px;max-width:90ch}
+svg{display:block;width:100%;min-width:1000px;height:auto;font-family:inherit}
+svg text{fill:var(--fg)}
+svg .t{font-size:14px;font-weight:650}
+svg .s{font-size:12px}
+svg .gl{font-size:13px;font-weight:650;fill:var(--dim)}
+svg .g{fill:none;stroke:var(--line);stroke-width:1.5}
+svg .e{fill:none;stroke:var(--edge);stroke-width:1.4}
+svg .e.d{stroke-dasharray:5 4}
+svg .el{font-size:12px}
+svg .bk{fill:var(--bg)}
+svg .n{cursor:pointer}
+svg .n:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+svg.on .n,svg.on .e,svg.on .el{opacity:.18}
+svg.on .hit{opacity:1!important}
+svg .e.hit{stroke:var(--fg);stroke-width:2}
+.k{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin:12px 0}
+.k i{display:inline-block;width:14px;height:14px;border-radius:3px;border:1.5px solid;margin-right:6px;vertical-align:-2px}
+table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.45}
+th,td{text-align:left;vertical-align:top;padding:7px 12px 7px 0;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:600}
+td:first-child{min-width:150px}
+#find{font:inherit;width:min(100%,440px);padding:8px 12px;border:1px solid var(--client-b);border-radius:6px;background:var(--bg);color:var(--fg)}
+#index details{border-top:1px solid var(--line)}
+#index summary{padding:10px 0;cursor:pointer;font-weight:600}
+#index td:first-child{width:300px;overflow-wrap:anywhere}
+#index td:nth-child(2){width:64px;text-align:right;padding-right:20px;color:var(--dim)}
+@media (max-width:900px){body{display:block}nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:16px}nav a{display:inline-block}h2{margin-top:48px}#index td:first-child{width:auto;min-width:130px}}
+@media print{nav{display:none}body{display:block}svg{min-width:0}}
+</style>
+</head>
+<body>
+<nav aria-label="Contents"><b>Homebot architecture</b><div id="toc"></div></nav>
+<main>
+<h1>Homebot architecture</h1>
+<p>Homebot is a self-hosted workbench: files, AI agent chats, terminals, a ticket board and small web apps, served from one Linux server to browsers and an Android app on a private network.</p>
+<p class="dim">Drawn from the code at commit <code>295c6d6</code>, 28 December 2026. Press a box in any diagram to see only what it connects to; press it again to clear.</p>
+
+<section id="map"><h2>System map</h2>
+<p>People and webhooks come in through Caddy. The <strong>agent service</strong> is the centre: it decides who may do what, runs the chats, board and pipelines, and keeps the data. Only the <strong>workspace manager</strong> creates and controls workspace and app containers.</p>
+<div class="k"><span><i style="background:var(--client);border-color:var(--client-b)"></i>People’s devices</span><span><i style="background:var(--web);border-color:var(--web-b)"></i>Web and proxy</span><span><i style="background:var(--svc);border-color:var(--svc-b)"></i>Host services</span><span><i style="background:var(--box);border-color:var(--box-b)"></i>Fenced containers</span><span><i style="background:var(--data);border-color:var(--data-b)"></i>Stored data</span><span><i style="background:var(--ext);border-color:var(--ext-b)"></i>Outside services</span></div>
+<figure data-d="map"><figcaption>With workspaces on, agents, terminals and commands run in the lower-left box. An upgraded one-person install can keep the “host workspace” instead: the same things then run directly on the server, and terminals use the host’s tmuxlab.</figcaption></figure>
+<h3>The two ways Homebot runs work</h3>
+<div class="scroll"><table><tr><th></th><th>Workspaces (new installs)</th><th>Host workspace (upgraded one-person installs)</th></tr>
+<tr><td>Where commands run</td><td>A container for each person and each team project</td><td>Directly on the server, as its user</td></tr>
+<tr><td>Agents</td><td><code>space-agents.js</code> starts them through the runner</td><td><code>claude.js</code>, <code>codex.js</code>, <code>opencode.js</code> start them locally</td></tr>
+<tr><td>Terminals</td><td>A tmuxlab inside the workspace</td><td>The host’s tmuxlab on port 7681</td></tr>
+<tr><td>People</td><td>Many, with teams and roles</td><td>One; nobody can be invited</td></tr>
+<tr><td>Chosen by</td><td colspan="2"><code>host-workspace.js</code> at each start, from the database and <code>HOMEBOT_WORKSPACES</code></td></tr></table></div>
+</section>
+
+<section id="entry"><h2>Ways in: Caddy</h2>
+<p>Caddy ends HTTPS with its own certificate authority. It refuses requests from other sites, deletes identity and trace headers a client sends, and adds the service keys itself, so no key reaches a browser.</p>
+<div class="scroll"><table><tr><th>Address</th><th>Goes to</th><th>Who is let through</th></tr>
+<tr><td><code>/api/auth/*</code></td><td>Agent service</td><td>Anyone: sign-in, first account, invitations, resets</td></tr>
+<tr><td><code>/healthz</code> <code>/readyz</code></td><td>Agent service</td><td>Anyone; the answer is only ok or not</td></tr>
+<tr><td><code>/agents/api/*</code></td><td>Agent service <code>/api/*</code></td><td>Signed in (<code>forward_auth /auth</code>), then a permission for each route</td></tr>
+<tr><td><code>/tmux/ws</code> <code>/tmux/api/*</code> <code>/tmux/p/*</code></td><td>Agent service <code>/terminal/*</code>, then tmuxlab</td><td>Signed in, with the <code>terminal</code> permission</td></tr>
+<tr><td><code>/api/files|raw|asset|page|read|search</code></td><td>Agent service <code>/library/*</code></td><td>Signed in, with the <code>files</code> permission</td></tr>
+<tr><td><code>/prefect/*</code></td><td>Prefect server, port 4200</td><td>Administrators (<code>/auth?prefect</code>)</td></tr>
+<tr><td><code>/open-app</code></td><td>Agent service</td><td>Signed in; hands a one-use token to an app’s address. Signed out shows the sign-in page</td></tr>
+<tr><td><code>POST /hooks/&lt;app&gt;/&lt;token&gt;</code></td><td>Agent service <code>/hook/…</code></td><td>Whoever holds the 43-character token</td></tr>
+<tr><td><code>/apps/&lt;id&gt;/</code></td><td>Redirect to <code>/open-app</code></td><td>Old links only</td></tr>
+<tr><td>Everything else</td><td>Web app, port 13000</td><td>Everyone gets the page; Caddy adds a signed <code>X-Homebot-Identity</code> when signed in</td></tr>
+<tr><td>App addresses: a port each (18500–18539) or <code>&lt;app&gt;.&lt;name&gt;</code></td><td>That app’s container, port 8000</td><td><code>forward_auth /gate</code>: the app’s own cookie, or open if its owner chose so. Cookies are stripped both ways</td></tr></table></div>
+</section>
+
+<section id="web"><h2>Web app</h2>
+<p>A Next.js 16 and React 19 single page in the <code>homebot-reader</code> container. It has no accounts, database or files of its own: it serves the page, a health check and the Android APK. The page then calls the agent service through Caddy.</p>
+<figure data-d="web"><figcaption>One shell, two sizes: below 1000 px the same screens sit in a five-tab phone layout. The address says where you are, so Back, reload and links keep the place.</figcaption></figure>
+</section>
+
+<section id="service"><h2>Agent service</h2>
+<p>One Node.js process, <code>homebot-agents</code>, on <code>127.0.0.1:7690</code>. It declares 228 routes. Every route names its permission and whether it is written to the audit log; one missing from that list cannot be registered.</p>
+<figure data-d="service"><figcaption>Working state is held in memory and written to Postgres shortly after each change (<code>tables.js</code>). A small file remains the record until there is an account to own it.</figcaption></figure>
+</section>
+
+<section id="chat"><h2>Chats and agents</h2>
+<p>The hub treats Claude Code, Codex and OpenCode alike. Each provider can list, read, open, fork and measure chats; the agents’ own files stay the source of truth, and Postgres holds a copy for fast opening and search.</p>
+<h3>One message, in a workspace</h3>
+<figure data-s="turn"></figure>
+<h3>How each agent is driven</h3>
+<div class="scroll"><table><tr><th>Agent</th><th>Process</th><th>Protocol</th><th>Homebot’s tools arrive by</th></tr>
+<tr><td>Claude Code</td><td>One for each open chat, through the Claude Agent SDK</td><td>SDK stream</td><td>MCP server <code>terminal-mcp.js</code> (stdio)</td></tr>
+<tr><td>Codex</td><td>One <code>codex app-server</code> shared by its chats (for each workspace and account)</td><td>JSON-RPC over stdio</td><td>The same MCP server</td></tr>
+<tr><td>OpenCode</td><td>One <code>opencode serve</code> shared by its chats, version pinned</td><td>HTTP on localhost</td><td>Plugin <code>opencode-plugin/index.js</code></td></tr></table></div>
+<h3>Tools Homebot gives the agents</h3>
+<div class="scroll"><table><tr><th>Group</th><th>Tools</th></tr>
+<tr><td>Shared terminal</td><td><code>terminal_run</code> <code>terminal_read</code></td></tr>
+<tr><td>Apps</td><td><code>app_guide</code> <code>app_list</code> <code>app_get</code> <code>app_test</code> <code>app_create</code> <code>app_update</code> <code>app_delete</code> <code>app_run</code> <code>app_logs</code> <code>secret_list</code></td></tr>
+<tr><td>Board</td><td><code>ticket_list</code> <code>ticket_create</code> <code>ticket_update</code> <code>ticket_report</code> <code>ticket_ask</code></td></tr>
+<tr><td>Form helpers</td><td><code>workflow_get</code> <code>workflow_options</code> <code>workflow_propose</code> <code>ticket_draft</code> <code>ticket_propose</code>, only in the chats beside those forms</td></tr>
+<tr><td>Screen elements</td><td><code>show_table</code> <code>show_chart</code> <code>show_card</code> <code>show_diagram</code> <code>show_image</code> <code>ask_choice</code> <code>ask_confirm</code> <code>ask_form</code></td></tr></table></div>
+<p>Each running chat has its own key. It opens these tool routes and nothing else.</p>
+<h3>Which account pays</h3>
+<p>For each chat Homebot takes the first that exists and is allowed: the person’s own sign-in, their API key, the team’s key, then the organisation’s. A person’s key goes into their workspace. Team and organisation keys never do: the agent is given a stand-in token, and <code>agent-accounts.js</code> adds the real key and counts the tokens as each request passes.</p>
+</section>
+
+<section id="workspaces"><h2>Workspaces</h2>
+<p>A workspace is a container, a network and a home volume. By default it gets 2 CPUs, 4 GB of memory, 512 processes and 10 GB of disk, runs under gVisor, and sleeps after 30 minutes with nothing running.</p>
+<figure data-d="space"><figcaption>The runner accepts a connection only when both sides prove they hold that workspace’s key. What a workspace sends back is checked for size, type and path before it is used.</figcaption></figure>
+<h3>What the manager can be asked</h3>
+<p>It listens on a Unix socket only its own user can open, and takes a fixed list. A caller names an app or workspace, never an image, mount or Docker flag.</p>
+<ul><li><strong>Workspaces:</strong> create or change, <code>start</code>, <code>stop</code>, <code>sleep</code>, <code>remove</code>, <code>status</code>, <code>usage</code>, and attach to the runner.</li>
+<li><strong>Apps:</strong> <code>build</code>, <code>install</code>, <code>run</code>, <code>state</code>, <code>logs</code>, <code>graph</code>, <code>connections</code>, <code>promote</code>, <code>signal</code>, <code>remove</code>, <code>netremove</code>, <code>made</code>, <code>deployOld</code>.</li></ul>
+</section>
+
+<section id="apps"><h2>Apps platform</h2>
+<p>An agent writes an app’s files; Homebot tests, versions and runs it. Each app has its own container, network, data folder, secrets and address. Limits are 1 CPU and 512 MB, or 1 GB with flows.</p>
+<figure data-d="apps"><figcaption>An update runs beside the old version as <code>next</code> and takes its place only once it works. Homebot keeps 10 versions of the code and 3 copies of the data.</figcaption></figure>
+<h3>Opening an app</h3>
+<figure data-s="open"><figcaption>An app never sees Homebot’s cookie. Its own cookie names the Homebot session it came from, so signing out ends it too.</figcaption></figure>
+<p>Older apps, from before this platform, share the <code>homebot-apps-worker</code> container and one Prefect server until <code>move-apps.js</code> moves them.</p>
+</section>
+
+<section id="board"><h2>Board and pipelines</h2>
+<p>A started ticket is one run of its workflow, with one git worktree and one pull request. Prefect decides the order and waits; the agent service does the work in ordinary chats.</p>
+<figure data-d="board"><figcaption>The default “Software factory” workflow. Steps, agents, models, gates and columns can be changed in the workflow editor. A run’s own key opens only that run’s <code>/task/*</code> calls.</figcaption></figure>
+<ul><li><strong>Limits:</strong> 6 sessions at once on a board and 3 in Building by default, inside the server-wide queue.</li>
+<li><strong>Restarts:</strong> pipeline commands run as their own processes with a log and result file, so restarting the agent service does not end them.</li>
+<li><strong>Homebot’s own pipeline</strong> can stay on the server: <code>HOMEBOT_SERVER_PIPELINE</code> names that one project and locks its steps.</li></ul>
+</section>
+
+<section id="terminals"><h2>Terminals</h2>
+<figure data-s="term"><figcaption>Sessions live in tmux, so they continue after the page closes. A WebSocket is cut when the person’s Homebot session ends.</figcaption></figure>
+<p>tmuxlab is also a product of its own in <code>tmuxlab/</code>, with its own web page, command line, Android build and device keys. Homebot uses its server and terminal behaviour, and turns off its device keys and share links.</p>
+</section>
+
+<section id="data"><h2>Data</h2>
+<h3>Postgres 17: 42 tables, 27 migrations</h3>
+<p>The owner role only runs migrations. The service connects as <code>homebot_app</code>, which cannot switch row-level security off. All tables have it except <code>auth_attempts</code> and <code>schema_migrations</code>.</p>
+<div class="scroll"><table><tr><th>Area</th><th>Tables</th></tr>
+<tr><td>Organisation and people</td><td><code>orgs</code> <code>users</code> <code>memberships</code> <code>teams</code> <code>team_members</code> <code>invitations</code></td></tr>
+<tr><td>Signing in</td><td><code>identities</code> <code>auth_sessions</code> <code>auth_attempts</code> <code>resets</code> <code>two_step</code> <code>recovery_codes</code></td></tr>
+<tr><td>Chats and projects</td><td><code>chats</code> <code>items</code> <code>open_chats</code> <code>projects</code> <code>schedules</code> <code>notices</code> <code>settings</code> <code>uploads</code></td></tr>
+<tr><td>Board and pipelines</td><td><code>tickets</code> <code>boards</code> <code>workflows</code> <code>workflow_drafts</code> <code>ticket_drafts</code> <code>pipelines</code> <code>pipeline_runs</code></td></tr>
+<tr><td>Apps</td><td><code>apps</code> <code>app_trash</code></td></tr>
+<tr><td>Money</td><td><code>usage</code> <code>usage_marks</code> <code>prices</code> <code>budgets</code></td></tr>
+<tr><td>Control</td><td><code>secrets</code> <code>audit</code> <code>audit_chain</code> <code>shared_defaults</code> <code>space_rules</code></td></tr>
+<tr><td>Data care</td><td><code>exports</code> <code>deletions</code> <code>moved_files</code> <code>schema_migrations</code></td></tr></table></div>
+<h3>Files and volumes</h3>
+<div class="scroll"><table><tr><th>Where</th><th>What</th></tr>
+<tr><td><code>~/.config/homebot/</code></td><td><code>agents.env</code>, <code>master.key</code>, <code>manager.sock</code>, backups, alerts, pipeline checkouts and logs, JSON state from before accounts</td></tr>
+<tr><td><code>~/.config/homebot/webapps/&lt;app&gt;/</code></td><td><code>app.json</code>, <code>versions/</code>, <code>data/</code>, <code>copies/</code>, <code>runs/</code></td></tr>
+<tr><td><code>$XDG_RUNTIME_DIR</code> or <code>/dev/shm</code></td><td>The copy of an app’s secrets that its container mounts; memory only</td></tr>
+<tr><td>Agents’ own folders</td><td><code>~/.claude</code>, <code>~/.codex</code>, OpenCode’s data: transcripts, sign-ins, settings, skills (on the server or in each workspace’s home)</td></tr>
+<tr><td>Docker volumes</td><td><code>db-data</code>, <code>caddy-data</code>, <code>caddy-config</code>, <code>prefect-data</code>, and a home volume for each workspace</td></tr>
+<tr><td>Browser storage</td><td>Unsent drafts, theme, which results were seen, notification choice; cleared when another account signs in</td></tr></table></div>
+</section>
+
+<section id="security"><h2>Identity, permissions and secrets</h2>
+<p>Every request passes the same checks, in this order:</p>
+<ol><li><strong>Caddy:</strong> the request comes from Homebot’s own page.</li><li><strong>Session</strong> (<code>auth.js</code>): a cookie checked in Postgres; it ends after 14 days, or 7 without use. Two-step sign-in is optional or required.</li><li><strong>Role</strong> (<code>permissions.js</code>): administrator, team admin, member or viewer, read again on every request.</li><li><strong>Ownership</strong> (<code>access.js</code>, <code>app-owners.js</code>): is this project, chat or app theirs to see or change?</li><li><strong>Audit</strong> (<code>audit.js</code>): a recorded action is written before it is done; if it cannot be written, it does not happen.</li><li><strong>Row-level security:</strong> Postgres refuses other people’s rows even if a check above was missed.</li></ol>
+<div class="scroll"><table><tr><th>Role</th><th>Can</th></tr>
+<tr><td>Administrator</td><td>Everything, including people, providers, prices, audit log, data deletion and server status</td></tr>
+<tr><td>Team admin</td><td>A member’s rights, plus their team’s members, secrets, budgets and members’ chats (read only, recorded)</td></tr>
+<tr><td>Member</td><td>Chats, files, terminals, tickets, apps, merging and deploying in their own and their teams’ projects</td></tr>
+<tr><td>Viewer</td><td>Look at what their teams have, and manage their own account</td></tr></table></div>
+<p><strong>Secrets</strong> are encrypted with AES-256-GCM: each value has its own data key, and the master key, kept outside the database, encrypts that. The screens never show a value again. Kinds are personal, team, project, app and organisation. <code>hide.js</code> removes known secret values from logs, notices and tool results.</p>
+<p>What is not defended is listed in <code>SECURITY.md</code>. The main points: all containers share one kernel, the manager’s user amounts to root, and Homebot must not face the open internet.</p>
+</section>
+
+<section id="running"><h2>Running and watching it</h2>
+<div class="scroll"><table><tr><th>Process</th><th>Started by</th><th>Listens on</th><th>If it stops</th></tr>
+<tr><td><code>ignis-caddy</code></td><td>Compose, host network</td><td>18443 and the app ports, on the network</td><td>Nothing can be reached</td></tr>
+<tr><td><code>homebot-reader</code></td><td>Compose</td><td>127.0.0.1:13000</td><td>Pages do not load; work continues</td></tr>
+<tr><td><code>homebot-db</code></td><td>Compose</td><td>127.0.0.1:15433</td><td>No sign-in or permission check works</td></tr>
+<tr><td><code>homebot-agents</code></td><td>systemd user unit</td><td>127.0.0.1:7690, ask endpoint <code>ASK_BIND</code>:7692, metrics 127.0.0.1:9464</td><td>Nobody can sign in, chats stop and app pages cannot be opened. tmux, pipeline commands and app containers go on</td></tr>
+<tr><td><code>homebot-workspaces</code></td><td>systemd user unit</td><td><code>~/.config/homebot/manager.sock</code></td><td>Nothing new starts, and workspace connections drop</td></tr>
+<tr><td><code>tmuxlab</code></td><td>systemd user unit, host workspace only</td><td>Port 7681</td><td>Terminals reconnect later; tmux goes on</td></tr>
+<tr><td><code>prefect-server</code></td><td>Compose (<code>prefect/</code>)</td><td>127.0.0.1:4200</td><td>Tickets, pipelines and old apps wait</td></tr>
+<tr><td><code>homebot-apps-worker</code></td><td>Compose (<code>prefect/</code>)</td><td>Health check only; runs 8 flows at once</td><td>The same</td></tr>
+<tr><td><code>homebot-traces</code></td><td>Compose profile <code>tracing</code>, optional</td><td>127.0.0.1:16686 and 4318</td><td>Traces are dropped; nothing waits</td></tr>
+<tr><td><code>homebot-backup</code></td><td>systemd timer, 03:00 daily</td><td>Nothing</td><td>An alert says the backup is late</td></tr></table></div>
+<ul><li><strong>Queue</strong> (<code>queue.js</code>): limits agents, pipeline checks and app builds for the server, each team and each person. Teams take turns.</li>
+<li><strong>Health</strong> (<code>health.js</code>): checks every 30 seconds and alerts administrators once when something fails and once when it is over. The manager watches the agent service, which cannot report its own failure.</li>
+<li><strong>Tracing</strong> (<code>lib/trace.js</code>): one id follows a request through the service, manager, runner and database. An error on screen, its log line and its audit row carry the same id.</li>
+<li><strong>Backups</strong> (<code>backup.js</code>): encrypted sets of the database, settings, uploads, agents’ folders and workspace volumes; 14 kept. The master key is never in the set.</li>
+<li><strong>Updates</strong> (<code>update.js</code>): waits for chats, backs up, migrates and checks, and goes back by itself if that fails.</li></ul>
+</section>
+
+<section id="android"><h2>Android app</h2>
+<p>A Java shell around Homebot’s own pages, built and signed in Docker by <code>android/build.sh</code>. The APK holds your server’s addresses and certificate, so it is served only to signed-in people.</p>
+<div class="scroll"><table><tr><th>Part</th><th>What it does</th></tr>
+<tr><td><code>MainActivity</code></td><td>Finds the address that answers, shows it in a WebView, handles uploads, downloads, Back, volume keys and updates</td></tr>
+<tr><td><code>KeepAlive</code></td><td>A foreground service that keeps the connection and asks <code>/api/notices</code> for news while the page is closed</td></tr>
+<tr><td><code>Sites</code></td><td>Decides whether an address is Homebot, one of its apps, or somewhere else</td></tr>
+<tr><td><code>Shares</code></td><td>Takes text and pictures shared from other apps into a new chat</td></tr>
+<tr><td><code>bridge.js</code></td><td><code>window.HomebotNative</code>, only on Homebot’s own top page</td></tr>
+<tr><td><code>tailnet/</code> (Go)</td><td>Joins the Tailscale network from inside the app, through a local proxy that reaches only Homebot</td></tr></table></div>
+</section>
+
+<section id="index"><h2>Component index</h2>
+<p>Every code and configuration file, 647 in all, with its size in lines. Descriptions come from each file’s own header where it has one. Left out: pictures, sounds, lock files, <code>docs/</code>, and tmuxlab’s bundled skills, charts, Android project and separate website (<code>tmuxlab/site</code>).</p>
+<p><label for="find">Filter by name or description</label><br><input id="find" type="search" autocomplete="off"> <span id="hits" class="dim" role="status"></span></p>
+<details open><summary>Agent service (111)</summary><div class="scroll"><table>
+<tr><td><code>agents/access.js</code></td><td>178</td><td>What a person may see and change of what the service holds in memory: projects, chats, scheduled messages and notices</td></tr>
+<tr><td><code>agents/admin-password.js</code></td><td>40</td><td>For when everyone is locked out</td></tr>
+<tr><td><code>agents/agent-accounts.js</code></td><td>125</td><td>Which account an agent in a workspace uses, and what a workspace may ask of Homebot</td></tr>
+<tr><td><code>agents/app-api.js</code></td><td>238</td><td>Apps as the screens and the agents&#x27; tools see them: the platform&#x27;s (app-box.js), and the old ones (apps.js) that have not been moved yet, which keep running as they did</td></tr>
+<tr><td><code>agents/app-box.js</code></td><td>991</td><td>The app platform&#x27;s folders and containers: one of each per app, built from the image in apps-runtime/. Design: docs/superpowers/specs/2026-12-22-app-platform-design.md</td></tr>
+<tr><td><code>agents/app-ops.js</code></td><td>183</td><td>Everything the app platform asks of Docker, as a fixed set of operations</td></tr>
+<tr><td><code>agents/app-owners.js</code></td><td>125</td><td>Whose each app and uploaded file is (the apps and uploads tables), and the apps as one person may use them: the same checks for the Apps screen and for an agent&#x27;s tools</td></tr>
+<tr><td><code>agents/app-runs.js</code></td><td>147</td><td>What ran in an app: one small file per run in &lt;app&gt;/runs/, which the app cannot write</td></tr>
+<tr><td><code>agents/app-secrets.js</code></td><td>88</td><td>Apps&#x27; secrets in the secret store (kind &#x27;app&#x27;)</td></tr>
+<tr><td><code>agents/apps.js</code></td><td>280</td><td>The old apps: one shared Prefect worker runs them all</td></tr>
+<tr><td><code>agents/archive.js</code></td><td>21</td><td>A workspace&#x27;s files for an export: the home folder without its dot folders (agent sign-ins, settings and credentials), `.env` files and installed packages, as a gzipped tar handed on piece by piece</td></tr>
+<tr><td><code>agents/ask.js</code></td><td>90</td><td>A one-question endpoint for apps: text in, a model&#x27;s answer out</td></tr>
+<tr><td><code>agents/audit-check.js</code></td><td>32</td><td>Looks for a changed or missing row in the audit log</td></tr>
+<tr><td><code>agents/audit-log.js</code></td><td>70</td><td>Reading the audit log: the screen&#x27;s list and the export</td></tr>
+<tr><td><code>agents/audit.js</code></td><td>125</td><td>Who did what, when and from where</td></tr>
+<tr><td><code>agents/auth.js</code></td><td>564</td><td>Who is asking: accounts, sign-in methods and sessions, read from Postgres in this one place</td></tr>
+<tr><td><code>agents/backup.js</code></td><td>457</td><td>Backups of a whole Homebot, and restoring one into an empty Homebot</td></tr>
+<tr><td><code>agents/branch-check.js</code></td><td>132</td><td>What Homebot checks by itself before a ticket&#x27;s branch is pushed: no secret in its commits, and the project&#x27;s own tests</td></tr>
+<tr><td><code>agents/budgets.js</code></td><td>183</td><td>Budgets: per day or month (UTC) for the organisation, a team, a person or a project, in money or tokens</td></tr>
+<tr><td><code>agents/build.js</code></td><td>14</td><td>A project&#x27;s latest build: the newest file where it says its builds land (a folder), or that one file</td></tr>
+<tr><td><code>agents/check.js</code></td><td>51</td><td>What the service accepts from a request</td></tr>
+<tr><td><code>agents/claude.js</code></td><td>461</td><td>Claude Code through the Claude Agent SDK, with the host&#x27;s own sign-in, settings, skills and hooks</td></tr>
+<tr><td><code>agents/codex.js</code></td><td>267</td><td>Codex through `codex app-server` (JSON-RPC over stdio), with the host&#x27;s own `codex login`</td></tr>
+<tr><td><code>agents/config.js</code></td><td>219</td><td>MCP servers, skills and plugins: read from where Claude and Codex keep them, changed only through their own commands, so what you do here and in a terminal is the same thing</td></tr>
+<tr><td><code>agents/data-delete.js</code></td><td>335</td><td>Deleting a person&#x27;s or a team&#x27;s data for good, and clearing what is older than the organisation keeps</td></tr>
+<tr><td><code>agents/data-export.js</code></td><td>212</td><td>Everything held about one person, one team or the organisation, as a .tar.gz of JSON lines and files</td></tr>
+<tr><td><code>agents/db.js</code></td><td>131</td><td>The database: home of identity, and of the copy of the chats</td></tr>
+<tr><td><code>agents/defaults.js</code></td><td>93</td><td>What an organisation or a team shares with its people&#x27;s agents: rules and MCP servers (table shared_defaults)</td></tr>
+<tr><td><code>agents/fake-apps.js</code></td><td>219</td><td>A stand-in for the app platform, so browser tests and demos need no docker and no Prefect</td></tr>
+<tr><td><code>agents/fake.js</code></td><td>336</td><td>A valid call for each UI tool, for the stand-in and the tests</td></tr>
+<tr><td><code>agents/folder.js</code></td><td>59</td><td>Uploads for the agents to read, and what is in a session&#x27;s folder</td></tr>
+<tr><td><code>agents/forget.js</code></td><td>27</td><td>Removes what Homebot&#x27;s cleared chats and uploads left as files: run here for the host workspace, and by the runner in a workspace</td></tr>
+<tr><td><code>agents/gate.js</code></td><td>129</td><td>Who may open an app at its own address</td></tr>
+<tr><td><code>agents/git.js</code></td><td>453</td><td>What git says about a session&#x27;s folder, and the one thing Homebot changes there: the branch</td></tr>
+<tr><td><code>agents/health.js</code></td><td>137</td><td>Health checks and the alerts they raise</td></tr>
+<tr><td><code>agents/helpers.js</code></td><td>111</td><td>Homebot&#x27;s own small uses of a model (the two chats on the board, commit messages, answers for apps): with Claude where it is set up, else with OpenCode</td></tr>
+<tr><td><code>agents/hide.js</code></td><td>28</td><td>The one place that hides secret values in text on its way out: logs, errors, notices, pipeline output, tool results</td></tr>
+<tr><td><code>agents/history-worker.js</code></td><td>13</td><td>Reading a long Claude transcript takes seconds and a lot of memory: off the main thread, so replies in other chats keep streaming, and the memory is given back when the thread ends</td></tr>
+<tr><td><code>agents/homebot-agents.service</code></td><td>17</td><td>Systemd unit of the agent service</td></tr>
+<tr><td><code>agents/homebot-backup.service</code></td><td>12</td><td>Systemd unit of the daily backup</td></tr>
+<tr><td><code>agents/homebot-backup.timer</code></td><td>9</td><td>Runs the backup every night at 03:00</td></tr>
+<tr><td><code>agents/homebot-tools.js</code></td><td>110</td><td>Homebot&#x27;s own tools (terminal, apps, tickets, UI elements): their list, and how a call is forwarded to the agent service</td></tr>
+<tr><td><code>agents/homebot-workspaces.service</code></td><td>19</td><td>Systemd unit of the workspace manager</td></tr>
+<tr><td><code>agents/host-workspace.js</code></td><td>27</td><td>The host workspace: agents, terminals and pipelines run on the server itself, as before there were accounts</td></tr>
+<tr><td><code>agents/hub.js</code></td><td>808</td><td>The live chats: what is running or waiting for you; the providers own the history</td></tr>
+<tr><td><code>agents/library.js</code></td><td>242</td><td>The file library: what files, raw, asset, page, read and search show of one folder</td></tr>
+<tr><td><code>agents/mail.js</code></td><td>40</td><td>Mail through the SMTP server named in .env</td></tr>
+<tr><td><code>agents/manager-client.js</code></td><td>32</td><td>The agent service&#x27;s one way to Docker: a request to the workspace manager over its Unix socket (workspace-manager.js)</td></tr>
+<tr><td><code>agents/memory.js</code></td><td>106</td><td>Claude&#x27;s auto memory for a folder (the markdown files Claude Code keeps in ~/.claude/projects/&lt;folder&gt;/memory) and the rule files the agents read (CLAUDE.md, rules folders, AGENTS.md), yours and the project&#x27;s</td></tr>
+<tr><td><code>agents/metrics.js</code></td><td>92</td><td>Counts and sizes of the service: read by Prometheus on this machine only, and sent as OTLP/HTTP JSON where a collector is set</td></tr>
+<tr><td><code>agents/move-apps.js</code></td><td>219</td><td>Moves an old app from the shared Prefect worker onto the platform</td></tr>
+<tr><td><code>agents/move-back.js</code></td><td>40</td><td>The way back to a version without owners: writes workspace.json and the board&#x27;s files from the database and lets that version read the copied chats again</td></tr>
+<tr><td><code>agents/mover.js</code></td><td>142</td><td>Takes today&#x27;s JSON files into tables, once each, and can write them back</td></tr>
+<tr><td><code>agents/notices.js</code></td><td>24</td><td>What the page and the Android app should tell you, besides terminals changing state</td></tr>
+<tr><td><code>agents/notify.js</code></td><td>19</td><td>Tells your phone when a chat needs you or has finished, through the same ntfy topic tmuxlab uses</td></tr>
+<tr><td><code>agents/notify.py</code></td><td>47</td><td>Homebot puts this next to every app&#x27;s main.py as homebot.py, with the app&#x27;s own address and key filled in</td></tr>
+<tr><td><code>agents/opencode-config.js</code></td><td>365</td><td>OpenCode&#x27;s config files: the one place Homebot reads and changes them</td></tr>
+<tr><td><code>agents/opencode-config.schema.json</code></td><td>3,171</td><td>OpenCode’s own configuration schema, for the pinned version</td></tr>
+<tr><td><code>agents/opencode-plugin/index.js</code></td><td>60</td><td>Homebot&#x27;s own tools inside OpenCode. opencode-server.js loads this into the server; `options.file` says where the service is</td></tr>
+<tr><td><code>agents/opencode-providers.js</code></td><td>333</td><td>OpenCode&#x27;s model providers</td></tr>
+<tr><td><code>agents/opencode-server.js</code></td><td>253</td><td>OpenCode: fetched when first wanted, and one `opencode serve` for every OpenCode chat, on this machine only</td></tr>
+<tr><td><code>agents/opencode-settings.js</code></td><td>353</td><td>The settings forms for OpenCode</td></tr>
+<tr><td><code>agents/opencode-signin.js</code></td><td>132</td><td>Signing in to a provider with an account, through OpenCode&#x27;s `integration` API. OpenCode keeps what it gets</td></tr>
+<tr><td><code>agents/opencode-trust.js</code></td><td>81</td><td>OpenCode runs what a folder brings with it (plugins, MCP servers, command shells) and lets it move a provider to another address, with your stored key</td></tr>
+<tr><td><code>agents/opencode.js</code></td><td>704</td><td>OpenCode chats, through the server that opencode-server.js runs</td></tr>
+<tr><td><code>agents/owned.js</code></td><td>45</td><td>The one way to owned records</td></tr>
+<tr><td><code>agents/package.json</code></td><td>21</td><td>The agent service’s packages</td></tr>
+<tr><td><code>agents/page.js</code></td><td>82</td><td>An HTML file shown in the app</td></tr>
+<tr><td><code>agents/permissions.js</code></td><td>54</td><td>Roles and what each may do: the table of the design note</td></tr>
+<tr><td><code>agents/pipe.js</code></td><td>176</td><td>The service’s side of an agent’s process in a workspace</td></tr>
+<tr><td><code>agents/pipeline-git.js</code></td><td>65</td><td>The git a pipeline does in a project&#x27;s folder: run by the service for this server&#x27;s, by the runner for a workspace&#x27;s</td></tr>
+<tr><td><code>agents/pipeline-run.js</code></td><td>222</td><td>One pipeline command, on its own</td></tr>
+<tr><td><code>agents/pipelines.js</code></td><td>485</td><td>A project&#x27;s pipeline: once a pull request is merged, its check steps run in a clean copy of merged main, you give the OK, and its deploy steps run in the project&#x27;s own folder at exactly the tested commit</td></tr>
+<tr><td><code>agents/places.js</code></td><td>279</td><td>Where a request&#x27;s commands, files and git are: the host workspace (this server, as before accounts had workspaces), or the runner in the workspace of a person or of a team&#x27;s project</td></tr>
+<tr><td><code>agents/prices.js</code></td><td>59</td><td>List prices in US dollars for a million tokens, standard tier, as the providers&#x27; own pages gave them on `asOf`</td></tr>
+<tr><td><code>agents/queue.js</code></td><td>129</td><td>One queue for what cannot all run at once: agents, check runs, app builds and (in the manager) workspaces</td></tr>
+<tr><td><code>agents/ready.js</code></td><td>20</td><td>Which agents have something to work with here, so a new chat does not start on one that does not</td></tr>
+<tr><td><code>agents/release.json</code></td><td>1</td><td>What the update command must know before moving to this version</td></tr>
+<tr><td><code>agents/removal.js</code></td><td>95</td><td>What ends with a person&#x27;s access or with one of their sessions</td></tr>
+<tr><td><code>agents/rotate-key.js</code></td><td>88</td><td>Replaces the master key while Homebot runs: node --env-file=&quot;$HOME/.config/homebot/agents.env&quot; agents/rotate-key.js 1</td></tr>
+<tr><td><code>agents/runner.js</code></td><td>439</td><td>The runner: the only Homebot code in a workspace</td></tr>
+<tr><td><code>agents/safe-fs.js</code></td><td>101</td><td>Files in a folder that a container can write: no link is followed, and nothing outside `root` is read or written</td></tr>
+<tr><td><code>agents/secret-places.js</code></td><td>19</td><td>What the Secrets screen shows: where this person may put one, who can use what is kept there, and the list with those words</td></tr>
+<tr><td><code>agents/secrets-file.js</code></td><td>31</td><td>Where an app&#x27;s secrets file is</td></tr>
+<tr><td><code>agents/secrets.js</code></td><td>243</td><td>Stored secrets: encrypted with a data key each, and that with the master key</td></tr>
+<tr><td><code>agents/server.js</code></td><td>1,658</td><td>The agent service: runs on the host, listens on this machine only, and serves nothing without the key that Homebot&#x27;s Caddy adds after checking you are signed in</td></tr>
+<tr><td><code>agents/setup-text.js</code></td><td>2</td><td>What to do when neither Claude nor OpenCode can answer</td></tr>
+<tr><td><code>agents/setup.js</code></td><td>119</td><td>A new worktree is set up as its project says (Edit project): chosen ignored files are copied from the project&#x27;s folder, then a command runs once in the new one</td></tr>
+<tr><td><code>agents/space-agents.js</code></td><td>352</td><td>The three agents inside workspaces (HOMEBOT_WORKSPACES=on): the same providers as on this server, with their processes started through the workspace&#x27;s runner and what they read from files read there</td></tr>
+<tr><td><code>agents/space-rules.js</code></td><td>33</td><td>Limits and network rules of workspaces, for the organisation and for each team</td></tr>
+<tr><td><code>agents/spend.js</code></td><td>296</td><td>What each turn of an agent cost: one row in `usage` for each turn and model (each step for OpenCode, each request for a shared key, which the model proxy counts)</td></tr>
+<tr><td><code>agents/store.js</code></td><td>81</td><td>A copy of each chat in Postgres, so opening one does not read its whole transcript again</td></tr>
+<tr><td><code>agents/tables.js</code></td><td>110</td><td>The service works from memory and keeps it in Postgres: each change is written shortly after, one after another</td></tr>
+<tr><td><code>agents/task-flow.py</code></td><td>91</td><td>The Prefect flow behind Tasks</td></tr>
+<tr><td><code>agents/tasks.js</code></td><td>1,366</td><td>The board, a software factory: you start a ticket, answer what its planning step asks, and next hear of it when its pull request is ready</td></tr>
+<tr><td><code>agents/teams.js</code></td><td>80</td><td>Teams and who is in them</td></tr>
+<tr><td><code>agents/terminal-mcp.js</code></td><td>20</td><td>Homebot&#x27;s own tools as a stdio MCP server both Claude and Codex can start</td></tr>
+<tr><td><code>agents/terminal-proxy.js</code></td><td>157</td><td>Every way to a terminal passes through here: /terminal/api/… and /terminal/ws, or /terminal/p/&lt;project&gt;/… for a team project&#x27;s workspace</td></tr>
+<tr><td><code>agents/terminal.js</code></td><td>54</td><td>A tmux terminal the agent and you share: the agent types into it, you can type in it too (a password, say), and the agent reads the screen</td></tr>
+<tr><td><code>agents/ticket-drafts.js</code></td><td>93</td><td>The ticket being written on the board&#x27;s New ticket screen, and the chat beside it (&quot;Talk it through&quot;)</td></tr>
+<tr><td><code>agents/totp.js</code></td><td>43</td><td>Codes from an authenticator app</td></tr>
+<tr><td><code>agents/ui-tools.js</code></td><td>88</td><td>The UI tools the model fills with data (never markup): their schemas and limits, checked here, in the service, not in the page</td></tr>
+<tr><td><code>agents/update.js</code></td><td>177</td><td>Moves Homebot to a newer version, and goes back by itself if that fails</td></tr>
+<tr><td><code>agents/upgrade.js</code></td><td>664</td><td>Moves a one-person Homebot out of the host workspace into its owner&#x27;s own workspace, and back</td></tr>
+<tr><td><code>agents/usage-history.js</code></td><td>84</td><td>Tokens used per day, from the agents’ own files</td></tr>
+<tr><td><code>agents/usage-report.js</code></td><td>92</td><td>What the cost screens read: usage as the person may see it (spend.js), with names for its ids, as figures or CSV</td></tr>
+<tr><td><code>agents/workflow-drafts.js</code></td><td>216</td><td>Workflows being changed: one draft for each, shared by the editor and the chat beside it</td></tr>
+<tr><td><code>agents/workspace-manager.js</code></td><td>100</td><td>The workspace manager: the one part of Homebot that talks to Docker, a small service of its own</td></tr>
+<tr><td><code>agents/workspace.js</code></td><td>588</td><td>Projects and open sessions, kept in one small file</td></tr>
+<tr><td><code>agents/workspaces.js</code></td><td>410</td><td>Workspaces: for each, a container, a network and a home volume, held to limits and fenced off from Homebot, the host, the home network and each other</td></tr>
+<tr><td><code>agents/worktrees.js</code></td><td>27</td><td>Why Homebot itself still needs a worktree: a project, a chat or a ticket</td></tr>
+</table></div></details>
+<details><summary>Database migrations (27)</summary><div class="scroll"><table>
+<tr><td><code>agents/migrations/001_chats.sql</code></td><td>6</td><td>The copy of the chats, as it was made before there were migrations: &quot;if not exists&quot; adopts such a database as it is</td></tr>
+<tr><td><code>agents/migrations/002_accounts.sql</code></td><td>65</td><td>Organisations, people, teams and their sign-ins</td></tr>
+<tr><td><code>agents/migrations/003_sign_in.sql</code></td><td>41</td><td>Sign-in: attempts, sessions and the first account</td></tr>
+<tr><td><code>agents/migrations/004_invitations.sql</code></td><td>45</td><td>Invitations and password resets</td></tr>
+<tr><td><code>agents/migrations/005_two_step.sql</code></td><td>45</td><td>Two-step sign-in and recovery codes</td></tr>
+<tr><td><code>agents/migrations/006_removal.sql</code></td><td>22</td><td>Removing and suspending a person</td></tr>
+<tr><td><code>agents/migrations/007_teams.sql</code></td><td>51</td><td>Teams, and the rules every owned record lives by</td></tr>
+<tr><td><code>agents/migrations/008_workspace.sql</code></td><td>31</td><td>Projects, open chats, scheduled messages, notices and the copy of the chats get an owner</td></tr>
+<tr><td><code>agents/migrations/009_board.sql</code></td><td>17</td><td>Tickets, boards, workflows, drafts and pipelines get an owner, kept as the other records of the service&#x27;s memory are</td></tr>
+<tr><td><code>agents/migrations/010_apps_uploads.sql</code></td><td>20</td><td>Apps and uploaded files get an owner</td></tr>
+<tr><td><code>agents/migrations/011_roles.sql</code></td><td>11</td><td>An organisation&#x27;s viewer only looks, in every team: the database&#x27;s second check says the same as permissions.js</td></tr>
+<tr><td><code>agents/migrations/012_audit.sql</code></td><td>54</td><td>The audit log. homebot_app adds and reads rows and can do nothing else to them; each row carries a hash of the one before it in its organisation (audit-check.js looks for breaks)</td></tr>
+<tr><td><code>agents/migrations/013_secrets.sql</code></td><td>47</td><td>Stored secrets (secrets.js)</td></tr>
+<tr><td><code>agents/migrations/014_agent_accounts.sql</code></td><td>4</td><td>A chat that runs in a team project&#x27;s workspace says which project&#x27;s (empty: its person&#x27;s own workspace)</td></tr>
+<tr><td><code>agents/migrations/015_shared_defaults.sql</code></td><td>14</td><td>Rules and MCP servers an organisation (team_id null) or a team gives the agents of its people, who see them and cannot change them</td></tr>
+<tr><td><code>agents/migrations/016_spend.sql</code></td><td>37</td><td>What agent turns used and cost (spend.js)</td></tr>
+<tr><td><code>agents/migrations/017_budgets.sql</code></td><td>36</td><td>How much may be used in a day or a month (budgets.js)</td></tr>
+<tr><td><code>agents/migrations/018_team_usage.sql</code></td><td>14</td><td>A member sees the totals of the team projects they work in (spend.js)</td></tr>
+<tr><td><code>agents/migrations/019_host_workspace.sql</code></td><td>9</td><td>Whether agents still run on the server itself (the host workspace), for the owner alone</td></tr>
+<tr><td><code>agents/migrations/020_admin_reads.sql</code></td><td>25</td><td>Administrators read members&#x27; chats (the owner&#x27;s decision), and the audit log is shown, exported and cleared</td></tr>
+<tr><td><code>agents/migrations/021_data.sql</code></td><td>40</td><td>Export, deletion and retention of data (data-delete.js, data-export.js)</td></tr>
+<tr><td><code>agents/migrations/022_last_use.sql</code></td><td>8</td><td>When each person last used Homebot, for the access list</td></tr>
+<tr><td><code>agents/migrations/023_search_speed.sql</code></td><td>9</td><td>Searching what was said, at 200 people and a million messages (test/bench.sh)</td></tr>
+<tr><td><code>agents/migrations/024_space_rules.sql</code></td><td>15</td><td>Limits and network rules for workspaces (space-rules.js): one row for the organisation (team_id null), one for a team</td></tr>
+<tr><td><code>agents/migrations/025_project_budgets.sql</code></td><td>15</td><td>A project&#x27;s budget goes where its project goes: it takes the new team, and ends with the project</td></tr>
+<tr><td><code>agents/migrations/026_export_delete.sql</code></td><td>19</td><td>One export being made for each person at a time</td></tr>
+<tr><td><code>agents/migrations/027_plan_once.sql</code></td><td>31</td><td>The functions asked on nearly every request, in plpgsql: it keeps their plans, where a SQL function that runs as its owner is planned again at every call (test/bench.sh)</td></tr>
+</table></div></details>
+<details><summary>Web app: screens (109)</summary><div class="scroll"><table>
+<tr><td><code>app/api/app/route.js</code></td><td>24</td><td>The Android app built by android/build.sh</td></tr>
+<tr><td><code>app/api/health/route.js</code></td><td>4</td><td>Says the web app is alive</td></tr>
+<tr><td><code>app/error.js</code></td><td>9</td><td>What the boundaries inside the frame (./ui/boundary) cannot catch: it replaces the whole page</td></tr>
+<tr><td><code>app/globals.css</code></td><td>342</td><td>Colour tokens, themes, motion and shared styles</td></tr>
+<tr><td><code>app/join/page.js</code></td><td>6</td><td>Where invitation and reset links lead, signed in or not; the token stays in the address&#x27;s fragment</td></tr>
+<tr><td><code>app/layout.js</code></td><td>31</td><td>The HTML around every page, fonts and theme before first paint</td></tr>
+<tr><td><code>app/login.js</code></td><td>137</td><td>Sign-in, first account, invitation and reset screens</td></tr>
+<tr><td><code>app/page.js</code></td><td>11</td><td>The one page: the shell, or the sign-in screen</td></tr>
+<tr><td><code>app/ui/account.js</code></td><td>69</td><td>Your account: name, password, two-step sign-in, and where you are signed in</td></tr>
+<tr><td><code>app/ui/agent-accounts.js</code></td><td>71</td><td>Your own Claude, Codex and OpenCode accounts, signed in by the agent&#x27;s own program in your workspace</td></tr>
+<tr><td><code>app/ui/agent-settings.js</code></td><td>107</td><td>Which agent, model, effort and permissions: the controls and their state, for every place that starts or runs a chat</td></tr>
+<tr><td><code>app/ui/agents.js</code></td><td>178</td><td>Every agent on this server: the sidebar list, and telling you when one needs you or finishes</td></tr>
+<tr><td><code>app/ui/app-canvas.js</code></td><td>185</td><td>An app&#x27;s flow as n8n shows one: triggers and steps, left to right, with what one run did to each</td></tr>
+<tr><td><code>app/ui/app-forms.js</code></td><td>188</td><td>The forms of one app (schedule, webhook, settings, secrets, access), used by its Settings tab and by the canvas&#x27;s panel. act(name, fn) runs a change, then reloads and shows what went wrong</td></tr>
+<tr><td><code>app/ui/app-menu.js</code></td><td>40</td><td>Sidebar entries for the Android app: get it or update it, and its one setting</td></tr>
+<tr><td><code>app/ui/app-panel.js</code></td><td>105</td><td>One trigger or step of an app, opened from its canvas: beside it on a desktop, a sheet on a phone</td></tr>
+<tr><td><code>app/ui/app-versions.js</code></td><td>45</td><td>The kept versions of an app, newest first, and going back to one</td></tr>
+<tr><td><code>app/ui/apps-home.js</code></td><td>105</td><td>The way in to Apps: a card per app, and New app, which starts a chat that builds one</td></tr>
+<tr><td><code>app/ui/apps-screens.js</code></td><td>282</td><td>Apps: small web apps the agents write</td></tr>
+<tr><td><code>app/ui/apps.js</code></td><td>59</td><td>Apps: small web apps the agents write</td></tr>
+<tr><td><code>app/ui/audit.js</code></td><td>138</td><td>The audit log for an organisation&#x27;s administrator, and other people&#x27;s chats for whoever may read them</td></tr>
+<tr><td><code>app/ui/auto-confirm.js</code></td><td>31</td><td>OpenCode&#x27;s Auto runs every command it is not denied, and nothing checks them: the first time, you say you mean it</td></tr>
+<tr><td><code>app/ui/boundary.js</code></td><td>36</td><td>One broken screen or list says so where it stood; the rest keeps working</td></tr>
+<tr><td><code>app/ui/chat-controls.js</code></td><td>165</td><td>A chat&#x27;s menu and what it opens: context, MCP servers, changes, restoring files</td></tr>
+<tr><td><code>app/ui/chat.js</code></td><td>515</td><td>One conversation with Claude, Codex or OpenCode: an open session, or a past chat you are reading</td></tr>
+<tr><td><code>app/ui/composer.js</code></td><td>190</td><td>Where you write: text, files, / commands, @ files, model, effort and permissions</td></tr>
+<tr><td><code>app/ui/confirm.js</code></td><td>29</td><td>Are you sure?&quot; in Homebot&#x27;s own dialog. ask: { title, text, action, cancel, run, no } or null</td></tr>
+<tr><td><code>app/ui/connectors.js</code></td><td>337</td><td>Connectors: MCP servers, skills and plugins</td></tr>
+<tr><td><code>app/ui/costs.js</code></td><td>198</td><td>Usage and cost as you may see it, over a period and split one way, with budgets (the ?set=costs screen); and one ticket&#x27;s or chat&#x27;s own</td></tr>
+<tr><td><code>app/ui/customize.js</code></td><td>46</td><td>The settings screens that are more than a switch</td></tr>
+<tr><td><code>app/ui/data.js</code></td><td>160</td><td>Your data as files; for an organisation administrator also anyone&#x27;s, deleting for good, and how long things are kept</td></tr>
+<tr><td><code>app/ui/elements/app.js</code></td><td>50</td><td>An app being built in this chat: the build in plain words, then what is still missing and Open</td></tr>
+<tr><td><code>app/ui/elements/chart.js</code></td><td>74</td><td>show_chart: bar, line or pie in plain SVG (Recharts would add ~150 KB gzipped for three chart types)</td></tr>
+<tr><td><code>app/ui/elements/choice-ask.js</code></td><td>51</td><td>ask_choice: a question with 2–8 options</td></tr>
+<tr><td><code>app/ui/elements/confirm-ask.js</code></td><td>23</td><td>ask_confirm: a yes or no with a short explanation and the model&#x27;s own button labels</td></tr>
+<tr><td><code>app/ui/elements/data-table.js</code></td><td>20</td><td>show_table: columns and rows; rows of any length (the service does not match them to the columns), sideways scroll inside</td></tr>
+<tr><td><code>app/ui/elements/diagram.js</code></td><td>13</td><td>show_diagram: Mermaid drawn in the chat</td></tr>
+<tr><td><code>app/ui/elements/form-ask.js</code></td><td>69</td><td>ask_form: up to 6 fields (text, number, select, toggle) with labels, defaults and required flags</td></tr>
+<tr><td><code>app/ui/elements/image-viewer.js</code></td><td>35</td><td>show_image: pictures with captions; a tap opens one full screen</td></tr>
+<tr><td><code>app/ui/elements/index.js</code></td><td>49</td><td>The elements the model fills with data through Homebot&#x27;s UI tools: one component per tool, drawn in the chat</td></tr>
+<tr><td><code>app/ui/elements/info-card.js</code></td><td>34</td><td>show_card: a title, a short Markdown body, facts and links to the user&#x27;s own files</td></tr>
+<tr><td><code>app/ui/fade.js</code></td><td>25</td><td>The one transition between pages: what changed gets `pane-in` (app/globals.css) once more</td></tr>
+<tr><td><code>app/ui/file-drawer.js</code></td><td>34</td><td>A file or folder an agent mentioned, in a drawer over the chat: read it or download it without leaving</td></tr>
+<tr><td><code>app/ui/files.js</code></td><td>292</td><td>Browsing and reading the library</td></tr>
+<tr><td><code>app/ui/forms.js</code></td><td>44</td><td>What the project, chat and terminal dialogs share</td></tr>
+<tr><td><code>app/ui/git-bar.js</code></td><td>178</td><td>Above the message box: the branch you are on, what is not committed, the last commits and the pull request</td></tr>
+<tr><td><code>app/ui/graph.js</code></td><td>75</td><td>What the graphs share: the wheel and touch rules, the zoom buttons with Fit and Full view, the full view and the height handle</td></tr>
+<tr><td><code>app/ui/home.js</code></td><td>191</td><td>The first screen: what needs you, has finished or is running, where each project stands, recent chats and what is left of your plans</td></tr>
+<tr><td><code>app/ui/inbox.js</code></td><td>28</td><td>The &quot;Needs you&quot;, &quot;Finished&quot; and &quot;Running&quot; list, the same on desktop Home and the phone&#x27;s Overview</td></tr>
+<tr><td><code>app/ui/keep.js</code></td><td>10</td><td>A filter that is still there when you come back, in this browser tab</td></tr>
+<tr><td><code>app/ui/key-bar.js</code></td><td>39</td><td>Keys act on click, so swiping the bar sideways presses nothing</td></tr>
+<tr><td><code>app/ui/live-view.js</code></td><td>129</td><td>Work as connected nodes: left to right where there is room, top to bottom on a phone</td></tr>
+<tr><td><code>app/ui/me.js</code></td><td>26</td><td>What your role may do, as the agent service last said (/api/workspace)</td></tr>
+<tr><td><code>app/ui/memory.js</code></td><td>107</td><td>What the agents remember and the rules they follow for a project</td></tr>
+<tr><td><code>app/ui/merge-pr.js</code></td><td>79</td><td>Merge beside an open pull request: what GitHub says about it, the ways the repository allows, and a confirm that names the action</td></tr>
+<tr><td><code>app/ui/model-picker.js</code></td><td>38</td><td>The model menu for an agent with hundreds of models (OpenCode): grouped by provider, with a search box</td></tr>
+<tr><td><code>app/ui/nav.js</code></td><td>16</td><td>The button every pane header starts with when it is the leftmost one</td></tr>
+<tr><td><code>app/ui/new-chat.js</code></td><td>90</td><td>A chat that has not started: choose where and with whom, then type</td></tr>
+<tr><td><code>app/ui/opencode-editor.js</code></td><td>150</td><td>The whole OpenCode config file as text, for every setting the forms do not have</td></tr>
+<tr><td><code>app/ui/opencode-settings.js</code></td><td>231</td><td>OpenCode&#x27;s common settings as forms, or the whole file as text, for all projects or one</td></tr>
+<tr><td><code>app/ui/opencode-setup.js</code></td><td>67</td><td>What still stands between you and an OpenCode chat: it is not installed, or it has no model provider yet</td></tr>
+<tr><td><code>app/ui/organisation.js</code></td><td>55</td><td>What holds for the whole organisation: how people sign in, whose agent accounts chats use, backups, and the workspaces&#x27; limits</td></tr>
+<tr><td><code>app/ui/people.js</code></td><td>179</td><td>Who has an account, their teams and sessions, and who is invited</td></tr>
+<tr><td><code>app/ui/phone/overview-tab.js</code></td><td>54</td><td>The phone&#x27;s first tab: what is left of each plan, and every open session by what it is doing</td></tr>
+<tr><td><code>app/ui/phone/pager.js</code></td><td>51</td><td>The four tab screens side by side, one screen wide each, in a native scroll-snap row: a swipe moves between them</td></tr>
+<tr><td><code>app/ui/phone/phone-shell.js</code></td><td>68</td><td>The phone below 1000px: five tabs in a bottom bar over a swipeable pager, and pushed screens on top that Back pops</td></tr>
+<tr><td><code>app/ui/phone/project-screen.js</code></td><td>127</td><td>A project on the phone (?project=): its chats and terminals, or its folder, and a box at the bottom that starts a chat in it</td></tr>
+<tr><td><code>app/ui/phone/projects-tab.js</code></td><td>81</td><td>The phone&#x27;s first screen: favourite and live projects on top, the 3 used last, the rest folded</td></tr>
+<tr><td><code>app/ui/phone/settings-tab.js</code></td><td>22</td><td>The phone&#x27;s fifth tab: a list whose rows push ?set= screens, and Lock</td></tr>
+<tr><td><code>app/ui/phone/stack.js</code></td><td>33</td><td>The pushed screen over the tabs</td></tr>
+<tr><td><code>app/ui/phone/usage-bar.js</code></td><td>17</td><td>The phone chat&#x27;s thin 5-hour bar: its red fill is the share of the window LEFT (full = all left, none = nothing left)</td></tr>
+<tr><td><code>app/ui/phone/usage-sheet.js</code></td><td>28</td><td>⋯ → Usage on a phone: the 5-hour and weekly meters with reset times for each provider, and the token history</td></tr>
+<tr><td><code>app/ui/pipeline-run.js</code></td><td>140</td><td>One pipeline run: its live view, the log of the step you choose, and what you can do with it</td></tr>
+<tr><td><code>app/ui/pipelines.js</code></td><td>134</td><td>A project&#x27;s pipeline, set up beside the board&#x27;s workflows: what is built and tested once a pull request is merged, what is deployed after your OK, and its last runs</td></tr>
+<tr><td><code>app/ui/placeholders.js</code></td><td>61</td><td>What stands where a page will be until its code and data are here: its shape, under a header as tall as the real one, so nothing jumps when the page arrives</td></tr>
+<tr><td><code>app/ui/prefect-views.js</code></td><td>207</td><td>Every Prefect workflow, laid out like Prefect&#x27;s own UI: Runs (scatter + run cards), Flows (table) and one run (logs, task runs, parameters)</td></tr>
+<tr><td><code>app/ui/projects.js</code></td><td>443</td><td>The Chats list and its past chats, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in)</td></tr>
+<tr><td><code>app/ui/providers.js</code></td><td>183</td><td>OpenCode&#x27;s model providers: add a known one (key or account sign-in) or your own address and key, test it, choose the default model</td></tr>
+<tr><td><code>app/ui/quick-commands.js</code></td><td>75</td><td>Quick commands: the saved list, on the server so phone and desktop share it</td></tr>
+<tr><td><code>app/ui/reads-notice.js</code></td><td>20</td><td>Told once, at first sign-in: administrators can read your chats</td></tr>
+<tr><td><code>app/ui/review.js</code></td><td>103</td><td>Review what changed, line by line, then commit, push and open a pull request</td></tr>
+<tr><td><code>app/ui/schedule-dialog.js</code></td><td>143</td><td>Run later: a message sent at a time you choose, once or on repeat, to a new chat or the project&#x27;s latest one</td></tr>
+<tr><td><code>app/ui/secrets.js</code></td><td>89</td><td>Stored secrets: yours, and those of the teams, projects, apps and organisation you look after</td></tr>
+<tr><td><code>app/ui/session-panel.js</code></td><td>54</td><td>Beside the chat, as in Claude&#x27;s desktop app: what is running, the plan, what changed and how full the memory is</td></tr>
+<tr><td><code>app/ui/session-row.js</code></td><td>80</td><td>A chat or terminal session in the list: open it, or rename and close it from the menu</td></tr>
+<tr><td><code>app/ui/sessions.js</code></td><td>162</td><td>The session list, polled while visible</td></tr>
+<tr><td><code>app/ui/settings.js</code></td><td>77</td><td>The settings screens, one set for both sizes: a phone lists them in its Settings tab and pushes one (?set=), a desktop lists them in the side panel and shows one as the page</td></tr>
+<tr><td><code>app/ui/shared-defaults.js</code></td><td>58</td><td>What the organisation and your teams give every agent: rules and MCP servers</td></tr>
+<tr><td><code>app/ui/shell.js</code></td><td>718</td><td>The frame around everything: side bar, search, tab groups, status bar and the address</td></tr>
+<tr><td><code>app/ui/side-bar.js</code></td><td>95</td><td>The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on</td></tr>
+<tr><td><code>app/ui/signin.js</code></td><td>130</td><td>Signing in to a provider with an account: choose how, fill what it asks, open the link, then wait or paste</td></tr>
+<tr><td><code>app/ui/space-switch.js</code></td><td>21</td><td>Which workspace you are in, and the way to another: shown only where there is more than your own</td></tr>
+<tr><td><code>app/ui/status-bar.js</code></td><td>21</td><td>The line along the bottom of the workbench: connection, branch, usage left, the terminal panel, notifications and theme</td></tr>
+<tr><td><code>app/ui/status-dot.js</code></td><td>17</td><td>Each state has its own shape as well as its colour</td></tr>
+<tr><td><code>app/ui/status.js</code></td><td>30</td><td>How the server is doing, for administrators: each health check, and what is running now</td></tr>
+<tr><td><code>app/ui/steps.js</code></td><td>117</td><td>What the agent did: one compact row per tool, and a long run of them folded into one line</td></tr>
+<tr><td><code>app/ui/tab-strip.js</code></td><td>30</td><td>The open tabs of one group, VS Code style</td></tr>
+<tr><td><code>app/ui/tasks.js</code></td><td>677</td><td>The board, a software factory: start a ticket, answer what its plan step asks, and come back for its pull request</td></tr>
+<tr><td><code>app/ui/teams.js</code></td><td>123</td><td>Teams: members, projects, keys, budget, limits and network rules</td></tr>
+<tr><td><code>app/ui/terminal-pane.js</code></td><td>129</td><td>A terminal on screen, with its window and session switcher</td></tr>
+<tr><td><code>app/ui/two-step-setup.js</code></td><td>79</td><td>Adding Homebot to an authenticator app, and the recovery codes that come with it</td></tr>
+<tr><td><code>app/ui/two-step.js</code></td><td>73</td><td>Your two-step sign-in, and for an administrator whether everyone must have it</td></tr>
+<tr><td><code>app/ui/usage-history.js</code></td><td>60</td><td>Tokens used per day, from what the agents wrote down</td></tr>
+<tr><td><code>app/ui/usage.js</code></td><td>69</td><td>How much of your plan is left: a line in the status bar that opens the meters</td></tr>
+<tr><td><code>app/ui/use-commands.js</code></td><td>49</td><td>!command, /plugin, /mcp and /ticket, which Homebot does itself</td></tr>
+<tr><td><code>app/ui/welcome.js</code></td><td>25</td><td>For someone new among several: connect an agent account, then start a first chat</td></tr>
+<tr><td><code>app/ui/workflow-editor.js</code></td><td>365</td><td>A workflow as a graph, and its editor: pick what each step runs on from what is really there, or say in the chat beside it what you want</td></tr>
+<tr><td><code>app/ui/workspaces.js</code></td><td>96</td><td>Workspaces: which are awake and what each uses, to stop or sleep them</td></tr>
+<tr><td><code>app/ui/worktrees.js</code></td><td>54</td><td>A project&#x27;s worktrees: what each one is, and removing one that nothing needs any more</td></tr>
+</table></div></details>
+<details><summary>Web app: shared logic (34)</summary><div class="scroll"><table>
+<tr><td><code>lib/admin.js</code></td><td>58</td><td>Which settings screens are Admin&#x27;s and which are not, and what an Admin screen says before it ends something</td></tr>
+<tr><td><code>lib/app-state.js</code></td><td>49</td><td>An app in plain words: for its card, its approval card and its build in a chat</td></tr>
+<tr><td><code>lib/app.js</code></td><td>15</td><td>The Android app: it puts window.HomebotNative on Homebot&#x27;s pages (android/.../MainActivity.java)</td></tr>
+<tr><td><code>lib/auth.js</code></td><td>46</td><td>Who a request is from, as told between Homebot&#x27;s own parts</td></tr>
+<tr><td><code>lib/canvas.js</code></td><td>106</td><td>The canvas&#x27;s arithmetic: where each trigger and step of an app&#x27;s graph (apps-runtime/python/graph.py) sits, and what one recorded run did to each of them</td></tr>
+<tr><td><code>lib/chat.js</code></td><td>484</td><td>Chats with Claude, Codex and OpenCode, reached through Homebot&#x27;s proxy at /agents</td></tr>
+<tr><td><code>lib/connectors.js</code></td><td>14</td><td>What the Connectors page says about a row: whether it matches the search and filter, and how its connection is doing</td></tr>
+<tr><td><code>lib/costs.js</code></td><td>17</td><td>How the cost screens write figures</td></tr>
+<tr><td><code>lib/device.js</code></td><td>8</td><td>What to call a signed-in browser in the list of sessions, from its User-Agent</td></tr>
+<tr><td><code>lib/diagram.js</code></td><td>26</td><td>What keeps a Mermaid diagram from loading anything from outside</td></tr>
+<tr><td><code>lib/diff.js</code></td><td>36</td><td>git puts a name with a quote, backslash, tab or line break in quotes, escaped as in C</td></tr>
+<tr><td><code>lib/drafts.js</code></td><td>10</td><td>Unsent text in a chat&#x27;s message box, kept per session in localStorage so it survives page changes and reloads</td></tr>
+<tr><td><code>lib/guard.js</code></td><td>24</td><td>Who may reach the terminal and the agents</td></tr>
+<tr><td><code>lib/keep.js</code></td><td>49</td><td>Your place, kept for this browser tab: where a list was scrolled to, and what was typed to filter it</td></tr>
+<tr><td><code>lib/live.js</code></td><td>121</td><td>The live view of a ticket&#x27;s run: what its nodes and links are, and where they go</td></tr>
+<tr><td><code>lib/lock.js</code></td><td>24</td><td>Locking the library: the sign-in is ended (and with it every app opened from it), then what it left in this browser</td></tr>
+<tr><td><code>lib/notify.js</code></td><td>36</td><td>What a system notification says, and whether this device wants them (localStorage `homebot-notify`)</td></tr>
+<tr><td><code>lib/overview.js</code></td><td>33</td><td>Home&#x27;s and the phone Overview&#x27;s list: every chat, ticket and terminal, grouped by what it is doing</td></tr>
+<tr><td><code>lib/pipeline.js</code></td><td>51</td><td>Editing a pipeline&#x27;s steps</td></tr>
+<tr><td><code>lib/quick.js</code></td><td>17</td><td>Quick commands: saved terminal commands and chat messages</td></tr>
+<tr><td><code>lib/said.js</code></td><td>4</td><td>What to show for an answer that is an error: with the request&#x27;s id, which finds its trace, log lines and audit row</td></tr>
+<tr><td><code>lib/same.js</code></td><td>2</td><td>A poll that brings nothing new must not redraw anything: keep the old value, and React stops there</td></tr>
+<tr><td><code>lib/section.js</code></td><td>59</td><td>Where an address is: the side list and the marked rail button both come from here, so they cannot disagree with the page</td></tr>
+<tr><td><code>lib/seen.js</code></td><td>34</td><td>Which finished chats this phone has opened (localStorage `homebot-seen`: session id → when), and the Projects tab&#x27;s grouping that uses it</td></tr>
+<tr><td><code>lib/space.js</code></td><td>18</td><td>Which workspace the files and set-up screens show: your own (&#x27;&#x27;), or a team project&#x27;s (its id)</td></tr>
+<tr><td><code>lib/tabs.js</code></td><td>49</td><td>Open panes as tabs, in two groups: the files pane and the side pane</td></tr>
+<tr><td><code>lib/terminal/agents.js</code></td><td>27</td><td>Agents as the tmuxlab server reports them, and which changes are worth a notification</td></tr>
+<tr><td><code>lib/terminal/api.js</code></td><td>27</td><td>The tmuxlab server, reached through Homebot&#x27;s proxy at /tmux</td></tr>
+<tr><td><code>lib/terminal/engine.js</code></td><td>180</td><td>One xterm connected to one session through its own tmux view</td></tr>
+<tr><td><code>lib/terminal/gestures.js</code></td><td>153</td><td>Wheel batching, touch gestures and phone keyboards, from tmuxlab (public/js/term.js)</td></tr>
+<tr><td><code>lib/terminal/keys.js</code></td><td>26</td><td>The extra keys phones lack, in tmuxlab&#x27;s order. [label, what it does, accessible name, repeats when held]</td></tr>
+<tr><td><code>lib/trace.js</code></td><td>104</td><td>Tracing for Homebot&#x27;s server side</td></tr>
+<tr><td><code>lib/unsaved.js</code></td><td>18</td><td>Text that would be lost by leaving: whatever takes the person away goes through mayLeave()</td></tr>
+<tr><td><code>lib/utils.js</code></td><td>1</td><td>Joins class names</td></tr>
+</table></div></details>
+<details><summary>Web app: components and hooks (41)</summary><div class="scroll"><table>
+<tr><td><code>components/ui/alert-dialog.jsx</code></td><td>190</td><td>Base component: alert dialog</td></tr>
+<tr><td><code>components/ui/alert.jsx</code></td><td>81</td><td>Base component: alert</td></tr>
+<tr><td><code>components/ui/attachment.jsx</code></td><td>204</td><td>Base component: attachment</td></tr>
+<tr><td><code>components/ui/badge.jsx</code></td><td>48</td><td>Base component: badge</td></tr>
+<tr><td><code>components/ui/breadcrumb.jsx</code></td><td>133</td><td>Base component: breadcrumb</td></tr>
+<tr><td><code>components/ui/bubble.jsx</code></td><td>121</td><td>Base component: bubble</td></tr>
+<tr><td><code>components/ui/button.jsx</code></td><td>66</td><td>Base component: button</td></tr>
+<tr><td><code>components/ui/card.jsx</code></td><td>120</td><td>Base component: card</td></tr>
+<tr><td><code>components/ui/collapsible.jsx</code></td><td>27</td><td>Base component: collapsible</td></tr>
+<tr><td><code>components/ui/command.jsx</code></td><td>190</td><td>Base component: command</td></tr>
+<tr><td><code>components/ui/dialog.jsx</code></td><td>170</td><td>Base component: dialog</td></tr>
+<tr><td><code>components/ui/dropdown-menu.jsx</code></td><td>264</td><td>Base component: dropdown menu</td></tr>
+<tr><td><code>components/ui/empty.jsx</code></td><td>118</td><td>Base component: empty</td></tr>
+<tr><td><code>components/ui/field.jsx</code></td><td>249</td><td>Base component: field</td></tr>
+<tr><td><code>components/ui/input-group.jsx</code></td><td>161</td><td>Base component: input group</td></tr>
+<tr><td><code>components/ui/input.jsx</code></td><td>23</td><td>Base component: input</td></tr>
+<tr><td><code>components/ui/item.jsx</code></td><td>219</td><td>Base component: item</td></tr>
+<tr><td><code>components/ui/kbd.jsx</code></td><td>32</td><td>Base component: kbd</td></tr>
+<tr><td><code>components/ui/label.jsx</code></td><td>22</td><td>Base component: label</td></tr>
+<tr><td><code>components/ui/marker.jsx</code></td><td>73</td><td>Base component: marker</td></tr>
+<tr><td><code>components/ui/message-scroller.jsx</code></td><td>130</td><td>Base component: message scroller</td></tr>
+<tr><td><code>components/ui/message.jsx</code></td><td>106</td><td>Base component: message</td></tr>
+<tr><td><code>components/ui/progress.jsx</code></td><td>91</td><td>Base component: progress</td></tr>
+<tr><td><code>components/ui/resizable.jsx</code></td><td>49</td><td>Base component: resizable</td></tr>
+<tr><td><code>components/ui/scroll-area.jsx</code></td><td>54</td><td>Base component: scroll area</td></tr>
+<tr><td><code>components/ui/select.jsx</code></td><td>200</td><td>Base component: select</td></tr>
+<tr><td><code>components/ui/separator.jsx</code></td><td>24</td><td>Base component: separator</td></tr>
+<tr><td><code>components/ui/sheet.jsx</code></td><td>155</td><td>Base component: sheet</td></tr>
+<tr><td><code>components/ui/sidebar.jsx</code></td><td>702</td><td>Base component: sidebar</td></tr>
+<tr><td><code>components/ui/skeleton.jsx</code></td><td>16</td><td>Base component: skeleton</td></tr>
+<tr><td><code>components/ui/sonner.jsx</code></td><td>51</td><td>Base component: sonner</td></tr>
+<tr><td><code>components/ui/spinner.jsx</code></td><td>13</td><td>Base component: spinner</td></tr>
+<tr><td><code>components/ui/switch.jsx</code></td><td>29</td><td>Base component: switch</td></tr>
+<tr><td><code>components/ui/table.jsx</code></td><td>136</td><td>Base component: table</td></tr>
+<tr><td><code>components/ui/tabs.jsx</code></td><td>87</td><td>Base component: tabs</td></tr>
+<tr><td><code>components/ui/textarea.jsx</code></td><td>20</td><td>Base component: textarea</td></tr>
+<tr><td><code>components/ui/toggle-group.jsx</code></td><td>80</td><td>Base component: toggle group</td></tr>
+<tr><td><code>components/ui/toggle.jsx</code></td><td>44</td><td>Base component: toggle</td></tr>
+<tr><td><code>components/ui/tooltip.jsx</code></td><td>65</td><td>Base component: tooltip</td></tr>
+<tr><td><code>components/ui/trace.jsx</code></td><td>160</td><td>Base component: trace</td></tr>
+<tr><td><code>hooks/use-mobile.js</code></td><td>19</td><td>Whether the screen is phone-sized</td></tr>
+</table></div></details>
+<details><summary>Apps runtime (25)</summary><div class="scroll"><table>
+<tr><td><code>apps-runtime/.dockerignore</code></td><td>5</td><td>What stays out of the app image</td></tr>
+<tr><td><code>apps-runtime/Dockerfile</code></td><td>20</td><td>The one image every app runs in: Python with Prefect, and Node.js</td></tr>
+<tr><td><code>apps-runtime/examples/todo-node/app.json</code></td><td>7</td><td>Settings of the Node.js sample</td></tr>
+<tr><td><code>apps-runtime/examples/todo-node/server.js</code></td><td>39</td><td>The to-do sample again, in Node.js</td></tr>
+<tr><td><code>apps-runtime/examples/todo-node/ui/app.js</code></td><td>34</td><td>Sample page’s script</td></tr>
+<tr><td><code>apps-runtime/examples/todo-node/ui/index.html</code></td><td>21</td><td>Sample page</td></tr>
+<tr><td><code>apps-runtime/examples/todo-node/ui/style.css</code></td><td>8</td><td>Error { color: #c0392b; }</td></tr>
+<tr><td><code>apps-runtime/examples/todo/app.json</code></td><td>6</td><td>Settings of the Python sample</td></tr>
+<tr><td><code>apps-runtime/examples/todo/main.py</code></td><td>42</td><td>A sample app: a small to-do list kept in SQLite</td></tr>
+<tr><td><code>apps-runtime/examples/todo/ui/app.js</code></td><td>34</td><td>Sample page’s script</td></tr>
+<tr><td><code>apps-runtime/examples/todo/ui/index.html</code></td><td>21</td><td>Sample page</td></tr>
+<tr><td><code>apps-runtime/examples/todo/ui/style.css</code></td><td>8</td><td>Error { color: #c0392b; }</td></tr>
+<tr><td><code>apps-runtime/fence.sh</code></td><td>43</td><td>Entrypoint of every app and workspace: sets the network rules, then drops root for good</td></tr>
+<tr><td><code>apps-runtime/node/graph.js</code></td><td>375</td><td>The JavaScript half of python/graph.py: reads an app&#x27;s .js files, without running them, into the same trees of calls</td></tr>
+<tr><td><code>apps-runtime/node/homebot.js</code></td><td>83</td><td>What an app&#x27;s server.js imports: import { app, step, secret, dataDir, HttpError, notify, ask, start, runState } from &#x27;homebot&#x27;</td></tr>
+<tr><td><code>apps-runtime/node/package.json</code></td><td>1</td><td>Marks the Node.js runtime as modules</td></tr>
+<tr><td><code>apps-runtime/node/record.js</code></td><td>217</td><td>The record of what ran in this app, as python/record.py keeps it: each run is reported whole, again after every change, and waits in data/.homebot/outbox/ until Homebot has it</td></tr>
+<tr><td><code>apps-runtime/node/runner.js</code></td><td>150</td><td>Serves one app: its server.js&#x27;s routes and its ui/ folder, on one port</td></tr>
+<tr><td><code>apps-runtime/python/graph.py</code></td><td>534</td><td>Reads an app&#x27;s code, without running it, into the graph the canvas shows. app_test runs this in the test container:</td></tr>
+<tr><td><code>apps-runtime/python/homebot.py</code></td><td>221</td><td>What an app&#x27;s main.py imports: from homebot import app, step, secret, data_dir, notify, ask, start, run_state, result</td></tr>
+<tr><td><code>apps-runtime/python/homebot_flows.py</code></td><td>418</td><td>The flows of one app: a Prefect server and runner on 127.0.0.1, and port 8001, which Homebot and the app&#x27;s own backend call</td></tr>
+<tr><td><code>apps-runtime/python/record.py</code></td><td>353</td><td>The record of what ran in this app: each run with its steps, told to Homebot (agents/app-runs.js keeps it)</td></tr>
+<tr><td><code>apps-runtime/python/record_flows.py</code></td><td>117</td><td>Records each flow run and its tasks and steps, by wrapping Prefect&#x27;s engines. sitecustomize.py loads this in the</td></tr>
+<tr><td><code>apps-runtime/python/runner.py</code></td><td>51</td><td>Starts one app: its main.py&#x27;s routes and its ui/ folder, on one port</td></tr>
+<tr><td><code>apps-runtime/python/sitecustomize.py</code></td><td>7</td><td>Python runs this at every start in the app image; it does something only in the processes that run flows</td></tr>
+</table></div></details>
+<details><summary>Workspace image and Prefect (2)</summary><div class="scroll"><table>
+<tr><td><code>prefect/docker-compose.yml</code></td><td>52</td><td>The Prefect server and the worker that runs tickets, pipelines and old apps</td></tr>
+<tr><td><code>workspaces/Dockerfile</code></td><td>45</td><td>The image every workspace runs: shell, git, gh, tmux, Node, Python and the three agents, pinned</td></tr>
+</table></div></details>
+<details><summary>Terminal server (tmuxlab) (36)</summary><div class="scroll"><table>
+<tr><td><code>tmuxlab/Dockerfile</code></td><td>31</td><td>Tmuxlab in a container: its own tmux, shells and agents, with the home folder on a volume</td></tr>
+<tr><td><code>tmuxlab/LICENSE</code></td><td>21</td><td>MIT licence</td></tr>
+<tr><td><code>tmuxlab/README.md</code></td><td>118</td><td>Tmuxlab on its own: install, use, security</td></tr>
+<tr><td><code>tmuxlab/bin/tmuxlab.mjs</code></td><td>136</td><td>Tmuxlab: lets agents (and you) work with the other terminals: list agents, open a pane, send a prompt, read output, wait for an agent to finish</td></tr>
+<tr><td><code>tmuxlab/capacitor.config.json</code></td><td>8</td><td>Tmuxlab’s own Android app settings</td></tr>
+<tr><td><code>tmuxlab/compose.yaml</code></td><td>16</td><td>Docker compose up -d then docker compose logs tmuxlab for your sign-in links</td></tr>
+<tr><td><code>tmuxlab/lib/agents.js</code></td><td>61</td><td>Past Claude Code and Codex conversations for a folder, so the app can offer &quot;resume this one</td></tr>
+<tr><td><code>tmuxlab/lib/auth.js</code></td><td>64</td><td>Device keys and view-only links</td></tr>
+<tr><td><code>tmuxlab/lib/cron.js</code></td><td>38</td><td>Standard 5-field cron: minute hour day-of-month month day-of-week (0 or 7 = Sunday)</td></tr>
+<tr><td><code>tmuxlab/lib/git-safe.js</code></td><td>160</td><td>How Homebot runs git in a folder: nothing that repository&#x27;s own config names is run</td></tr>
+<tr><td><code>tmuxlab/lib/git.js</code></td><td>173</td><td>Changes, commit, push and worktrees, without running a repository’s own programs</td></tr>
+<tr><td><code>tmuxlab/lib/logs.js</code></td><td>62</td><td>Output history: every minute the last lines of each pane are saved (when they changed), so output can be searched across all sessions and read after a session ends or the machine restarts</td></tr>
+<tr><td><code>tmuxlab/lib/ports.js</code></td><td>106</td><td>Dev servers started inside sessions: which TCP ports their processes listen on, and a small forwarder so a phone can open one even when it only listens on localhost</td></tr>
+<tr><td><code>tmuxlab/lib/restore.js</code></td><td>91</td><td>Bring sessions back after a reboot</td></tr>
+<tr><td><code>tmuxlab/lib/stats.js</code></td><td>64</td><td>CPU (from /proc tick deltas, i.e. current use, not lifetime average), memory and disk</td></tr>
+<tr><td><code>tmuxlab/lib/tmux.js</code></td><td>162</td><td>A &quot;view&quot; is a grouped session (shares windows with its parent, keeps its own current window), created per connected terminal so each device can look at a different window</td></tr>
+<tr><td><code>tmuxlab/lib/util.js</code></td><td>84</td><td>Coding agent CLIs, by the program name tmux or /proc shows</td></tr>
+<tr><td><code>tmuxlab/lib/watch.js</code></td><td>180</td><td>Background loop: reads every running pane, detects choice prompts, sends phone alerts, removes orphaned view sessions and fires scheduled runs</td></tr>
+<tr><td><code>tmuxlab/package.json</code></td><td>52</td><td>Tmuxlab’s packages</td></tr>
+<tr><td><code>tmuxlab/public/index.html</code></td><td>461</td><td>Scripts only from this build; connect-src stays open because saved machines can be anywhere --&gt;</td></tr>
+<tr><td><code>tmuxlab/public/js/core.js</code></td><td>281</td><td>Shared state, API access (per machine), and small UI helpers</td></tr>
+<tr><td><code>tmuxlab/public/js/main.js</code></td><td>196</td><td>Boot: connect to the current machine, then poll</td></tr>
+<tr><td><code>tmuxlab/public/js/notify.js</code></td><td>98</td><td>Agent notifications and the combined agent list across every saved machine</td></tr>
+<tr><td><code>tmuxlab/public/js/safe.js</code></td><td>105</td><td>Input checks shared by the pages and the CLI. No DOM here</td></tr>
+<tr><td><code>tmuxlab/public/js/sheets.js</code></td><td>672</td><td>Dialogs: new session, changes, schedules, settings, find &amp; copy, jump palette</td></tr>
+<tr><td><code>tmuxlab/public/js/term.js</code></td><td>1,118</td><td>Terminal view: one or more terminal panes (split view), each attached through its own tmux view session</td></tr>
+<tr><td><code>tmuxlab/public/js/wall.js</code></td><td>442</td><td>The session wall: live previews, status, approvals, machine stats</td></tr>
+<tr><td><code>tmuxlab/public/manifest.webmanifest</code></td><td>15</td><td>Web app manifest</td></tr>
+<tr><td><code>tmuxlab/public/style.css</code></td><td>1,024</td><td>Tmuxlab: a blue-black devtools workspace</td></tr>
+<tr><td><code>tmuxlab/public/sw.js</code></td><td>15</td><td>Network first so updates show up immediately; cached shell only when the server is unreachable</td></tr>
+<tr><td><code>tmuxlab/scripts/build-apk.sh</code></td><td>22</td><td>Builds tmuxlab’s signed APK in Docker</td></tr>
+<tr><td><code>tmuxlab/scripts/icons.mjs</code></td><td>28</td><td>Renders the app icons (PWA + Android launcher) from one SVG</td></tr>
+<tr><td><code>tmuxlab/scripts/install-service.sh</code></td><td>28</td><td>Installs tmuxlab as a systemd user service that starts at boot</td></tr>
+<tr><td><code>tmuxlab/scripts/pair.mjs</code></td><td>18</td><td>Prints the link to this machine as a QR code, to scan from the tmuxlab app (Add machine › Scan QR code)</td></tr>
+<tr><td><code>tmuxlab/scripts/vendor.mjs</code></td><td>17</td><td>Copies xterm and the fonts into public/vendor so the same folder works when served and when bundled into the APK</td></tr>
+<tr><td><code>tmuxlab/server.js</code></td><td>509</td><td>Tmuxlab: web/Android control plane for tmux sessions (shells, claude, codex, CI)</td></tr>
+</table></div></details>
+<details><summary>Android app (27)</summary><div class="scroll"><table>
+<tr><td><code>android/README.md</code></td><td>24</td><td>Building, installing and using the Android app</td></tr>
+<tr><td><code>android/app/build.gradle</code></td><td>29</td><td>Android build settings and version</td></tr>
+<tr><td><code>android/app/src/main/AndroidManifest.xml</code></td><td>52</td><td>Permissions, activity, service and share target</td></tr>
+<tr><td><code>android/app/src/main/assets/back.js</code></td><td>6</td><td>The back button first closes whatever is open (dialog, sheet, menu); false means nothing was</td></tr>
+<tr><td><code>android/app/src/main/assets/bridge.js</code></td><td>16</td><td>window.HomebotNative, for Homebot&#x27;s own top page only</td></tr>
+<tr><td><code>android/app/src/main/assets/volume.js</code></td><td>13</td><td>The volume keys scroll what you are reading: -1 is up (older), 1 is down</td></tr>
+<tr><td><code>android/app/src/main/java/com/homebot/app/KeepAlive.java</code></td><td>254</td><td>Keeps the app and its connection alive in the background, and asks for news</td></tr>
+<tr><td><code>android/app/src/main/java/com/homebot/app/MainActivity.java</code></td><td>895</td><td>Homebot in a window of its own: finds whichever of the server&#x27;s addresses answers, and shows it</td></tr>
+<tr><td><code>android/app/src/main/java/com/homebot/app/Shares.java</code></td><td>30</td><td>What Homebot takes from another app&#x27;s share</td></tr>
+<tr><td><code>android/app/src/main/java/com/homebot/app/Sites.java</code></td><td>74</td><td>What an address is: Homebot, one of its apps, or somewhere else</td></tr>
+<tr><td><code>android/app/src/main/res/drawable/icon.xml</code></td><td>5</td><td>App icon</td></tr>
+<tr><td><code>android/app/src/main/res/drawable/notice.xml</code></td><td>5</td><td>Notification icon</td></tr>
+<tr><td><code>android/app/src/main/res/values/styles.xml</code></td><td>9</td><td>App theme</td></tr>
+<tr><td><code>android/app/src/main/res/xml/network.xml</code></td><td>10</td><td>HTTPS only, trusting the server’s own certificate</td></tr>
+<tr><td><code>android/app/src/test/java/com/homebot/app/SharesTest.java</code></td><td>29</td><td>Tests of shared content</td></tr>
+<tr><td><code>android/app/src/test/java/com/homebot/app/SitesTest.java</code></td><td>68</td><td>Tests of address rules</td></tr>
+<tr><td><code>android/build.gradle</code></td><td>1</td><td>Android plugin version</td></tr>
+<tr><td><code>android/build.sh</code></td><td>56</td><td>Builds the signed APK in Docker</td></tr>
+<tr><td><code>android/gradle.properties</code></td><td>1</td><td>Gradle settings</td></tr>
+<tr><td><code>android/gradle/wrapper/gradle-wrapper.properties</code></td><td>8</td><td>Pinned Gradle version</td></tr>
+<tr><td><code>android/gradlew</code></td><td>251</td><td>Gradle starter script</td></tr>
+<tr><td><code>android/settings.gradle</code></td><td>4</td><td>Android project settings</td></tr>
+<tr><td><code>android/tailnet/go.mod</code></td><td>56</td><td>Go packages of the Tailscale part</td></tr>
+<tr><td><code>android/tailnet/go.sum</code></td><td>239</td><td>Checksums of those packages</td></tr>
+<tr><td><code>android/tailnet/tailnet.go</code></td><td>193</td><td>Joins the Tailscale network from inside the app, through a proxy that reaches only Homebot</td></tr>
+<tr><td><code>android/tailnet/tailnet_test.go</code></td><td>139</td><td>Tests of the local proxy</td></tr>
+<tr><td><code>android/tailnet/tools.go</code></td><td>5</td><td>Build tools kept in the Go module</td></tr>
+</table></div></details>
+<details><summary>Scripts, root and deployment files (16)</summary><div class="scroll"><table>
+<tr><td><code>CLAUDE.md</code></td><td>10</td><td>Rules for agents working on this repository</td></tr>
+<tr><td><code>Caddyfile</code></td><td>201</td><td>Every address Homebot answers on, what may pass, and which service gets it</td></tr>
+<tr><td><code>Dockerfile</code></td><td>24</td><td>Builds the web app’s image</td></tr>
+<tr><td><code>LICENSE</code></td><td>21</td><td>MIT licence</td></tr>
+<tr><td><code>README.md</code></td><td>66</td><td>What Homebot is, with pictures</td></tr>
+<tr><td><code>SECURITY.md</code></td><td>44</td><td>What is and is not defended, and how to report a problem</td></tr>
+<tr><td><code>components.json</code></td><td>25</td><td>Shadcn settings</td></tr>
+<tr><td><code>docker-compose.yml</code></td><td>78</td><td>The web app, Postgres, Caddy and the optional trace viewer</td></tr>
+<tr><td><code>instrumentation.js</code></td><td>16</td><td>The web app’s part of a trace</td></tr>
+<tr><td><code>jsconfig.json</code></td><td>1</td><td>The @/ import path</td></tr>
+<tr><td><code>next.config.mjs</code></td><td>16</td><td>Next.js settings and the page’s security policy</td></tr>
+<tr><td><code>package.json</code></td><td>60</td><td>The web app’s packages and scripts</td></tr>
+<tr><td><code>postcss.config.mjs</code></td><td>1</td><td>Turns on Tailwind</td></tr>
+<tr><td><code>public/sw.js</code></td><td>10</td><td>Only for notifications: phones can show them only through a service worker, and a tap has to bring Homebot back</td></tr>
+<tr><td><code>scripts/app-sites.mjs</code></td><td>21</td><td>The addresses Caddy serves apps on, as a line for .env: for every address of Homebot&#x27;s, a port for each app, and for every name, &lt;app&gt;.&lt;name&gt; too</td></tr>
+<tr><td><code>scripts/mcp-login.mjs</code></td><td>46</td><td>One-time OAuth sign-in to an MCP server, for apps that run without you</td></tr>
+</table></div></details>
+<details><summary>Tests: agent service (106)</summary><div class="scroll"><table>
+<tr><td><code>agents/test/acting.test.js</code></td><td>120</td><td>Permissions where no screen is in the way: an agent&#x27;s tool key, work that starts by itself, and connections held open</td></tr>
+<tr><td><code>agents/test/admin-reads.test.js</code></td><td>150</td><td>Administrators reading other people&#x27;s chats, and the audit log&#x27;s list, export and retention</td></tr>
+<tr><td><code>agents/test/admin.test.js</code></td><td>91</td><td>What the Admin screens ask for: someone&#x27;s sessions and running work, workspaces and their rules</td></tr>
+<tr><td><code>agents/test/agent-limits.test.js</code></td><td>316</td><td>What an agent may do without asking, and what an approval card shows</td></tr>
+<tr><td><code>agents/test/agent-pipe.test.js</code></td><td>189</td><td>An agent&#x27;s process in a workspace: the runner&#x27;s side and the service&#x27;s, what it may ask back, and whose account it uses</td></tr>
+<tr><td><code>agents/test/app-box.test.js</code></td><td>824</td><td>What reading the code gives (apps-runtime/test/graph.test.mjs has the real reading)</td></tr>
+<tr><td><code>agents/test/app-files.test.js</code></td><td>73</td><td>An old app, and a file of this machine beside the apps that it has no business with</td></tr>
+<tr><td><code>agents/test/app-notify.test.js</code></td><td>86</td><td>Tests: app notify</td></tr>
+<tr><td><code>agents/test/app-ownership.test.js</code></td><td>169</td><td>Whose an app and an uploaded file are: two people, two teams and two organisations, through the API, the app&#x27;s own address and the agents&#x27; tools</td></tr>
+<tr><td><code>agents/test/app-runs.test.js</code></td><td>95</td><td>Tests: app runs</td></tr>
+<tr><td><code>agents/test/apps.test.js</code></td><td>225</td><td>Apps as the screens and the agents see them (app-api.js), on the stand-in: the platform&#x27;s and the old ones side by side</td></tr>
+<tr><td><code>agents/test/ask.test.js</code></td><td>91</td><td>Tests: ask</td></tr>
+<tr><td><code>agents/test/audit.test.js</code></td><td>204</td><td>Tests: audit</td></tr>
+<tr><td><code>agents/test/auth.test.js</code></td><td>524</td><td>Sign-in against a real Postgres</td></tr>
+<tr><td><code>agents/test/backup.test.js</code></td><td>259</td><td>Backup, restore and update (backup.js, update.js)</td></tr>
+<tr><td><code>agents/test/board-ownership.test.js</code></td><td>198</td><td>Whose the board is: tickets, workflows, drafts and pipelines, across two people, two teams and two organisations</td></tr>
+<tr><td><code>agents/test/board-workspace.test.js</code></td><td>117</td><td>The board and pipelines with workspaces: whose workspace a run works in, what it is given there, and that none of it is the server&#x27;s</td></tr>
+<tr><td><code>agents/test/boundaries.test.js</code></td><td>362</td><td>Every way into the agent service, tried as the wrong person</td></tr>
+<tr><td><code>agents/test/branch-check.test.js</code></td><td>125</td><td>What Homebot checks itself before a ticket&#x27;s branch is pushed</td></tr>
+<tr><td><code>agents/test/budgets.test.js</code></td><td>323</td><td>Budgets: every way a turn can start is refused at the limit, also for several at once and across periods</td></tr>
+<tr><td><code>agents/test/build.test.js</code></td><td>21</td><td>Tests: build</td></tr>
+<tr><td><code>agents/test/chat-notices.test.js</code></td><td>78</td><td>A finished chat and a question each give the page one notice, with the chat&#x27;s link</td></tr>
+<tr><td><code>agents/test/claude.test.js</code></td><td>23</td><td>Tests: claude</td></tr>
+<tr><td><code>agents/test/codex-failure.test.js</code></td><td>51</td><td>Tests: codex failure</td></tr>
+<tr><td><code>agents/test/config.test.js</code></td><td>139</td><td>Tests: config</td></tr>
+<tr><td><code>agents/test/controls.test.js</code></td><td>317</td><td>Records what each agent process was started with</td></tr>
+<tr><td><code>agents/test/data.test.js</code></td><td>335</td><td>Export, deletion and retention of data</td></tr>
+<tr><td><code>agents/test/defaults.test.js</code></td><td>44</td><td>What an organisation and a team share with agents</td></tr>
+<tr><td><code>agents/test/fake-flow.test.js</code></td><td>17</td><td>The stand-in for task-flow.py walks the steps the way Prefect does</td></tr>
+<tr><td><code>agents/test/gate.test.js</code></td><td>176</td><td>Stands in for agents/auth.js: the cookie names the session, which lives 14 days unless ended</td></tr>
+<tr><td><code>agents/test/git.test.js</code></td><td>355</td><td>A stand-in gh: answers views from what it is given, and keeps every call</td></tr>
+<tr><td><code>agents/test/hardening-access.test.js</code></td><td>140</td><td>Ownership, roles and removal of people: what is checked is what is acted on, and one person&#x27;s use is their own</td></tr>
+<tr><td><code>agents/test/hardening-apps.test.js</code></td><td>187</td><td>Tests: hardening apps</td></tr>
+<tr><td><code>agents/test/hardening-team.test.js</code></td><td>68</td><td>Team chats: what waits is checked against whoever wrote it, and a team board chat stays in the team&#x27;s workspace</td></tr>
+<tr><td><code>agents/test/hardening-tools.test.js</code></td><td>159</td><td>Tests: hardening tools</td></tr>
+<tr><td><code>agents/test/health.test.js</code></td><td>151</td><td>Health, metrics and alerts: each dependency broken on purpose gives the right answer and one alert</td></tr>
+<tr><td><code>agents/test/helpers.test.js</code></td><td>179</td><td>The helpers that used to need Claude, on a server with Claude, OpenCode, both or neither</td></tr>
+<tr><td><code>agents/test/history.test.js</code></td><td>107</td><td>Tests: history</td></tr>
+<tr><td><code>agents/test/library.test.js</code></td><td>122</td><td>The file library as the agent service reads it: on this server, and through the runner in a workspace</td></tr>
+<tr><td><code>agents/test/memory.test.js</code></td><td>78</td><td>Tests: memory</td></tr>
+<tr><td><code>agents/test/move-apps.test.js</code></td><td>227</td><td>An old app&#x27;s folder, a stand-in shared Prefect, and the platform on a stand-in docker</td></tr>
+<tr><td><code>agents/test/normalize.test.js</code></td><td>60</td><td>Tests: normalize</td></tr>
+<tr><td><code>agents/test/notices.test.js</code></td><td>17</td><td>Tests: notices</td></tr>
+<tr><td><code>agents/test/opencode-chat-real.test.js</code></td><td>158</td><td>The real OpenCode&#x27;s chat features against a pretend API and a pretend MCP server</td></tr>
+<tr><td><code>agents/test/opencode-config.test.js</code></td><td>161</td><td>Tests: opencode config</td></tr>
+<tr><td><code>agents/test/opencode-editor.test.js</code></td><td>107</td><td>What the full config editor needs from the config service: checking as you type, adding any setting, other files, undo</td></tr>
+<tr><td><code>agents/test/opencode-files.test.js</code></td><td>100</td><td>Tests: opencode files</td></tr>
+<tr><td><code>agents/test/opencode-providers-real.test.js</code></td><td>128</td><td>Providers through the service&#x27;s routes, with the real OpenCode and a pretend API. Skipped unless a downloaded OpenCode is named</td></tr>
+<tr><td><code>agents/test/opencode-providers.test.js</code></td><td>183</td><td>A stand-in for the server: providers come from the config file, keys from its own store, as in 2.6.6</td></tr>
+<tr><td><code>agents/test/opencode-real.test.js</code></td><td>125</td><td>The real OpenCode against a pretend OpenAI-compatible API. Skipped unless a downloaded OpenCode is named</td></tr>
+<tr><td><code>agents/test/opencode-server.test.js</code></td><td>179</td><td>A stand-in for `opencode serve`: says what it was given, and can be told to drop its event stream or to crash</td></tr>
+<tr><td><code>agents/test/opencode-settings.test.js</code></td><td>246</td><td>Tests: opencode settings</td></tr>
+<tr><td><code>agents/test/opencode-signin.test.js</code></td><td>131</td><td>A stand-in for OpenCode&#x27;s integration API, answering as 2.6.6 does</td></tr>
+<tr><td><code>agents/test/opencode-steps-real.test.js</code></td><td>130</td><td>A board ticket run on the real OpenCode against a pretend OpenAI-compatible API. Skipped unless a downloaded OpenCode is named</td></tr>
+<tr><td><code>agents/test/opencode-tools-real.test.js</code></td><td>168</td><td>Homebot&#x27;s tools inside the real OpenCode, against a pretend OpenAI-compatible API. Skipped unless a downloaded OpenCode is named</td></tr>
+<tr><td><code>agents/test/opencode-tools.test.js</code></td><td>130</td><td>Tests: opencode tools</td></tr>
+<tr><td><code>agents/test/opencode.test.js</code></td><td>724</td><td>What OpenCode does with rules: the last match wins, and a pattern ending in &quot; *&quot; also matches the bare command</td></tr>
+<tr><td><code>agents/test/ownership.test.js</code></td><td>266</td><td>Who may see and write projects, chats, schedules and notices: two people, two teams, two organisations, on every route that serves them</td></tr>
+<tr><td><code>agents/test/parallel.test.js</code></td><td>421</td><td>Sub-tickets built at the same time: each in its own worktree and session, joined back before what waits for it starts</td></tr>
+<tr><td><code>agents/test/permissions.test.js</code></td><td>201</td><td>Every route of the three services has a permission, and every role gets from it what the table says</td></tr>
+<tr><td><code>agents/test/pipeline-run.test.js</code></td><td>136</td><td>Tests: pipeline run</td></tr>
+<tr><td><code>agents/test/pipelines.test.js</code></td><td>505</td><td>How long to wait, not how fast it must be: in the whole suite, and again inside runner.test.js, a run took over 15 s</td></tr>
+<tr><td><code>agents/test/places.test.js</code></td><td>183</td><td>Which workspace a request is answered by, and what it carries there</td></tr>
+<tr><td><code>agents/test/plain.test.js</code></td><td>15</td><td>Tests: plain</td></tr>
+<tr><td><code>agents/test/queue.test.js</code></td><td>179</td><td>The one queue: fair between teams, chat before background, and what waits survives a restart, can be cancelled, goes with a removed person and is not lost to a used-up budget</td></tr>
+<tr><td><code>agents/test/quick.test.js</code></td><td>98</td><td>Quick commands: what may be saved, and whose each one is</td></tr>
+<tr><td><code>agents/test/ready.test.js</code></td><td>27</td><td>Tests: ready</td></tr>
+<tr><td><code>agents/test/receiver.js</code></td><td>17</td><td>A stand-in OTLP receiver: what it was sent, as spans</td></tr>
+<tr><td><code>agents/test/removal.test.js</code></td><td>247</td><td>The account page, and removing or suspending a person</td></tr>
+<tr><td><code>agents/test/resume.test.js</code></td><td>279</td><td>A chat stopped by a usage limit carries on by itself once the limit resets</td></tr>
+<tr><td><code>agents/test/review-exact.test.js</code></td><td>86</td><td>What Review shows is what Commit all, Push and Merge then do</td></tr>
+<tr><td><code>agents/test/review.test.js</code></td><td>93</td><td>Tests: review</td></tr>
+<tr><td><code>agents/test/rounds.test.js</code></td><td>249</td><td>Review sends work back to the builder: rounds of fixes inside one step, which Prefect sees as still waiting</td></tr>
+<tr><td><code>agents/test/runner.test.js</code></td><td>204</td><td>The runner inside a workspace and the service&#x27;s side of it, over a Unix socket in place of `docker exec`</td></tr>
+<tr><td><code>agents/test/schedule.test.js</code></td><td>213</td><td>Messages sent later: once or on repeat, to a new chat in a project or to one that already exists</td></tr>
+<tr><td><code>agents/test/secret-move.test.js</code></td><td>122</td><td>Every secret is in the store, and nowhere else: apps&#x27; secrets moved there and back, and marked values searched for</td></tr>
+<tr><td><code>agents/test/secrets.test.js</code></td><td>190</td><td>Tests: secrets</td></tr>
+<tr><td><code>agents/test/sendback.test.js</code></td><td>168</td><td>Sending a finished ticket back: only what you ticked, read again from GitHub and quoted, through the rounds of fixes to the same pull request</td></tr>
+<tr><td><code>agents/test/server.test.js</code></td><td>253</td><td>Tests: server</td></tr>
+<tr><td><code>agents/test/spend-agents.test.js</code></td><td>205</td><td>Each agent reports what a turn used: recorded examples of what Claude, Codex and OpenCode send</td></tr>
+<tr><td><code>agents/test/spend-limits.test.js</code></td><td>157</td><td>What a shared key passes on and counts, how far a workspace&#x27;s own figures are believed, and who pays</td></tr>
+<tr><td><code>agents/test/spend.test.js</code></td><td>170</td><td>What each agent turn cost: the counting rules per agent, with recorded examples, and the stored rows</td></tr>
+<tr><td><code>agents/test/step-setup.test.js</code></td><td>126</td><td>A board step set up like a whole Claude chat: the checks, and the setup reaching its session (also after its process is resumed)</td></tr>
+<tr><td><code>agents/test/store.test.js</code></td><td>151</td><td>Against a real Postgres</td></tr>
+<tr><td><code>agents/test/subagents.test.js</code></td><td>119</td><td>Tests: subagents</td></tr>
+<tr><td><code>agents/test/task_flow_check.py</code></td><td>92</td><td>A check of task-flow.py against a stand-in Homebot, run in a throwaway Prefect container (no network, a temporary Prefect server): docker run --rm --network none -v &quot;$PWD/agents:/src:ro&quot; prefecthq/prefect:3-python3.12 python…</td></tr>
+<tr><td><code>agents/test/tasks.test.js</code></td><td>687</td><td>Tests: tasks</td></tr>
+<tr><td><code>agents/test/teams.test.js</code></td><td>254</td><td>Teams, the one way to owned data (row-level security behind it) and the mover</td></tr>
+<tr><td><code>agents/test/terminal.test.js</code></td><td>68</td><td>Tests: terminal</td></tr>
+<tr><td><code>agents/test/ticket-chat.test.js</code></td><td>168</td><td>A chat of yours in the project, running, as its ticket tools see it</td></tr>
+<tr><td><code>agents/test/trace-app.test.js</code></td><td>23</td><td>An app answers an error with the id of the trace Homebot sent it (apps-runtime/node/runner.js)</td></tr>
+<tr><td><code>agents/test/trace-e2e.test.js</code></td><td>101</td><td>One chat message followed through every service in one trace, with a stand-in receiver, and nothing of what was said or kept secret in it</td></tr>
+<tr><td><code>agents/test/trace.test.js</code></td><td>83</td><td>The tracing core (lib/trace.js): what goes out, what never does, and that nothing waits on the receiver</td></tr>
+<tr><td><code>agents/test/two-orgs.js</code></td><td>126</td><td>Two organisations, two teams and six people against a real server: what the ownership tests start from</td></tr>
+<tr><td><code>agents/test/ui-ask.test.js</code></td><td>119</td><td>The ask_* UI tools return at once (the answer comes as the user&#x27;s next message); terminal_run with ask: true still waits without timing out</td></tr>
+<tr><td><code>agents/test/ui-tools.test.js</code></td><td>195</td><td>The UI tools the model fills with data: their schemas, limits and image paths</td></tr>
+<tr><td><code>agents/test/upgrade.test.js</code></td><td>357</td><td>The move out of the host workspace and back (upgrade.js) on a made-up one-person Homebot, and the host workspace&#x27;s rules</td></tr>
+<tr><td><code>agents/test/usage-report.test.js</code></td><td>61</td><td>What the cost screens read: who sees which figures, and that money of different sureness is never added up</td></tr>
+<tr><td><code>agents/test/usage.test.js</code></td><td>99</td><td>OpenCode&#x27;s stats as the real one answers them</td></tr>
+<tr><td><code>agents/test/via.js</code></td><td>29</td><td>The git, folder, build and terminal functions as the tests call them: straight, or with HOMEBOT_TEST_RUNNER set, through a runner on a socket, as they are asked for in a workspace (runner.test.js runs them that way)</td></tr>
+<tr><td><code>agents/test/webhook.test.js</code></td><td>72</td><td>An app&#x27;s webhook: started by a caller that is not signed in, with the token in its address and nothing else</td></tr>
+<tr><td><code>agents/test/workflow-drafts.test.js</code></td><td>197</td><td>Tests: workflow drafts</td></tr>
+<tr><td><code>agents/test/workspace-manager.test.js</code></td><td>378</td><td>`ps -e -o pid=,ppid=,stat=,args=` of a workspace where a terminal is open and nothing runs in it</td></tr>
+<tr><td><code>agents/test/workspace-routes.test.js</code></td><td>95</td><td>With workspaces on: whose workspace the files, uploads and set-up routes reach</td></tr>
+<tr><td><code>agents/test/workspace.test.js</code></td><td>175</td><td>Tests: workspace</td></tr>
+<tr><td><code>agents/test/worktrees.test.js</code></td><td>179</td><td>Removing a worktree deletes files, so what matters is every case where it must not</td></tr>
+</table></div></details>
+<details><summary>Tests: web app, browser and whole system (99)</summary><div class="scroll"><table>
+<tr><td><code>test/admin-e2e.mjs</code></td><td>172</td><td>The Admin area at both sizes: alone there is none, with a second person it holds what runs Homebot</td></tr>
+<tr><td><code>test/admin.test.js</code></td><td>56</td><td>Tests: admin</td></tr>
+<tr><td><code>test/agent-tests.sh</code></td><td>28</td><td>The agent tests with a throwaway database of their own, never the live one: they make roles, which belong to the whole server</td></tr>
+<tr><td><code>test/agent-tests.test.js</code></td><td>24</td><td>Agent-tests.sh with a stand-in Docker and test run: the database is removed however the run ends</td></tr>
+<tr><td><code>test/agents-notify.test.js</code></td><td>66</td><td>Tests: agents notify</td></tr>
+<tr><td><code>test/agents.test.js</code></td><td>37</td><td>Tests: agents</td></tr>
+<tr><td><code>test/all.sh</code></td><td>39</td><td>Every check there is, from a clean stage, then the stage is taken down</td></tr>
+<tr><td><code>test/android-bridge.test.js</code></td><td>31</td><td>Android/app/src/main/assets/bridge.js: what the Android app runs before Homebot&#x27;s scripts</td></tr>
+<tr><td><code>test/app-box-real.mjs</code></td><td>386</td><td>The app platform against real Docker: create, update, restart, delete, the limits, the fence, and flows</td></tr>
+<tr><td><code>test/app-e2e.mjs</code></td><td>236</td><td>The web side of the Android app, against the staging stack: a stand-in for the native bridge</td></tr>
+<tr><td><code>test/app-state.test.js</code></td><td>34</td><td>Tests: app state</td></tr>
+<tr><td><code>test/app.test.js</code></td><td>17</td><td>Tests: app</td></tr>
+<tr><td><code>test/apps-e2e.mjs</code></td><td>303</td><td>The Apps screen against the staging stack (stand-in app platform: no docker or Prefect needed for the apps)</td></tr>
+<tr><td><code>test/bench-report.test.js</code></td><td>21</td><td>Tests: bench report</td></tr>
+<tr><td><code>test/bench.sh</code></td><td>50</td><td>The benchmark: a second Homebot in Docker with made-up data and stand-in agents, loaded through its own Caddy, then removed</td></tr>
+<tr><td><code>test/bench/Dockerfile</code></td><td>14</td><td>The image of the benchmark copy&#x27;s agent service, terminal server, seeding and load: their packages only</td></tr>
+<tr><td><code>test/bench/Dockerfile.dockerignore</code></td><td>5</td><td>Tests: Dockerfile</td></tr>
+<tr><td><code>test/bench/compose.yml</code></td><td>113</td><td>A second, complete Homebot for test/bench.sh: its own containers, volumes and network namespace, no port on this machine and no way out of it, stand-in agents (no model, no cost), and hard limits that leave the live one room</td></tr>
+<tr><td><code>test/bench/load.mjs</code></td><td>204</td><td>The load on the benchmark copy, sent through its Caddy as browsers send it</td></tr>
+<tr><td><code>test/bench/memory.mjs</code></td><td>62</td><td>What a real idle agent process and a workspace take in memory, and how long a workspace takes to make and to wake</td></tr>
+<tr><td><code>test/bench/probe.mjs</code></td><td>19</td><td>What the permission and ownership check of one request costs on the seeded database (the design note: p95 ≤ 20 ms)</td></tr>
+<tr><td><code>test/bench/report.mjs</code></td><td>61</td><td>A run&#x27;s numbers beside the design note&#x27;s targets, as Markdown</td></tr>
+<tr><td><code>test/bench/seed.mjs</code></td><td>92</td><td>Made-up data for the benchmark copy, written straight to its database and disk before its agent service starts</td></tr>
+<tr><td><code>test/board-e2e.mjs</code></td><td>1,167</td><td>The board and the memory editor on the staging stack (test/stage.sh up): plan tickets, start one, answer its questions, get its pull request, reach its chats from it and nowhere else, and edit a project&#x27;s rules</td></tr>
+<tr><td><code>test/boundaries-e2e.mjs</code></td><td>77</td><td>The boundaries as they are from outside: through the stage&#x27;s Caddy, which is what keeps a browser from naming itself</td></tr>
+<tr><td><code>test/broken-e2e.mjs</code></td><td>206</td><td>A broken screen takes only itself down, and the tab title says which page is on show</td></tr>
+<tr><td><code>test/canvas-e2e.mjs</code></td><td>173</td><td>The canvas of an app against a fresh staging stack (stand-in app platform, made-up apps): test/stage.sh up, then CHROME_PATH=… node test/canvas-e2e.mjs</td></tr>
+<tr><td><code>test/canvas.test.js</code></td><td>115</td><td>No card or its name may touch another: each takes a whole cell</td></tr>
+<tr><td><code>test/chat-e2e.mjs</code></td><td>619</td><td>Browser checks of the chats against the staging stack (test/stage.sh up), with stand-in agents</td></tr>
+<tr><td><code>test/chat.test.js</code></td><td>115</td><td>Tests: chat</td></tr>
+<tr><td><code>test/commands.test.js</code></td><td>114</td><td>Tests: commands</td></tr>
+<tr><td><code>test/company-e2e.mjs</code></td><td>329</td><td>A company on one Homebot, from its first account to somebody leaving, through the stage&#x27;s Caddy in a real browser: the real agent service, real workspaces and app containers, the real Claude Code, asked by a stand-in model that…</td></tr>
+<tr><td><code>test/connectors.test.js</code></td><td>18</td><td>Tests: connectors</td></tr>
+<tr><td><code>test/costs-e2e.mjs</code></td><td>128</td><td>The cost screens show what the table holds, at desktop and phone size</td></tr>
+<tr><td><code>test/costs.test.js</code></td><td>10</td><td>Tests: costs</td></tr>
+<tr><td><code>test/daily.test.js</code></td><td>32</td><td>Tests: daily</td></tr>
+<tr><td><code>test/device.test.js</code></td><td>10</td><td>Tests: device</td></tr>
+<tr><td><code>test/diagram.test.js</code></td><td>23</td><td>A stand-in for a parsed document: enough of the DOM for the check</td></tr>
+<tr><td><code>test/drafts.test.js</code></td><td>32</td><td>Tests: drafts</td></tr>
+<tr><td><code>test/e2e.mjs</code></td><td>444</td><td>Browser checks against the staging stack (test/stage.sh up)</td></tr>
+<tr><td><code>test/escapes.mjs</code></td><td>43</td><td>What someone with a terminal, or an agent in Auto mode, in one workspace would try against everything else</td></tr>
+<tr><td><code>test/exact-input.test.js</code></td><td>77</td><td>What is typed, pasted, restored or sent is what the screen showed</td></tr>
+<tr><td><code>test/gate-e2e.mjs</code></td><td>233</td><td>Apps at their own addresses, in a real browser through the stage&#x27;s Caddy, with real containers</td></tr>
+<tr><td><code>test/graph-e2e.mjs</code></td><td>167</td><td>The live graph on the staging stack (test/stage.sh up): wheel, drag, height, full view and readable text on a desktop; a finger that scrolls the page until you zoom in on a phone</td></tr>
+<tr><td><code>test/guard.test.js</code></td><td>34</td><td>Tests: guard</td></tr>
+<tr><td><code>test/home-e2e.mjs</code></td><td>470</td><td>Home, the new chat screen, the git details above the message box, and /plugin and /mcp</td></tr>
+<tr><td><code>test/html-e2e.mjs</code></td><td>64</td><td>HTML files against the staging stack (test/stage.sh up): they render, and stay walled off from Homebot</td></tr>
+<tr><td><code>test/keep-e2e.mjs</code></td><td>153</td><td>Keeping your place, against the staging stack (test/stage.sh up): the Board, a folder and a side list come back where they were after a ticket, after going elsewhere and after a reload</td></tr>
+<tr><td><code>test/keep.test.js</code></td><td>58</td><td>Enough of a scrolling element: it stops at its end, as a browser&#x27;s does</td></tr>
+<tr><td><code>test/keys.test.js</code></td><td>17</td><td>Tests: keys</td></tr>
+<tr><td><code>test/leave-e2e.mjs</code></td><td>172</td><td>Unsaved text and the deletes ask in Homebot&#x27;s own dialog, on a computer and a phone, against the staging stack (test/stage.sh up) with stand-in agents</td></tr>
+<tr><td><code>test/links.test.js</code></td><td>33</td><td>Tests: links</td></tr>
+<tr><td><code>test/live.test.js</code></td><td>80</td><td>Tests: live</td></tr>
+<tr><td><code>test/look-e2e.mjs</code></td><td>125</td><td>The Graphite look on both sizes: chosen in Settings, kept over a reload, and back to today&#x27;s colours</td></tr>
+<tr><td><code>test/look-shots.mjs</code></td><td>70</td><td>Pictures of the finished app on the stage, to set beside those from before the epic (#153)</td></tr>
+<tr><td><code>test/look.test.js</code></td><td>48</td><td>The Graphite look&#x27;s text and control edges against WCAG AA. LOOK_TABLE=1 prints every ratio</td></tr>
+<tr><td><code>test/manager.mjs</code></td><td>16</td><td>A workspace manager of a test&#x27;s own, inside it, so the app containers are asked for the way Homebot asks, with the test&#x27;s limits and ask endpoint</td></tr>
+<tr><td><code>test/mcp-login.test.js</code></td><td>56</td><td>The script against a made-up server, with its own home folder</td></tr>
+<tr><td><code>test/motion-e2e.mjs</code></td><td>207</td><td>Motion, on both sizes: every move between pages fades the same way, one fade at a time; nothing runs when the device asks for reduced motion; a header stays put while its page loads; and a busy button keeps its width</td></tr>
+<tr><td><code>test/move-apps-real.mjs</code></td><td>154</td><td>Moving an old app, against real Docker and a throwaway Prefect of its own</td></tr>
+<tr><td><code>test/move-e2e.mjs</code></td><td>232</td><td>`agents/upgrade.js move` rehearsed for real: the agent service as a systemd unit of its own, the move as its own systemd job, real workspaces, a stand-in model and Prefect</td></tr>
+<tr><td><code>test/nav-e2e.mjs</code></td><td>354</td><td>Every way from one screen to another against the staging stack (test/stage.sh up): each must lead back</td></tr>
+<tr><td><code>test/new-app-e2e.mjs</code></td><td>102</td><td>From an empty Apps screen, through New app with the stand-in agent, to the opened app, at both sizes</td></tr>
+<tr><td><code>test/opencode-e2e.mjs</code></td><td>394</td><td>The real OpenCode on an empty server, from the browser only: a real agent service with an empty HOME takes the place of the stand-ins behind the staging stack (test/stage.sh up), with a pretend model API and a pretend Prefect</td></tr>
+<tr><td><code>test/opencode-editor-e2e.mjs</code></td><td>128</td><td>The full config editor on a computer and a phone, against the staging stack (test/stage.sh up) with stand-in agents</td></tr>
+<tr><td><code>test/opencode-screens-e2e.mjs</code></td><td>144</td><td>OpenCode wherever an agent is chosen, on a computer and a phone, against the staging stack (test/stage.sh up) with stand-in agents</td></tr>
+<tr><td><code>test/overview.test.js</code></td><td>48</td><td>Tests: overview</td></tr>
+<tr><td><code>test/page.test.js</code></td><td>62</td><td>Tests: page</td></tr>
+<tr><td><code>test/panel-e2e.mjs</code></td><td>129</td><td>The panel beside the canvas against a fresh staging stack (stand-in app platform, made-up apps): test/stage.sh up, then CHROME_PATH=… node test/panel-e2e.mjs</td></tr>
+<tr><td><code>test/perf.mjs</code></td><td>74</td><td>Performance budgets against the staging stack (test/stage.sh up): a long chat, CPU slowed 4x to stand in for a phone</td></tr>
+<tr><td><code>test/phone-e2e.mjs</code></td><td>626</td><td>The phone layout at 390x844 against the staging stack (test/stage.sh up): five tabs, swipes, pushed screens and Back</td></tr>
+<tr><td><code>test/pipeline.test.js</code></td><td>30</td><td>Tests: pipeline</td></tr>
+<tr><td><code>test/places-e2e.mjs</code></td><td>309</td><td>Where you are, with all of it joined (test/stage.sh up): every rail button and phone tab keeps the list, the marked button, the page, the title and the address together through Back, Forward, reload and a pasted link</td></tr>
+<tr><td><code>test/projects.test.js</code></td><td>71</td><td>Tests: projects</td></tr>
+<tr><td><code>test/quick-e2e.mjs</code></td><td>107</td><td>Quick commands on both sizes: saved on the desktop, one tap on the phone, typed and not run</td></tr>
+<tr><td><code>test/said.test.js</code></td><td>13</td><td>Tests: said</td></tr>
+<tr><td><code>test/same.test.js</code></td><td>10</td><td>Tests: same</td></tr>
+<tr><td><code>test/section.test.js</code></td><td>91</td><td>Tests: section</td></tr>
+<tr><td><code>test/seen.test.js</code></td><td>47</td><td>Tests: seen</td></tr>
+<tr><td><code>test/session.test.js</code></td><td>32</td><td>Tests: session</td></tr>
+<tr><td><code>test/setup.test.js</code></td><td>163</td><td>Tests: setup</td></tr>
+<tr><td><code>test/shots.mjs</code></td><td>67</td><td>Screenshots of the main screens on the staging stack (test/stage.sh up): desktop 1440x900 and phone 390x844, light and dark. node test/shots.mjs &lt;output-dir&gt; e.g. docs/screenshots/redesign/before (#24 reruns it for &quot;after&quot;) Files…</td></tr>
+<tr><td><code>test/space.test.js</code></td><td>13</td><td>Tests: space</td></tr>
+<tr><td><code>test/stage.sh</code></td><td>200</td><td>A throwaway copy of the whole stack on https://localhost:18444: its own docs folder and its own tmux socket</td></tr>
+<tr><td><code>test/stand-ins.mjs</code></td><td>82</td><td>Stand-ins for the tests that run the real agent service: a model that does what each message says, and Prefect</td></tr>
+<tr><td><code>test/tabs.test.js</code></td><td>44</td><td>Tests: tabs</td></tr>
+<tr><td><code>test/terminal-api.test.js</code></td><td>20</td><td>Tests: terminal api</td></tr>
+<tr><td><code>test/tmp-dir.js</code></td><td>11</td><td>Preloaded by `npm test` (root and agents/): each test process, and whatever it starts, works in a temporary folder of its own that goes when it ends</td></tr>
+<tr><td><code>test/tmp-dir.test.js</code></td><td>24</td><td>What a test makes: a folder in this process, and one in a program it starts</td></tr>
+<tr><td><code>test/together-e2e.mjs</code></td><td>196</td><td>The paths that cross features, on both sizes (needs test/stage.sh up): the Graphite look chosen, a finished ticket opened from the list, its Changes commented and sent back, then its worktree removed</td></tr>
+<tr><td><code>test/transcript.test.js</code></td><td>86</td><td>Tests: transcript</td></tr>
+<tr><td><code>test/ui-elements-e2e.mjs</code></td><td>235</td><td>The UI elements the model fills in (show_* tools), against the staging stack (test/stage.sh up), with stand-in agents</td></tr>
+<tr><td><code>test/unsaved.test.js</code></td><td>28</td><td>Tests: unsaved</td></tr>
+<tr><td><code>test/upgrade-e2e.mjs</code></td><td>172</td><td>A one-person Homebot made by the code of an earlier commit (UPGRADE_FROM; the default is the last commit before accounts), filled, upgraded to this code, compared, taken back with agents/move-back.js and compared again</td></tr>
+<tr><td><code>test/usage.test.js</code></td><td>11</td><td>Tests: usage</td></tr>
+<tr><td><code>test/whole-real.mjs</code></td><td>283</td><td>The whole thing once, with real containers, through the stage&#x27;s Caddy, in a real browser: made from a chat (by the stand-in agent, so no model), approved, opened by name and by port, updated, gone back, asleep, woken, started by…</td></tr>
+<tr><td><code>test/workbench-e2e.mjs</code></td><td>332</td><td>The workbench against the staging stack (test/stage.sh up): tabs in both groups, the status bar and the palette&#x27;s commands</td></tr>
+<tr><td><code>test/workspace-agents-real.mjs</code></td><td>180</td><td>The three agents inside real workspaces, through a real manager: the real Claude Code, Codex and OpenCode, asked by a stand-in model on this machine, with a shared key that never goes in</td></tr>
+<tr><td><code>test/workspace-real.mjs</code></td><td>304</td><td>Workspaces against real Docker, asked for through a real manager on its socket</td></tr>
+</table></div></details>
+<details><summary>Tests: apps runtime and tmuxlab (14)</summary><div class="scroll"><table>
+<tr><td><code>apps-runtime/python/test_flows.py</code></td><td>579</td><td>Runs inside the app image (apps-runtime/test.sh): real app processes, each with a real Prefect server and runner</td></tr>
+<tr><td><code>apps-runtime/python/test_homebot.py</code></td><td>244</td><td>Runs inside the app image (apps-runtime/test.sh), where FastAPI is</td></tr>
+<tr><td><code>apps-runtime/test.sh</code></td><td>45</td><td>Builds the app image, runs the runners&#x27; tests in it, then both sample apps the way Homebot will run one</td></tr>
+<tr><td><code>apps-runtime/test/graph.test.mjs</code></td><td>228</td><td>The graph the canvas shows, read from Python and Node.js code (graph.py, graph.js)</td></tr>
+<tr><td><code>apps-runtime/test/shared.test.mjs</code></td><td>583</td><td>The same checks against a Python and a Node.js backend</td></tr>
+<tr><td><code>tmuxlab/test/agents.test.js</code></td><td>159</td><td>Agent history, dev server ports and alert links, against a real server with a throwaway HOME</td></tr>
+<tr><td><code>tmuxlab/test/api.test.js</code></td><td>140</td><td>End-to-end: real server, real tmux on a private socket (never touches your sessions)</td></tr>
+<tr><td><code>tmuxlab/test/build-apk.test.js</code></td><td>40</td><td>The real script in a scratch copy; docker, npx, node and the container&#x27;s tools are stand-ins</td></tr>
+<tr><td><code>tmuxlab/test/client.test.js</code></td><td>172</td><td>Web client: replies, addresses, terminal connection, pasted and typed text, links</td></tr>
+<tr><td><code>tmuxlab/test/features.test.js</code></td><td>230</td><td>End-to-end for panes, views, prompts, stacks, git, uploads, stats, schedules</td></tr>
+<tr><td><code>tmuxlab/test/hardening.test.js</code></td><td>312</td><td>The server must stay up, keep removed keys out, and treat names, config and pane output as plain data</td></tr>
+<tr><td><code>tmuxlab/test/permissions.test.js</code></td><td>60</td><td>Every API route names who may use it, and the server holds a view link to that. public: before sign-in; watch: a view link too; full: a device or the server token</td></tr>
+<tr><td><code>tmuxlab/test/repo.test.js</code></td><td>77</td><td>Tests: repo</td></tr>
+<tr><td><code>tmuxlab/test/unit.test.js</code></td><td>78</td><td>Tests: unit</td></tr>
+</table></div></details>
+</section>
+</main>
+<script>
+// Diagrams are data: groups [x,y,w,h,label]; nodes id:[x,y,w,h,kind,title,lines]; edges [from,to,label,options].
+// An edge end is "id side at": side l r t b, at a fraction along it or an absolute coordinate (over 1). m: where the middle leg runs.
+const D = {
+map: { w:1200, h:1030, groups:[[0,0,900,104,'On people’s devices and elsewhere'],[0,132,900,892,'Your server'],[960,0,240,1024,'Outside services'],[16,724,420,276,'Workspace containers (one a person or team project)'],[464,724,420,276,'App containers (one an app)']],
+nodes:{
+browser:[16,34,280,56,'client','Browser',['Desktop workbench or phone layout']],
+droid:[310,34,280,56,'client','Android app',['WebView, own Tailscale connection']],
+hook:[604,34,280,56,'client','Webhook callers',['POST /hooks/<app>/<token>']],
+caddy:[16,164,868,62,'web','Caddy (ignis-caddy)',['HTTPS, one address for Homebot and one for each app. Asks the agent service who is asking.']],
+reader:[16,304,190,96,'web','Web app',['homebot-reader','Next.js page only','port 13000']],
+agents:[250,304,400,190,'svc','Agent service (homebot-agents)',['Accounts, roles, audit, budgets','Chat hub: Claude Code, Codex, OpenCode','Board, pipelines, schedules, app control','File library, terminal proxy, app gate','Secrets, notices, health, metrics','Node.js, port 7690; ask endpoint 7692']],
+prefect:[700,304,184,76,'svc','Prefect server',['Order, retries, history','port 4200, SQLite']],
+worker:[700,424,184,76,'svc','Prefect worker',['Runs the task flow','and apps not moved yet']],
+tmux:[16,440,190,76,'svc','tmuxlab',['Host terminals (tmux)','port 7681']],
+pg:[250,564,170,84,'data','Postgres 17',['42 tables, row-level','security, port 15433']],
+files:[436,564,150,84,'data','Files on disk',['~/.config/homebot','app folders, backups']],
+mgr:[700,564,184,84,'svc','Workspace manager',['Controls containers','manager.sock']],
+runner:[32,754,388,56,'box','runner.js',['Commands, git and files, for the agent service only']],
+cli:[32,826,186,66,'box','Agents',['claude, codex,','opencode']],
+wterm:[234,826,186,66,'box','tmuxlab and tmux',['This workspace’s','terminals']],
+home:[32,908,388,74,'data','Home volume',['Projects, sign-ins, transcripts, uploads','Survives sleep and restarts']],
+page:[480,754,186,66,'box','Page and backend',['FastAPI or Node.js','port 8000']],
+flows:[682,754,186,66,'box','Flows',['Own Prefect, schedules','port 8001']],
+fence:[480,836,388,56,'box','fence.sh',['No home network, no Homebot, no root']],
+adata:[480,908,388,74,'data','Mounted folders',['/app code (read only), /data its own data','/homebot settings and secrets (read only)']],
+anthropic:[976,34,208,72,'ext','Anthropic',['Claude models']],
+openai:[976,126,208,72,'ext','OpenAI',['Codex and OpenAI models']],
+other:[976,218,208,72,'ext','Other model providers',['Through OpenCode: your','key, gateway or local model']],
+github:[976,310,208,72,'ext','GitHub',['Push, pull requests, merges']],
+ntfy:[976,402,208,72,'ext','ntfy',['Phone messages and alerts']],
+smtp:[976,494,208,72,'ext','SMTP server',['Invitations and resets']],
+mcp:[976,586,208,72,'ext','MCP servers',['Tools people connect']],
+otlp:[976,678,208,72,'ext','OTLP collector',['Traces and metrics; optional']],
+web:[976,770,208,72,'ext','Public internet',['Packages, sites, APIs that','agents and apps use']],
+tail:[976,900,208,72,'ext','Tailscale',['Private network for','reaching home from away']]},
+edges:[['browser b .5','caddy t 156','HTTPS'],['droid b .5','caddy t 450','HTTPS, or by Tailscale',{also:['tail']}],['hook b .5','caddy t 744','HTTPS'],
+['caddy b 111','reader t .5','pages'],['caddy b 450','agents t .5','who is this? chats, files, terminals'],['caddy b 675','page t 580','app pages',{m:690,at:[675,261]}],['caddy b 800','prefect t 800','admins'],
+['agents l 478','tmux r 478',''],['agents r 332','prefect l 332','start'],['worker l 456','agents r 456','steps'],
+['agents b 335','pg t .5',''],['agents b 511','files t .5',''],['agents b 640','mgr l 606','',{}],['flows t 775','agents b 606','runs, notices',{m:706,at:[725,706]}],
+['mgr b 850','flows t 850','',{also:['page','fence']}],['mgr b 720','runner t 226','docker exec',{m:672,also:['cli','wterm']}],['agents r 402','github l 402 @960','models, mail, alerts',{also:['anthropic','openai','other','ntfy','smtp','otlp','mcp']}],
+['cli b 60 @1000','web l 1012 @960','agents and commands go out through the fence',{down:1012,also:['anthropic','openai','other','github','mcp']}],['fence r 864 @884','web l 864 @960','']]},
+
+web: { w:1200, h:600, groups:[[0,0,1200,400,'In the browser']],
+nodes:{
+shell:[16,34,1168,60,'web','shell.js',['The frame: address, open tabs, side bar, search, status bar. Holds the route and says what each pane shows.']],
+desk:[16,124,280,116,'web','Desktop frame',['side-bar, tab-strip, status-bar','session-panel, keep, nav','Rail, side list, two tab groups']],
+phone:[16,256,280,128,'web','Phone frame (under 1000 px)',['phone-shell, pager, stack','overview, projects, settings tabs','usage bar and sheet','Five tabs, pushed screens']],
+chat:[312,124,280,116,'web','Chat',['chat, composer, chat-controls','steps, review, git-bar, merge-pr','elements/ draws the agents’ tables,','charts, forms and questions']],
+files:[312,256,280,128,'web','Files and terminals',['files, file-drawer: Markdown, code,','Mermaid, PDF, media','terminal-pane, key-bar: xterm.js','quick-commands']],
+board:[608,124,280,116,'web','Board and pipelines',['tasks, workflow-editor, live-view','pipelines, pipeline-run','graph: zoom and full view']],
+apps:[608,256,280,128,'web','Apps',['apps-home, apps-screens','app-canvas, app-panel, app-forms','app-versions, prefect-views']],
+set:[904,124,280,116,'web','Settings and Admin',['people, teams, organisation, audit','costs, workspaces, status, data','account, two-step, secrets']],
+conn:[904,256,280,128,'web','Connectors and agents’ setup',['connectors: MCP, skills, plugins','providers, opencode-*','memory, shared-defaults','agent-accounts']],
+lib:[16,430,576,72,'web','lib/',['chat.js (requests and the live stream), terminal/ (xterm, touch, keys), tabs, section,','drafts, notify, canvas, live, pipeline: plain functions with their own tests']],
+ui:[608,430,576,72,'web','components/ui/',['shadcn components on Base UI, styled with Tailwind 4 and the colour tokens in','app/globals.css. Themes follow VS Code; other looks can be chosen.']],
+svc:[16,532,1168,56,'svc','Agent service, through Caddy',['/agents/api/* for data and changes, server-sent events for live chats, /api/files… for the library, /tmux/ws for terminals']]},
+edges:[['shell b 156','desk t .5','',{also:['phone']}],['shell b 452','chat t .5','',{also:['files']}],['shell b 748','board t .5','',{also:['apps']}],['shell b 1044','set t .5','',{also:['conn']}],['files b 452','lib t 452',''],['apps b 748','ui t 748',''],['lib b .5','svc t 304','fetch, SSE, WebSocket']]},
+
+service: { w:1200, h:1050, groups:[[0,104,1200,214,'Who, what and how much'],[0,346,1200,214,'Agents and where they run'],[0,588,1200,214,'What people build with them'],[0,830,1200,214,'Keeping it']],
+nodes:{
+server:[0,0,1200,76,'svc','server.js',['HTTP routes, sign-in answers, streams, start-up and shutdown. Joins every module below.','gate.js answers for app addresses; terminal-proxy.js for terminals; ask.js for Prefect and apps']],
+id:[16,136,280,166,'svc','Identity and access',['auth: accounts, sessions, sign-in','totp: two-step codes','teams, permissions: roles','access, app-owners: whose is it','removal: ends a person’s access','mail: invitations and resets']],
+aud:[312,136,280,166,'svc','Secrets and audit',['secrets: encrypted store','app-secrets, secrets-file: app copies','secret-places: who sees which','hide: removes values from text','audit, audit-log: hash-chained log','audit-check: finds changed rows']],
+money:[608,136,280,166,'svc','Costs and limits',['spend: tokens of each turn','prices: list prices','budgets: refuse or stop work','usage-report, usage-history','queue: fair turns, rate limits']],
+care:[904,136,280,166,'svc','Shared rules and data care',['defaults: rules and MCP for all','space-rules: workspace limits','data-export: archives','data-delete, forget: removal','archive: a workspace’s files']],
+hub:[16,378,280,166,'svc','Chat hub',['hub: live chats, approvals, queue','workspace: projects, open chats,','schedules, automatic resume','store: copy and search','notices, notify: news and ntfy','helpers, ready: small questions']],
+prov:[312,378,280,166,'svc','Agent providers',['claude, history-worker','codex','opencode, opencode-server','opencode-config, -settings,','-providers, -signin, -trust','ui-tools, homebot-tools, terminal-mcp']],
+place:[608,378,280,166,'svc','Places',['places: this server or a workspace','space-agents: agents in workspaces','agent-accounts: whose key pays','pipe, runner: the connection','manager-client: asks the manager','host-workspace: which mode']],
+fold:[904,378,280,166,'svc','Files and git',['library, page: safe previews','folder, build: uploads, builds','git, worktrees, setup','branch-check: secrets and tests','config, memory: agents’ set-up','safe-fs: follows no links']],
+board:[16,620,280,166,'svc','Board',['tasks: tickets and workflow runs','task-flow.py: the Prefect flow','workflow-drafts: editor and chat','ticket-drafts: “Talk it through”']],
+pipe:[312,620,280,166,'svc','Pipelines',['pipelines: checks, OK, deploy','pipeline-run: one command, detached','pipeline-git: clean checkouts']],
+appb:[608,620,280,166,'svc','Apps',['app-api: one view of all apps','app-box: build, version, wake, sleep','app-runs: run records','apps: old ones on shared Prefect','move-apps: old to new']],
+mgr:[904,620,280,166,'svc','Workspace manager',['A process of its own','workspace-manager: the socket','workspaces: container, network,','volume, sleep, disk checks','app-ops: fixed Docker operations']],
+db:[16,862,280,166,'data','Database',['db: connection and migrations','owned: queries as one person','tables: memory to rows','mover: old JSON files to tables','migrations/: 27 steps']],
+watch:[312,862,280,166,'svc','Watching',['health: checks and alerts','metrics: Prometheus and OTLP','lib/trace: spans, request ids']],
+ops:[608,862,280,166,'svc','Commands run by hand or timer',['backup, rotate-key','update, upgrade, move-back','admin-password']],
+fake:[904,862,280,166,'svc','Stand-ins',['fake: pretend agents','fake-apps: pretend platform','For tests, demos and the stage']]},
+edges:[['server b 156','id t .5','',{also:['hub','fold','board','pipe','appb','db','watch','fake']}],['server b 452','aud t .5',''],['server b 748','money t .5',''],['server b 1044','care t .5',''],['hub r .5','prov l .5',''],['prov r .5','place l .5',''],['board t .5','hub b .5',''],['board r .5','pipe l .5',''],['pipe t 560','place b 640',''],['appb r .5','mgr l .5',''],['place b 830','mgr t 1000','',{}],['hub l .5','db l .5','',{m:8}]]},
+
+space: { w:1200, h:600, groups:[[0,0,330,600,'Agent service'],[620,0,580,600,'Workspace container (gVisor, read-only system, user 1000)']],
+nodes:{
+places:[16,40,298,84,'svc','places.js',['Commands, git, files, pipelines','as plain functions']],
+sagents:[16,160,298,84,'svc','space-agents.js + pipe.js',['An agent’s process, as if it','were local']],
+back:[16,396,298,130,'svc','createBack (agent-accounts.js)',['The two things a workspace may ask:','1. Homebot’s tools, with a chat key','2. A model, with a stand-in token;','the real key is added here']],
+tp:[16,276,298,84,'svc','terminal-proxy.js',['Who may open which terminal']],
+mgr:[376,130,190,130,'svc','Workspace manager',['Wakes it if asleep,','then docker exec','runner.js bridge']],
+models:[376,464,190,72,'ext','Model provider',['Anthropic, OpenAI']],
+fence:[636,40,548,76,'box','fence.sh, the entrypoint',['Closes private, Tailscale and server addresses, and all IPv6. Opens DNS.','Then gives up root for good and starts the runner.']],
+runner:[636,150,548,84,'box','runner.js serve',['Listens on /tmp/homebot-runner.sock. Both sides prove the workspace key.','One line of JSON a message, with size limits.']],
+cli:[636,280,264,104,'box','Agent processes',['claude, codex app-server,','opencode serve','at versions the image pins']],
+cmd:[920,280,264,104,'box','Commands',['Shell, git, gh, builds, tests,','pipeline steps, file reads']],
+term:[920,424,264,72,'box','tmuxlab',['Started by the runner when a','terminal is first asked for']],
+tools:[636,424,264,72,'box','terminal-mcp or plugin',['Homebot’s tools for the agent']],
+home:[636,524,548,60,'data','Home volume',['/home/homebot: projects, agent sign-ins and transcripts, homebot-uploads']]},
+edges:[['places r .5','mgr t .5',''],['sagents r .5','mgr l 202',''],['mgr r 192','runner l 192','stream'],['runner b 768','cli t .5',''],['runner b 1052','cmd t .5',''],['cli b .5','tools t .5',''],['back r 500','models l 500','',{}],['tp r .5','mgr b .5','',{}],['runner l 220','back r 420','what the agent asks',{m:595,d:1}],['fence b .5','runner t .5','']]},
+
+apps: { w:1200, h:660, groups:[[0,0,1200,190,'Making a version'],[0,220,1200,440,'Running it']],
+nodes:{
+agent:[16,40,190,124,'svc','Agent in a chat',['app_test with the files:','app.json, main.py or','server.js, ui/']],
+inst:[246,40,200,124,'box','Install container',['pip or npm into the','version’s own folder;','no access to data']],
+test:[486,40,200,124,'box','Test container',['Own network, no devices.','Tries the calls, reads the','code into the graph']],
+ok:[726,40,200,124,'client','You approve',['A card says what it does,','when it runs, and what','it may reach']],
+ver:[966,40,218,124,'data','versions/<n>',['Code and packages, kept','read only. Data is copied','before an update']],
+visit:[16,254,190,84,'client','A visitor',['The app’s own address']],
+gate:[246,254,200,84,'svc','Caddy + gate.js',['May this person open it?','Wakes a sleeping app']],
+hook:[246,374,200,84,'svc','Webhook or Run',['server.js, app-box.js']],
+sched:[246,494,200,84,'svc','Sleep and wake',['Stops after 30 idle minutes;','wakes for the next run']],
+page:[486,254,300,84,'box','runner.py or runner.js, port 8000',['The page in ui/ and the routes in','main.py (FastAPI) or server.js']],
+flows:[486,374,300,84,'box','homebot_flows.py, port 8001',['The app’s own Prefect: schedules,','retries and @flow runs']],
+sdk:[486,494,300,140,'box','homebot library in the app',['step, secret, data_dir, notify, ask,','start, run_state','','record.py / record.js: each run, reported','whole after every change']],
+ask:[836,374,348,84,'svc','ask.js, port 7692',['Each app’s key opens only its own','/notify, /ask and /record']],
+runs:[836,494,166,84,'data','runs/',['One file for each run,','read by the canvas']],
+out:[1018,494,166,84,'svc','helpers, notices',['A model’s answer,','a notice to you']],
+data:[836,254,348,84,'data','data/ and secrets',['The app’s files or SQLite; secrets as a','mounted file, never in its environment']]},
+edges:[['agent r .5','inst l .5',''],['inst r .5','test l .5',''],['test r .5','ok l .5',''],['ok r .5','ver l .5',''],['ver b 1075','page t 636','starts as next, then replaces the old one',{m:205}],['visit r .5','gate l .5',''],['gate r .5','page l .5',''],['hook r .5','flows l .5',''],['sched r 520','flows l 440','',{m:466}],['page r .5','data l .5',''],['flows b .5','sdk t .5',''],['sdk r 600','ask l .5','',{m:811}],['ask b 919','runs t .5',''],['ask b 1101','out t .5','']]},
+
+board: { w:1200, h:580, groups:[[0,0,1200,116,'Prefect: homebot-task flow'],[0,146,1200,226,'A ticket’s run, in its own git worktree'],[0,402,1200,178,'The project’s pipeline, after the merge']],
+nodes:{
+flow:[16,34,1168,64,'svc','task-flow.py',['Asks /task/order for the steps, then /task/start and /task/status for each until it is done. The same flow walks a pipeline’s two halves.']],
+you:[16,196,150,110,'client','You',['Add a ticket and','press Start; answer','the plan’s questions']],
+plan:[206,196,170,110,'svc','Plan (Opus)',['Reads the code, asks','once, splits the work','into inner tickets']],
+impl:[406,196,190,110,'svc','Implement (Sonnet)',['One fresh chat and','worktree an inner','ticket, in parallel']],
+rev:[626,196,170,110,'svc','Review (Haiku)',['Reads the whole branch','and changes nothing;','up to 3 rounds']],
+chk:[836,196,150,110,'svc','branch-check.js',['Runs the project’s','tests; looks for','secrets in commits']],
+pub:[1026,196,158,110,'svc','Publish (Haiku)',['Pushes the branch,','opens the pull','request']],
+merge:[1026,446,158,110,'client','Merge',['From Homebot or','on GitHub']],
+co:[816,446,170,110,'svc','Clean checkout',['Merged main, in a','folder of its own']],
+test:[606,446,170,110,'svc','Build and test',['Your check commands,','each with its log']],
+ok:[396,446,170,110,'client','Your OK',['Now, or when no chat','is working']],
+dep:[186,446,170,110,'svc','Deploy',['Your deploy commands,','at the tested commit']],
+done:[16,446,130,110,'data','Done',['Notice to you;','last 30 runs kept']]},
+edges:[['flow b 291','plan t .5','starts and waits'],['flow b 501','impl t .5',''],['flow b 711','rev t .5',''],['flow b 1105','pub t .5',''],['you r .5','plan l .5',''],['plan r .5','impl l .5',''],['impl r .5','rev l .5',''],['rev r .5','chk l .5',''],['chk r .5','pub l .5',''],['chk b .5','impl b 470','findings go back',{m:340}],['rev b 680','impl b 530','',{m:324}],['pub b .5','merge t .5',''],['merge l .5','co r .5',''],['co l .5','test r .5',''],['test l .5','ok r .5',''],['ok l .5','dep r .5',''],['dep l .5','done r .5','']]}
+};
+const S = {
+turn:{ actors:[['Browser','client'],['Agent service','svc'],['Workspace manager','svc'],['Runner','box'],['Agent process','box'],['Model provider','ext']],
+msgs:[[0,1,'Open the chat’s event stream (SSE)'],[0,1,'Send the message'],[1,1,'Role and owner; queue; budget holds an estimate'],[1,1,'Pick the account that pays'],[1,2,'Wake the workspace, attach'],[2,3,'docker exec: runner.js bridge'],[1,3,'Start the agent, over that stream'],[3,4,'Start or reuse the process'],[4,5,'Ask the model'],[4,4,'With a team’s or organisation’s key, this passes through the agent service'],[5,4,'Reply and tool calls',1],[4,1,'May I run this command?',1],[1,0,'Approval card, and a notice if you are away',1],[0,1,'Allow or Deny'],[4,1,'Text, steps and results as they come',1],[1,0,'Live events',1],[1,1,'Record tokens and cost; copy the chat to Postgres when quiet']]},
+open:{ actors:[['Browser','client'],['Caddy','web'],['gate.js','svc'],['Manager','svc'],['App container','box']],
+msgs:[[0,1,'GET the app’s address'],[1,2,'/gate: who, and which container?'],[2,0,'No app cookie: go to /open-app on Homebot’s address',1],[0,1,'GET /open-app with Homebot’s cookie'],[1,2,'/open-app: may this person open it?'],[2,0,'Back to the app with a one-use token (one minute)',1],[0,1,'GET /_homebot/enter?token=…'],[1,2,'/gate: swap the token'],[2,0,'Set a cookie for this app only',1],[0,1,'GET the page again'],[1,2,'/gate: cookie, session and right to the app'],[2,3,'If it is asleep: start it'],[2,1,'The container’s address',1],[1,4,'The request, without cookies'],[4,0,'The page',1]]},
+term:{ actors:[['Browser (xterm.js)','client'],['Caddy','web'],['terminal-proxy.js','svc'],['tmuxlab','box'],['tmux','box']],
+msgs:[[0,1,'WebSocket /tmux/ws'],[1,2,'Adds tmuxlab’s key and the service key'],[2,2,'Session, origin, terminal permission; writes the audit row'],[2,3,'Host port 7681, or through the runner of that workspace'],[3,4,'A view of the session for this device (node-pty)'],[4,0,'Screen output',1],[0,4,'Keys, size, scrolling'],[3,3,'watch.js: sees which agent is working, waiting or done']]}
+};
+const NS='http://www.w3.org/2000/svg';
+const el=(tag,attrs={},text)=>{const n=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!=null)n.textContent=text;return n;};
+let heads=0;
+function start(fig,w,h,label){
+  const svg=el('svg',{viewBox:`-4 -4 ${w+8} ${h+8}`,role:'group','aria-label':label}),id=`a${++heads}`,defs=el('defs'),m=el('marker',{id,viewBox:'0 0 8 8',refX:7,refY:4,markerWidth:8,markerHeight:8,orient:'auto-start-reverse',markerUnits:'userSpaceOnUse'});
+  m.append(el('path',{d:'M0 0.5 8 4 0 7.5z',style:'fill:var(--edge)'}));defs.append(m);svg.append(defs);
+  const box=document.createElement('div');box.className='scroll';box.tabIndex=0;box.setAttribute('role','region');box.setAttribute('aria-label',`${label} diagram`);box.append(svg);fig.prepend(box);
+  return[svg,`url(#${id})`];
+}
+const onPlate=(svg,t)=>{svg.append(t);const b=t.getBBox();t.before(el('rect',{x:b.x-4,y:b.y,width:b.width+8,height:b.height,class:'bk'}));};
+const paint=(kind)=>`fill:var(--${kind});stroke:var(--${kind}-b);stroke-width:1.4`;
+function draw(fig,d){
+  const label=fig.closest('section').querySelector('h2').textContent,[svg,arrow]=start(fig,d.w,d.h,label);
+  for(const[x,y,w,h,text]of d.groups){svg.append(el('rect',{x,y,width:w,height:h,rx:10,class:'g'}),el('text',{x:x+16,y:y+22,class:'gl'},text));}
+  const at=(end)=>{const[id,side,f,o]=end.split(' '),[x,y,w,h]=d.nodes[id],v=+f,over=o&&+o.slice(1);
+    return side==='l'||side==='r'?{id,side,x:over??(side==='l'?x:x+w),y:v>1?v:y+h*v}:{id,side,x:v>1?v:x+w*v,y:over??(side==='t'?y:y+h)};};
+  const lines=[],labels=[];
+  for(const[from,to,text,o={}]of d.edges){
+    const a=at(from),b=at(to),av='tb'.includes(a.side),bv='tb'.includes(b.side);let p;
+    if(o.down)p=[[a.x,a.y],[a.x,o.down],[b.x,o.down]];
+    else if(av&&bv){const m=o.m??(a.y+b.y)/2;p=a.x===b.x?[[a.x,a.y],[b.x,b.y]]:[[a.x,a.y],[a.x,m],[b.x,m],[b.x,b.y]];}
+    else if(!av&&!bv){const m=o.m??(a.x+b.x)/2;p=a.y===b.y?[[a.x,a.y],[b.x,b.y]]:[[a.x,a.y],[m,a.y],[m,b.y],[b.x,b.y]];}
+    else p=av?[[a.x,a.y],[a.x,b.y],[b.x,b.y]]:[[a.x,a.y],[b.x,a.y],[b.x,b.y]];
+    const n=el('path',{d:'M'+p.map((q)=>q.join(' ')).join('L'),class:`e${o.d?' d':''}`,'marker-end':arrow});n.ends=[a.id,b.id,...(o.also||[])];lines.push(n);
+    if(text){let best=0,mid=p[0];for(let i=1;i<p.length;i++){const l=Math.abs(p[i][0]-p[i-1][0])+Math.abs(p[i][1]-p[i-1][1]);if(l>best){best=l;mid=[(p[i][0]+p[i-1][0])/2,(p[i][1]+p[i-1][1])/2];}}
+      if(o.at)mid=o.at;const t=el('text',{x:mid[0],y:mid[1]+4,'text-anchor':'middle',class:'el'},text);t.ends=n.ends;labels.push(t);}
+  }
+  svg.append(...lines);for(const g of svg.querySelectorAll('.gl'))onPlate(svg,g);
+  let on='';const boxes=[];
+  for(const[id,[x,y,w,h,kind,title,sub]]of Object.entries(d.nodes)){
+    const g=el('g',{class:'n',tabindex:0,role:'button','aria-pressed':'false','aria-label':`${title}. ${sub.join(' ')}`});g.id2=id;
+    g.append(el('rect',{x,y,width:w,height:h,rx:6,style:paint(kind)}),el('text',{x:x+12,y:y+22,class:'t'},title));
+    sub.forEach((line,i)=>g.append(el('text',{x:x+12,y:y+41+i*17,class:'s'},line)));
+    const press=()=>{on=on===id?'':id;svg.classList.toggle('on',!!on);const near=new Set([on]);
+      for(const l of[...lines,...labels]){const hit=!!on&&l.ends.includes(on);l.classList.toggle('hit',hit);if(hit)(l.ends.indexOf(on)<2?l.ends:l.ends.slice(0,1)).forEach((e)=>near.add(e));}
+      for(const b of boxes){b.classList.toggle('hit',near.has(b.id2));b.setAttribute('aria-pressed',String(b.id2===on));}};
+    g.addEventListener('click',press);g.addEventListener('keydown',(e)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();press();}});
+    boxes.push(g);
+  }
+  svg.append(...boxes);for(const t of labels)onPlate(svg,t);
+}
+function sequence(fig,{actors,msgs}){
+  const W=1200,gap=W/actors.length,X=(i)=>gap*(i+.5),top=52,step=36,H=top+msgs.length*step+24;
+  const h=fig.previousElementSibling,[svg,arrow]=start(fig,W,H,h&&h.tagName[0]==='H'?h.textContent:'Sequence');
+  svg.setAttribute('role','img');
+  actors.forEach(([name,kind],i)=>{svg.append(el('line',{x1:X(i),x2:X(i),y1:36,y2:H,style:'stroke:var(--line);stroke-width:1.4'}),el('rect',{x:X(i)-gap/2+10,y:0,width:gap-20,height:36,rx:6,style:paint(kind)}),el('text',{x:X(i),y:23,'text-anchor':'middle',class:'t'},name));});
+  msgs.forEach(([a,b,text,back],i)=>{const y=top+i*step+24,x=X(a),z=X(b);
+    if(a===b){const right=a>=actors.length/2;svg.append(el('circle',{cx:x,cy:y-4,r:4,style:'fill:var(--edge)'}),el('text',{x:x+(right?-10:10),y,class:'el','text-anchor':right?'end':'start'},`${i+1}. ${text}`));onPlate(svg,svg.lastChild);return;}
+    svg.append(el('path',{d:`M${x} ${y}H${z+(z>x?-2:2)}`,class:`e${back?' d':''}`,'marker-end':arrow}));
+    const long=text.length*6.2>Math.abs(z-x)-10,left=Math.min(x,z),t=el('text',{x:long?(left+8):(x+z)/2,y:y-6,class:'el','text-anchor':long?'start':'middle'},`${i+1}. ${text}`);onPlate(svg,t);});
+  svg.append(el('title',{},msgs.map(([a,b,t],i)=>`${i+1}. ${actors[a][0]}${a===b?'':` to ${actors[b][0]}`}: ${t}.`).join(' ')));
+}
+document.querySelectorAll('[data-d]').forEach((f)=>draw(f,D[f.dataset.d]));
+document.querySelectorAll('[data-s]').forEach((f)=>sequence(f,S[f.dataset.s]));
+for(const s of document.querySelectorAll('main section')){const a=document.createElement('a');a.href=`#${s.id}`;a.textContent=s.querySelector('h2').textContent;document.getElementById('toc').append(a);}
+const find=document.getElementById('find'),groups=[...document.querySelectorAll('#index details')],opened=groups.map((g)=>g.open);
+find.addEventListener('input',()=>{const q=find.value.trim().toLowerCase();let n=0;
+  groups.forEach((g,i)=>{let any=0;for(const r of g.querySelectorAll('tr')){const hit=r.textContent.toLowerCase().includes(q);r.hidden=!hit;if(hit)any++;}g.hidden=!any;g.open=q?!!any:opened[i];n+=any;});
+  document.getElementById('hits').textContent=q?(n?`${n} files`:'No file matches.'):'';});
+</script>
+</body>
+</html>
