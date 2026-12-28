@@ -37,38 +37,62 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 90
     }
     await page.locator('.costs-open').first().click();
   };
-  const dialog = page.getByRole('dialog', { name: 'Usage and costs' });
+  const screen = page.locator('section.settings-screen[aria-label="Usage and costs"]');
+  const at = () => new URL(page.url()).searchParams.get('set');
+
+  await check(`${size}: the button opens a page with its own address, not a pop-up`, async () => {
+    await open();
+    await screen.locator('.costs').waitFor();
+    assert.equal(at(), 'costs');
+    await page.getByRole('dialog').waitFor({ state: 'detached' }); // a phone's usage sheet closes on the way
+    await page.goBack();
+    await screen.waitFor({ state: 'detached' });
+    await page.goForward();
+    await screen.locator('.costs').waitFor();
+    await page.reload();
+    await screen.locator('.costs').waitFor();
+    await page.goto(`${HOME}/?set=costs`);
+    await screen.locator('.costs').waitFor();
+  });
 
   await check(`${size}: the figures match the table, each kind of money apart`, async () => {
-    await open();
-    await dialog.getByRole('combobox', { name: 'Split by' }).click();
+    await screen.getByRole('combobox', { name: 'Split by' }).click();
     await page.getByRole('option', { name: 'By agent' }).click();
-    await dialog.locator('.cost-group').first().waitFor();
-    assert.equal(await text(dialog.locator('.cost-total')), 'Total 4k tokens, $2.00 + ≈ $3.00 estimated + 1 record of unknown cost');
-    assert.deepEqual((await dialog.locator('.cost-group').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')), [
+    await screen.locator('.cost-group').first().waitFor();
+    assert.equal(await text(screen.locator('.cost-total')), 'Total 4k tokens, $2.00 + ≈ $3.00 estimated + 1 record of unknown cost');
+    assert.deepEqual((await screen.locator('.cost-group').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')), [
       'codex 3k tokens, ≈ $3.00 estimated + 1 record of unknown cost', 'claude 1k tokens, $2.00']);
-    assert.equal(await dialog.locator('.cost-day').count(), 1);
+    assert.equal(await screen.locator('.cost-day').count(), 1);
   });
 
   await check(`${size}: the CSV holds the same`, async () => {
-    const csv = await page.evaluate((href) => fetch(href).then((r) => r.text()), await dialog.locator('.costs-csv').getAttribute('href'));
+    const csv = await page.evaluate((href) => fetch(href).then((r) => r.text()), await screen.locator('.costs-csv').getAttribute('href'));
     assert.match(csv, /"claude","claude","1","0","1000","0","0","0","2","","0"/);
     assert.equal(csv.trim().split('\r\n').length, 3);
   });
   await page.screenshot({ path: `${SHOTS}/costs-${size}.png` });
 
   await check(`${size}: a budget is set, shown with what is used, and removed`, async () => {
-    await dialog.getByRole('tab', { name: 'Budgets' }).click();
-    await dialog.getByText('No budgets yet.').waitFor();
-    await dialog.getByLabel('Dollars').fill('5.5');
-    await dialog.getByRole('button', { name: 'Save budget' }).click();
-    const row = dialog.locator('.budget-row');
+    await screen.getByRole('tab', { name: 'Budgets' }).click();
+    await screen.getByText('No budgets yet.').waitFor();
+    await screen.getByLabel('Dollars').fill('5.5');
+    await screen.getByRole('tab', { name: 'Usage', exact: true }).click(); // half a budget is typed
+    const sure = page.getByRole('alertdialog');
+    await sure.getByRole('button', { name: 'Stay' }).click();
+    await sure.waitFor({ state: 'detached' });
+    assert.equal(await screen.getByLabel('Dollars').inputValue(), '5.5');
+    await page.evaluate(() => history.back());
+    await sure.getByRole('button', { name: 'Stay' }).click();
+    await sure.waitFor({ state: 'detached' });
+    assert.equal(at(), 'costs');
+    await screen.getByRole('button', { name: 'Save budget' }).click();
+    const row = screen.locator('.budget-row');
     await row.waitFor();
     assert.match(await text(row), /The organisation, by the month Nearly used up Remove (x )?90% used: ≈ \$5\.00 of \$5\.50 \(includes estimates\); 1 of unknown cost/);
     await page.screenshot({ path: `${SHOTS}/budgets-${size}.png` });
     await row.getByRole('button', { name: 'Remove' }).click();
     await row.getByRole('button', { name: 'Really remove?' }).click();
-    await dialog.getByText('No budgets yet.').waitFor();
+    await screen.getByText('No budgets yet.').waitFor();
   });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'nothing sticks out sideways');
   await context.close();

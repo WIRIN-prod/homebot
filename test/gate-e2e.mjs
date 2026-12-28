@@ -219,7 +219,7 @@ try {
     const told = page.getByRole('button', { name: 'I understand' }); // the notice about who reads chats, when an earlier suite added people
     if (await told.isVisible()) await told.click();
     await page.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Lock library' }).click();
+    await page.getByRole('button', { name: 'Lock', exact: true }).click();
     await page.getByLabel('Email').waitFor();
     for (const url of [byPort, byName, byIp.replace('127.0.0.1', 'localhost')]) {
       await page.goto(url);

@@ -441,17 +441,16 @@ await check('every Settings row opens its screen and Back returns', async () => 
     const tab = p.locator('.phone-pager section[aria-label=Settings]');
     await tab.locator('.settings-row').first().waitFor();
     const rows = [['Connectors', 'connectors', (s) => s.getByRole('button', { name: 'Add server' })],
-      ['Plugins & skills', 'plugins', (s) => s.getByRole('tab', { name: 'Skills' })],
       ['OpenCode providers', 'providers', (s) => s.locator('.providers')],
       ['OpenCode settings', 'opencode', (s) => s.locator('.opencode-settings, .opencode-setup').or(s.getByRole('button', { name: 'Forms' }))],
-      ['History', 'history', (s) => s.getByRole('textbox', { name: 'Find a past chat' })],
       ['Shared with agents', 'shared', (s) => s.locator('.shared-defaults')],
       ['People', 'people', (s) => s.getByRole('button', { name: 'Invite' })],
       ['Secrets', 'secrets', (s) => s.getByRole('button', { name: 'Save secret' })],
       ['Audit log', 'audit', (s) => s.locator('.audit')],
       ['Data', 'data', (s) => s.getByRole('button', { name: /Export/ })],
       ['Status', 'status', (s) => s.locator('.status-check')],
-      ['Account', 'security', (s) => s.locator('[role=tabpanel]')],
+      ['Usage and costs', 'costs', (s) => s.locator('.costs').getByRole('tab', { name: 'Budgets' })],
+      ['Account', 'security', (s) => s.getByRole('button', { name: 'Change password' })],
       ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
       ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],
       ['About', 'about', (s) => s.getByText('Homebot', { exact: true })]];
@@ -514,7 +513,7 @@ await check('Notifications: a switch per kind, kept after a reload; a kind that 
   } finally { await c.close(); }
 });
 
-await check('History lists past chats and opens one read-only', async () => {
+await check('Past chats, under Projects, lists them and opens one read-only', async () => {
   const old = await chatIn('pocket', 'history chat');
   await post(`/agents/api/sessions/${old.id}/send`, { text: 'many' });
   await new Promise((r) => setTimeout(r, 1500));
@@ -524,9 +523,11 @@ await check('History lists past chats and opens one read-only', async () => {
   assert.ok(title, 'the closed chat is a past chat');
   const [c, p] = await cold();
   try {
-    await p.goto(`${BASE}/?tab=settings`);
-    await p.locator('.phone-pager section[aria-label=Settings] .settings-row', { hasText: 'History' }).tap();
-    const row = p.locator('.phone-stack .past-row', { hasText: title }).first();
+    await p.goto(BASE);
+    const list = p.locator('.phone-pager section[aria-label=Projects]');
+    await list.getByRole('button', { name: 'Past chats' }).tap();
+    await list.getByRole('textbox', { name: 'Find a past chat' }).fill(title);
+    const row = list.locator('.past-row', { hasText: title }).first();
     await row.waitFor({ timeout: 8000 });
     await row.tap();
     await p.waitForFunction((id) => new URLSearchParams(location.search).get('chat') === id, chat, { timeout: 5000 });
@@ -534,11 +535,36 @@ await check('History lists past chats and opens one read-only', async () => {
     await pane.getByRole('button', { name: 'Reopen as session' }).waitFor({ timeout: 8000 });
     assert.equal(await pane.locator('textarea').count(), 0, 'read-only: no message box');
     await p.goBack();
-    await p.waitForFunction(() => /set=history/.test(location.search) && !/chat=/.test(location.search), null, { timeout: 5000 });
-    await p.locator('.phone-stack .past-row', { hasText: title }).first().waitFor();
+    await p.waitForFunction(() => !/chat=/.test(location.search), null, { timeout: 5000 });
+    await row.waitFor();
+    // the address alone: a past chat opened cold sits over Projects, and the old History address opens the section
+    await p.evaluate(() => localStorage.removeItem('homebot-past'));
+    await p.goto(`${BASE}/?chat=${chat}`);
+    await pane.getByRole('button', { name: 'Reopen as session' }).waitFor({ timeout: 8000 });
+    await p.goBack();
+    await list.locator('.past-row', { hasText: title }).first().waitFor({ timeout: 8000 });
+    assert.equal(await bar(p).getByRole('button', { name: 'Projects', exact: true }).getAttribute('aria-current'), 'page');
+    await p.evaluate(() => localStorage.removeItem('homebot-past'));
+    await p.goto(`${BASE}/?set=history`);
+    await list.locator('.past-row', { hasText: title }).first().waitFor({ timeout: 8000 });
+    assert.equal(await p.locator('.phone-stack .phone-screen').count(), 0);
+  } finally { await c.close(); }
+});
+
+await check('Connectors: one row in Settings, the three parts as a switch, each with its address', async () => {
+  const [c, p] = await cold();
+  try {
+    await p.goto(`${BASE}/?tab=settings`);
+    await p.locator('.phone-pager section[aria-label=Settings] .settings-row', { hasText: 'Connectors' }).tap();
+    for (const [label, key, box] of [['Skills', 'skills', 'Search skills'], ['Plugins', 'plugins', 'Search installed plugins'], ['MCP servers', 'connectors', 'Search MCP servers']]) {
+      await p.locator('.phone-stack').getByRole('group', { name: 'Show' }).getByRole('button', { name: label }).tap();
+      await p.waitForFunction((k) => new URLSearchParams(location.search).get('set') === k, key, { timeout: 5000 });
+      await p.locator('.phone-stack').getByLabel(box).waitFor({ timeout: 8000 });
+    }
+    await p.reload();
+    await p.locator('.phone-stack').getByRole('heading', { name: 'Connectors', exact: true }).waitFor();
     await p.goBack();
     await p.waitForFunction(() => !/set=/.test(location.search), null, { timeout: 5000 });
-    assert.equal(await bar(p).getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-current'), 'page');
   } finally { await c.close(); }
 });
 
@@ -560,6 +586,36 @@ await check('Apps tab opens an app as a pushed screen', async () => {
     await p.waitForFunction(() => !/app=/.test(location.search) && /tab=apps/.test(location.search), null, { timeout: 5000 });
     await p.locator('.phone-stack .phone-screen').waitFor({ state: 'detached' });
   } finally { await c.close(); }
+});
+
+await check('every Board screen works by link, reload and Back, and Back stays on the Board', async () => {
+  const [c, p] = await cold();
+  const search = (q) => p.waitForFunction((want) => location.search === want, q);
+  const board = p.locator('.phone-pager section[aria-label=Board]').first();
+  try {
+    for (const [view, shown] of [['workflows', () => board.locator('.workflow-graph').first()], ['pipelines', () => board.locator('.pipelines')], ['settings', () => board.getByText('Story point scale')], ['new', () => board.getByLabel('Title')]]) {
+      await p.goto(`${BASE}/?tab=board&view=${view}`);
+      await shown().waitFor(); await p.reload(); await shown().waitFor();
+      await p.goBack(); await search('?tab=board');
+    }
+    await p.goto(`${BASE}/?app=_tasks&view=settings`); // the desktop's link
+    await search('?tab=board&view=settings');
+    await board.getByRole('button', { name: 'Back to the board' }).tap(); await search('?tab=board');
+    await board.getByRole('button', { name: 'Workflows' }).tap(); await search('?tab=board&view=workflows');
+    await p.goBack(); await search('?tab=board');
+    await board.getByRole('combobox', { name: 'Project' }).tap();
+    await p.getByRole('option', { name: 'Pocket', exact: true }).tap();
+    await search('?tab=board&bproject=pocket');
+    await board.getByRole('button', { name: 'New ticket' }).first().tap();
+    await board.getByLabel('Title').fill('From the phone');
+    await board.getByRole('button', { name: 'Keep for later' }).tap();
+    await board.getByRole('heading', { name: 'From the phone' }).waitFor();
+    await p.goBack(); await search('?tab=board&bproject=pocket');
+    await bar(p).getByRole('button', { name: 'Apps' }).tap(); await search('?tab=apps');
+  } finally {
+    await c.close();
+    for (const t of (await post('/agents/api/tasks', undefined, 'GET')).tasks || []) if (t.title === 'From the phone') await post(`/agents/api/tasks/${t.id}/remove`, {});
+  }
 });
 
 for (const s of (await post('/agents/api/workspace', undefined, 'GET')).sessions || []) await post(`/agents/api/sessions/${s.id}/close`, {});

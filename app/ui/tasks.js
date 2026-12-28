@@ -13,9 +13,13 @@ import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { useSidebar } from '@/components/ui/sidebar';
 import { Spinner } from '@/components/ui/spinner';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Columns as BoardShape } from './placeholders';
 import { Problem, Rows } from './forms';
+import { useKept } from './keep';
+import { keptScroll } from '../../lib/keep';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import StatusDot from './status-dot';
 import { when } from './apps';
@@ -29,7 +33,6 @@ import { AGENT_ICON } from './projects';
 import LiveView from './live-view';
 import RunView, { RunState } from './pipeline-run';
 import Pipelines from './pipelines';
-import { mayLeave } from '../../lib/unsaved';
 import { MAX_ROUNDS, roundsNow, ticketGraph } from '../../lib/live';
 import { agentApi, PROVIDERS, movable } from '../../lib/chat';
 import { addNote, commentsText, NOTE_MAX } from '../../lib/diff';
@@ -569,7 +572,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
 
 // ---------- the board ----------
 
-function Columns({ board, tickets, narrow, onOpen, onMove }) {
+// place: which board and project, for where each list was scrolled to
+function Columns({ board, tickets, narrow, place, onOpen, onMove }) {
   const visible = tickets.filter((t) => !t.nested); // what is inside a ticket shows in it
   const [folded, setFolded] = useState(() => { try { return JSON.parse(localStorage.getItem('homebot-board-folded')) || {}; } catch { return {}; } }); // the phone's headings, by column id
   const fold = (id, open) => { const next = { ...folded, [id]: !open }; setFolded(next); try { localStorage.setItem('homebot-board-folded', JSON.stringify(next)); } catch {} };
@@ -595,63 +599,78 @@ function Columns({ board, tickets, narrow, onOpen, onMove }) {
     </Collapsible>;
     return <section key={c.id} aria-label={c.name} className={`${look} min-h-0 w-72 shrink-0 gap-2 bg-muted/40 p-2`} {...drop}>
       <h3 className="flex items-center gap-2 px-1 py-1 text-xs font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>{count}</h3>
-      <div className="stagger flex min-h-12 flex-col gap-2 overflow-y-auto">{cards}</div>
+      <div ref={keptScroll(`board:${place}:column:${c.id}`)} className="stagger flex min-h-12 flex-col gap-2 overflow-y-auto">{cards}</div>
     </section>;
   };
   // a phone: every column in one list, which the pane scrolls
   if (narrow) return <div className="flex flex-col gap-2">{board.columns.map(column)}</div>;
-  return <div className="flex h-full min-h-0 gap-3 overflow-x-auto pb-1">{board.columns.map(column)}</div>;
+  return <div ref={keptScroll(`board:${place}:side`)} className="flex h-full min-h-0 gap-3 overflow-x-auto pb-1">{board.columns.map(column)}</div>;
 }
 
-// ticket: the open one's id ('' for the board), kept in the address so Back from a step's chat returns to it
-export function TasksPane({ newTicket, onNewTicket, nav, projects = [], onSession, onAnswer, ticket, onTicket, drawChat, refresh }) {
+// ticket, view and bproject are the address's (the open ticket, the screen, the project filtered by), so links, reload and Back work.
+// beside: a desktop's list is beside the board, which has the screens and the projects while the panel is open.
+export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAnswer, ticket, onTicket, view: screen, onView, onBoard, bproject, onProject, onProjects, onName, drawChat, refresh }) {
   const noWork = useWhy('work');
   const { data, error, load, setData } = useBoard();
   const narrow = useNarrow();
-  const [screen, setScreen] = useState('board'); // board | new | workflows | pipelines | settings
+  const listed = useSidebar().open && beside;
   const run = ticket.startsWith('p_') ? ticket : ''; // a notice about a run no ticket started
-  const view = run ? 'pipelines' : ticket ? 'ticket' : screen;
-  useEffect(() => { if (newTicket) { if (mayLeave()) setScreen('new'); onNewTicket?.(); } }, [newTicket, onNewTicket]); // the palette's New ticket
-  const setView = (v) => { if (!mayLeave()) return; setScreen(v); if (ticket) onTicket(''); }; // a pipeline's unsaved steps ask first
-  const openTicket = (id) => { setScreen('board'); onTicket(id); };
-  const [project, setProject] = useState('');
-  const [query, setQuery] = useState('');
+  const view = run ? 'pipelines' : ticket ? 'ticket' : screen || 'board';
+  const setView = (v) => (v === 'board' ? onBoard() : onView(v));
+  const openTicket = (id, how) => (id ? onTicket(id, how) : onBoard());
+  const [query, setQuery] = useKept('board-filter', '');
   const [problem, setProblem] = useState('');
   // Each team and person has a board of their own. The one shown: the open ticket's, the picked one, or your own
-  // unless your projects are all on others'.
-  const [picked, setPicked] = useState(null);
+  // unless your projects are all on others'. A filtered project is on its own board, and the pick lasts over a reload.
+  const [picked, pick] = useState(() => sessionStorage.getItem('homebot-board'));
+  const setPicked = useCallback((id) => { sessionStorage.setItem('homebot-board', id); pick(id); }, []);
   const projectBoards = Object.values(data?.scopes || {});
   const opened = ticket ? data?.tasks.find((t) => t.id === ticket)?.scope : undefined; // not '', which is the owner's board
-  const scope = [opened, picked, projectBoards.includes(data?.own) ? data.own : projectBoards[0], data?.own].find((s) => data?.boards[s]) ?? '';
+  const own = data?.scopes?.[bproject]; // undefined for a project that is gone or not yours
+  const scope = [opened, own, picked, projectBoards.includes(data?.own) ? data.own : projectBoards[0], data?.own].find((s) => data?.boards[s]) ?? '';
   const { board, workflows } = data?.boards[scope] || data || {};
   const here = projects.filter((p) => data?.scopes[p.id] === scope);
+  const project = own === scope ? bproject : ''; // anything else is All projects
+  useEffect(() => { if (data && bproject && !project) onProject(''); }, [data, bproject, project]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (own !== undefined) setPicked(own); }, [own, setPicked]);
+  const listedProjects = JSON.stringify(here.filter((p) => p.cwd).map((p) => [p.id, p.label]));
+  // not before the board is read: the list beside it would empty for a moment and lose its place
+  useEffect(() => { if (data) onProjects?.(JSON.parse(listedProjects)); }, [!data, listedProjects]); // eslint-disable-line react-hooks/exhaustive-deps
   const tickets = useMemo(() => (data?.tasks || []).filter((t) => t.scope === scope && (!project || t.project === project) && (!query || `#${t.n} ${t.title} ${(t.labels || []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))), [data, scope, project, query]);
   const move = (id, column) => movable(data?.tasks, id) && agentApi(`tasks/${id}/move`, { column }).then(() => { setProblem(''); load(); }, (e) => setProblem(e.message));
-  return <section className="tasks-pane pane-in flex h-full min-h-0 flex-col" aria-label="Board">
+  const place = `${scope}:${project}`;
+  const open = data?.tasks.find((t) => t.id === ticket);
+  const openName = open ? `#${open.n} ${open.title}` : '';
+  useEffect(() => { if (openName) onName?.(ticket, openName); }, [ticket, openName]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <section className="tasks-pane flex h-full min-h-0 flex-col" aria-label="Board">
     <header className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
       {nav}
-      {view !== 'board' ? <Button size="sm" variant="ghost" onClick={() => setView('board')} aria-label="Back to the board"><ChevronLeft/>Board</Button> : <><SquareKanban className="size-4 text-muted-foreground"/><h2 className="font-semibold">Board</h2></>}
+      {view !== 'board' ? <Button size="sm" variant="ghost" onClick={onBoard} aria-label="Back to the board"><ChevronLeft/>Board</Button> : <><SquareKanban className="size-4 text-muted-foreground"/><h2 className="font-semibold">Board</h2></>}
       <span className="flex-1"/>
       {view === 'board' && <div className="flex min-w-0 gap-2 max-md:order-last max-md:basis-full max-md:flex-wrap">{/* a phone puts these on their own row, under the actions */}
-        {Object.keys(data?.boards || {}).length > 1 && <div className="w-40"><Pick label="Board" value={scope || NONE} onChange={(v) => { if (ticket) onTicket(''); setProject(''); setPicked(v === NONE ? '' : v); }} items={Object.entries(data.boards).map(([id, b]) => [id || NONE, b.name])}/></div>}
-        <div className="w-40"><Pick label="Project" value={project || NONE} onChange={(p) => setProject(p === NONE ? '' : p)} items={[[NONE, 'All projects'], ...here.filter((p) => p.cwd).map((p) => [p.id, p.label])]}/></div>
+        {Object.keys(data?.boards || {}).length > 1 && <div className="w-40"><Pick label="Board" value={scope || NONE} onChange={(v) => { onProject(''); setPicked(v === NONE ? '' : v); }} items={Object.entries(data.boards).map(([id, b]) => [id || NONE, b.name])}/></div>}
+        {!listed && <div className="w-40"><Pick label="Project" value={project || NONE} onChange={(p) => onProject(p === NONE ? '' : p)} items={[[NONE, 'All projects'], ...here.filter((p) => p.cwd).map((p) => [p.id, p.label])]}/></div>}
         <Input aria-label="Filter tickets" className="h-8 w-36 max-md:h-11 max-md:w-auto max-md:min-w-28 max-md:flex-1" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)}/>
       </div>}
-      <Button size="sm" variant={view === 'workflows' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'workflows' ? 'board' : 'workflows')}><Workflow/>Workflows</Button>
-      <Button size="sm" variant={view === 'pipelines' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'pipelines' ? 'board' : 'pipelines')}><Rocket/>Pipelines</Button>
-      <Button size="sm" variant={view === 'settings' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'settings' ? 'board' : 'settings')} aria-label="Board settings"><Settings2/></Button>
+      {!listed && <>
+        <Button size="sm" variant={view === 'workflows' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'workflows' ? 'board' : 'workflows')}><Workflow/>Workflows</Button>
+        <Button size="sm" variant={view === 'pipelines' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'pipelines' ? 'board' : 'pipelines')}><Rocket/>Pipelines</Button>
+        <Button size="sm" variant={view === 'settings' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'settings' ? 'board' : 'settings')} aria-label="Board settings"><Settings2/></Button>
+      </>}
       <Button size="sm" disabled={!!noWork} title={noWork || undefined} onClick={() => setView('new')}><Plus/>New ticket</Button>
     </header>
-    <div className={`min-h-0 flex-1 p-3 ${view === 'workflows' || view === 'new' || (view === 'board' && !narrow) ? 'overflow-hidden' : 'overflow-auto'}`}>
+    {/* a phone's Board is one list that this scrolls; the other screens start at the top */}
+    <div ref={keptScroll(data && narrow && view === 'board' ? `board:${place}:list` : '')} className={`min-h-0 flex-1 p-3 ${view === 'workflows' || view === 'new' || (view === 'board' && !narrow) ? 'overflow-hidden' : 'overflow-auto'}`}>
       <Problem onRetry={error ? load : undefined}>{error || problem}</Problem>
       {data && !data.ready && <Problem>Workflows run on Prefect, which reaches Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide). You can still plan on the board.</Problem>}
-      {!data && !error && <div className="flex gap-3">{[0, 1, 2].map((i) => <div key={i} className="flex w-72 flex-col gap-2 rounded-xl bg-muted/40 p-2"><Skeleton className="h-6 w-24"/><Skeleton className="h-20"/><Skeleton className="h-20"/></div>)}</div>}
-      {data && view === 'board' && (data.tasks.some((t) => t.scope === scope) ? <Columns board={board} tickets={tickets} narrow={narrow} onOpen={openTicket} onMove={move}/>
+      {!data && !error && <BoardShape/>}
+      {data && view === 'board' && (data.tasks.some((t) => t.scope === scope) ? <Columns board={board} tickets={tickets} narrow={narrow} place={place} onOpen={openTicket} onMove={move}/>
         : <Empty className="tickets-empty border"><EmptyHeader><EmptyMedia variant="icon"><SquareKanban/></EmptyMedia><EmptyTitle>No tickets yet</EmptyTitle><EmptyDescription>Say what you want and start it. The AI plans it, asks what it needs to know, builds and reviews it, and opens a pull request.</EmptyDescription></EmptyHeader><EmptyContent>{noWork && <p className="text-sm text-muted-foreground">{noWork}</p>}<Button disabled={!!noWork} onClick={() => setView('new')}><Plus data-icon="inline-start"/>New ticket</Button></EmptyContent></Empty>)}
-      {data && view === 'new' && <NewTicket key={scope} board={board} workflows={workflows} projects={here} tickets={data.tasks} initial={project ? { project } : {}} narrow={narrow} drawChat={drawChat} refresh={refresh} onDone={(t) => { load(); openTicket(t.id); }} onCancel={() => setView('board')}/>}
+      {data && !loaded && (view === 'new' || view === 'pipelines') && <Rows n={3} className="h-20"/>}
+      {data && loaded && view === 'new' && <NewTicket key={scope} board={board} workflows={workflows} projects={here} tickets={data.tasks} initial={project ? { project } : {}} narrow={narrow} drawChat={drawChat} refresh={refresh} onDone={(t) => { load(); openTicket(t.id, { replace: true }); }} onCancel={onBoard}/>}
       {data && view === 'workflows' && <WorkflowEditor key={scope} scope={scope} workflows={workflows} board={board} narrow={narrow} onSaved={setData} drawChat={drawChat} refresh={refresh}/>}
-      {data && view === 'pipelines' && <Pipelines projects={projects} initial={project} run={run} onOpen={openTicket}/>}
-      {data && view === 'settings' && <Settings key={scope} scope={scope} board={board} workflows={workflows} onSaved={(d) => { setData(d); setView('board'); }}/>}
+      {data && loaded && view === 'pipelines' && <Pipelines key={project} projects={projects} initial={project} run={run} onOpen={openTicket}/>}
+      {data && view === 'settings' && <Settings key={scope} scope={scope} board={board} workflows={workflows} onSaved={(d) => { setData(d); onBoard(); }}/>}
       {data && view === 'ticket' && <TicketDetail key={ticket} id={ticket} board={board} workflows={workflows} projects={projects} tickets={data.tasks} onOpen={openTicket} onSession={onSession} onAnswer={onAnswer} onChanged={() => load()}/>}
     </div>
   </section>;

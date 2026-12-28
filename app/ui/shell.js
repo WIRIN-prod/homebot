@@ -1,6 +1,6 @@
 'use client';
 
-// The frame around everything: the side bar, the title bar's search, the two tab groups, the status bar and the address bar (?path= ?file= ?term= ?s= ?chat= ?new= ?app= ?memory=, and ?ticket= on the board). With none of them it is Home.
+// The frame around everything: the side bar, the title bar's search, the two tab groups, the status bar and the address bar (?path= ?file= ?term= ?s= ?chat= ?new= ?app= ?memory=, ?view= (an app’s tab), and ?ticket= ?view= ?bproject= on the board). With none of them it is Home.
 // Below 1000px it is the phone (./phone): ?tab= picks the tab, and the same keys (plus ?project= ?set=) are pushed screens over it.
 import ReadsNotice from './reads-notice';
 import { said } from '@/lib/said';
@@ -8,7 +8,7 @@ import { claim, lock } from '../../lib/lock';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { Asterisk, Blocks, Brain, ChevronRight, Braces, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban, Settings, Ticket, ShieldCheck } from 'lucide-react';
+import { Asterisk, Blocks, Brain, ChevronRight, Braces, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban, Settings, Ticket, ShieldCheck, Plug, Sparkles, Rocket, Settings2 } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -17,7 +17,6 @@ import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '@/components/ui/em
 import { Kbd } from '@/components/ui/kbd';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarInset, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarProvider } from '@/components/ui/sidebar';
-import { Skeleton } from '@/components/ui/skeleton';
 import { Toaster } from '@/components/ui/sonner';
 import NavButton from './nav';
 import Files, { FILE_ICON, parentOf } from './files';
@@ -25,6 +24,7 @@ import { SessionDialog, useSessions } from './sessions';
 import { hostPath } from '../../lib/terminal/api';
 import { Notices, useAgents } from './agents';
 import SideBar from './side-bar';
+import { boardAt, boardRoute, CONNECTORS, fitRoute, onBoard, PANES, recall, remember, sectionOf } from '../../lib/section';
 import { activeTabs, addTab, closeTab, groupOf, loadTabs, pruneTabs, routeOf } from '../../lib/tabs';
 import TabStrip from './tab-strip';
 import StatusBar from './status-bar';
@@ -33,34 +33,40 @@ import ChatPane from './chat';
 import HomeScreen from './home';
 import { useMe } from './me';
 import OverviewTab from './phone/overview-tab';
-import { AppList, APPS, OVERVIEW, TASKS, useApps } from './apps';
+import { AppList, APPS, FLOWS, OVERVIEW, RUNS, TASKS, useApps } from './apps';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
-import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
+import { ChatDialog, ChatList, PastSection, ProjectDialog, useWorkspace } from './projects';
 import PhoneShell, { BackButton, isPushed, phoneTab, TabPage, tabInView } from './phone/phone-shell';
-import SettingsTab, { SettingsScreen } from './phone/settings-tab';
+import SettingsTab from './phone/settings-tab';
+import { OpenCosts } from './costs';
+import { CONNECTOR_PARTS, SETTINGS, SettingsScreen, useFirstScreen } from './settings';
 import { ADMIN, areas } from '../../lib/admin';
 import ProjectsTab from './phone/projects-tab';
 import ProjectScreen from './phone/project-screen';
 import { markSeen } from '../../lib/seen';
 import { agentApi, arrange, projectFor, relOf, shownProjects, uploadFile } from '../../lib/chat';
-import { mayLeave, unsavedAt } from '../../lib/unsaved';
+import { isUnsaved, mayLeave } from '../../lib/unsaved';
+import { Sure } from './confirm';
 import { useSpace } from './space-switch';
 import { inSpace } from '../../lib/space';
+import { forgetKept } from '../../lib/keep';
+import Boundary, { Where } from './boundary';
+import { Fade } from './fade';
+import { AppPage, AppsPage, BoardPage, ChatPage, DashboardPage, ListPage, MemoryPage, TerminalPage } from './placeholders';
 
-// fetched when first opened: most visits need neither the terminal nor Customize
-const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const MemoryPane = dynamic(() => import('./memory'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const AppPane = dynamic(() => import('./apps-screens').then((m) => m.AppPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const TasksPane = dynamic(() => import('./tasks').then((m) => m.TasksPane), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const PrefectView = dynamic(() => import('./prefect-views').then((m) => m.PrefectView), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const AppsHome = dynamic(() => import('./apps-home'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
-const Customize = dynamic(() => import('./customize'), { ssr: false });
-const readRoute = () => { const q = new URLSearchParams(location.search);
+// fetched when first opened: most visits need neither the terminal nor the board
+const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: TerminalPage });
+const MemoryPane = dynamic(() => import('./memory'), { ssr: false, loading: MemoryPage });
+const AppPane = dynamic(() => import('./apps-screens').then((m) => m.AppPane), { ssr: false, loading: AppPage });
+const TasksPane = dynamic(() => import('./tasks').then((m) => m.TasksPane), { ssr: false, loading: BoardPage });
+const PrefectView = dynamic(() => import('./prefect-views').then((m) => m.PrefectView), { ssr: false, loading: ListPage });
+const AppsHome = dynamic(() => import('./apps-home'), { ssr: false, loading: AppsPage });
+const AppsDashboard = dynamic(() => import('./apps-screens').then((m) => m.AppsDashboard), { ssr: false, loading: DashboardPage });
+const parseRoute = () => { const q = new URLSearchParams(location.search);
   if (/^[tp]_/.test(q.get('s') || '')) { q.set('ticket', q.get('s')); q.delete('s'); q.set('app', TASKS); } // a ticket's notice links like a chat's
-  return { ticket: q.get('ticket') || '', path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', app: q.get('app') || '', s: q.get('s') || '', new: q.get('new') || '', memory: q.get('memory') || '', tab: q.get('tab') || '', project: q.get('project') || '', set: q.get('set') || '' }; };
-const toUrl = ({ path, file, term, chat, app, s, new: fresh, memory, tab, project, set, ticket }) => {
+  return { ticket: q.get('ticket') || '', path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', app: q.get('app') || '', s: q.get('s') || '', new: q.get('new') || '', memory: q.get('memory') || '', tab: q.get('tab') || '', project: q.get('project') || '', set: q.get('set') || '', view: q.get('view') || '', bproject: q.get('bproject') || '' }; };
+const toUrl = ({ path, file, term, chat, app, s, new: fresh, memory, tab, project, set, ticket, view, bproject }) => {
   const q = new URLSearchParams();
   if (tab) q.set('tab', tab);
   if (project) q.set('project', project);
@@ -73,10 +79,11 @@ const toUrl = ({ path, file, term, chat, app, s, new: fresh, memory, tab, projec
   if (fresh) q.set('new', fresh);
   if (memory) q.set('memory', memory);
   if (ticket) q.set('ticket', ticket);
+  if (view) q.set('view', view);
+  if (bproject) q.set('bproject', bproject);
   return q.size ? `/?${q}` : '/';
 };
-const PANES = ['term', 's', 'chat', 'new', 'app', 'memory'];
-const HOME = { path: null, file: '', term: '', s: '', chat: '', app: '', new: '', memory: '', project: '', set: '', ticket: '' };
+const HOME = { tab: '', path: null, file: '', term: '', s: '', chat: '', app: '', new: '', memory: '', project: '', set: '', ticket: '', view: '', bproject: '' };
 const TAB_ICON = { path: Folder, file: FileText, term: SquareTerminal, s: MessageSquare, chat: History, new: Plus, app: Workflow, memory: Brain };
 const baseName = (p) => p.split('/').filter(Boolean).pop() || '';
 const readPanelSize = () => { try { return Math.max(15, Math.min(85, Number(localStorage.getItem('homebot-panel-size')) || 30)); } catch { return 30; } };
@@ -84,6 +91,24 @@ const readSplit = () => { try { return Math.max(25, Math.min(75, Number(localSto
 
 // below this a file and a chat do not fit side by side: the files lie over the chat until closed
 const NARROW = '(max-width: 999px)';
+const readRoute = () => fitRoute(parseRoute(), matchMedia(NARROW).matches);
+// the route of the address as it now is, with the address rewritten when this size says it differently
+function settle() {
+  const route = readRoute();
+  if (toUrl(route) !== toUrl(parseRoute())) history.replaceState(history.state, '', toUrl(route));
+  return route;
+}
+// Homebot's own history entries are numbered (hbi), so a Back pressed over unsaved text can be stepped back to where it was.
+// boardEntry: the one that last showed the Board itself, for "Back to the board". Both are kept here too, because Next
+// drops our keys from history.state soon after a Back.
+let entryAt = 0, boardEntry;
+const entry = (to, step = 0) => { entryAt += step; boardEntry = boardAt(to, entryAt, boardEntry); return { hb: 1, hbi: entryAt, boardAt: boardEntry }; }; // hb: an entry made here, not a cold load
+// the entry being left is numbered again first, or coming Back to it would find nothing
+const push = (to, url) => { history.replaceState({ ...history.state, hb: 1, hbi: entryAt, boardAt: boardEntry }, ''); history.pushState(entry(to, 1), '', url); };
+const arrived = () => { entryAt = history.state?.hbi || 0; boardEntry = history.state?.boardAt; };
+const readTalks = () => { try { return JSON.parse(localStorage.getItem('homebot-talks')) || []; } catch { return []; } };
+const APP_TITLES = { [OVERVIEW]: 'Dashboard', [TASKS]: 'Board', [RUNS]: 'Runs', [FLOWS]: 'Flows' };
+const BOARD_TITLES = { workflows: 'Workflows', pipelines: 'Pipelines', settings: 'Board settings', new: 'New ticket' };
 function useNarrow() {
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
@@ -103,7 +128,9 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const [navChildren, setNavChildren] = useState({});
   const [search, setSearch] = useState('');
   const [boardTickets, setBoardTickets] = useState([]);
-  const [newTicket, setNewTicket] = useState(false); // the palette asked for the board's New ticket form
+  const [boardProjects, setBoardProjects] = useState([]); // of the board on show, for the list beside it
+  const [names, setNames] = useState({}); // of tickets and past chats, as the screens showing them read them
+  const onName = useCallback((id, name) => setNames((old) => (old[id] === name ? old : { ...old, [id]: name })), []);
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -116,6 +143,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const [tabs, setTabs] = useState(null);
   const [goto, setGoto] = useState(null);
   const [panel, setPanel] = useState(null); // the terminal session in the bottom panel, '' when it is closed
+  // what fades when you move (./fade): the page, its two halves, the side list, and on a phone what changes without a slide
+  const pageRef = useRef(null), filesRef = useRef(null), sideRef = useRef(null), listRef = useRef(null), boardRef = useRef(null), partRef = useRef(null);
   const panelKey = useRef(null);
   const narrow = useNarrow();
   const seen = useRef(new Set());
@@ -127,13 +156,12 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const [projectDialog, setProjectDialog] = useState(null);
   const [chatDialog, setChatDialog] = useState(null);
   const [shared, setShared] = useState(null); // text and pictures sent here from another app, for the new chat's box
-  const [customizing, setCustomizing] = useState(''); // which tab is open
   const { admin } = areas(Object.keys(ADMIN), useMe()); // the Admin screens this person has, if any
+  const firstSettings = useFirstScreen();
 
   // changes keeps what it does not name, so an open terminal stays while you move around the library, and the reverse
-  const navigate = useCallback((changes, { replace = false } = {}) => {
-    if (!mayLeave()) return;
-    const next = { ...readRoute(), ...changes };
+  const navigate = useCallback((changes, { replace = false, stay } = {}) => mayLeave(() => {
+    let next = { ...readRoute(), ...changes };
     // a terminal, a session's chat, a past chat and a new one share one place
     for (const key of PANES) if (changes[key]) for (const other of PANES) if (other !== key) next[other] = '';
     if (!('ticket' in changes) && ('tab' in changes || PANES.some((key) => changes[key]))) next.ticket = ''; // going elsewhere leaves the ticket; Back returns to it
@@ -141,12 +169,17 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     if ('path' in changes && !('file' in changes)) next.file = '';
     // where only one pane fits, opening a session puts the files away
     if (PANES.some((key) => changes[key]) && !('path' in changes) && matchMedia(NARROW).matches) { next.path = null; next.file = ''; }
+    next = boardRoute(changes, fitRoute(next, matchMedia(NARROW).matches));
     // a tap right after a swipe, before the pager settles (120ms): write the tab in view first, so Back lands on it
     const shown = !replace && !('tab' in changes) ? tabInView() : null;
-    if (shown !== null && shown !== readRoute().tab) { history.replaceState({ ...history.state, hb: 1 }, '', toUrl({ ...readRoute(), tab: shown })); next.tab = shown; }
-    history[replace ? 'replaceState' : 'pushState']({ hb: 1 }, '', toUrl(next)); // hb: an entry made here, not a cold load
+    if (shown !== null && shown !== readRoute().tab) { const was = { ...readRoute(), tab: shown }; history.replaceState({ ...history.state, ...entry(was) }, '', toUrl(was)); next.tab = shown; }
+    if (replace) history.replaceState(entry(next), '', toUrl(next)); else push(next, toUrl(next));
     setRoute(next); setMoves((n) => n + 1);
-  }, []);
+  }, stay), []);
+  // where you were on the Board, without leaving it; with no such entry behind, the Board takes this one's place
+  const toBoard = useCallback(() => {
+    if (boardEntry < entryAt) history.go(boardEntry - entryAt); else navigate({ view: '', ticket: '' }, { replace: true });
+  }, [navigate]);
   // already looking at it: no extra Back step. Under the files it is not being looked at.
   const show = useCallback((key, value) => {
     const now = readRoute();
@@ -158,30 +191,42 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const openApp = useCallback((id) => show('app', id), [show]);
   const openPast = useCallback((id) => show('chat', id), [show]);
   const openTicket = useCallback((id) => navigate(matchMedia(NARROW).matches ? { ...HOME, tab: 'board', ticket: id } : { app: TASKS, ticket: id }), [navigate]);
-  const openAgent = useCallback((a) => { if (a.url) { if (!mayLeave()) return; history.pushState({ hb: 1 }, '', a.url); setRoute(readRoute()); return setMoves((n) => n + 1); } if (/^[tp]_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
+  const openAgent = useCallback((a) => { if (a.url) return mayLeave(() => { push({}, a.url); setRoute(settle()); setMoves((n) => n + 1); }); if (/^[tp]_/.test(a.key)) return openTicket(a.key); if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat, openTicket]);
   const openSearch = () => setSearchOpen(true);
   const newChat = useCallback((where) => show('new', where || '1'), [show]);
-  const customize = useCallback((tab) => setCustomizing(tab || 'mcp'), []);
+  // a settings screen is a page of its own: it leaves what was open, and Back returns to it
+  const openSettings = useCallback((id) => navigate({ ...HOME, set: id }), [navigate]);
 
   useEffect(() => {
     try { claim(localStorage, user); } catch {} // before anything kept here is read
     try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setLook(localStorage.getItem('homebot-look') === 'graphite' ? 'graphite' : 'vscode'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     try { setTabs(loadTabs(localStorage.getItem('homebot-tabs'))); } catch { setTabs([]); }
     try { setPanel(localStorage.getItem('homebot-panel') || ''); } catch { setPanel(''); }
-    // a phone opened cold on a screen (a notification, a shared link) gets its tab under it, so Back lands there and not out of the app
-    const first = readRoute();
-    if (matchMedia(NARROW).matches && isPushed(first) && !history.state?.hb) {
+    // a phone opened cold on a screen (a notification, a shared link) gets its tab under it, so Back lands there and not out of the app.
+    // So does a screen of the Board, at both sizes: the Board is under it.
+    const first = settle();
+    arrived();
+    const under = history.state?.hb ? null
+      : matchMedia(NARROW).matches && isPushed(first) ? { ...HOME, tab: phoneTab(first) === 'projects' ? '' : phoneTab(first) }
+        : onBoard(first) && (first.view || first.ticket) ? { ...first, view: '', ticket: '' } : null;
+    if (under) {
       // Next's own state is kept, or Next reloads the page on Back to these entries
-      history.replaceState({ ...history.state, hb: 1 }, '', toUrl({ ...HOME, tab: phoneTab(first) === 'projects' ? '' : phoneTab(first) }));
-      history.pushState({ ...history.state, hb: 1 }, '', toUrl(first));
-    }
+      history.replaceState({ ...history.state, ...entry(under) }, '', toUrl(under));
+      history.pushState({ ...history.state, ...entry(first, 1) }, '', toUrl(first));
+    } else history.replaceState({ ...history.state, ...entry(first) }, '', toUrl(first)); // the entry loaded is numbered too
     setRoute(first);
     try { native()?.setVolumeScroll(localStorage.getItem('homebot-volume') !== 'off'); } catch {}
+    let returned = null; // what to do once the step back to the unsaved text has landed
     const onPop = () => {
-      const at = unsavedAt(); // Back already happened: declined, the screen is put back
-      if (!mayLeave()) return history.pushState({ ...history.state, hb: 1 }, '', at);
-      setRoute({ ...readRoute(), back: true }); // back: the phone slides the screen out
+      if (returned) { const then = returned; returned = null; return then(); }
+      const to = history.state?.hbi || 0;
+      // Back (or Forward) already happened: return, ask, and go again only on "Leave"
+      if (isUnsaved()) { const step = entryAt - to || 1; returned = () => mayLeave(() => history.go(-step)); return history.go(step); }
+      arrived();
+      setRoute({ ...settle(), back: true }); // back: the phone slides the screen out
     };
+    const size = matchMedia(NARROW);
+    const onSize = () => setRoute(settle()); // the window crossed to the other layout
     const onKey = (event) => {
       // keys typed into a terminal belong to it; Ctrl+Shift+K is the one that opens search from there
       if (event.target.closest?.('.xterm')) {
@@ -192,8 +237,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       if (event.ctrlKey && event.code==='Backquote') { event.preventDefault(); panelKey.current?.(); }
       if (event.key==='/' && !['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) { event.preventDefault(); setSearchOpen(true); }
     };
-    window.addEventListener('popstate',onPop); window.addEventListener('keydown',onKey,true);
-    return ()=>{window.removeEventListener('popstate',onPop);window.removeEventListener('keydown',onKey,true)};
+    window.addEventListener('popstate',onPop); window.addEventListener('keydown',onKey,true); size.addEventListener('change',onSize);
+    return ()=>{window.removeEventListener('popstate',onPop);window.removeEventListener('keydown',onKey,true);size.removeEventListener('change',onSize)};
   }, []);
 
   useEffect(()=>{if(!theme)return;document.documentElement.classList.toggle('dark',theme==='dark');try{localStorage.setItem('homebot-theme',theme)}catch{}},[theme]);
@@ -238,7 +283,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   // only the agent service can end a sign-in: when it cannot, you stay signed in and are told
   async function logout() {
     if (!await lock({ storage: localStorage })) sonner('The library could not be locked. Try again.');
-    else { native()?.watch?.(false, ''); router.refresh(); }
+    else { native()?.watch?.(false, ''); sessionStorage.removeItem('homebot-connections'); forgetKept(); router.refresh(); }
   }
   function choose(result) { setSearchOpen(false);setSearch('');setResults([]);navigate(result.kind==='folder'?{path:result.path}:{file:result.path}); }
   function opened(filePath) {
@@ -268,6 +313,22 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     if (term && !listed && seen.current.has(term)) { seen.current.delete(term); gone(term); }
     sessions.forEach((s) => seen.current.add(s.name));
   }, [sessions, loaded, error, term, gone]);
+
+  // what the rail's Chats and Files go back to
+  useEffect(() => {
+    if (!route) return;
+    try {
+      localStorage.setItem('homebot-talks', JSON.stringify(remember(readTalks(), route)));
+      if (route.file || route.path != null) localStorage.setItem('homebot-folder', route.file ? parentOf(route.file) : route.path);
+    } catch {}
+  }, [route]);
+  // a desktop has no project screen: a ?project= link opens that project's folder
+  useEffect(() => {
+    if (narrow || matchMedia(NARROW).matches || !route?.project || !workspace.loaded) return;
+    const cwd = workspace.projects.find((p) => p.id === route.project)?.cwd;
+    const rel = sectionOf(route) === 'home' && cwd ? relOf(hostRoot, cwd) : null;
+    navigate(rel === null ? { project: '' } : { project: '', path: rel }, { replace: true });
+  }, [narrow, route, workspace.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // every place opened becomes the active tab of its group; there is one new chat at a time
   useEffect(() => {
@@ -314,13 +375,14 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const termCwd = sessions.find((s) => s.name === term)?.windows.find((w) => w.active)?.cwd;
   const git = useGit(workspace.all.find((s) => s.id === sid)?.cwd || termCwd || (route && (route.path != null || route.file) ? hostPath(hostRoot, route.file ? parentOf(route.file) : route.path) : ''));
 
-  if (!route) return <div className="h-dvh bg-background"/>;
+  if (!route) return <><title>Homebot</title><div className="h-dvh bg-background"/></>;
   const { file } = route;
   const path = route.path || '';
   const fresh = route.new;
   const side = term || sid || past || fresh || appId || route.memory; // what sits beside the files
   const showFiles = route.path !== null || Boolean(file);
   const atHome = !side && !showFiles;
+  const section = sectionOf(route);
   const chatSession = workspace.all.find((s) => s.id === sid);
   const { projects } = workspace;
   const asking = workspace.tickets.filter((t) => t.state === 'needs').length;
@@ -372,16 +434,42 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     return <SidebarMenuItem key={item.path}><SidebarMenuButton isActive={file === item.path} onClick={() => navigate({ file: item.path })} title={item.path}><Icon/><span>{item.name}</span></SidebarMenuButton></SidebarMenuItem>;
   }
 
-  const section = (label, children, open = false) => <Collapsible defaultOpen={open} render={<SidebarGroup className="px-0 py-0.5"/>}>
+  const group = (label, children, open = false) => <Collapsible defaultOpen={open} render={<SidebarGroup className="px-0 py-0.5"/>}>
     <SidebarGroupLabel render={<CollapsibleTrigger/>} className="group/section h-(--row) cursor-pointer rounded-none px-4 text-xs font-medium text-muted-foreground [&>svg]:size-3"><span className="flex-1 text-left">{label}</span><ChevronRight className="group-data-panel-open/section:rotate-90"/></SidebarGroupLabel>
     <CollapsibleContent><SidebarGroupContent>{children}</SidebarGroupContent></CollapsibleContent>
   </Collapsible>;
   const place = (key, label, Icon, active, onClick, title) => <SidebarMenuItem key={key}><SidebarMenuButton className="pl-3" isActive={active} onClick={onClick} title={title}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
   const filesList = <>
     <SidebarMenu>{place('all', 'All files', Home, showFiles && !path && !file, () => navigate({ path: '' }))}</SidebarMenu>
-    {projects.length > 0 && section('Projects', <SidebarMenu>{shownProjects(projects).filter((p) => p.cwd).map((p) => place(p.id, p.label, Folder, showFiles && hereOnDisk === p.cwd, () => browse(p.cwd), p.cwd))}</SidebarMenu>, true)}
-    {recent.length > 0 && section('Recently opened', <SidebarMenu>{recent.map((item) => place(item, item.split('/').pop(), FileText, file === item, () => navigate({ file: item }), item))}</SidebarMenu>, true)}
-    {section('Folder tree', <SidebarMenu>{rootEntries === null ? <><SidebarMenuSkeleton showIcon/><SidebarMenuSkeleton showIcon/></> : rootEntries.map(libraryEntry)}</SidebarMenu>)}
+    {projects.length > 0 && group('Projects', <SidebarMenu>{shownProjects(projects).filter((p) => p.cwd).map((p) => place(p.id, p.label, Folder, showFiles && hereOnDisk === p.cwd, () => browse(p.cwd), p.cwd))}</SidebarMenu>, true)}
+    {recent.length > 0 && group('Recently opened', <SidebarMenu>{recent.map((item) => place(item, item.split('/').pop(), FileText, file === item, () => navigate({ file: item }), item))}</SidebarMenu>, true)}
+    {group('Folder tree', <SidebarMenu>{rootEntries === null ? <><SidebarMenuSkeleton showIcon/><SidebarMenuSkeleton showIcon/></> : rootEntries.map(libraryEntry)}</SidebarMenu>)}
+  </>;
+  // a rail button opens its page and, with it, its list; already there, no extra Back step
+  const visit = (changes, how) => { if (Object.entries(changes).every(([key, value]) => readRoute()[key] === value)) setMoves((n) => n + 1); else navigate(changes, how); };
+  const away = { path: null, file: '' };
+  const rail = {
+    home: () => visit(HOME),
+    // the chat or terminal had open last, or a new chat
+    chats: () => visit({ ...away, ...(recall(readTalks(), (kind, id) => (kind === 'term' ? !loaded || sessions.some((s) => s.name === id) : kind === 's' ? !workspace.loaded || workspace.all.some((s) => s.id === id) : true)) || { new: readRoute().new || '1' }) }),
+    // the folder last open, beside the chat if there is one
+    files: () => { if (sectionOf(readRoute()) === 'files') return setMoves((n) => n + 1); let folder = ''; try { folder = localStorage.getItem('homebot-folder') || ''; } catch {} navigate({ path: folder, app: '' }); },
+    apps: () => visit({ ...away, app: APPS }),
+    board: () => visit({ ...away, app: TASKS, ticket: '', view: '' }),
+    connectors: () => visit({ ...HOME, set: 'connectors' }),
+    settings: () => visit({ ...HOME, set: firstSettings }),
+  };
+  // the desktop's settings page; ?tab=settings (a phone's list) shows the first screen
+  const screenId = !side && !showFiles && route.set !== 'history' ? route.set || (route.tab === 'settings' ? firstSettings : '') : '';
+  // the list beside the Board: its screens, and the projects to filter it by
+  const boardView = route.ticket.startsWith('p_') ? 'pipelines' : route.ticket || route.view === 'new' ? 'board' : route.view || 'board';
+  const filtered = boardProjects.some(([id]) => id === route.bproject) ? route.bproject : '';
+  const filterBoard = (bproject) => { const now = readRoute(); visit({ view: '', ticket: '', bproject }, { replace: !now.view && !now.ticket }); };
+  const boardRow = (key, label, Icon, active, onClick) => <SidebarMenuItem key={key}><SidebarMenuButton className="pl-3" isActive={active} aria-current={active ? 'page' : undefined} onClick={onClick}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
+  const boardList = <>
+    <SidebarMenu>{[['board', 'Board', SquareKanban], ['workflows', 'Workflows', Workflow], ['pipelines', 'Pipelines', Rocket], ['settings', 'Board settings', Settings2]]
+      .map(([id, label, Icon]) => boardRow(id, label, Icon, boardView === id, () => visit({ view: id === 'board' ? '' : id, ticket: '' })))}</SidebarMenu>
+    {group('Projects', <SidebarMenu aria-label="Filter by project">{[['', 'All projects'], ...boardProjects].map(([id, label]) => boardRow(id, label, Folder, filtered === id, () => filterBoard(id)))}</SidebarMenu>, true)}
   </>;
   async function answer(session, askId, decision) {
     try { await agentApi(`chats/${session.chat}/answer`, { askId, decision }); await workspace.refresh(); return true; }
@@ -408,9 +496,24 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const toggleTheme = () => setTheme(theme === 'dark' ? 'light' : 'dark');
   const groups = activeTabs(route);
   const tabTitle = (t) => (t.kind === 's' ? workspace.all.find((x) => x.id === t.id)?.name || 'Chat'
-    : t.kind === 'chat' ? 'Past chat' : t.kind === 'new' ? 'New chat'
-      : t.kind === 'app' ? appsData.apps?.find((a) => a.id === t.id)?.name || (t.id === OVERVIEW ? 'Dashboard' : t.id === TASKS ? 'Board' : t.id.startsWith('_') ? 'Apps' : t.id)
+    : t.kind === 'chat' ? names[t.id] || 'Past chat' : t.kind === 'new' ? 'New chat'
+      : t.kind === 'app' ? appsData.apps?.find((a) => a.id === t.id)?.name || APP_TITLES[t.id] || (t.id.startsWith('_run.') ? 'Run' : t.id.startsWith('_') ? 'Apps' : t.id)
         : t.kind === 'memory' ? `Memory · ${baseName(t.id)}` : t.kind === 'path' ? baseName(t.id) || 'All files' : t.kind === 'file' ? baseName(t.id) : t.id);
+  // what the title names: the same section rule as the list and the rail
+  const pageName = () => {
+    if (section === 'files') return tabTitle(groups.files);
+    if (groups.side && section !== 'board') return tabTitle(groups.side);
+    if (section === 'chats') return 'Chats';
+    const set = narrow ? route.set : screenId;
+    if (set) return (CONNECTOR_PARTS.find(([id]) => id === set) || SETTINGS.find(([id]) => id === set))?.[1] || 'Settings';
+    if (section === 'settings') return 'Settings';
+    if (route.project) return projects.find((p) => p.id === route.project)?.label || 'Project';
+    if (onBoard(route)) return route.ticket.startsWith('p_') ? 'Pipelines' : names[route.ticket] || BOARD_TITLES[route.view] || 'Board';
+    return { apps: 'Apps', overview: 'Overview' }[route.tab] || '';
+  };
+  // the browser's tab and history: the page's name, after how many agents wait for you
+  const named = pageName();
+  const title = `${agentList.waiting ? `(${agentList.waiting}) ` : ''}${named ? `${named} · ` : ''}Homebot`;
   const needsYou = (t) => (t.kind === 's' ? workspace.all.find((x) => x.id === t.id)?.state === 'needs'
     : t.kind === 'term' && !!sessions.find((x) => x.name === t.id)?.windows.some((w) => (w.panes || []).some((p) => p.prompt || p.agent?.state === 'blocked')));
   // tab strips only where both groups fit; a phone keeps one thing at a time
@@ -425,21 +528,21 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     if (sessions[0]) setPanel(sessions[0].name); else setDialog({ type: 'new', ...newHere(), panel: true });
   };
   panelKey.current = togglePanel;
-  const commands = [['New chat', Plus, () => newChat()], ['New ticket', Ticket, () => { navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS }); setNewTicket(true); }], ['Open board', SquareKanban, () => navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS })], ['Open settings', Settings, () => (narrow ? navigate({ ...HOME, tab: 'settings' }) : customize())], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel, 'Ctrl `']]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
-    ['Show memory', Brain, showMemory], ['Customize', Blocks, () => customize()], ...(admin.length ? [['Admin', ShieldCheck, () => customize(admin[0])]] : []), ['Toggle theme', SunMoon, toggleTheme], ...(narrow ? [['All files', Folder, () => navigate({ path: '' })]] : [])].filter(([label]) => !words || label.toLowerCase().includes(words));
+  const commands = [['New chat', Plus, () => newChat()], ['New ticket', Ticket, () => navigate(narrow ? { ...HOME, tab: 'board', view: 'new', bproject: readRoute().bproject } : { app: TASKS, view: 'new' })], ['Open board', SquareKanban, () => navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS })], ['Open settings', Settings, () => (narrow ? navigate({ ...HOME, tab: 'settings' }) : rail.settings())], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel, 'Ctrl `']]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
+    ['Past chats', History, () => navigate({ ...HOME, set: 'history' })], ['Show memory', Brain, showMemory], ['Connectors', Plug, () => openSettings('connectors')], ['Skills', Sparkles, () => openSettings('skills')], ['Plugins', Blocks, () => openSettings('plugins')], ...(admin.length ? [['Admin', ShieldCheck, () => openSettings(admin[0])]] : []), ['Toggle theme', SunMoon, toggleTheme], ...(narrow ? [['All files', Folder, () => navigate({ path: '' })]] : [])].filter(([label]) => !words || label.toLowerCase().includes(words));
 
   const chatList = <ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
         onMemory={(cwd) => navigate({ memory: cwd })} onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onFlag={flagSession} onAnswer={answer}/>;
   const appList = <AppList apps={appsData.apps} error={appsData.error} active={appId} onOpen={openApp}/>;
-  const pastChats = <PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>;
+  const pastChats = <PastSection reveal={past || (route.set === 'history' && route)} openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>;
   // on a phone every pushed screen starts with Back; on the workbench the leftmost pane has the navigation button
   const paneNav = narrow ? <BackButton onBack={() => history.back()}/> : filesShown ? null : navFor;
   const filesPane = <Files space={space} switcher path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
             nav={narrow ? paneNav : navFor} actions={here} onClose={side ? () => navigate({ path: null, file: '' }) : null}/>;
   const sideKey = fresh ? 'new' : term ? `term:${term}` : sid || past ? `chat:${sid || past}` : appId ? `app:${appId}` : `memory:${route?.memory}`;
-  const boardProps = { newTicket, onNewTicket: () => setNewTicket(false), projects, onSession: openChat, onAnswer: answer, ticket: route.ticket, onTicket: (id) => navigate({ ticket: id }), refresh: workspace.refresh,
-    drawChat: (id, hello = 'Say what this workflow should do or what to change. You see each change on the graph, and nothing counts until you save it.') => { const s = workspace.all.find((x) => x.id === id); return s && <ChatPane key={id} side session={s} hello={hello} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh}/>; } };
+  const boardProps = { projects, loaded: workspace.loaded, onSession: openChat, onAnswer: answer, ticket: route.ticket, onName, onTicket: (id, how) => navigate({ ticket: id }, how), view: route.view, onView: (view) => visit({ view, ticket: '' }), onBoard: toBoard, bproject: route.bproject, onProject: (bproject) => navigate({ bproject }, { replace: true }), onProjects: setBoardProjects, refresh: workspace.refresh,
+    drawChat: (id, hello = 'Say what this workflow should do or what to change. You see each change on the graph, and nothing counts until you save it.') => { const s = workspace.all.find((x) => x.id === id); return s && <ChatPane key={id} side session={s} hello={hello} onCustomize={openSettings} hostRoot={hostRoot} home={home} refresh={workspace.refresh}/>; } };
   const askAgent = (text) => { setShared({ messages: [text] }); newChat(); };
   // New app: the chat is made and told at once, so the agent starts without another click
   const buildApp = async (what, choice) => {
@@ -449,24 +552,24 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     await workspace.refresh();
     openChat(session.id);
   };
-  const appsHome = (props) => <AppsHome apps={appsData.apps} error={appsData.error} reload={appsData.reload} onOpen={openApp} onAsk={askAgent} onBuild={buildApp} hostRoot={hostRoot} ready={workspace.ready} onCustomize={customize} {...props}/>;
+  const appsHome = (props) => <AppsHome apps={appsData.apps} error={appsData.error} reload={appsData.reload} onOpen={openApp} onAsk={askAgent} onBuild={buildApp} hostRoot={hostRoot} ready={workspace.ready} onCustomize={openSettings} {...props}/>;
   const sidePane = <>
           {sid&&!chatSession&&(workspace.loaded
             ? <Empty className="chat-pane h-full"><EmptyHeader><EmptyTitle>That session is closed.</EmptyTitle></EmptyHeader><EmptyContent><Button variant="outline" onClick={()=>navigate({s:'',path:''},{replace:true})}>Back to files</Button></EmptyContent></Empty>
-            : <div className="flex flex-col gap-3 p-4"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24"/></div>)}
-          {fresh&&<NewChat shared={shared} where={fresh} projects={projects} loaded={workspace.loaded} hostRoot={hostRoot} ready={workspace.ready} nav={paneNav} onCustomize={customize}
+            : <ChatPage phone={narrow}/>)}
+          {fresh&&<NewChat shared={shared} where={fresh} projects={projects} loaded={workspace.loaded} hostRoot={hostRoot} ready={workspace.ready} nav={paneNav} onCustomize={openSettings}
             onWhere={(where)=>navigate({new:where},{replace:true})}
             onCreated={async(id)=>{await workspace.refresh();navigate({s:id,new:''},{replace:true});}}/>}
-          {(chatSession||past)&&<ChatPane key={sid||past} onMemory={(cwd)=>navigate({memory:cwd})} session={chatSession||null} chatId={past} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}
+          {(chatSession||past)&&<ChatPane key={sid||past} onMemory={(cwd)=>navigate({memory:cwd})} session={chatSession||null} chatId={past} onCustomize={openSettings} onName={onName} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}
             nav={paneNav} phone={narrow} project={projects.find((p)=>p.id===chatSession?.project)?.label} onTicket={chatSession?.ticket?()=>openTicket(chatSession.ticket):null}
             onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
             onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
             onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}
           {appId===APPS&&appsHome({ nav: paneNav })}
           {appId===OVERVIEW&&<AppsDashboard apps={appsData.apps} onOpen={openApp} nav={paneNav}/>}
-          {appId===TASKS&&<TasksPane nav={paneNav} {...boardProps}/>}
+          {appId===TASKS&&<TasksPane nav={paneNav} beside={!narrow && section === 'board'} {...boardProps}/>}
           {appId.startsWith('_')&&appId!==APPS&&appId!==OVERVIEW&&appId!==TASKS&&<PrefectView id={appId} onOpen={openApp} nav={paneNav}/>}
-          {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={askAgent} onReload={appsData.reload} onOpenChat={openPast} nav={paneNav} onClose={()=>navigate({app:''},{replace:true})}/>}
+          {appId&&!appId.startsWith('_')&&<AppPane key={appId} id={appId} onOpen={openApp} onAsk={askAgent} onReload={appsData.reload} onOpenChat={openPast} view={route.view} onView={(view) => navigate({ view }, { replace: true })} nav={paneNav} onClose={()=>navigate({app:''},{replace:true})}/>}
           {route?.memory&&<MemoryPane key={route.memory} cwd={route.memory} nav={paneNav}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
             sessions={sessions} tabs={narrow?addTab(tabs||[],{kind:'term',id:term}).filter((t)=>t.kind==='term').map((t)=>t.id):null} onSwitch={openSession} onCloseTab={(id)=>shutTab({kind:'term',id})}
@@ -479,30 +582,40 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     files={(cwd) => { const rel = relOf(hostRoot, cwd); return rel === null ? <p className="p-4 text-sm text-muted-foreground">That folder is outside the library.</p>
       : <Files path={rel} filePath="" hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={() => setHidden((h) => !h)} onSearch={openSearch} onOpened={opened} toast={showToast} actions={here}/>; }}
     onOpenChat={openChat} onOpenTerm={openSession} onTermMade={refresh} onGo={openAgent} onEditChat={setChatDialog} onEditTerm={setDialog} onFlag={flagSession} onAnswer={answer}
-    onArrange={arrangeProject} onEditProject={setProjectDialog} onMemory={(cwd) => navigate({ memory: cwd })} onCustomize={customize}/>;
+    onArrange={arrangeProject} onEditProject={setProjectDialog} onMemory={(cwd) => navigate({ memory: cwd })} onCustomize={openSettings}/>;
   const phoneTabs = {
-    projects: <ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })} onAccount={() => customize('security')} onNewChat={newChat}/>,
-    overview: <OverviewTab workspace={workspace} terminals={{ sessions, error }} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}
-      onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onOpenTicket={openTicket}/>,
-    apps: <TabPage title="Apps">{appsHome({ title: false })}</TabPage>,
-    board: <div className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div>,
-    settings: <SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/>,
+    projects: <Boundary><ProjectsTab workspace={workspace} terminals={sessions} onOpen={(id) => navigate({ project: id })} onSearch={openSearch} onAdd={() => setProjectDialog({ cwd: hostRoot })} onAccount={() => openSettings('security')} onNewChat={newChat} past={pastChats}/></Boundary>,
+    overview: <Boundary><OverviewTab workspace={workspace} terminals={{ sessions, error }} onAnswer={answer} onOpenChat={openChat} onEditChat={setChatDialog}
+      onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onOpenTicket={openTicket}/></Boundary>,
+    apps: <Boundary><TabPage title="Apps">{appsHome({ title: false })}</TabPage></Boundary>,
+    board: <Boundary><div ref={boardRef} className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div></Boundary>,
+    settings: <Boundary><SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/></Boundary>,
   };
-  const settingsScreen = route.set && <SettingsScreen id={route.set} onBack={() => history.back()} history={pastChats}
-    notify={agentList} theme={theme} onTheme={toggleTheme} look={look} onLook={setLook}/>;
+  const settingsProps = { notify: agentList, theme, onTheme: toggleTheme, look, onLook: setLook };
+  const settingsScreen = route.set && route.set !== 'history' && <SettingsScreen id={route.set} onBack={() => history.back()} onPart={(set) => navigate({ set }, { replace: true })} bodyRef={partRef} {...settingsProps}/>;
 
-  return <SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
+  const pushed = showFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{filesPane}</div> : side ? <div className="flex min-h-0 flex-1 flex-col">{sidePane}</div> : route.project ? projectScreen : settingsScreen || null;
+  const broken = { at: toUrl(route), home: () => navigate(HOME), retry: () => Promise.allSettled([workspace.refresh(), appsData.reload(), refresh()]) };
+  // by the page's key, outermost first: only what changed fades, so a list or half that stays does not flash
+  const fades = [
+    [pageRef, screenId ? `set:${screenId}` : atHome ? 'home' : 'work'],
+    [filesRef, showFiles ? 'files' : ''],
+    [sideRef, !side ? '' : appId === TASKS ? `${sideKey}:${route.view}:${route.ticket}` : sideKey],
+    [listRef, section === 'home' ? 'chats' : section],
+    // a phone's pushed screens slide and its tabs swipe; these two change with neither
+    [boardRef, onBoard(route) && !isPushed(route) ? `${route.view}:${route.ticket}` : undefined],
+    [partRef, CONNECTORS.includes(route.set) ? route.set : undefined],
+  ];
+  return <Where.Provider value={broken}><OpenCosts.Provider value={() => openSettings('costs')}><SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
     {narrow ? <PhoneShell route={route} navigate={navigate} tabs={phoneTabs} onBack={() => history.back()}
-      screen={showFiles ? <div className="split-files flex min-h-0 flex-1 flex-col">{filesPane}</div> : side ? <div className="flex min-h-0 flex-1 flex-col">{sidePane}</div> : route.project ? projectScreen : route.set ? settingsScreen : null}
-      screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${route.set}`}/> : <>
-    <SideBar initialTab={appId ? 'apps' : 'chats'} moves={moves} atHome={atHome} onHome={() => navigate(HOME)} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} notify={agentList} theme={theme} onTheme={toggleTheme} look={look} onLook={setLook} onLock={logout} onSearch={openSearch} onCustomize={customize} onAdmin={admin.length ? () => customize(admin[0]) : null}
+      screen={pushed && <Boundary back={() => history.back()}>{pushed}</Boundary>}
+      screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${CONNECTORS.includes(route.set) ? 'connectors' : route.set}`}/> : <>
+    <SideBar listRef={listRef} section={section} go={rail} moves={moves} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} screen={screenId} onScreen={openSettings} onLock={logout} onSearch={openSearch}
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
-      chats={chatList}
+      chats={<>{chatList}{pastChats}</>}
       files={filesList}
-      onApps={() => { if (!readRoute().app) openApp(APPS); }}
-      onBoard={() => openApp(TASKS)} boardOpen={appId === TASKS}
       apps={appList}
-      history={pastChats}/>
+      board={boardList}/>
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
       <div className="title-bar flex h-(--tabs) shrink-0 items-center justify-center border-b bg-sidebar px-2">
@@ -511,32 +624,35 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1"
         onLayoutChanged={(layout) => { if (layout.editor && layout.panel) try { localStorage.setItem('homebot-panel-size', layout.panel); } catch {} }}>
       <ResizablePanel key="editor" id="editor" minSize="15%" defaultSize={panelOn ? `${100 - readPanelSize()}%` : '100%'} className="min-h-0">
-      {atHome ? <HomeScreen hostRoot={hostRoot} workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
-        onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onArrange={arrangeProject} onFlag={flagSession} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer} onOpenTicket={openTicket} onAccount={() => customize('security')}/>
+      <div ref={pageRef} className="size-full min-h-0"><Boundary nav={<NavButton waiting={agentList.waiting} top/>}>
+      {screenId ? <SettingsScreen id={screenId} nav={<NavButton waiting={agentList.waiting} top/>} {...settingsProps}/>
+      : atHome ? <HomeScreen hostRoot={hostRoot} workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
+        onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onArrange={arrangeProject} onFlag={flagSession} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer} onOpenTicket={openTicket} onAccount={() => openSettings('security')}/>
       : <ResizablePanelGroup orientation="horizontal" className="min-h-0"
         defaultLayout={{ files: readSplit(), side: 100 - readSplit() }}
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>
         {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0"><div className="flex size-full flex-col">
           {strip('files')}
-          <div className="min-h-0 flex-1">{filesPane}</div>
+          <div ref={filesRef} className="min-h-0 flex-1"><Boundary nav={navFor}>{filesPane}</Boundary></div>
         </div></ResizablePanel>}
         {filesShown && sideShown && <ResizableHandle key="divider" withHandle aria-label={term ? 'Resize files and terminal' : 'Resize files and chat'}/>}
         {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0"><div className="flex size-full flex-col">
           {strip('side')}
-          <div className="min-h-0 flex-1">
-          {sidePane}
+          <div ref={sideRef} className="min-h-0 flex-1">
+          <Boundary nav={paneNav}>{sidePane}</Boundary>
         </div></div></ResizablePanel>}
       </ResizablePanelGroup>}
+      </Boundary></div>
       </ResizablePanel>
       {panelOn && <ResizableHandle key="panel-divider" aria-label="Resize panel"/>}
       {panelOn && <ResizablePanel key="panel" id="panel" minSize="15%" defaultSize={`${readPanelSize()}%`} className="min-h-0">
-        <div role="region" aria-label="Panel" className="size-full border-t">
+        <div role="region" aria-label="Panel" className="size-full border-t"><Boundary>
           {/* one session in one place: a second view of the tab on show would fight it over the window size */}
           {panel === term ? <Empty className="h-full"><EmptyHeader><EmptyTitle>{panel} is open as a tab.</EmptyTitle></EmptyHeader></Empty>
             : <TerminalPane key={panel} session={panel} autoFocus={false} data={sessions.find((s) => s.name === panel) || null} refresh={refresh} sessions={sessions} tabs={null}
               nav={<><span className="truncate text-xs font-semibold">Terminal · {panel}</span><Button variant="ghost" size="icon-xs" onClick={() => setPanel('')} aria-label="Close panel" title="Close panel (Ctrl+`)"><X/></Button></>}
               onGone={() => { showToast(`Session ${panel} ended`); setPanel(''); }} onWent={() => {}} toast={showToast}/>}
-        </div>
+        </Boundary></div>
       </ResizablePanel>}
       </ResizablePanelGroup>
       <StatusBar connected={workspace.loaded && !workspace.error} branch={git.info?.branch} provider={chatSession?.provider} theme={theme} onTheme={toggleTheme} notify={agentList} panel={panelOn} onPanel={togglePanel}/>
@@ -575,8 +691,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
         <div className="flex gap-4 border-t px-3 py-2 text-xs text-muted-foreground max-sm:hidden"><span><Kbd>↑↓</Kbd> move</span><span><Kbd>↵</Kbd> open</span><span><Kbd>esc</Kbd> close</span></div>
       </Command>
     </CommandDialog>
-    {customizing && <Customize open tab={customizing} onClose={() => setCustomizing('')}/>}
     <ReadsNotice/>
+    <Sure/>
     <ChatDialog dialog={chatDialog} projects={projects} onDone={(result)=>{
       setChatDialog(null); if(!result)return; workspace.refresh();
       if(result.closed&&result.closed===sid)navigate({s:''},{replace:true});
@@ -595,5 +711,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     }}/>
     <Notices notices={notices} onOpen={openAgent} onDismiss={dismiss}/>
     <Toaster theme={theme || 'dark'} position="bottom-center"/>
-  </SidebarProvider>;
+    {/* React's own <title>, not document.title: Next's would be written back over that as the page hydrates */}
+    <title>{title}</title>
+    <Fade parts={fades}/>
+  </SidebarProvider></OpenCosts.Provider></Where.Provider>;
 }

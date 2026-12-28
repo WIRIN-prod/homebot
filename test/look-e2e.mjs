@@ -40,7 +40,8 @@ const settled = async (page, want) => {
 const SIZES = {
   desktop: [{ viewport: { width: 1400, height: 860 } }, async (page, name) => {
     await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^(More|Settings)/ }).click();
-    await page.getByRole('button', { name: `Look: ${name === 'Graphite' ? 'VS Code' : 'Graphite'}` }).click();
+    await page.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'Appearance', exact: true }).click();
+    await page.getByRole('group', { name: 'Look' }).getByRole('button', { name }).click();
   }],
   phone: [{ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async (page, name) => {
     await page.goto(`${BASE}/?set=appearance`);
@@ -86,6 +87,11 @@ try {
       });
     }
     if (size === 'desktop') await check('an open terminal changes at once, on the same connection', async () => {
+      // Settings is a page of its own, so the terminal that stays on show is the one in the bottom panel
+      await page.evaluate(() => localStorage.setItem('homebot-panel', 'look'));
+      await page.goto(BASE);
+      await page.locator('.xterm-scrollable-element').waitFor();
+      await page.waitForTimeout(800);
       let sockets = 0;
       page.on('websocket', () => sockets++);
       await page.locator('.xterm-scrollable-element').evaluate((el) => { el.dataset.same = '1'; });

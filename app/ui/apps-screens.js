@@ -1,6 +1,7 @@
 'use client';
 
 // Apps: small web apps the agents write. The list sits beside the chats; an app opens in the main pane.
+import { sure } from './confirm';
 import { appOutput } from '../../lib/app-state';
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ExternalLink, LayoutDashboard, MessageCircle, MoreHorizontal, Play, Trash2, Workflow } from 'lucide-react';
@@ -11,6 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { AppPage, Charts } from './placeholders';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -61,7 +63,7 @@ export function AppsDashboard({ apps, onOpen, nav }) {
     </header>
     <div className="min-h-0 flex-1 overflow-auto p-3.5">
       <Problem>{error}</Problem>
-      {!data && !error && <div className="grid gap-3 md:grid-cols-2"><Skeleton className="h-56"/><Skeleton className="h-56"/></div>}
+      {!data && !error && <Charts/>}
       {data && <div className="grid items-start gap-3 @container lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Card className="flow-runs-card">
           <CardHeader><CardTitle className="flex items-baseline justify-between"><span>Runs</span><span className="text-sm font-normal text-muted-foreground">{runs.length} total</span></CardTitle></CardHeader>
@@ -146,12 +148,12 @@ function Run({ run, url, onOpen, onShow }) {
   </li>;
 }
 
-export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav }) {
+// view: the open tab, from the address
+export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, view, onView, nav }) {
   const [app, setApp] = useState(null);
   const [last, setLast] = useState(null); // the newest finished run, in full
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const [tab, setTab] = useState('canvas');
   const [chosen, setChosen] = useState(''); // the run on the canvas; '' is the newest
   const [nudge, setNudge] = useState(0);
   const load = useCallback(async () => {
@@ -162,9 +164,9 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
       setApp(a); setLast(newest ? { run: newest, detail } : null); setError(''); // together, so the status never shows before the last run is known
     } catch (e) { setError(e.message); }
   }, [id]);
-  useEffect(() => { setApp(null); setLast(null); setTab('canvas'); setChosen(''); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { setApp(null); setLast(null); setChosen(''); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
   const act = async (name, fn) => { setBusy(name); setError(''); try { await fn(); await load(); onReload(); } catch (e) { setError(e.message); } finally { setBusy(''); } };
-  if (!app) return <div className="flex flex-col gap-3 p-4">{nav}<Problem>{error}</Problem>{!error && <Skeleton className="h-24"/>}</div>;
+  if (!app) return error ? <div className="flex flex-col gap-3 p-4">{nav}<Problem>{error}</Problem></div> : <AppPage nav={nav}/>;
 
   const old = !!app.notMoved; // still on the old platform: it runs as before, and can't be changed until moved
   const upcoming = (old ? app.runs.filter((r) => r.state === 'SCHEDULED') : app.upcoming).slice().sort((a, b) => a.at - b.at);
@@ -201,7 +203,8 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
     </div>
   </section>;
   const tabs = old ? [['runs', 'Runs'], ['code', 'Code']] : [['canvas', 'Canvas'], ['runs', 'Runs'], ['settings', 'Settings'], ['versions', 'Versions']];
-  const shown = tabs.some(([v]) => v === tab) ? tab : tabs[0][0];
+  const shown = tabs.some(([v]) => v === view) ? view : tabs[0][0];
+  const setTab = (v) => onView(v === tabs[0][0] ? '' : v);
 
   return <section className="app-pane flex h-full min-h-0 flex-col" aria-label={app.name}>
     <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2">
@@ -216,7 +219,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, nav 
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost"/>} aria-label="More"><MoreHorizontal/></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48"><DropdownMenuGroup>
-          <DropdownMenuItem variant="destructive" onClick={() => { if (confirm(`Delete ${app.name}? Its code${old ? '' : ' and data are'}${old ? ' is' : ''} moved aside, not erased.`)) act('del', async () => { await agentApi(`apps/${id}/delete`, {}); onClose(); }); }}><Trash2/>Delete app</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" onClick={() => sure({ title: `Delete ${app.name}?`, text: `Its code${old ? ' is' : ' and data are'} moved aside, not erased.`, action: 'Delete app', run: () => act('del', async () => { await agentApi(`apps/${id}/delete`, {}); onClose(); }) })}><Trash2/>Delete app</DropdownMenuItem>
         </DropdownMenuGroup></DropdownMenuContent>
       </DropdownMenu>
     </header>

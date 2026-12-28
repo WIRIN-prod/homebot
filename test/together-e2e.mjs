@@ -59,8 +59,8 @@ const SIZES = {
   desktop: {
     extra: { viewport: { width: 1440, height: 900 } }, list: '/', projects: '/', ticket: (id) => `/?s=${id}`,
     async graphite(page) {
-      await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^(More|Settings)/ }).click();
-      await page.getByRole('button', { name: 'Look: VS Code' }).click();
+      await page.goto(`${BASE}/?set=appearance`);
+      await page.getByRole('group', { name: 'Look' }).getByRole('button', { name: 'Graphite' }).click();
     },
     later: (page) => page.getByRole('button', { name: 'Run something later in Together' }).click(),
     commands: (page) => page.locator('.term-commands').click(),

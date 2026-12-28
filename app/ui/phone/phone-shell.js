@@ -7,6 +7,7 @@ import { ChevronLeft, Folder, LayoutGrid, Settings, SquareKanban, Workflow } fro
 import { Button } from '@/components/ui/button';
 import Pager from './pager';
 import Stack from './stack';
+import { keptScroll } from '../../../lib/keep';
 
 export const TABS = ['overview', 'projects', 'board', 'apps', 'settings'];
 const LABEL = { projects: 'Projects', overview: 'Overview', board: 'Board', apps: 'Apps', settings: 'Settings' };
@@ -14,7 +15,7 @@ const ICON = { projects: Folder, overview: LayoutGrid, board: SquareKanban, apps
 const PUSHED = ['s', 'file', 'term', 'path', 'chat', 'app', 'new', 'memory', 'project', 'set'];
 
 // a screen opened with no tab named sits on the tab that owns it
-export const phoneTab = (route) => (TABS.includes(route.tab) ? route.tab : route.app ? 'apps' : route.chat || route.set ? 'settings' : 'projects');
+export const phoneTab = (route) => (TABS.includes(route.tab) ? route.tab : route.app ? 'apps' : route.set && route.set !== 'history' ? 'settings' : 'projects');
 // the tab on show in the pager, as the URL writes it; null where there is no pager or it is locked under a screen
 export const tabInView = () => {
   const el = document.querySelector('.phone-pager');
@@ -22,7 +23,7 @@ export const tabInView = () => {
   const id = TABS[Math.round(el.scrollLeft / el.clientWidth)];
   return id === 'projects' ? '' : id || null;
 };
-export const isPushed = (route) => PUSHED.some((key) => (key === 'path' ? route.path != null : !!route[key]));
+export const isPushed = (route) => PUSHED.some((key) => (key === 'path' ? route.path != null : key === 'set' ? !!route.set && route.set !== 'history' : !!route[key]));
 
 // the header of every pushed screen: back, a title, a small line under it, a ⋯ menu
 export function PhoneHeader({ title, sub, onBack, menu }) {
@@ -39,7 +40,7 @@ export function PhoneHeader({ title, sub, onBack, menu }) {
 // a tab's page: its title bar, and a scroller that never scrolls sideways (that would hold the tab swipe)
 export const TabPage = ({ title, children }) => <div className="flex min-h-0 flex-1 flex-col">
   <header className="flex h-(--tabs) shrink-0 items-center border-b px-4"><h1 className="text-base font-semibold tracking-tight">{title}</h1></header>
-  <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">{children}</div>
+  <div ref={keptScroll(`tab:${title}`)} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">{children}</div>
 </div>;
 
 export const BackButton =({ onBack }) => <Button variant="ghost" size="icon-sm" className="shrink-0" onClick={onBack} aria-label="Back"><ChevronLeft/></Button>;
@@ -48,7 +49,12 @@ export default function PhoneShell({ route, navigate, tabs, screen, screenKey })
   const tab = phoneTab(route);
   const pushed = !!screen;
   // a tab change replaces the entry, so Back never walks through tabs
-  const go = useCallback((to) => { if (to && to !== phoneTab(route)) navigate({ tab: to === 'projects' ? '' : to }, { replace: true }); }, [route, navigate]);
+  // stay: a swipe already moved the pager; declining to leave unsaved text puts it back
+  const go = useCallback((to) => {
+    if (!to || to === phoneTab(route)) return;
+    const stay = () => { const box = document.querySelector('.phone-pager'); box.scrollTo({ left: TABS.indexOf(phoneTab(route)) * box.clientWidth }); };
+    navigate({ tab: to === 'projects' ? '' : to, ...(route.set === 'history' && { set: '' }) }, { replace: true, stay });
+  }, [route, navigate]);
   return <div className="phone relative flex h-dvh w-full flex-col overflow-hidden bg-background">
     <Pager pages={TABS.map((id) => ({ id, label: LABEL[id], node: tabs[id] }))} active={tab} onSettle={go} locked={pushed}/>
     <nav aria-label="Tabs" className={`grid h-[calc(64px+env(safe-area-inset-bottom))] shrink-0 grid-cols-5 gap-1 border-t bg-sidebar px-2 pt-1.5 pb-[env(safe-area-inset-bottom)] ${pushed ? 'invisible' : ''}`}>

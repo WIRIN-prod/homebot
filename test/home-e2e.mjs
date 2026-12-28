@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
+// Past chats is a folding section at the end of the chat list; it stays as it was left
+const unfold = async (side) => { const head = side.getByRole('button', { name: 'Past chats' }); if (await head.getAttribute('aria-expanded') !== 'true') await head.click(); };
 const BASE = 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
 const SHOTS = process.env.SHOTS || STAGE;
@@ -103,12 +105,15 @@ try {
     assert.equal(fs.existsSync(`${REPO}/remote.txt`), true);
   });
   await check('/plugin and /mcp alone open their screens', async () => {
+    const from = page.url();
     await send(page, '/plugin');
-    await page.getByRole('tab', { name: 'Plugins', selected: true }).waitFor();
-    await page.keyboard.press('Escape');
+    await page.locator('.settings-screen').getByRole('heading', { name: 'Plugins', exact: true }).waitFor();
+    await page.goBack();
+    await page.waitForURL(from);
     await send(page, '/mcp');
-    await page.getByRole('tab', { name: 'MCP servers', selected: true }).waitFor();
-    await page.keyboard.press('Escape');
+    await page.locator('.settings-screen').getByRole('heading', { name: 'MCP servers', exact: true }).waitFor();
+    await page.goBack();
+    await page.waitForURL(from);
     assert.equal(new URL(page.url()).searchParams.get('s'), null, 'no chat was started for them');
   });
   await check('/mcp add and remove work from the box', async () => {
@@ -155,16 +160,17 @@ try {
     await page.locator('.chat-pane').getByRole('textbox', { name: 'Message' }).fill('/mcp');
     await page.keyboard.press('Escape');
     await page.locator('.chat-pane').getByLabel('Send', { exact: true }).click();
-    await page.getByRole('tab', { name: 'MCP servers', selected: true }).waitFor();
-    await page.keyboard.press('Escape');
+    await page.locator('.settings-screen').getByRole('heading', { name: 'MCP servers', exact: true }).waitFor();
+    await page.goBack();
+    await page.locator('.chat-pane').waitFor();
   });
   await check('Home and Chats on the rail', async () => {
     const side = page.locator('[data-sidebar="sidebar"]');
     await side.getByRole('button', { name: 'Home', exact: true }).click();
     await page.locator('.home').waitFor();
     assert.equal(new URL(page.url()).search, '');
-    await side.getByRole('button', { name: 'Chats', exact: true }).click();
-    await page.locator('.new-chat').waitFor();
+    await side.getByRole('button', { name: 'Chats', exact: true }).click(); // back to the chat had open last
+    await page.locator('.chat-pane').waitFor();
     await page.goBack();
     await page.locator('.home').waitFor();
   });
@@ -182,7 +188,7 @@ try {
     assert.equal(await page.getByRole('group', { name: 'Quick replies' }).count(), 0);
     await page.screenshot({ path: `${SHOTS}/chat-git.png` });
   });
-  await check('test runs and cron chats are kept out of History until asked for', async () => {
+  await check('test runs and cron chats are kept out of Past chats until asked for', async () => {
     for (const text of ['[cron:1 nightly] review', 'throwaway test']) {
       const id = await page.evaluate(async (text) => {
         const call = (path, body) => fetch(`/agents/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
@@ -195,18 +201,18 @@ try {
     }
     await page.goto(BASE);
     const side = page.locator('[data-sidebar="sidebar"]');
-    await side.getByRole('button', { name: 'History', exact: true }).click();
+    await unfold(side);
     await side.getByText(/^Show \d+ test and cron chats$/).waitFor();
     assert.equal(await side.locator('.past-row', { hasText: 'throwaway test' }).count(), 0);
     assert.equal(await page.locator('.home-recent', { hasText: 'throwaway test' }).count(), 0);
     await side.getByRole('switch').click();
     await side.locator('.past-row', { hasText: 'throwaway test' }).waitFor();
   });
-  await check('a closed chat can be read from History with its title', async () => {
+  await check('a closed chat can be read from Past chats with its title', async () => {
     assert.equal(await post(page, `/agents/api/sessions/${made}/close`, {}), 200);
     await page.reload();
     const side = page.locator('[data-sidebar="sidebar"]');
-    await side.getByRole('button', { name: 'History', exact: true }).click();
+    await unfold(side);
     const past = side.locator('.past-row').first();
     const title = await past.locator('.truncate').first().innerText();
     await past.click();
@@ -319,9 +325,9 @@ try {
     await page.getByRole('dialog').getByText(/Nothing was used|Claude \d/).first().waitFor({ timeout: 40000 });
     await page.keyboard.press('Escape');
   });
-  await check('what was said in a chat can be searched for in History', async () => {
+  await check('what was said in a chat can be searched for in Past chats', async () => {
     const side = page.locator('[data-sidebar="sidebar"]');
-    await side.getByRole('button', { name: 'History', exact: true }).click();
+    await unfold(side);
     const box = side.getByRole('textbox', { name: 'Find a past chat' });
     // a chat is copied to the database the first time it is read once closed
     for (let tries = 0; ; tries++) {

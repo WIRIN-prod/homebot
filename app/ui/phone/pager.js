@@ -4,7 +4,7 @@
 // Things that scroll sideways themselves, code and tables keep the swipe (guarded below, and the .phone-pager rules in globals.css).
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
-const GUARD = 'pre, code, table, .xterm, .term-keys';
+const GUARD = 'pre, code, table, .xterm, .term-keys, .graph-pan';
 // true when the touch starts in a guarded element, or in one that scrolls sideways itself, inside the pager
 export function guarded(el, box) {
   if (el?.closest?.(GUARD)) return true;

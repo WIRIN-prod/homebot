@@ -97,6 +97,7 @@ try {
   });
   await check('new, rename and close a session', async () => {
     await api('/tmux/api/sessions/made', 'DELETE'); await api('/tmux/api/sessions/renamed', 'DELETE');
+    await side().getByRole('button', { name: 'Chats', exact: true }).click(); // back from the files, their list is what shows
     await side().getByRole('button', { name: 'New session' }).click();
     await pick('Terminal');
     const dialog = modal();
@@ -119,6 +120,7 @@ try {
     stage('engine-stop');
     await page.goto(`${BASE}/?path=`);
     await page.locator('.file-grid').waitFor();
+    await page.goto(BASE); // the sessions, and what is wrong with them, are in the Chats list
     await side().getByText('Can’t reach the terminal server.').waitFor({ timeout: 8000 });
     stage('engine-start');
     await row('e2e').waitFor({ timeout: 10000 });
@@ -299,10 +301,11 @@ try {
     await api('/tmux/api/sessions/bot', 'DELETE');
     await page.goto(`${BASE}/?term=e2e`);
     const tab = (name) => side().getByRole('button', { name, exact: true }).click();
-    const bell = page.getByRole('button', { name: 'Agent notifications' });
-    await tab('Settings');
+    const bell = page.getByRole('switch', { name: 'Notifications', exact: true });
+    const notifications = async () => { await tab('Settings'); await tab('Notifications'); };
+    await notifications();
     await bell.click();
-    assert.equal(await bell.getAttribute('aria-pressed'), 'false');
+    assert.equal(await bell.getAttribute('aria-checked'), 'false');
     await tab('Chats');
     await api('/tmux/api/sessions', 'POST', { name: 'bot', cwd: DOCS, cmd: './claude' });
     await agents().filter({ hasText: 'working' }).waitFor({ timeout: 10000 });
@@ -310,11 +313,11 @@ try {
     await agents().filter({ hasText: 'needs you' }).waitFor({ timeout: 12000 });
     await page.waitForTimeout(1500);
     assert.equal(await page.locator('.notice').count(), 0);
-    await tab('Settings');
+    await notifications();
     await bell.click();
-    assert.equal(await bell.getAttribute('aria-pressed'), 'true');
-    // and a kind at a time, beside the bell
-    const finished = side().getByRole('switch', { name: 'Finished', exact: true });
+    assert.equal(await bell.getAttribute('aria-checked'), 'true');
+    // and a kind at a time, under it
+    const finished = page.getByRole('switch', { name: 'Finished', exact: true });
     await finished.click();
     assert.equal(await page.evaluate(() => localStorage.getItem('homebot-notify-off')), 'finished');
     await finished.click();
@@ -422,6 +425,8 @@ try {
       await page.locator('.file-grid').waitFor();
       await page.waitForTimeout(5000);
       assert.equal(loads, 1, `page loaded ${loads} times`);
+      await page.goto(BASE); // the refusal is said in the Chats list
+      await side().getByText(/refused Homebot’s key/).waitFor();
       assert.match(await side().innerText(), /refused Homebot’s key/);
     } finally {
       page.off('load', count);

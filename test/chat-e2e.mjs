@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
+// Past chats is a folding section at the end of the chat list; it stays as it was left
+const openPast = async (side) => { const head = side.getByRole('button', { name: 'Past chats' }); if (await head.getAttribute('aria-expanded') !== 'true') await head.click(); };
 const BASE = 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
 const FOLDER = `${STAGE}/docs/a b/it's ü`;
@@ -74,18 +76,17 @@ try {
     assert.equal(await dialog(page).getByLabel('Name').inputValue(), "it's ü");
     await dialog(page).getByLabel('Name').fill('Notes');
     await dialog(page).getByRole('button', { name: 'Create project' }).click();
-    await project(page, 'Notes').waitFor({ timeout: 8000 });
+    await side(page).getByRole('button', { name: 'Notes', exact: true }).waitFor({ timeout: 8000 });
     await page.getByRole('button', { name: 'Make this folder a project' }).waitFor({ state: 'detached' });
   });
   await check('make a project by browsing to a folder', async () => {
+    await page.goto(BASE); // New project is in the Chats list
     await side(page).getByRole('button', { name: 'New project' }).first().click();
     const browser_ = dialog(page).getByRole('group', { name: 'Folders' });
-    await browser_.getByRole('button', { name: 'Up' }).click();
-    await browser_.getByRole('button', { name: 'Up' }).click();
     await browser_.getByRole('button', { name: 'a b', exact: true }).click();
     assert.equal(await dialog(page).getByLabel('Folder', { exact: true }).inputValue(), `${STAGE}/docs/a b`);
     await dialog(page).getByRole('button', { name: 'Create project' }).click();
-    await project(page, 'a b').waitFor({ timeout: 8000 });
+    await side(page).getByRole('button', { name: 'a b', exact: true }).first().waitFor({ timeout: 8000 });
     await page.waitForURL(/path=a\+b/);
   });
   await check('a project opens as its files; open Claude there and approve with a button', async () => {
@@ -96,6 +97,7 @@ try {
     await page.locator('.file-card', { hasText: 'note.md' }).waitFor({ timeout: 8000 });
     await page.getByRole('button', { name: 'Open Claude here' }).click();
     await page.waitForURL(/s=s_/);
+    await tab(page, 'Chats'); // the files stay beside it, and with them the Files list: Chats puts them away
     await side(page).locator('.chat-row', { hasText: 'Claude' }).waitFor({ timeout: 8000 });
     await send(page, 'please run the tests');
     await pane(page).getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 8000 });
@@ -216,17 +218,16 @@ try {
     await page.screenshot({ path: `${SHOTS}/projects.png` });
     await page.evaluate(() => fetch('/tmux/api/sessions/shell', { method: 'DELETE' }));
   });
-  await check('rename, close, find it in History and reopen it', async () => {
+  await check('rename, close, find it in Past chats and reopen it', async () => {
     await act(page, 'hello codex', 'Rename');
     await dialog(page).getByLabel('Name').fill('second opinion');
     await dialog(page).getByRole('button', { name: 'Save' }).click();
     await act(page, 'second opinion', 'Close');
-    assert.match(await dialog(page).innerText(), /stays in History/);
+    assert.match(await dialog(page).innerText(), /stays in Past chats/);
     await dialog(page).getByRole('button', { name: 'Close session' }).click();
     await side(page).locator('.chat-row', { hasText: 'second opinion' }).waitFor({ state: 'detached' });
-    await tab(page, 'History');
-    await side(page).locator('.past-row', { hasText: 'hello codex' }).click();
-    await tab(page, 'Chats');
+    await openPast(side(page));
+    await side(page).locator('.past-row', { hasText: 'hello codex' }).click(); // a past chat is a chat: its list comes with it
     await said(page, 'You said: hello codex');
     assert.equal(await pane(page).getByRole('textbox', { name: 'Message' }).count(), 0);
     await pane(page).getByRole('button', { name: 'Reopen as session' }).click();
@@ -416,9 +417,11 @@ try {
     });
     assert.ok(Math.max(...gaps) <= 32 && Math.min(...gaps) >= 20, `gaps: ${gaps}`);
   });
-  await check('Customize: add and remove an MCP server without showing its secret; plugins and skills', async () => {
-    await page.getByRole('button', { name: 'Customize' }).click();
-    const custom = page.locator('.customize');
+  await check('Connectors: add, search, filter and remove an MCP server without showing its secret; plugins and skills', async () => {
+    const chatAt = page.url();
+    await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Connectors', exact: true }).click();
+    const custom = page.locator('.settings-screen'), screen = (name) => page.locator('[data-sidebar="sidebar"]').getByRole('button', { name, exact: true }).click();
+    await screen('MCP servers');
     await custom.getByRole('button', { name: 'Add server' }).click();
     await custom.getByLabel('Name').fill('notes');
     await custom.getByLabel('Command', { exact: true }).fill('npx -y notes-server --api-key hunter2secret');
@@ -430,14 +433,30 @@ try {
     assert.match(shown, /notes[\s\S]*TOKEN set/);
     assert.doesNotMatch(shown, /hunter2secret|topsecret/);
     await custom.getByRole('button', { name: 'Check connections' }).click();
-    await custom.getByText('Connected').first().waitFor({ timeout: 8000 });
-    await page.screenshot({ path: `${SHOTS}/customize-mcp.png` });
+    await custom.getByText('Connected', { exact: true }).first().waitFor({ timeout: 8000 });
+    await custom.getByText('No check for Codex').waitFor();
+    // the search and the filter by agent
+    await custom.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'Codex' }).click();
+    await custom.getByText('1 of 2 match').waitFor();
+    await custom.getByLabel('Search MCP servers').fill('no-such-server');
+    await custom.getByText('Nothing matches.').waitFor();
+    await custom.getByRole('button', { name: 'Clear' }).click();
+    assert.equal(await custom.locator('.config-server').count(), 2);
+    // typed text in the form is not lost without asking
+    await custom.getByRole('button', { name: 'Add server' }).click();
+    await custom.getByLabel('Name').fill('half');
+    await screen('Skills');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Stay' }).click();
+    assert.equal(await custom.getByLabel('Name').inputValue(), 'half');
+    await custom.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), 'Add server');
+    await page.screenshot({ path: `${SHOTS}/connectors-mcp.png` });
     for (let left = await custom.locator('.config-server').count(); left > 0; left--) {
       await custom.getByRole('button', { name: 'Remove notes' }).first().click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
       await page.waitForFunction((n) => document.querySelectorAll('.config-server').length < n, left, { timeout: 8000 });
     }
-    await custom.getByRole('tab', { name: 'Plugins' }).click();
+    await screen('Plugins');
     await custom.getByRole('switch', { name: 'Use sample@market' }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Use sample@market"]')?.getAttribute('aria-checked') === 'false', null, { timeout: 8000 });
     await custom.getByLabel('Find a plugin').fill('chart');
@@ -445,13 +464,57 @@ try {
     await custom.locator('.config-found').getByRole('button', { name: 'Install' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Install' }).click();
     await custom.locator('.config-plugin', { hasText: 'charts@market' }).waitFor({ timeout: 8000 });
-    await custom.getByRole('tab', { name: 'Skills' }).click();
+    await screen('Skills');
+    await custom.getByLabel('Search skills').waitFor();
     await custom.getByRole('button', { name: 'Reload in open chats' }).click();
     await custom.getByText(/Reloaded in|No chat is running/).waitFor({ timeout: 8000 });
-    await page.keyboard.press('Escape');
+    // Back through the four screens to the chat it was opened from: each has its address, and reload keeps it
+    await page.reload();
+    await custom.getByRole('heading', { name: 'Skills', exact: true }).waitFor();
+    for (let i = 0; i < 4; i++) await page.goBack();
     await custom.waitFor({ state: 'detached' });
+    assert.equal(page.url(), chatAt);
+    // opened again, a long chat starts at its end: the checks below want all of it
+    await pane(page).locator('.older-messages').or(pane(page).locator('.msg-user')).first().waitFor({ state: 'attached' });
+    for (const older = pane(page).locator('.older-messages'); await older.count();) { await older.click().catch(() => {}); await page.waitForTimeout(300); }
     await menu('Reload skills and plugins');
     await pane(page).getByText('Skills and plugins reloaded.').waitFor({ timeout: 8000 });
+  });
+  await check('Connectors: an OpenCode server is edited, switched off, signed in to and removed under its row', async () => {
+    const tab = await page.context().newPage(), loaded = /\/api\/config\/opencode\/loaded/; // the chat under test is left as it is
+    await tab.route(loaded, (route) => route.fulfill({ json: { mcp: [{ name: 'oc-notes', status: 'needs_auth', integrationID: 'oc-notes', methods: [{ id: 'oauth', type: 'external', label: 'Browser', fields: [] }] }] } }));
+    await tab.goto(`${BASE}/?set=connectors`);
+    const custom = tab.locator('.settings-screen'), mine = custom.locator('.config-server', { hasText: 'oc-notes' });
+    const focused = () => tab.evaluate(() => document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent.trim());
+    await custom.getByRole('button', { name: 'Add server' }).click();
+    await custom.getByLabel('Name').fill('oc-notes');
+    await custom.getByLabel('Command', { exact: true }).fill('npx -y notes-server');
+    await custom.getByLabel('Variables').fill('TOKEN=topsecret');
+    await custom.getByRole('switch', { name: 'Add for OpenCode' }).click();
+    await custom.getByRole('switch', { name: 'Add for Claude' }).click();
+    await custom.getByRole('button', { name: 'Add', exact: true }).click();
+    await mine.waitFor({ timeout: 8000 });
+    await custom.getByRole('button', { name: 'Edit oc-notes' }).click();
+    assert.equal(await custom.getByLabel('Variables').inputValue(), 'TOKEN=', 'a saved value is not shown');
+    await custom.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await focused(), 'Edit oc-notes');
+    await custom.getByRole('button', { name: 'Edit oc-notes' }).click();
+    await custom.getByLabel('Command', { exact: true }).fill('npx -y other-server');
+    await custom.getByLabel('Variables').fill('TOKEN=again'); // a changed command takes its secrets anew
+    await custom.getByRole('button', { name: 'Save' }).click();
+    await mine.getByText('npx -y other-server').waitFor({ timeout: 8000 });
+    await custom.getByRole('button', { name: 'Check connections' }).click();
+    await mine.getByText('Sign-in needed').waitFor({ timeout: 8000 });
+    await mine.getByRole('button', { name: 'Sign in' }).click();
+    await custom.getByRole('button', { name: 'Connect', exact: true }).waitFor();
+    await custom.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await focused(), 'Sign in');
+    await custom.getByRole('switch', { name: 'Use oc-notes' }).click();
+    await tab.waitForFunction(() => document.querySelector('[aria-label="Use oc-notes"]')?.getAttribute('aria-checked') === 'false', null, { timeout: 8000 });
+    await custom.getByRole('button', { name: 'Remove oc-notes' }).click();
+    await tab.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+    await mine.waitFor({ state: 'detached', timeout: 8000 });
+    await tab.close();
   });
   await check('MCP servers, restart, changes', async () => {
     await menu('MCP servers');
@@ -495,7 +558,7 @@ try {
     await send(page, 'run it from the list');
     const card = side(page).locator('.waiting-card', { hasText: 'wants to run a command' });
     await card.getByText('npm test').waitFor({ timeout: 8000 });
-    await page.goto(`${BASE}/?path=`); // away from that chat
+    await page.goto(BASE); // away from that chat
     await card.getByRole('button', { name: 'Allow', exact: true }).click();
     await card.waitFor({ state: 'detached', timeout: 8000 });
     await side(page).locator('.chat-row', { hasText: 'run it from the list' }).locator('.session-open').click();

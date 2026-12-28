@@ -208,8 +208,7 @@ async function allowDenyStop(p, write, dir, file) {
   await stop(p).waitFor({ state: 'detached' });
 }
 const providers = async (p, size) => {
-  if (size === 'phone') await p.goto(`${BASE}/?set=providers`);
-  else { await p.goto(BASE); await p.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'Customize' }).click(); await p.locator('.customize').getByRole('tab', { name: 'Providers' }).click(); }
+  await p.goto(`${BASE}/?set=providers`);
   await p.locator('.providers').waitFor();
 };
 const testsFine = async (scope) => { await scope.getByRole('button', { name: 'Test', exact: true }).click(); await scope.locator('.provider-result', { hasText: 'It works' }).waitFor({ timeout: 60_000 }); };
@@ -282,9 +281,7 @@ try {
 
   page = desk;
   await check('computer: a known provider, its address pointed at the pretend API in the config editor', async () => {
-    await desk.goto(BASE);
-    await desk.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'Customize' }).click();
-    await desk.locator('.customize').getByRole('tab', { name: 'OpenCode' }).click();
+    await desk.goto(`${BASE}/?set=opencode`);
     await desk.getByRole('button', { name: 'Config file' }).click();
     const box = desk.locator('.opencode-editor'), text = box.getByRole('textbox', { name: 'Config file' });
     await until(async () => (await text.inputValue()).includes('acme'), 'the config');

@@ -149,7 +149,6 @@ export function useAgents({ sessions, chats, loaded, news, term, onOpen }) {
   useEffect(() => { setNotices((old) => old.filter((n) => !n.session || n.session !== term)); }, [term]);
 
   const waiting = agents.filter((a) => a.state === 'blocked').length;
-  useEffect(() => { document.title = waiting ? `(${waiting}) Homebot Library` : 'Homebot Library'; }, [waiting]);
 
   return { agents, waiting, notices, dismiss, on, toggle, off, toggleKind, canAllow: on && asked === 'default', allow };
 }
@@ -175,5 +174,5 @@ function Notice({ notice, onOpen, onDismiss }) {
 }
 
 export function Notices({ notices, onOpen, onDismiss }) {
-  return <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 max-sm:top-24 max-sm:bottom-auto" role="status" aria-live="polite">{notices.map((n) => <Notice key={n.id} notice={n} onOpen={onOpen} onDismiss={onDismiss}/>)}</div>;
+  return <div className="pointer-events-none fixed right-4 bottom-4 z-60 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 max-sm:top-24 max-sm:bottom-auto" role="status" aria-live="polite">{notices.map((n) => <Notice key={n.id} notice={n} onOpen={onOpen} onDismiss={onDismiss}/>)}</div>;
 }

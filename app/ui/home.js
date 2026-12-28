@@ -106,7 +106,7 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
         <span className="shrink-0 text-xs text-muted-foreground">{ago(c.updated, now)}</span>
         <Button variant="outline" size="xs" disabled={!!c.archived || c.readOnly} onClick={() => onReopen(c.id, false)} aria-label={`Restart ${c.title}`} title={c.archived ? 'It was deleted, so it can only be read' : 'Open it as a session again'}>Restart</Button>
       </li>; })}
-      {past.length > 20 && <li className="py-1 text-xs text-muted-foreground">{past.length - 20} older ones are under History.</li>}
+      {past.length > 20 && <li className="py-1 text-xs text-muted-foreground">{past.length - 20} older ones are under Past chats.</li>}
     </ul>}
   </SidebarMenuItem>;
 }
@@ -148,7 +148,7 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   const folders = shownProjects(projects, showHidden).filter((p) => p.cwd);
   const hiddenCount = projects.filter((p) => p.hidden && p.cwd).length;
   const openChatFor = (chat) => { const s = open.get(chat.id); return s ? onOpenChat(s.id) : onReopen(chat.id, chat.archived || chat.readOnly); };
-  return <section className="home pane-in flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
+  return <section className="home flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
     <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-2 pr-3 pl-3">
       {nav}
       <h1 className="flex-1 text-lg font-semibold tracking-tight">Home</h1>

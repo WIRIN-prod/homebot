@@ -48,6 +48,10 @@ await check('an app opens on its status, what it said last time, and what it sti
   assert.equal(await run().isDisabled(), true);
   await tab('Runs');
   assert.match(await page.locator('.app-output').innerText(), /forecast sent to you/);
+  await page.waitForURL(/view=runs/); // the open tab is in the address: it outlives a reload, and Back from elsewhere
+  await page.reload(); await page.locator('.app-output').waitFor();
+  await page.getByRole('button', { name: 'Home', exact: true }).click(); await page.goBack(); await page.locator('.app-output').waitFor();
+  await tab('Canvas'); assert.doesNotMatch(page.url(), /view=/); await tab('Runs');
 });
 await check('a missing secret is added in place, and then it can run', async () => {
   await page.getByLabel('Value for weather-key').fill('abc');
@@ -108,6 +112,7 @@ await check('a failed run shows the error and a button that asks Claude to fix i
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => /failed on[\s\S]*<app-output>\nRuntimeError: boom[\s\S]*<\/app-output>/.test(t.value)), null, { timeout: 8000 });
 });
 await check('Change with agent opens a chat that already names the app', async () => {
+  await page.getByRole('button', { name: 'Apps', exact: true }).click(); // the chat brought the Chats list with it
   await page.locator('.app-row', { hasText: 'Morning weather' }).click();
   await page.waitForURL(/app=weather/);
   await page.getByRole('button', { name: 'Change with agent' }).click();
@@ -115,6 +120,7 @@ await check('Change with agent opens a chat that already names the app', async (
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => /Change my Homebot app .Morning weather. \(id weather\)/.test(t.value)), null, { timeout: 8000 });
 });
 await check('Runs lists every Prefect flow run, Prefect-style, with a chart and filters', async () => {
+  await page.getByRole('button', { name: 'Apps', exact: true }).click();
   await page.locator('.app-runs-row').click();
   const view = page.locator('.runs-view');
   await view.locator('.run-card').first().waitFor();
@@ -287,8 +293,8 @@ await check('pausing shows as paused; the Versions tab shows the program; deleti
   await version.getByText('Created').waitFor();
   await page.locator('.app-code').getByText('def run').first().waitFor();
   await page.getByRole('button', { name: 'More' }).click();
-  page.once('dialog', (d) => d.accept());
   await page.getByRole('menuitem', { name: 'Delete app' }).click();
+  await page.getByRole('alertdialog', { name: 'Delete Morning weather?' }).getByRole('button', { name: 'Delete app' }).click();
   await page.locator('.app-row', { hasText: 'Morning weather' }).waitFor({ state: 'detached' });
 });
 await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/apps.png` });

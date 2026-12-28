@@ -91,7 +91,7 @@ export function McpDialog({ chatId, provider, open, onClose, onRestart }) {
   }
   return <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
     <DialogContent className="flex max-h-[85dvh] flex-col">
-      <DialogHeader><DialogTitle>MCP servers</DialogTitle><DialogDescription>{shared ? 'Shared by every OpenCode chat in this folder. Add or remove servers in OpenCode’s config.' : 'For this chat. Add or remove servers under Customize in the sidebar.'}</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>MCP servers</DialogTitle><DialogDescription>{shared ? 'Shared by every OpenCode chat in this folder. Add or remove servers in OpenCode’s config.' : 'For this chat. Add or remove servers in Settings → Connectors.'}</DialogDescription></DialogHeader>
       <Problem>{error}</Problem>
       <div className="flex min-h-0 flex-col gap-3 overflow-auto">
         {data === undefined && !error && <Rows/>}

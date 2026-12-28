@@ -170,7 +170,7 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
       subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
       async guard(directory) {
         const found = await space.openCodeGuard(directory);
-        if (found) throw fail(409, `${found} has its own OpenCode settings, plugins or commands, which can run code or see your keys. Check them, then trust the folder in Customize → OpenCode.`);
+        if (found) throw fail(409, `${found} has its own OpenCode settings, plugins or commands, which can run code or see your keys. Check them, then trust the folder in Settings → OpenCode settings.`);
       },
       writeKey: (session, key) => space.openCodeKey(session, key),
       removeKey: (session) => { space.openCodeKey(session, null).catch(() => {}); },

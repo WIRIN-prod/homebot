@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Problem } from './forms';
+import { useKept } from './keep';
 import { agentApi, ago } from '../../lib/chat';
 import { FLOWS, RUNS, runView, sec } from './apps';
 
@@ -72,9 +73,9 @@ function RunCard({ run, onOpen }) {
 }
 
 export function RunsView({ flow = '', flows, onOpen, nav }) {
-  const [seconds, setSeconds] = useState('604800');
-  const [filter, setFilter] = useState('all');
-  const [q, setQ] = useState('');
+  const [seconds, setSeconds] = useKept(`runs-period:${flow}`, '604800');
+  const [filter, setFilter] = useKept(`runs-state:${flow}`, 'all');
+  const [q, setQ] = useKept(`runs-search:${flow}`, '');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const load = useCallback(() => agentApi(`apps/runs?seconds=${seconds}${flow ? `&flow=${flow}` : ''}`).then((d) => { setData(d); setError(''); }, (e) => setError(e.message)), [seconds, flow]);
@@ -115,7 +116,7 @@ function Activity({ runs }) {
 export function FlowsView({ onOpen, nav }) {
   const [flows, setFlows] = useState(null);
   const [error, setError] = useState('');
-  const [q, setQ] = useState('');
+  const [q, setQ] = useKept('flows-search', '');
   useEffect(() => { const load = () => agentApi('apps/flows').then((d) => { setFlows(d.flows); setError(''); }, (e) => setError(e.message)); load(); const t = setInterval(load, 15_000); return () => clearInterval(t); }, []);
   const shown = (flows || []).filter((f) => !q || f.name.toLowerCase().includes(q.toLowerCase()));
   const RunLink = ({ run }) => run ? <button type="button" className="inline-flex min-w-0 items-center gap-1 text-link hover:underline" onClick={() => onOpen(runView(run.id))}>

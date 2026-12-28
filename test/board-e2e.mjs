@@ -452,6 +452,67 @@ await check('board settings and workflows open, and a bad board is refused with 
 const saved = async (id = 'software-factory') => (await post('/agents/api/tasks')).workflows.find((w) => w.id === id);
 const original = await saved();
 const bar = page.locator('.workflow-draft');
+const view = (flow) => flow.locator('.react-flow__viewport').evaluate((v) => { const m = new DOMMatrix(getComputedStyle(v).transform); return { zoom: m.a, x: m.e, y: m.f }; });
+const buttons = (flow) => flow.locator('.react-flow__controls button').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')));
+await check('the workflow graph zooms and moves like the live graph, has a height you can change, and is edited in full view by mouse and keyboard', async () => {
+  const flow = page.locator('.workflow-graph').first(), step = (where, name) => where.locator('.react-flow__node', { hasText: name });
+  await step(flow, 'Implement').waitFor();
+  assert.deepEqual(await buttons(flow), ['Zoom In', 'Zoom Out', 'Fit', 'Full view']);
+  await flow.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  const box = await flow.boundingBox(), before = await view(flow);
+  await page.mouse.move(box.x + box.width / 2, box.y + 30);
+  await page.mouse.wheel(0, -200);
+  await page.waitForTimeout(300);
+  const zoomed = await view(flow);
+  assert.ok(zoomed.zoom > before.zoom, `${before.zoom} to ${zoomed.zoom}`);
+  await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 - 100, box.y + 30, { steps: 5 }); await page.mouse.up();
+  assert.ok((await view(flow)).x < zoomed.x - 50, 'the background drags the graph');
+  await flow.getByRole('button', { name: 'Fit', exact: true }).click();
+  const handle = page.getByRole('separator', { name: 'Graph height' });
+  const high = async () => Math.round((await flow.boundingBox()).height), start = await high();
+  await handle.press('ArrowDown');
+  assert.equal(await high(), start + 40);
+  assert.equal(await page.evaluate(() => Number(localStorage.getItem('homebot-graph-height'))), start + 40);
+  await page.evaluate(() => localStorage.removeItem('homebot-graph-height'));
+
+  const full = page.getByRole('dialog'), button = flow.getByRole('button', { name: 'Full view' });
+  await button.press('Enter');
+  await step(full, 'Implement').waitFor();
+  const b = await full.first().boundingBox();
+  assert.deepEqual([Math.round(b.width), Math.round(b.height)], [1440, 900]);
+  await page.waitForTimeout(500);
+  // by keyboard: Enter chooses a step and shows its form beside the graph, Delete removes it
+  const count = await full.locator('.react-flow__node').count(), links = await full.locator('.react-flow__edge').count();
+  await step(full, 'Plan').press('Enter');
+  await full.locator('#step-name').waitFor();
+  assert.equal(await page.locator('#step-name').count(), 1, 'one form');
+  await page.screenshot({ path: `${SHOTS}/workflow-full.png` });
+  // by mouse: a step is dragged, a link is drawn and deleted
+  const from = await step(full, 'Plan').boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 90, { steps: 5 }); await page.mouse.up();
+  await page.waitForTimeout(300);
+  assert.ok((await step(full, 'Plan').boundingBox()).y > from.y + 50, 'the step moved');
+  const middle = async (l) => { const r = await l.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+  const port = (id, kind) => full.locator(`.react-flow__node[data-id="${id}"]`).locator(`.react-flow__handle.${kind}.react-flow__handle-${kind === 'source' ? 'right' : 'left'}`);
+  await page.mouse.move(...await middle(port('plan', 'source'))); await page.mouse.down();
+  await page.mouse.move(...await middle(port('review', 'target')), { steps: 8 }); await page.mouse.up();
+  await page.waitForFunction((n) => document.querySelector('[role=dialog]').querySelectorAll('.react-flow__edge').length === n + 1, links);
+  // a link is chosen by clicking it, and Delete removes it
+  await full.locator('.react-flow__edge[data-id="plan>review"] .react-flow__edge-interaction').dispatchEvent('click');
+  await page.keyboard.press('Delete');
+  await page.waitForFunction((n) => document.querySelector('[role=dialog]').querySelectorAll('.react-flow__edge').length === n, links);
+  await step(full, 'Plan').press('Enter');
+  await page.keyboard.press('Delete');
+  await page.waitForFunction((n) => document.querySelector('[role=dialog]').querySelectorAll('.react-flow__node').length === n - 1, count);
+  await full.getByRole('button', { name: 'Close' }).click();
+  await full.waitFor({ state: 'detached' });
+  assert.equal(await flow.locator('.react-flow__node').count(), count - 1);
+  await bar.getByRole('button', { name: 'Discard' }).click();
+  await step(flow, 'Plan').waitFor();
+});
+
 await check('a step is set with pickers; a value that is not offered any more is shown and kept; nothing counts before Save', async () => {
   await bar.getByText('Saved.', { exact: false }).waitFor();
   await page.locator('.react-flow__node', { hasText: 'Implement' }).click();
@@ -553,7 +614,7 @@ await check('a copy is a workflow of its own, and a draft is still there after a
 await check('what you typed in the workflow chat is still there after going to the board and back', async () => {
   const box = page.getByRole('region', { name: 'Workflow chat' }).getByRole('textbox', { name: 'Message' });
   await box.fill('not sent yet');
-  await page.getByRole('button', { name: 'Workflows' }).click(); // back to the board
+  await page.getByRole('button', { name: 'Back to the board' }).click();
   await board.waitFor();
   await page.getByRole('button', { name: 'Workflows' }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value === 'not sent yet'));
@@ -701,6 +762,46 @@ await check('the phone has a Board tab listing every status, with headings that 
   await phone.getByRole('button', { name: 'Workflows' }).click();
   await phone.locator('.react-flow__node', { hasText: 'Review' }).first().waitFor();
   await phone.screenshot({ path: `${SHOTS}/workflow-phone.png` });
+  // the graph: the same buttons; one finger scrolls past it until it is zoomed in, and still drags a step
+  const flow = phone.locator('.workflow-graph');
+  assert.deepEqual(await buttons(flow), ['Zoom In', 'Zoom Out', 'Fit', 'Full view']);
+  assert.equal(await phone.getByRole('separator', { name: 'Graph height' }).count(), 0);
+  const cdp = await phone.context().newCDPSession(phone);
+  const swipe = async (x, y, dx, dy) => {
+    const at = (type, i) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: i === undefined ? [] : [{ x: x + (dx * i) / 8, y: y + (dy * i) / 8 }] });
+    await at('touchStart', 0);
+    for (let i = 1; i <= 8; i++) { await at('touchMove', i); await phone.waitForTimeout(16); }
+    await at('touchEnd');
+    await phone.waitForTimeout(800);
+  };
+  await flow.locator('.react-flow__node[data-id="review"]').tap(); // its form makes the page long enough to scroll
+  await phone.locator('#step-name').waitFor();
+  await flow.scrollIntoViewIfNeeded();
+  await phone.waitForTimeout(500);
+  const top = await flow.boundingBox(), was = await view(flow);
+  await swipe(top.x + 20, top.y + 40, 0, -120);
+  assert.ok((await flow.boundingBox()).y < top.y - 40, 'the page scrolled');
+  assert.deepEqual(await view(flow), was);
+  await flow.scrollIntoViewIfNeeded();
+  const card = flow.locator('.react-flow__node[data-id="implement"]'), here = await card.boundingBox(), frame = await flow.boundingBox();
+  const scrolled = () => flow.evaluate((el) => { while (el && !(el.scrollTop > 0)) el = el.parentElement; return el?.scrollTop || 0; });
+  const offset = await scrolled();
+  await swipe(here.x + here.width / 2, here.y + here.height / 2, 0, 40);
+  assert.equal(await scrolled(), offset, 'the page stayed');
+  assert.ok((await card.boundingBox()).y - (await flow.boundingBox()).y > here.y - frame.y + 15, 'a finger drags a step');
+  await flow.getByRole('button', { name: 'Zoom In' }).tap();
+  await phone.waitForTimeout(500);
+  const zoomed = await view(flow);
+  await swipe(frame.x + 15, frame.y + 30, 0, 80);
+  assert.ok((await view(flow)).y > zoomed.y + 30, 'zoomed in, a finger moves the graph');
+  await flow.getByRole('button', { name: 'Full view' }).tap();
+  const full = phone.getByRole('dialog');
+  await full.locator('.react-flow__node[data-id="review"]').tap();
+  await full.locator('#step-name').waitFor();
+  await phone.screenshot({ path: `${SHOTS}/workflow-full-phone.png` });
+  await full.getByRole('button', { name: 'Close' }).tap();
+  await full.waitFor({ state: 'detached' });
+  await phone.locator('.workflow-draft').getByRole('button', { name: 'Discard' }).tap();
   // the step form and its advanced settings on the phone
   await phone.locator('.react-flow__node', { hasText: 'Review' }).first().click();
   await phone.getByRole('button', { name: 'Advanced', exact: true }).click();
@@ -720,8 +821,7 @@ await check('the phone has a Board tab listing every status, with headings that 
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the workflow does not spill sideways');
   await phone.screenshot({ path: `${SHOTS}/workflow-chat-phone.png` });
   await phone.getByRole('textbox', { name: 'Message' }).fill('typed on the phone');
-  await phone.reload();
-  await phone.getByRole('button', { name: 'Workflows' }).click();
+  await phone.reload(); // the address keeps the screen
   await phone.getByRole('tab', { name: 'Chat' }).click();
   await phone.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value === 'typed on the phone'));
   await phone.getByRole('textbox', { name: 'Message' }).fill('');
@@ -800,8 +900,8 @@ await check('a pipeline is made, reordered by keyboard, saved, run by hand and k
   await deploys.getByText('This restarts Homebot').click();
   assert.equal(await page.getByRole('button', { name: 'Run now' }).isDisabled(), true, 'only what is saved runs');
   // leaving asks first; saying no keeps the steps
-  page.once('dialog', (d) => d.dismiss());
   await page.getByRole('button', { name: 'Workflows' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Stay' }).click();
   assert.equal(await deploys.getByLabel('Name').inputValue(), 'Ship');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText('Saved.', { exact: true }).waitFor();
@@ -993,6 +1093,74 @@ await post('/agents/api/tasks/workflows', { workflow: original });
 rmSync(`${REPO}-worktrees`, { recursive: true, force: true });
 await stopRuns();
 rmSync(PIPE, { recursive: true, force: true }); rmSync(`${PIPE}.git`, { recursive: true, force: true }); rmSync(`${PIPE}-worktrees`, { recursive: true, force: true });
+// the address says which screen of the Board and which project: the list, the marked rows, the page and the address agree
+const search = (q) => page.waitForFunction((want) => location.search === want, q);
+const list = page.locator('[data-sidebar="sidebar"] [data-sidebar="content"]');
+const row = (name) => list.getByRole('button', { name, exact: true });
+const marked = async (...want) => { await page.waitForFunction((w) => [...document.querySelectorAll('[data-sidebar="content"] [aria-current="page"]')].map((e) => e.textContent).join('|') === w, want.join('|')); };
+const SCREENS = [['workflows', 'Workflows', () => page.locator('.workflow-graph').first()], ['pipelines', 'Pipelines', () => page.locator('.pipelines')],
+  ['settings', 'Board settings', () => page.getByText('Story point scale')], ['new', 'Board', () => page.getByLabel('Title')]];
+
+await post('/agents/api/tasks', { project: 'board', type: 'epic', title: 'Listed epic' }); // the checks above removed theirs
+await check('every Board screen works by link, reload and Back; Back stays on the Board', async () => {
+  for (const [view, label, shown] of SCREENS) {
+    await page.goto(`${BASE}/?app=_tasks&view=${view}`);
+    await shown().waitFor(); await marked(label, 'All projects');
+    await page.reload();
+    await shown().waitFor(); await marked(label, 'All projects');
+    await page.goBack();
+    await search('?app=_tasks'); await marked('Board', 'All projects');
+    await board.getByRole('region', { name: 'Backlog' }).waitFor();
+  }
+  await page.goto(BASE);
+  await page.getByRole('button', { name: 'Board', exact: true }).first().click();
+  await row('Workflows').click(); await search('?app=_tasks&view=workflows');
+  await row('Pipelines').click(); await search('?app=_tasks&view=pipelines');
+  assert.equal(await board.getByRole('button', { name: 'Workflows' }).count(), 0, 'the header does not repeat the list');
+  await page.goBack(); await search('?app=_tasks&view=workflows'); await marked('Workflows', 'All projects');
+  await page.getByRole('button', { name: 'Back to the board' }).click(); await search('?app=_tasks');
+  await page.goBack(); await search('');
+});
+
+await check('the project stays through a ticket, New ticket, Board settings and reload; a gone one means All projects', async () => {
+  await page.goto(`${BASE}/?app=_tasks`);
+  await row('Board repo').click();
+  await search('?app=_tasks&bproject=board'); await marked('Board', 'Board repo');
+  await board.locator('.ticket-card', { hasText: 'Listed epic' }).click();
+  await page.waitForFunction(() => /ticket=/.test(location.search) && /bproject=board/.test(location.search));
+  await page.reload();
+  await page.getByRole('button', { name: 'Back to the board' }).click();
+  await search('?app=_tasks&bproject=board'); await marked('Board', 'Board repo');
+  await board.getByRole('button', { name: 'New ticket' }).click();
+  await search('?app=_tasks&view=new&bproject=board');
+  await page.getByLabel('Title').fill('Kept in its project');
+  await page.getByRole('button', { name: 'Keep for later' }).click();
+  await page.getByRole('heading', { name: 'Kept in its project' }).waitFor();
+  await page.goBack(); // to the board, not to the form that made it
+  await search('?app=_tasks&bproject=board');
+  await row('Board settings').click();
+  await page.getByRole('button', { name: 'Save board' }).click();
+  await search('?app=_tasks&bproject=board');
+  await page.goForward(); await search('?app=_tasks&view=settings&bproject=board'); // Save went back, it did not add the form again
+  await page.goto(`${BASE}/?app=_tasks&bproject=nope`);
+  await search('?app=_tasks'); await marked('Board', 'All projects');
+  assert.equal(await board.getByRole('alert').count(), 0);
+  await row('Board repo').click();
+  await search('?app=_tasks&bproject=board');
+  await page.getByRole('button', { name: 'Apps', exact: true }).first().click();
+  await search('?app=_apps'); // leaving the Board drops its project
+});
+
+await check('with the side panel closed, the header has the screens and the project choice', async () => {
+  await page.goto(`${BASE}/?app=_tasks`);
+  await board.getByRole('region', { name: 'Backlog' }).waitFor();
+  await page.keyboard.press('Control+b');
+  await board.getByRole('button', { name: 'Workflows' }).waitFor();
+  await board.getByRole('combobox', { name: 'Project' }).waitFor();
+  await page.keyboard.press('Control+b');
+  await board.getByRole('button', { name: 'Workflows' }).waitFor({ state: 'detached' });
+});
+
 await browser.close();
 if (errors.length) { console.log('page errors:', errors); failed.push('page errors'); }
 console.log(failed.length ? `${failed.length} failed` : 'all passed');

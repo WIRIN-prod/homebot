@@ -11,6 +11,7 @@ import StatusDot from '../status-dot';
 import { terminalState } from '../sessions';
 import { useChats } from '../projects';
 import Welcome from '../welcome';
+import { keptScroll } from '../../../lib/keep';
 import { groupProjects, loadSeen, unseen } from '../../../lib/seen';
 
 export { groupProjects };
@@ -38,7 +39,7 @@ function Row({ id, label, fav, sessions, seen, now, onOpen }) {
 const Label = ({ children, ...props }) => <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground" {...props}>{children}</h2>;
 
 // workspace: useWorkspace(); terminals: tmux sessions; onOpen(projectId), 'none' for chats in no project
-export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, onAdd, onAccount, onNewChat }) {
+export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, onAdd, onAccount, onNewChat, past }) {
   const { projects, loaded, error } = workspace;
   const { chats } = useChats(workspace.sessions.map((s) => s.chat).filter(Boolean));
   const [open, setOpen] = useState(false);
@@ -55,7 +56,7 @@ export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, on
       <Button variant="ghost" size="icon-sm" onClick={onSearch} aria-label="Search"><Search/></Button>
       <Button variant="ghost" size="icon-sm" onClick={onAdd} aria-label="Add project"><Plus/></Button>
     </header>
-    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
+    <div ref={keptScroll('tab:Projects')} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
       {error && <Alert variant="destructive" className="m-2 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
       {loaded && chats && !chats.length && !workspace.sessions.length && <div className="m-3"><Welcome onAccount={onAccount} onNewChat={onNewChat}/></div>}
       {!loaded && !error && <div className="flex flex-col gap-2 p-4"><Skeleton className="h-8"/><Skeleton className="h-8"/><Skeleton className="h-8"/></div>}
@@ -74,6 +75,7 @@ export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, on
         </>}
       </>}
       {loaded && !projects.length && !other.length && <p className="p-4 text-sm text-muted-foreground">No projects yet. Tap + to add one.</p>}
+      {past}
     </div>
   </div>;
 }

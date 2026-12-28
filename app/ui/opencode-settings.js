@@ -184,7 +184,7 @@ export default function OpencodeSettings({ onAsk }) {
     agentApi(`config/opencode/loaded?project=${at}`).then(setLoaded, () => {}); // only with OpenCode installed and running
   }, [at]);
   useEffect(() => { setData(undefined); setLoaded(undefined); load(); }, [load]);
-  const show = (next) => { if (next === view || !mayLeave()) return; if (next === 'forms') load(); setView(next); };
+  const show = (next) => { if (next !== view) mayLeave(() => { if (next === 'forms') load(); setView(next); }); };
   async function save(change) {
     setBusy(true); setError('');
     try {
@@ -199,7 +199,7 @@ export default function OpencodeSettings({ onAsk }) {
   const places = [{ value: 'all', label: 'All projects' }, ...folders.map((f) => ({ value: f, label: shortened(f, '') }))];
   const props = { data, save, busy, onAsk };
   return <div className="opencode-settings flex flex-col gap-2">
-    <Select value={project || 'all'} onValueChange={(v) => mayLeave() && setProject(v === 'all' ? '' : v)} items={places}><SelectTrigger aria-label="Settings for" className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{places.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectGroup></SelectContent></Select>
+    <Select value={project || 'all'} onValueChange={(v) => mayLeave(() => setProject(v === 'all' ? '' : v))} items={places}><SelectTrigger aria-label="Settings for" className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{places.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectGroup></SelectContent></Select>
     <Choice label="How to edit" value={view} onChange={show} options={[['forms', 'Forms'], ['file', 'Config file']]}/>
     {view === 'file' ? <OpencodeEditor key={project} project={project} onAsk={onAsk}/> : <>
     <Problem>{error}</Problem>

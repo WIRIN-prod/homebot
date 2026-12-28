@@ -1,17 +1,20 @@
 'use client';
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
-import { useEffect, useState } from 'react';
-import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban, ShieldCheck, Palette } from 'lucide-react';
+import { useEffect } from 'react';
+import { Folder, House, LogOut, MessageCircle, Plug, Plus, Search, Settings, SquareTerminal, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Sidebar, SidebarContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
-import { KindSwitches } from './agents';
-import AppMenu from './app-menu';
+import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
+import { keptScroll } from '../../lib/keep';
 import { useWhy } from './me';
+import Boundary from './boundary';
+import { CONNECTOR_PARTS, useSettingsGroups } from './settings';
 
-const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], history: ['History', History], apps: ['Apps', Workflow], more: ['Settings', Settings] };
+const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], apps: ['Apps', Workflow], board: ['Board', SquareKanban], connectors: ['Connectors', Plug], settings: ['Settings', Settings] };
+// Home has the chats beside it
+const LIST = { home: 'chats' };
 
 // on a phone the lists close when you go somewhere
 function Drawer({ signal }) {
@@ -29,29 +32,27 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, asking, chats, files, history, notify, theme, onTheme, look, onLook, onLock, onSearch, onCustomize, onAdmin, onStart, onTerminal, onProject, apps, onApps, onBoard, boardOpen, initialTab = 'chats' }) {
-  const [tab, setTab] = useState(initialTab);
-  const { isMobile } = useSidebar();
+export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, screen, onScreen, onLock, onSearch, onStart, onTerminal, onProject, apps, board, listRef }) {
+  const tab = LIST[section] || section;
   const noChat = useWhy('chat'), noTerminal = useWhy('terminal');
-  const covered = (atHome || boardOpen) && !isMobile; // Home and the board are what you are on, not the list beside it
-  const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="px-3" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
-  const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={tab === key && !covered} onClick={() => { setTab(key); if (key === 'chats' && atHome && !isMobile) onNewChat(); if (key === 'apps') onApps(); }} {...extra}/>;
+  // Connectors has its own button, so it is not a row here
+  const settings = useSettingsGroups().map(([label, rows]) => [label, rows.filter(([id]) => id !== 'connectors')]).filter(([, rows]) => rows.length);
+  const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="px-4" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
+  const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={section === key} onClick={go[key]} {...extra}/>;
   return <>
     <Drawer signal={moves}/>
     <Sidebar>
       <div className="flex min-h-0 flex-1 max-md:flex-col-reverse">
         <nav className="flex w-12 shrink-0 flex-col bg-rail max-md:w-full max-md:flex-row" aria-label="Sections">
-          <RailButton label="Home" icon={House} active={atHome} onClick={onHome}/>
+          <RailButton label="Home" icon={House} active={section === 'home'} onClick={go.home}/>
           {rail('chats', { count: waiting })}
           {rail('files')}
-          {rail('history')}
           {rail('apps')}
-          <RailButton label="Board" icon={SquareKanban} active={boardOpen} count={asking} onClick={onBoard}/>
-          <RailButton label="Customize" icon={Blocks} className="max-md:hidden" onClick={() => onCustomize()}/>
-          {onAdmin && <RailButton label="Admin" icon={ShieldCheck} className="max-md:hidden" onClick={onAdmin}/>}
-          {rail('more', { short: 'More', className: 'md:mt-auto' })}
+          <RailButton label="Board" icon={SquareKanban} active={section === 'board'} count={asking} onClick={go.board}/>
+          {rail('connectors', { className: 'md:mt-auto' })}
+          {rail('settings', { short: 'More' })}
         </nav>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div ref={listRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="flex h-(--tabs) shrink-0 items-center gap-1 pr-2 pl-4">
             <h2 className="flex-1 text-base font-semibold tracking-tight">{TABS[tab][0]}</h2>
             {(tab === 'chats' || tab === 'files') && <Button variant="ghost" size="icon-sm" onClick={onSearch} aria-label="Search" title="Search ( / )"><Search/></Button>}
@@ -70,22 +71,21 @@ export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, ask
               </DropdownMenuContent>
             </DropdownMenu>}
           </header>
-          <SidebarContent className="gap-1">
+          <SidebarContent ref={keptScroll(`list:${tab}`)} className="gap-1">
+            <Boundary key={tab}>
             {tab === 'chats' && chats}
             {tab === 'files' && files}
-            {tab === 'history' && history}
             {tab === 'apps' && apps}
-            {/* always there: the Android app is told its setting when this loads */}
-            <SidebarMenu className={cn(tab !== 'more' && 'hidden')}>
-              {row('notify', notify.on ? 'Notifications: on' : 'Notifications: off', notify.on ? Bell : BellOff, notify.toggle, { 'aria-label': 'Agent notifications', 'aria-pressed': notify.on })}
-              <SidebarMenuItem className="flex flex-col gap-3 py-2 pr-3.5 pl-9.5"><KindSwitches notify={notify}/></SidebarMenuItem>
-              <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="px-3" onClick={() => onCustomize()}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>
-              {onAdmin && <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="px-3" onClick={onAdmin}><ShieldCheck/><span>Admin</span></SidebarMenuButton></SidebarMenuItem>}
-              <AppMenu/>
-              {row('theme', theme === 'dark' ? 'Light theme' : 'Dark theme', theme === 'dark' ? Sun : Moon, onTheme)}
-              {row('look', look === 'graphite' ? 'Look: Graphite' : 'Look: VS Code', Palette, () => onLook(look === 'graphite' ? 'vscode' : 'graphite'))}
-              {row('lock', 'Lock library', LogOut, onLock)}
-            </SidebarMenu>
+            {tab === 'board' && board}
+            {tab === 'connectors' && <SidebarMenu>{CONNECTOR_PARTS.map(([id, title, Icon]) => row(id, title, Icon, () => onScreen(id), { isActive: screen === id, 'aria-current': screen === id ? 'page' : undefined }))}</SidebarMenu>}
+            {tab === 'settings' && <>
+              {settings.map(([label, rows]) => <SidebarGroup key={label} className="px-0 py-0.5">
+                <SidebarGroupLabel className="h-(--row) px-4 text-xs font-medium text-muted-foreground">{label}</SidebarGroupLabel>
+                <SidebarMenu>{rows.map(([id, title, Icon]) => row(id, title, Icon, () => onScreen(id), { isActive: screen === id, 'aria-current': screen === id ? 'page' : undefined }))}</SidebarMenu>
+              </SidebarGroup>)}
+              <SidebarMenu>{row('lock', 'Lock', LogOut, onLock)}</SidebarMenu>
+            </>}
+            </Boundary>
           </SidebarContent>
         </div>
       </div>

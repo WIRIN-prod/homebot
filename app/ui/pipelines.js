@@ -128,7 +128,7 @@ export default function Pipelines({ projects, initial, run = '', onOpen }) {
   if (!project) return <Muted>A pipeline belongs to a project with a folder. Add one first.</Muted>;
   return <div className="pipelines mx-auto flex max-w-3xl flex-col gap-4">
     {run && <RunView key={run} id={run} onOpen={onOpen}/>}
-    <Field id="pl-project" label="Project" className="max-w-xs"><Pick id="pl-project" value={project.id} onChange={(id) => mayLeave() && setChosen(id)} items={all.map((p) => [p.id, p.label])}/></Field>
+    <Field id="pl-project" label="Project" className="max-w-xs"><Pick id="pl-project" value={project.id} onChange={(id) => mayLeave(() => setChosen(id))} items={all.map((p) => [p.id, p.label])}/></Field>
     <Editor key={project.id} project={project} onOpen={onOpen}/>
   </div>;
 }

@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Problem, Rows } from './forms';
-import Costs from './costs';
+import { CostsButton } from './costs';
 import { agentApi, PROVIDERS } from '../../lib/chat';
 import { useWhy } from './me';
 
@@ -18,7 +18,7 @@ const costOf = (d) => (!d.opencode ? '' : !d.cost ? ', cost not known' : `, cost
 
 export default function UsageHistory() {
   const why = useWhy('cost.all'); // Token history is the whole server's, terminals included
-  return <div className="flex flex-wrap gap-2 px-4"><Costs/>{!why && <History/>}</div>;
+  return <div className="flex flex-wrap gap-2 px-4"><CostsButton/>{!why && <History/>}</div>;
 }
 
 function History() {

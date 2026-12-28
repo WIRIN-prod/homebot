@@ -49,12 +49,17 @@ try {
     assert.equal(await status(web, '/api/app?file=1'), 401);
   });
   await signIn(web);
-  const settings = (page) => side(page).getByRole('button', { name: 'Settings', exact: true }).click();
+  // the Settings button, then a row of its list; what the screen holds is in `screen`
+  const settings = async (page, row = 'About') => {
+    await side(page).getByRole('button', { name: 'Settings', exact: true }).click();
+    await side(page).getByRole('button', { name: row, exact: true }).click();
+  };
+  const screen = (page) => page.locator('.settings-screen');
   await check('in a browser: the menu downloads the APK', async () => {
     await settings(web);
-    const [download] = await Promise.all([web.waitForEvent('download'), side(web).getByRole('link', { name: 'Get the Android app' }).click()]);
+    const [download] = await Promise.all([web.waitForEvent('download'), screen(web).getByRole('link', { name: 'Get the Android app' }).click()]);
     assert.equal(download.suggestedFilename(), 'homebot.apk');
-    assert.equal(await side(web).getByText('Volume keys scroll').count(), 0);
+    assert.equal(await screen(web).getByText('Volume keys scroll').count(), 0);
   });
   await check('a downloaded note keeps its name and comes from the server', async () => {
     await web.goto(`${BASE}/?file=README.md`);
@@ -67,15 +72,15 @@ try {
   await signIn(old);
   await check('an older app is offered the update', async () => {
     await settings(old);
-    await side(old).getByRole('link', { name: /^Update app to / }).waitFor();
+    await screen(old).getByRole('link', { name: /^Update app to / }).waitFor();
   });
   await check('volume keys can be turned off and stay off', async () => {
     assert.equal(await old.evaluate(() => window.told.volume), true);
-    await side(old).getByRole('button', { name: 'Volume keys scroll: on' }).click();
+    await screen(old).getByRole('button', { name: 'Volume keys scroll: on' }).click();
     assert.equal(await old.evaluate(() => window.told.volume), false);
     await old.reload();
     await settings(old);
-    await side(old).getByRole('button', { name: 'Volume keys scroll: off' }).waitFor();
+    await screen(old).getByRole('button', { name: 'Volume keys scroll: off' }).waitFor();
     assert.equal(await old.evaluate(() => window.told.volume), false);
   });
   await check('the back button closes what is open, and otherwise leaves it to history', async () => {
@@ -185,8 +190,8 @@ try {
     await signIn(phone);
     await watching(true, '');
     await phone.waitForFunction(() => window.told.shown >= 0);
-    await settings(phone);
-    await side(phone).getByRole('switch', { name: 'Usage restored' }).click();
+    await settings(phone, 'Notifications');
+    await screen(phone).getByRole('switch', { name: 'Usage restored' }).click();
     await watching(true, 'usage');
     await phone.reload();
     await watching(true, 'usage');
@@ -203,7 +208,7 @@ try {
     await phone.waitForTimeout(5000);
     assert.equal(await phone.evaluate(() => window.told.notices.length), 0);
     await settings(phone);
-    await side(phone).getByRole('button', { name: 'Lock library' }).click();
+    await side(phone).getByRole('button', { name: 'Lock', exact: true }).click();
     await watching(false, '');
     await phone.context().close();
   });

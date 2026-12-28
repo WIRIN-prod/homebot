@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
+// Past chats is a folding section at the end of the chat list; it stays as it was left
+const unfold = async (side) => { const head = side.getByRole('button', { name: 'Past chats' }); if (await head.getAttribute('aria-expanded') !== 'true') await head.click(); };
 const BASE = 'https://localhost:18444';
 const STAGE = process.env.STAGE_DIR || '/tmp/homebot-stage';
 const SHOTS = process.env.SHOTS || STAGE;
@@ -119,7 +121,6 @@ await check('files on their own have nothing to close back to', async () => {
 await check('overlays close and leave the chat where it was', async () => {
   await home(page, `?s=${live}`);
   for (const [name, openIt] of [['search', () => side(page).getByRole('button', { name: 'Search' }).click()],
-    ['customize', () => side(page).getByRole('button', { name: 'Customize' }).click()],
     ['new project', () => side(page).getByRole('button', { name: 'New project' }).click()]]) {
     await openIt();
     await page.locator('[role=dialog]').first().waitFor();
@@ -132,12 +133,11 @@ await check('overlays close and leave the chat where it was', async () => {
   await chat(page).getByRole('button', { name: 'Session panel' }).click();
   await page.locator('aside[aria-label="Session"]').waitFor({ state: 'detached' });
 });
-await check('a past chat from History: its project, close, back to it', async () => {
+await check('a past chat from Past chats: its project, close, back to it', async () => {
   await home(page);
-  await side(page).getByRole('button', { name: 'History', exact: true }).click();
+  await unfold(side(page));
   await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
   await chat(page).getByRole('button', { name: 'Reopen as session' }).waitFor();
-  await side(page).getByRole('button', { name: 'Chats', exact: true }).click();
   await projectName(page, 'notes').click();
   await closeFiles(page);
   await shows(page, [[chat(page).getByRole('button', { name: 'Reopen as session' }), true], [files(page), false]]);
@@ -151,12 +151,11 @@ await check('a search result opens beside the chat and closes back to it', async
   await closeFiles(page);
   await shows(page, [[files(page), false], [chat(page), true]]);
 });
-await check('a closed session is reopened from History, ready to write in', async () => {
+await check('a closed session is reopened from Past chats, ready to write in', async () => {
   await home(page);
-  await side(page).getByRole('button', { name: 'History', exact: true }).click();
+  await unfold(side(page));
   await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
   await chat(page).getByRole('button', { name: 'Reopen as session' }).click();
-  await side(page).getByRole('button', { name: 'Chats', exact: true }).click();
   await chat(page).locator('.msg-user', { hasText: 'hello from old work' }).waitFor();
   await chat(page).getByRole('textbox', { name: 'Message' }).fill('wait a moment');
   await chat(page).getByLabel('Send', { exact: true }).click();
@@ -167,6 +166,120 @@ await check('a closed session is reopened from History, ready to write in', asyn
   await page.getByRole('menuitem', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'Close session' }).click();
   await row.waitFor({ state: 'detached', timeout: 8000 });
+});
+
+// the rail, the list and the page say the same place, whichever way you got there
+const rail = (p, name) => side(p).getByRole('navigation', { name: 'Sections' }).getByRole('button', { name, exact: true });
+const at = async (p, name, list, url) => {
+  await side(p).getByRole('heading', { name: list, exact: true }).waitFor();
+  await p.waitForFunction((name) => [...document.querySelectorAll('nav[aria-label="Sections"] [aria-current="page"]')].map((b) => b.getAttribute('aria-label')).join() === name, name);
+  assert.match(p.url(), url);
+};
+const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Board', /app=_tasks/], ['Connectors', 'Connectors', /set=connectors/], ['Settings', 'Settings', /set=providers/], ['Home', 'Chats', /18444\/$/]];
+await check('every rail button opens its page with its list, and Back, Forward and reload agree', async () => {
+  await home(page);
+  const seen = [['Home', 'Chats', /18444\/$/], ...PLACES];
+  for (const [name, list, url] of PLACES) {
+    await rail(page, name).click();
+    await at(page, name, list, url);
+    await page.reload();
+    await at(page, name, list, url);
+  }
+  for (const place of seen.slice(0, -1).reverse()) { await page.goBack(); await at(page, ...place); }
+  for (const place of seen.slice(1)) { await page.goForward(); await at(page, ...place); }
+});
+await check('a reload of files or of a past chat keeps its own list', async () => {
+  await home(page, '?path=');
+  await at(page, 'Files', 'Files', /path=/);
+  await rail(page, 'Chats').click();
+  await unfold(side(page));
+  await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
+  await at(page, 'Chats', 'Chats', /chat=/);
+  await page.evaluate(() => localStorage.removeItem('homebot-past')); // the address alone opens the section
+  await page.reload();
+  await at(page, 'Chats', 'Chats', /chat=/);
+  await side(page).locator('.past-row[data-active]', { hasText: 'hello from old work' }).waitFor();
+});
+await check('the old History address opens Chats with Past chats; folded stays folded', async () => {
+  await home(page, '?set=history');
+  await at(page, 'Chats', 'Chats', /set=history/);
+  await side(page).locator('.past-row').first().waitFor();
+  await home(page);
+  await side(page).getByRole('button', { name: 'Past chats' }).click();
+  await side(page).locator('.past-row').first().waitFor({ state: 'detached' });
+  await page.reload();
+  await side(page).getByRole('button', { name: 'Past chats' }).waitFor();
+  assert.equal(await side(page).locator('.past-row').count(), 0);
+});
+await check('Chats opens the chat or terminal had open last, and puts the files away', async () => {
+  await home(page, `?s=${live}`);
+  await rail(page, 'Board').click();
+  await rail(page, 'Chats').click();
+  await at(page, 'Chats', 'Chats', new RegExp(`s=${live}`));
+  await home(page, '?term=navterm');
+  await rail(page, 'Files').click();
+  await shows(page, [[files(page), true], [term(page), true]]);
+  await rail(page, 'Chats').click();
+  await at(page, 'Chats', 'Chats', /\?term=navterm$/);
+  await shows(page, [[files(page), false], [term(page), true]]);
+});
+await check('Chats with nothing had open starts a new chat', async () => {
+  await home(page);
+  await page.evaluate(() => localStorage.removeItem('homebot-talks'));
+  await rail(page, 'Chats').click();
+  await at(page, 'Chats', 'Chats', /new=1/);
+});
+await check('the phone\'s links open the same place on a desktop, and narrowing keeps it', async () => {
+  for (const [query, name, list, url] of [['?tab=board', 'Board', 'Board', /app=_tasks/], ['?tab=apps', 'Apps', 'Apps', /app=_apps/], ['?tab=settings', 'Settings', 'Settings', /tab=settings/], ['?project=notes', 'Files', 'Files', /path=/]]) {
+    await home(page, query);
+    await at(page, name, list, url);
+  }
+  await home(page, '?app=_tasks');
+  await page.setViewportSize({ width: 900, height: 860 });
+  await page.waitForURL(/tab=board/);
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await at(page, 'Board', 'Board', /app=_tasks/);
+});
+
+await check('a settings screen is a page: by link and reload, in one place, and Back returns to the chat with its text', async () => {
+  await home(page, `?s=${live}`);
+  const box = chat(page).getByRole('textbox', { name: 'Message' });
+  await box.fill('half a thought');
+  await rail(page, 'Settings').click();
+  await at(page, 'Settings', 'Settings', /\?set=providers$/);
+  const screen = page.locator('.settings-screen');
+  const header = screen.locator('header');
+  const first = await header.boundingBox();
+  await side(page).getByRole('button', { name: 'Appearance', exact: true }).click();
+  await at(page, 'Settings', 'Settings', /\?set=appearance$/);
+  assert.deepEqual(await header.boundingBox(), first, 'nothing jumps between screens');
+  await page.reload();
+  await at(page, 'Settings', 'Settings', /\?set=appearance$/);
+  assert.equal(await page.getByRole('dialog').count(), 0, 'no pop-up');
+  await page.goBack();
+  await page.goBack();
+  await shows(page, [[chat(page), true]]);
+  assert.equal(await box.inputValue(), 'half a thought');
+  await box.fill('');
+  for (const [old, title] of [['mcp', 'MCP servers'], ['skills', 'Skills'], ['security', 'Account']]) {
+    await home(page, `?set=${old}`);
+    await screen.getByRole('heading', { name: title, exact: true }).waitFor();
+  }
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.locator('.phone-stack .phone-screen').getByRole('heading', { name: 'Account', exact: true }).waitFor();
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await screen.getByRole('heading', { name: 'Account', exact: true }).waitFor();
+});
+await check('New app keeps its text on the way to a settings screen and back', async () => {
+  await home(page, '?app=_apps');
+  const what = () => page.locator('#new-app-what');
+  if (!await what().count()) await page.getByRole('button', { name: 'New app' }).click();
+  await what().fill('a list of my plants');
+  await home(page, '?set=providers');
+  await home(page, '?app=_apps');
+  if (!await what().count()) await page.getByRole('button', { name: 'New app' }).click();
+  assert.equal(await what().inputValue(), 'a list of my plants');
+  await what().fill('');
 });
 
 // below 1000px it is the phone: the lists are the Projects tab, and what opens is pushed over it
@@ -225,6 +338,11 @@ for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 
     await shows(small, [[files(small), true]]);
     await closeFiles(small);
     await shows(small, [[term(small), true]]);
+  });
+  await check(`${label}: the desktop's Board link opens its tab, not a screen over it`, async () => {
+    await home(small, '?app=_tasks');
+    assert.match(small.url(), /tab=board/);
+    await small.getByRole('navigation', { name: 'Tabs' }).locator('[aria-current="page"]', { hasText: 'Board' }).waitFor();
   });
   await small.context().close();
 }

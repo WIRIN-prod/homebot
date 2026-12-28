@@ -93,18 +93,16 @@ async function run(size, page, enter, leave, gone) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'nothing sticks out sideways');
   });
   await check(`${size}: leaving with unsaved text asks first`, async () => {
-    let asked = 0, answer = false;
-    page.on('dialog', (d) => { asked++; answer ? d.accept() : d.dismiss(); });
+    const ask = page.getByRole('alertdialog', { name: 'Leave without saving?' });
+    const answer = async (name) => { await ask.getByRole('button', { name }).click(); await ask.waitFor({ state: 'detached' }); };
     await page.getByRole('button', { name: 'Forms', exact: true }).click();
-    assert.equal(asked, 1);
+    await answer('Stay');
     await leave();
-    await until(() => asked === 2);
-    await page.waitForTimeout(300);
+    await answer('Stay');
     assert.match(await text.inputValue(), /"snapshots": true/, 'declined: still here with the text');
-    answer = true;
     await leave();
+    await answer('Leave without saving');
     await gone();
-    assert.equal(asked, 3);
   });
 }
 
@@ -113,11 +111,11 @@ try {
   await desk.goto(BASE);
   await run('computer', desk,
     async () => {
-      await desk.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'Customize' }).click();
-      await desk.locator('.customize').getByRole('tab', { name: 'OpenCode' }).click();
+      await desk.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Settings', exact: true }).click();
+      await desk.locator('[data-sidebar="sidebar"]').getByRole('button', { name: 'OpenCode settings', exact: true }).click();
     },
-    () => desk.keyboard.press('Escape'),
-    () => desk.locator('.customize').waitFor({ state: 'detached' }));
+    () => desk.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Home', exact: true }).click(), // the rail asks too
+    () => desk.locator('.opencode-editor').waitFor({ state: 'detached' }));
   const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await run('phone', phone,
     () => phone.goto(`${BASE}/?set=opencode`),

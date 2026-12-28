@@ -18,7 +18,7 @@ import { createDrafts } from '../workflow-drafts.js';
 const SECRET = 'sk-CONFIGSECRET99-abcdefgh';
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'helpers-'));
 const CASES = [['Claude only', true, false, 'claude'], ['OpenCode only', false, true, 'opencode'], ['both', true, true, 'claude'], ['neither', false, false, '']];
-const NEEDS = /Sign in to Claude Code.*Customize → Providers/;
+const NEEDS = /Sign in to Claude Code.*Settings → OpenCode providers/;
 
 function opencode({ installed = true, model = { providerID: 'acme', id: 'big' }, small = '', says = async () => 'from OpenCode', apiKey } = {}) {
   const asked = [], open = new Map();

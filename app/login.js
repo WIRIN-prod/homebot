@@ -92,6 +92,8 @@ export default function Login({ join = false }) {
   const asking = screen === 'forgot' && !mail; // no mail server: only an administrator can help
 
   return <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-muted p-6">
+    {/* the screen's heading only: never the address it was opened for */}
+    <title>{title.includes('Homebot') ? title : `${title} · Homebot`}</title>
     <div className="flex items-center gap-2 font-medium">
       <div className="flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground"><FolderKanban className="size-4"/></div>
       Homebot
