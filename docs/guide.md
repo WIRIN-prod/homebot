@@ -32,9 +32,10 @@ A new company install, from an empty Linux server to the first people. Every com
   curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list > /dev/null
   sudo apt-get update && sudo apt-get install -y runsc
+  sudo runsc install -- --net-raw && sudo systemctl reload docker
   ```
 
-  The package adds `runsc` to Docker's runtimes and reloads Docker by itself. Installed some other way, run `sudo runsc install && sudo systemctl reload docker`. **Reload Docker, never restart it:** without live restore a restart stops every container on the server. It works when `docker info | grep -i runtimes` lists `runsc` and `docker run --rm --runtime=runsc hello-world` prints its greeting. See [Workspaces](#workspaces).
+  The last line adds `runsc` to Docker's runtimes with `--net-raw`, which the workspace's network rules need; without it no workspace starts. The user inside a workspace gets no raw sockets from it. **Reload Docker, never restart it:** without live restore a restart stops every container on the server. It works when `docker info | grep -i runtimes` lists `runsc` and `docker run --rm --runtime=runsc hello-world` prints its greeting. See [Workspaces](#workspaces).
 
 ### 1. Get Homebot and set its secrets
 
