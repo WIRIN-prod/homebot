@@ -1,519 +1,407 @@
 {
- "schema_version": 1,
- "diagram_type": "architecture",
- "meta": {
-  "title": "Homebot microservices: proposed architecture",
-  "locale": "en",
-  "output": ".archify/architecture-homebot-microservices-20261228-1430/homebot-microservices.html",
-  "quality_profile": "showcase",
-  "legend": {
-   "entries": {
-    "cloud": {
-     "label": "Fenced container"
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Homebot microservices: proposed architecture",
+    "locale": "en",
+    "output": ".archify/architecture-homebot-microservices-20261228-1430/homebot-microservices.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "cloud": {
+          "label": "Fenced container"
+        },
+        "security": {
+          "label": "Guard"
+        },
+        "external": {
+          "label": "Ready-made or outside"
+        },
+        "frontend": {
+          "label": "What people see"
+        },
+        "backend": {
+          "label": "Homebot service"
+        },
+        "database": {
+          "label": "Stored data"
+        }
+      }
     },
-    "security": {
-     "label": "Guard"
+    "feedback_links": false
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "client",
+      "type": "frontend",
+      "label": "Browser and Android app",
+      "sublabel": "Chats, board, files, apps",
+      "detail": "People reach Homebot only over HTTPS on the private network.",
+      "pos": [
+        680,
+        40
+      ],
+      "size": [
+        220,
+        80
+      ],
+      "icon": "mobile"
     },
-    "external": {
-     "label": "Ready-made or outside"
+    {
+      "id": "web",
+      "type": "frontend",
+      "label": "web",
+      "sublabel": "Next.js pages",
+      "detail": "Holds no data and may call no other service. If it stops, open pages go on.",
+      "pos": [
+        60,
+        40
+      ],
+      "size": [
+        220,
+        80
+      ]
     },
-    "frontend": {
-     "label": "What people see"
+    {
+      "id": "edge",
+      "type": "security",
+      "label": "edge",
+      "sublabel": "Caddy: HTTPS and routing",
+      "detail": "The only service that publishes ports. Refuses requests from other sites. Holds requests for up to 10 seconds while core restarts.",
+      "pos": [
+        60,
+        210
+      ],
+      "size": [
+        1190,
+        70
+      ],
+      "icon": "gateway"
     },
-    "backend": {
-     "label": "Homebot service"
+    {
+      "id": "apps",
+      "type": "backend",
+      "label": "apps",
+      "sublabel": "Versions, waking, webhooks",
+      "detail": "Makes, wakes and opens apps, and holds their secrets. Reads the session from Postgres, so apps stay open while core is away.",
+      "pos": [
+        60,
+        410
+      ],
+      "size": [
+        220,
+        80
+      ]
     },
-    "database": {
-     "label": "Stored data"
+    {
+      "id": "core",
+      "type": "backend",
+      "label": "core",
+      "sublabel": "Sign-in, chats, board, projects, budgets, notices",
+      "detail": "One process with tested borders inside. If it stops, pages reconnect; agents, terminals, pipeline steps and apps go on, and approvals wait.",
+      "pos": [
+        370,
+        410
+      ],
+      "size": [
+        840,
+        80
+      ]
+    },
+    {
+      "id": "models",
+      "type": "security",
+      "label": "models",
+      "sublabel": "Shared keys and counting",
+      "detail": "Adds the shared model key, counts tokens and stops at the budget. The keys never enter a workspace. If it stops, agents on a shared key retry.",
+      "pos": [
+        1340,
+        410
+      ],
+      "size": [
+        220,
+        80
+      ],
+      "icon": "key"
+    },
+    {
+      "id": "providers",
+      "type": "external",
+      "label": "Model providers",
+      "sublabel": "Claude, OpenAI and others",
+      "detail": "Agents with their own sign-in reach these directly.",
+      "pos": [
+        1340,
+        205
+      ],
+      "size": [
+        220,
+        80
+      ]
+    },
+    {
+      "id": "manager",
+      "type": "security",
+      "label": "manager",
+      "sublabel": "The only one with Docker",
+      "detail": "Starts, stops and limits containers from a fixed list of requests, and sets the network fence. Also starts workspaces, and carries connections into them.",
+      "pos": [
+        60,
+        610
+      ],
+      "size": [
+        220,
+        80
+      ]
+    },
+    {
+      "id": "prefect",
+      "type": "external",
+      "label": "Prefect",
+      "sublabel": "Walks tickets and pipelines",
+      "detail": "Server and worker, with their own database in Postgres.",
+      "pos": [
+        370,
+        610
+      ],
+      "size": [
+        220,
+        80
+      ]
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "label": "Postgres",
+      "sublabel": "One database, row rules",
+      "detail": "Each service has its own database user. A table has one writer; usage, audit and notices only grow. apps and models use it too, which is not drawn.",
+      "pos": [
+        680,
+        610
+      ],
+      "size": [
+        220,
+        80
+      ]
+    },
+    {
+      "id": "host",
+      "type": "cloud",
+      "label": "Agent host",
+      "sublabel": "Event log, limits per chat",
+      "detail": "Runs the agents and keeps every event in a numbered file. Holds open questions while core is away. Stops a chat that uses too much memory.",
+      "pos": [
+        990,
+        610
+      ],
+      "size": [
+        220,
+        80
+      ]
+    },
+    {
+      "id": "agents",
+      "type": "cloud",
+      "label": "Agents",
+      "sublabel": "Claude, Codex, OpenCode",
+      "detail": "They run their own tools in the workspace, and live as long as the agent host.",
+      "pos": [
+        1340,
+        610
+      ],
+      "size": [
+        220,
+        80
+      ]
+    },
+    {
+      "id": "appc",
+      "type": "cloud",
+      "label": "App containers",
+      "sublabel": "One for each app, fenced",
+      "detail": "edge passes a visit straight to the app once apps has allowed it. That arrow is not drawn.",
+      "pos": [
+        60,
+        820
+      ],
+      "size": [
+        220,
+        80
+      ]
+    },
+    {
+      "id": "jobs",
+      "type": "backend",
+      "label": "jobs",
+      "sublabel": "Backup, watching, alerts",
+      "detail": "Makes and checks backups, and tells you when another service is down.",
+      "pos": [
+        680,
+        820
+      ],
+      "size": [
+        220,
+        80
+      ]
+    },
+    {
+      "id": "term",
+      "type": "cloud",
+      "label": "Terminals and files",
+      "sublabel": "tmux, git, pipeline jobs",
+      "detail": "Share the home folder with the agents, in the same container.",
+      "pos": [
+        990,
+        820
+      ],
+      "size": [
+        220,
+        80
+      ]
     }
-   }
-  },
-  "feedback_links": false
- },
- "layout": {
-  "mode": "auto"
- },
- "components": [
-  {
-   "id": "client",
-   "type": "frontend",
-   "label": "Browser and Android app",
-   "sublabel": "Chats, board, files, apps",
-   "detail": "People reach Homebot only over HTTPS on the private network.",
-   "icon": "mobile",
-   "pos": [
-    680,
-    40
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "edge",
-   "type": "security",
-   "label": "edge",
-   "sublabel": "Caddy: HTTPS and routing",
-   "detail": "The only service that publishes ports to the network. Refuses requests from other sites and asks identity about every request. If it stops, nothing can be reached; agents go on.",
-   "icon": "gateway",
-   "pos": [
-    60,
-    210
-   ],
-   "size": [
-    1500,
-    70
-   ]
-  },
-  {
-   "id": "identity",
-   "type": "security",
-   "label": "identity",
-   "sublabel": "Accounts, roles, secrets",
-   "detail": "Accounts, teams, roles, projects and secrets. Holds the master key and the signing key. Signs a 60-second note naming the person, organisation, role and session. If it stops, nothing new gets in; running agents go on.",
-   "icon": "key",
-   "pos": [
-    1340,
-    40
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "web",
-   "type": "frontend",
-   "label": "web",
-   "sublabel": "Next.js pages",
-   "detail": "Holds no data and may call no other service. If it stops, open pages go on.",
-   "pos": [
-    60,
-    40
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "chat",
-   "type": "backend",
-   "label": "chat",
-   "sublabel": "Live chats, approvals, schedules",
-   "detail": "Holds no model key. If it stops, pages reconnect, agents go on, and chat asks each agent host for the events it missed.",
-   "pos": [
-    1000,
-    410
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "board",
-   "type": "backend",
-   "label": "board",
-   "sublabel": "Tickets, workflows, pipelines",
-   "detail": "If it stops, running steps go on and no new step starts.",
-   "pos": [
-    680,
-    410
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "apps",
-   "type": "backend",
-   "label": "apps",
-   "sublabel": "App versions, webhooks, records",
-   "detail": "If it stops, running apps go on.",
-   "pos": [
-    370,
-    410
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "spaces",
-   "type": "backend",
-   "label": "spaces",
-   "sublabel": "The only way into workspaces",
-   "detail": "Files, git, terminals, commands and agents all pass through here. What a workspace sends is checked before it is used. If it stops, files and terminals pause; agents go on.",
-   "icon": "gateway",
-   "pos": [
-    1340,
-    410
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "usage",
-   "type": "backend",
-   "label": "usage",
-   "sublabel": "Budgets and shared-key proxy",
-   "detail": "Holds team and organisation model keys in memory only. They never enter a workspace. If it stops, chats on a shared key wait.",
-   "icon": "chart",
-   "pos": [
-    1000,
-    610
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "ops",
-   "type": "backend",
-   "label": "ops",
-   "sublabel": "Notices, health, backup, export",
-   "detail": "If it stops, notices and backups are late.",
-   "icon": "bell",
-   "pos": [
-    60,
-    410
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "manager",
-   "type": "security",
-   "label": "manager",
-   "sublabel": "The only one with Docker",
-   "detail": "Listens on a socket file, with no network port, and takes a fixed list of requests. Only spaces, apps and ops can reach it. If it stops, nothing new starts; what runs goes on.",
-   "icon": "lock",
-   "pos": [
-    370,
-    820
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "postgres",
-   "type": "database",
-   "label": "Postgres",
-   "sublabel": "One schema and user per service",
-   "detail": "identity, chat, board, apps, usage, spaces and ops each open only their own schema. The audit log and the events table are shared and can only be added to. Events ring through NOTIFY.",
-   "pos": [
-    680,
-    820
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "prefect",
-   "type": "external",
-   "label": "Prefect",
-   "sublabel": "Decides the next step",
-   "detail": "Prefect server and worker, ready-made containers with their own database in Postgres.",
-   "icon": "sync",
-   "pos": [
-    680,
-    610
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "agent",
-   "type": "cloud",
-   "label": "Chat container",
-   "sublabel": "One agent, one running chat",
-   "detail": "A small agent host that runs Claude, Codex or OpenCode. One for each running chat, with its own memory and process limit, so running out ends that chat only. The agent host numbers every event and keeps it in a file.",
-   "icon": "bot",
-   "pos": [
-    1340,
-    620
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "base",
-   "type": "cloud",
-   "label": "Base container",
-   "sublabel": "Terminals, files, git",
-   "detail": "Shares the home folder with the chat containers.",
-   "icon": "terminal",
-   "pos": [
-    1340,
-    820
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "appc",
-   "type": "cloud",
-   "label": "App containers",
-   "sublabel": "One for each app",
-   "detail": "Each has its own network, data and secrets.",
-   "pos": [
-    60,
-    820
-   ],
-   "size": [
-    220,
-    80
-   ]
-  },
-  {
-   "id": "models",
-   "type": "external",
-   "label": "Model providers",
-   "sublabel": "Anthropic, OpenAI and others",
-   "detail": "Shared keys are added by usage. A personal sign-in or key is used from inside the workspace directly.",
-   "icon": "ai",
-   "pos": [
-    1000,
-    820
-   ],
-   "size": [
-    220,
-    80
-   ]
-  }
- ],
- "connections": [
-  {
-   "id": "enter",
-   "from": "client",
-   "to": "edge",
-   "label": "HTTPS",
-   "variant": "emphasis"
-  },
-  {
-   "id": "who",
-   "from": "edge",
-   "to": "identity",
-   "label": "Who is this?",
-   "variant": "security",
-   "detail": "Asked for every request. Without a valid session the request stops here, apart from sign-in, health checks and app webhooks."
-  },
-  {
-   "id": "pages",
-   "from": "edge",
-   "to": "web",
-   "label": "Pages"
-  },
-  {
-   "id": "msg",
-   "from": "edge",
-   "to": "chat",
-   "label": "Message + signed note",
-   "variant": "emphasis",
-   "detail": "Each service checks the note itself and decides whether this person may do this."
-  },
-  {
-   "id": "tochboard",
-   "from": "edge",
-   "to": "board",
-   "label": "Tickets"
-  },
-  {
-   "id": "toapps",
-   "from": "edge",
-   "to": "apps",
-   "label": "Apps"
-  },
-  {
-   "id": "tospaces",
-   "from": "edge",
-   "to": "spaces",
-   "label": "Files, terminals"
-  },
-  {
-   "id": "tousage",
-   "from": "edge",
-   "to": "usage",
-   "label": "Costs"
-  },
-  {
-   "id": "toops",
-   "from": "edge",
-   "to": "ops",
-   "label": "Notices, status"
-  },
-  {
-   "id": "visit",
-   "from": "edge",
-   "to": "appc",
-   "label": "App visits",
-   "variant": "security",
-   "detail": "identity decides who may open an app before edge passes the visit on."
-  },
-  {
-   "id": "budget",
-   "from": "chat",
-   "to": "usage",
-   "label": "Budget left?",
-   "detail": "Asked before every turn. Without room in the budget the turn does not start."
-  },
-  {
-   "id": "deliver",
-   "from": "chat",
-   "to": "spaces",
-   "label": "Deliver, approve",
-   "variant": "emphasis"
-  },
-  {
-   "id": "reply",
-   "from": "spaces",
-   "to": "chat",
-   "label": "Numbered events",
-   "detail": "After a restart, chat asks for everything after the last number it had."
-  },
-  {
-   "id": "step",
-   "from": "board",
-   "to": "chat",
-   "label": "Start step chat"
-  },
-  {
-   "id": "next",
-   "from": "board",
-   "to": "prefect",
-   "label": "Next step?"
-  },
-  {
-   "id": "tests",
-   "from": "board",
-   "to": "spaces",
-   "label": "Git, tests"
-  },
-  {
-   "id": "run",
-   "from": "spaces",
-   "to": "agent",
-   "label": "Run agent",
-   "variant": "emphasis",
-   "detail": "Messages and approvals go in; numbered events come back on the same connection."
-  },
-  {
-   "id": "shell",
-   "from": "spaces",
-   "to": "base",
-   "label": "Shell, files"
-  },
-  {
-   "id": "proxy",
-   "from": "spaces",
-   "to": "usage",
-   "label": "Shared-key requests",
-   "detail": "Model requests that use a team or organisation key leave the workspace through spaces."
-  },
-  {
-   "id": "model",
-   "from": "usage",
-   "to": "models",
-   "label": "Adds shared key",
-   "variant": "security"
-  },
-  {
-   "id": "wake",
-   "from": "spaces",
-   "to": "manager",
-   "label": "Start, wake"
-  },
-  {
-   "id": "build",
-   "from": "apps",
-   "to": "manager",
-   "label": "Build, run"
-  },
-  {
-   "id": "backup",
-   "from": "ops",
-   "to": "manager",
-   "label": "Run backup"
-  },
-  {
-   "id": "makechat",
-   "from": "manager",
-   "to": "agent",
-   "label": "Create, limit",
-   "variant": "security",
-   "detail": "Runs under gVisor. Without gVisor nothing starts, unless the weaker mode is set on purpose. manager makes the base container the same way."
-  },
-  {
-   "id": "makeapp",
-   "from": "manager",
-   "to": "appc",
-   "label": "Create, limit",
-   "variant": "security"
-  },
-  {
-   "id": "save",
-   "from": "chat",
-   "to": "postgres",
-   "label": "Own schema only",
-   "detail": "Drawn once. identity, board, apps, usage, spaces and ops connect the same way, each to its own schema."
-  }
- ],
- "boundaries": [
-  {
-   "kind": "security-group",
-   "label": "One person's workspace, under gVisor",
-   "wraps": [
-    "agent",
-    "base"
-   ]
-  }
- ],
- "cards": [
-  {
-   "dot": "cyan",
-   "title": "When a service restarts",
-   "items": [
-    "Agents run in their own containers, so they keep working.",
-    "chat asks each agent for the events it missed, and the reply continues.",
-    "A chat container that dies shows Continue. Board steps carry on by themselves."
-   ]
-  },
-  {
-   "dot": "rose",
-   "title": "Who may do what",
-   "items": [
-    "Every service checks the signed note, and asks identity about projects. These calls are not drawn.",
-    "Only manager can use Docker.",
-    "Shared model keys never enter a workspace."
-   ]
-  },
-  {
-   "dot": "amber",
-   "title": "Not proven yet",
-   "items": [
-    "Several gVisor containers safely sharing one home folder.",
-    "An agent carrying on through a restart of chat.",
-    "Both are tried in stage 0, before anything depends on them."
-   ]
-  }
- ]
+  ],
+  "connections": [
+    {
+      "id": "enter",
+      "from": "client",
+      "to": "edge",
+      "label": "HTTPS",
+      "variant": "emphasis"
+    },
+    {
+      "id": "pages",
+      "from": "edge",
+      "to": "web",
+      "label": "Pages"
+    },
+    {
+      "id": "who",
+      "from": "edge",
+      "to": "core",
+      "label": "Who is this? Then the request",
+      "variant": "emphasis",
+      "detail": "Without a valid session a request stops here, apart from sign-in, health checks and app webhooks."
+    },
+    {
+      "id": "gate",
+      "from": "edge",
+      "to": "apps",
+      "label": "May they open it?",
+      "variant": "security",
+      "detail": "Asked for each request to an app, and for each webhook."
+    },
+    {
+      "id": "next",
+      "from": "core",
+      "to": "prefect",
+      "label": "Next step?"
+    },
+    {
+      "id": "data",
+      "from": "core",
+      "to": "postgres",
+      "label": "Rows, rights"
+    },
+    {
+      "id": "cmd",
+      "from": "core",
+      "to": "host",
+      "label": "Commands, numbered events",
+      "variant": "emphasis",
+      "detail": "Commands carry an id. After a restart core asks for every event after the last it has."
+    },
+    {
+      "id": "start",
+      "from": "apps",
+      "to": "manager",
+      "label": "Start, stop"
+    },
+    {
+      "id": "ws",
+      "from": "core",
+      "to": "manager",
+      "label": "Workspaces"
+    },
+    {
+      "id": "run",
+      "from": "manager",
+      "to": "appc",
+      "label": "Runs"
+    },
+    {
+      "id": "key",
+      "from": "models",
+      "to": "providers",
+      "label": "Adds the key",
+      "variant": "security"
+    },
+    {
+      "id": "line",
+      "from": "models",
+      "to": "host",
+      "label": "Model requests",
+      "detail": "models opens this line. A workspace can never call Homebot by itself."
+    },
+    {
+      "id": "agent",
+      "from": "host",
+      "to": "agents",
+      "label": "Runs, limits"
+    },
+    {
+      "id": "home",
+      "from": "host",
+      "to": "term",
+      "label": "Same home"
+    },
+    {
+      "id": "backup",
+      "from": "jobs",
+      "to": "postgres",
+      "label": "Backup"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "security-group",
+      "label": "One workspace, under gVisor",
+      "wraps": [
+        "host",
+        "agents",
+        "term"
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "When core restarts",
+      "items": [
+        "Agents keep working and the agent host keeps their events.",
+        "core asks for what it missed, and the reply continues.",
+        "Open approvals wait. Apps and webhooks are not affected."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Who holds what",
+      "items": [
+        "Only manager can use Docker.",
+        "Shared model keys are only in models, app secrets only in apps.",
+        "A workspace never calls Homebot. Homebot calls in."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Measured, and still to prove",
+      "items": [
+        "Two gVisor containers sharing a home folder lose data, so a workspace is one container.",
+        "Stopping one greedy chat worked in 6 of 6 runs.",
+        "Still to try: the three real agents through a restart of core."
+      ]
+    }
+  ]
 }
