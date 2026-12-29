@@ -163,7 +163,7 @@ The design of 28 December had one lasting sandbox for each project, with everyon
 | Sleeps, wakes, storage of its own | Nothing of value stays inside: work goes to Git, results and logs to Core |
 | Personal sign-ins kept in it | None, except for a homelab owner who runs Forge on their own |
 
-**Kata stays the standard**, in its Rust version. **gVisor is now a good fallback**: what it failed before came from several jobs sharing one sandbox.
+**Open, the owner's decision: gVisor as the standard**, with Kata as the stricter choice and plain Docker only behind a warning. Until then Kata stays the standard, in its Rust version. **gVisor is now a good fallback**: what it failed before came from several jobs sharing one sandbox.
 
 Measured on GitHub's machines with Docker 29, a real step on Homebot's own code (clone, `npm ci`, build; 4 processors, 4 GB). The processors differed, so only rough comparisons hold:
 
@@ -174,6 +174,7 @@ Measured on GitHub's machines with Docker 29, a real step on Homebot's own code 
 | One sandbox ready | 0.2 s | 0.4 s | 2.2 s | 1.3 s, start and end |
 | Eight started at once, all ready | 0.7 s | 0.9 s | 8.7 s | not tried |
 | 40 short steps, four at a time | 4 s | 6 s | 39 s, nothing left behind | not tried |
+| Docker inside, with a Postgres container (all capabilities, not `--privileged`) | Did not start | Works, up after 16 s | **Hung; stopped by the 25 minute limit, cause not known** | not tried |
 
 **How a step gets its files (my call):**
 
