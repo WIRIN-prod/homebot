@@ -23,7 +23,7 @@ The name stays Homebot (owner's decision, 29 December 2026).
 |---|---|---|
 | **App** | Rust with Tauri, showing the Next.js pages, with a small TypeScript program inside that drives the agents | Runs chats, files and terminals on Linux, Mac and Windows |
 | **Web** | The same Next.js pages | Everything the app shows; its chats run on the server and have no project files |
-| **Server** | Python 3.14 | People, history, Forge, Flow, keys, limits, audit |
+| **Server** | TypeScript on Node | People, history, Forge, Flow, keys, limits, audit |
 
 The pages are built once, as files without a Node server of their own **(my call)**, so app and web cannot drift apart.
 
@@ -35,7 +35,7 @@ flowchart TB
     HP --> A[Claude, Codex, OpenCode] --> P[(Project folders, one fence each)]
   end
   Web([Web and phone]) --> S
-  S --> WC[Web chat in Python: no files, no sandbox] --> G
+  S --> WC[Web chat: no files, no sandbox] --> G
   R -- "one line, opened by the app" --> S
   subgraph Server
     S[Core and Agents] --> Forge
@@ -84,7 +84,7 @@ As with Claude's chat and Claude Code, except that it is the **same** chat. It c
 
 | | In the app | On the web and phone |
 |---|---|---|
-| Who answers | Claude Code, Codex or OpenCode on the computer | A chat agent in Python on the server |
+| Who answers | Claude Code, Codex or OpenCode on the computer | A chat agent on the server |
 | Project files, terminal, Git | Yes | No |
 | Questions, planning, uploaded files, web search, company connectors | Yes | Yes |
 | Start a Forge ticket, run a Flow, see results | Yes | Yes |
@@ -150,7 +150,7 @@ The numbers are examples to be set by the administrator. **Open apps have a limi
 - More machines can be added to the server for Forge and Flow. A person's computer is never used for them.
 - **Forge needs a key that belongs to the company**, as no single person is behind a step. A homelab owner can run it on their own sign-in inside their server's sandbox.
 
-## 8. The server in Python
+## 8. The server in TypeScript
 
 The seven services stay; two get new names.
 
@@ -159,17 +159,18 @@ The seven services stay; two get new names.
 | Core | People, permissions, projects, chat history, audit |
 | Agents | The lines to apps and sandboxes |
 | Forge | Tickets and pipelines |
-| Flow: apps, and Flow: runs | As Apps and Workflows before; Prefect behind it, also Python |
+| Flow: apps, and Flow: runs | As Apps and Workflows before; the engine behind it is open, see section 11 |
 | Runner | Starts sandboxes, holds both limits |
 | Gateway and Vault | Model proxy, secrets, way out |
 
-- FastAPI with Pydantic, Postgres with hand-written SQL. Each service's OpenAPI file gives the types for the pages and for Rust, so the three languages cannot disagree unnoticed.
-- **The server is Python (owner's decision)**, for its support of AI frameworks: Forge, Flow, web chat, history and keys. The one exception is the agent program inside the sandboxes, below.
-- **Pydantic AI** for the web chat and for steps that are not Claude Code, Codex or OpenCode **(my call)**: MIT, works with every provider, and has its own connection to Prefect, which Flow uses. LangGraph is the alternative, heavier for what is needed here.
+- **One language (owner's decision, 29 December 2026): TypeScript for the server, the pages and the agent program; Rust for the app.** This replaces Python 3.14 in the design of 28 December.
+- Fastify, with Postgres and hand-written SQL. Message and interface forms are written once in Zod and shared by server, pages and agent program; the Rust types are made from them. **(my call)**
+- **Vercel's AI SDK** for the web chat and for steps that are not Claude Code, Codex or OpenCode **(my call)**: Apache 2.0, works with every large provider, tools, MCP and approvals. Mastra and LangGraph are the alternatives, heavier for what is needed here.
+- **People's own apps and flows may still be in Python.** They run in Flow's sandboxes, which have a Python and a Node image. That is their code, not ours.
 
 ### The agent program
 
-**The app is Rust, and the agents are driven in TypeScript (owner's decision, 29 December 2026).** It is one package, used in both the app and the Forge and Flow sandboxes, so the agents are connected only once. The Python server starts it in a sandbox and exchanges messages with it.
+**The app is Rust, and the agents are driven in TypeScript (owner's decision, 29 December 2026).** It is one package, used in both the app and the Forge and Flow sandboxes, so the agents are connected only once. The server starts it in a sandbox and exchanges messages with it.
 
 | Agent | How, as Homebot does it today |
 |---|---|
@@ -185,14 +186,14 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 | Files, Git, terminals | Passes on messages, steps, questions and approvals |
 | The fence, starting and ending the agent program, memory limits, updates | Turns the three agents' events into Homebot's one form |
 
-- **They talk in lines of JSON over stdin and stdout.** No port is opened. The message forms are written once as a JSON Schema; the types for Rust, TypeScript and Python are made from it.
+- **They talk in lines of JSON over stdin and stdout.** No port is opened. The message forms are the shared ones above.
 - **One process for each running chat (my call)**, started by Rust inside that project's fence. If it fails, only that chat stops, and Rust resumes it.
 - The agent program keeps nothing of its own: no database, no line to the server. **That is what makes a later change to Rust possible**, one agent at a time, once its maker offers a Rust kit.
 - **Node comes with the app**; nobody installs it. Claude Code and Codex are large, so they are downloaded, unchanged and checked, when a person first switches that agent on. **(my call)**
 - Measured on this server: Node 24 is about 120 MB. Loading Claude's kit takes 0.22 s and 79 MB of memory, OpenCode's client 0.16 s and 47 MB.
 - On Mac and Windows every program inside the app must be signed as well. **(trial)**
 
-**The price:** about 21,000 lines of JavaScript in the present service are replaced: the part for the three agents is carried over, the rest is written again in Python and Rust. Its 100 or so test files stay useful as the list of what must work. The pages are largely kept.
+**What it means for the present code:** the service has about 21,000 lines of JavaScript and 100 or so test files. Much of it can be moved over and given types instead of written again; how much is worth keeping is settled for each service in the build plan. The pages are largely kept. The app in Rust is new.
 
 ## 9. Installing
 
@@ -230,7 +231,18 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 
 ## 11. Open
 
-1. gVisor where there is no virtualization, or Kata only (section 9).
+1. **Prefect, the engine behind Flow.** It is a finished Python product. Two ways:
+
+| | Keep Prefect | An engine in TypeScript on Postgres (recommended) |
+|---|---|---|
+| Our own Python | A worker of our own, and the part inside the flows | None, except a small helper for people's Python flows |
+| Extra to run | Prefect, and Redis for scaling | Nothing; it uses Postgres |
+| Teams kept apart | Not assumed; an open risk since 28 December | By Homebot's own permissions |
+| Forge and Flow | Two ways of doing steps, waits and retries | One for both |
+| Work | Little: flows of today go on | About 2,800 lines of Python for apps and flows are replaced in part, and present flows must be moved |
+
+   First candidate: DBOS (MIT; schedules, queues with limits, steps that survive a restart). Second: pg-boss (MIT; queues and schedules only). **(trial: both limits, a restart in the middle, a step waiting for days)** It changes the owner's decision on Prefect and Redis, so it is the owner's to make.
+2. gVisor where there is no virtualization, or Kata only (section 9).
 
 ## 12. Sources
 
@@ -241,5 +253,8 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 [Tauri](https://github.com/tauri-apps/tauri) ·
 [Claude Agent SDK for TypeScript](https://github.com/anthropics/claude-agent-sdk-typescript) ·
 [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview) ·
+[AI SDK](https://github.com/vercel/ai) ·
+[DBOS for TypeScript](https://github.com/dbos-inc/dbos-transact-ts) ·
+[pg-boss](https://github.com/timgit/pg-boss) ·
 [OpenCode client](https://github.com/anomalyco/opencode/tree/dev/packages/client).
 Kata and gVisor figures: `2026-12-28-sandbox-options.md`.
