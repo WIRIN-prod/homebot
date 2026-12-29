@@ -164,7 +164,7 @@ The seven services stay; two get new names.
 | Gateway and Vault | Model proxy, secrets, way out |
 
 - **One language (owner's decision, 29 December 2026): TypeScript for the server, the pages and the agent program; Rust for the app.** This replaces Python 3.14 in the design of 28 December.
-- Fastify, with Postgres and hand-written SQL. Message and interface forms are written once in Zod and shared by server, pages and agent program; the Rust types are made from them. **(my call)**
+- Nitro or Fastify (see section 11), with Postgres and hand-written SQL. Message and interface forms are written once in Zod and shared by server, pages and agent program; the Rust types are made from them. **(my call)**
 - **Vercel's AI SDK** for the web chat and for steps that are not Claude Code, Codex or OpenCode **(my call)**: Apache 2.0, works with every large provider, tools, MCP and approvals. Mastra and LangGraph are the alternatives, heavier for what is needed here.
 - **People's own apps and flows may still be in Python.** They run in Flow's sandboxes, which have a Python and a Node image. That is their code, not ours.
 
@@ -233,7 +233,28 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 
 1. **The engine behind Forge and Flow.** One for both, in place of Prefect. The owner chose Prefect and Redis on 28 December, so this change is the owner's to make. Read from licences and documentation on 29 December 2026; **none has been run by us yet**.
 
-| | Hatchet (recommended) | Temporal | DBOS | Prefect |
+   **Recommended after a second look: Vercel's Workflow SDK on our own Postgres, with Hatchet as second choice.** It was first left out because of one warning. Its production guide shows more:
+
+| | Workflow SDK on Postgres | Hatchet |
+|---|---|---|
+| Licence | Apache 2.0 | MIT |
+| Extra to run | Nothing: it works inside our own server, in our Postgres | One container more; Helm chart for several copies |
+| Several copies, one dies | Another goes on after about 45 s, once a setting is made; free | Another goes on |
+| Waiting for a person | Pauses without using anything | Gives its place back |
+| Total and per-person limits | A lock with places, still experimental, first come first served | Built in, with turns |
+| Schedules | None on Postgres; we add them | Built in |
+| Versions | Runs stay on the build that started them, with a setting | Not checked |
+| People's Python flows | They run in our sandbox either way | The same |
+
+   - **The limits stay in Runner**, as section 8 already says. A step asks Runner for a sandbox and pauses until it gets one. So turns and both limits are our own rule, and we do not need the experimental lock.
+   - Schedules: a small table and the job queue it already brings (Graphile Worker).
+   - Its internal address accepts any caller, so it is closed to everything outside the server's own machine. **Checked in a test.**
+   - Its makers call the Postgres version a reference that is not tuned for scale. Forge and Flow start tens of sandboxes at once, not thousands of small jobs; the trial must show that it is enough.
+   - It has guides for Nitro and NestJS, none for Fastify, so the server's framework is chosen with it. Nitro is the first to try. **(my call)**
+
+   The others, for comparison:
+
+| | Hatchet (second choice) | Temporal | DBOS | Prefect |
 |---|---|---|---|---|
 | Licence | MIT | MIT | MIT; its Conductor is proprietary | Apache 2.0 |
 | Kits | TypeScript, Python, Go, Ruby | TypeScript, Python and more | TypeScript, Python and more | Python only |
@@ -244,11 +265,10 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 | Several copies | Helm chart for it | Yes, the most proven | Automatic recovery on another copy needs Conductor; without it each copy recovers only its own work after restarting | Needs Redis |
 | Against it | Version 0.x, so changes are likely; its single container is meant for low volume | More to learn and run | The gap in recovery; smallest project | Python; teams not kept apart |
 
-   Left out: Restate (Business Source Licence), Inngest (SSPL), n8n and Windmill (parts not free, or AGPL); Trigger.dev (needs Redis, ClickHouse, object storage and a registry, and starts containers itself, which is Runner's job); Vercel Workflow (its Postgres version calls itself a reference, not for production as it is); pg-boss, BullMQ and Graphile Worker (queues without steps that resume); Kestra, Conductor, Airflow, Dagster and Argo (a large Java, Python or Kubernetes system of their own); Absurd, OpenWorkflow, pgflow and Resonate (young or small).
+   Left out: Restate (Business Source Licence), Inngest (SSPL), n8n and Windmill (parts not free, or AGPL); Trigger.dev (needs Redis, ClickHouse, object storage and a registry, and starts containers itself, which is Runner's job); pg-boss, BullMQ and Graphile Worker (queues without steps that resume); Kestra, Conductor, Airflow, Dagster and Argo (a large Java, Python or Kubernetes system of their own); Absurd, OpenWorkflow, pgflow and Resonate (young or small).
 
-   - Hatchet only decides what runs when. **Runner starts the sandboxes**, and code in a sandbox never reaches Hatchet: it reports through Homebot. People never see Hatchet either.
-   - All calls to it sit in one module, so it can be exchanged for Temporal.
-   - **Trial, same test for Hatchet and Temporal:** both limits full, one person sending 100 runs, the engine and a worker killed in the middle, a step waiting for a person through a restart, memory when idle, an upgrade. A step can run twice after a crash, so each must stand that.
+   - The engine only remembers steps and waits. **Runner starts the sandboxes**, and code in a sandbox never reaches the engine: it reports through Homebot.
+   - **Trial, Workflow SDK first; Hatchet only if it fails:** both limits full, one person sending 100 runs, the engine and a worker killed in the middle, a step waiting for a person through a restart, memory when idle, an upgrade. A step can run twice after a crash, so each must stand that.
 2. gVisor where there is no virtualization, or Kata only (section 9).
 
 ## 12. Sources
@@ -261,6 +281,8 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 [Claude Agent SDK for TypeScript](https://github.com/anthropics/claude-agent-sdk-typescript) ·
 [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview) ·
 [AI SDK](https://github.com/vercel/ai) ·
+[Workflow SDK: Postgres in production](https://workflow-sdk.dev/worlds/postgres-production) ·
+[Workflow SDK: lock](https://workflow-sdk.dev/docs/api-reference/workflow/lock) ·
 [Hatchet: concurrency](https://docs.hatchet.run/v1/concurrency) ·
 [Hatchet: durable tasks](https://docs.hatchet.run/v1/durable-tasks) ·
 [Temporal: small setup](https://docs.temporal.io/self-hosted-guide/small-deployment) ·
