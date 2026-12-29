@@ -152,6 +152,50 @@ No virtual machine, only a fence for each project, made by the operating system.
 - More machines can be added to the server for Forge and Flow. A person's computer is never used for them.
 - **Forge needs a key that belongs to the company**, as no single person is behind a step. A homelab owner can run it on their own sign-in inside their server's sandbox.
 
+### The sandbox, looked at again on 29 December 2026
+
+The design of 28 December had one lasting sandbox for each project, with everyone's chats in it. That is gone: chats run on people's computers.
+
+| Before | Now |
+|---|---|
+| One for each project, kept for months | **One for each Forge step or Flow run, then deleted** |
+| Shared by several chats, so limits for each chat inside it | One job in each; the sandbox's own limit is the job's limit |
+| Sleeps, wakes, storage of its own | Nothing of value stays inside: work goes to Git, results and logs to Core |
+| Personal sign-ins kept in it | None, except for a homelab owner who runs Forge on their own |
+
+**Kata stays the standard**, in its Rust version. **gVisor is now a good fallback**: what it failed before came from several jobs sharing one sandbox.
+
+Measured on GitHub's machines with Docker 29, a real step on Homebot's own code (clone, `npm ci`, build; 4 processors, 4 GB). The processors differed, so only rough comparisons hold:
+
+| | Plain Docker | gVisor | Kata | microsandbox 0.8 |
+|---|---|---|---|---|
+| The whole step from nothing | 37 s | 42 s | 80 s | 56 s |
+| The same build from a prepared copy | 10 s | 10 s | 28 s | not tried |
+| One sandbox ready | 0.2 s | 0.4 s | 2.2 s | 1.3 s, start and end |
+| Eight started at once, all ready | 0.7 s | 0.9 s | 8.7 s | not tried |
+| 40 short steps, four at a time | 4 s | 6 s | 39 s, nothing left behind | not tried |
+
+**How a step gets its files (my call):**
+
+1. For each project the server keeps a **prepared copy**: the repository with its packages installed. It is made in a sandbox too, and made again when the lock file changes.
+2. Each step gets a layer of its own over that copy. Two layers were made in under 0.1 s. In the trial the original stayed unchanged, and a second step saw nothing of the first.
+3. The step fetches the newest commits, works, pushes its branch, and its layer is deleted. A ticket's next step starts from that branch.
+4. The prepared copy belongs to one project and is only ever read by steps, so a bad step cannot leave anything in it for others.
+
+On Kubernetes such layers need another way, such as copies of a volume. **(trial)**
+
+- **Kata reads and writes files more slowly**, which is most of its extra time. A disk of its own instead of a shared folder may help. **(trial)**
+- Published apps use the same sandbox but stay open. They are started again from their published version, never repaired in place.
+
+| Also looked at | Why not now |
+|---|---|
+| E2B's runtime (Apache 2.0) | Now runs on one machine with one command, which my earlier page did not know. But it is one machine by design, more needs their commercial offer; it brings Redis and ClickHouse |
+| CubeSandbox (Apache 2.0) | Fast copies, and works without virtualization by replacing the server's Linux kernel. Months old, needs root, XFS and 8 GB |
+| OpenSandbox (Apache 2.0) | Can use Kata itself, but is a Python server that would replace Runner |
+| microsandbox (Apache 2.0) | Driven from TypeScript without Docker, and quicker than Kata here. Calls itself beta. **The one to look at again** |
+
+Runner has one small interface: make, run, stop, delete. So the sandbox can be exchanged later.
+
 ## 8. The server in TypeScript
 
 The seven services stay; two get new names.
@@ -205,7 +249,7 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 | Needs | Virtualization for Kata, as Forge and Flow run there | Nodes that can run Kata |
 | People | Download the app, enter the server's address, sign in | The same, or handed out by the company |
 
-- Without virtualization: gVisor with a lasting warning, refused at the strict level. **(my call, still to be confirmed)**
+- Without virtualization: gVisor with a lasting warning, refused at the strict level. **(my call, to be confirmed; now backed by the figures in section 7)**
 - The app updates itself, signed. The server works with the app's release before and after its own.
 
 ## 10. Building it

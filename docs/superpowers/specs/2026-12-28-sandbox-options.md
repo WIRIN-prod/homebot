@@ -1,6 +1,6 @@
 # Sandboxes that run under Docker
 
-**Status: research and tests from 28 December 2026.** Kata, gVisor, nerdbox and plain Docker were run on GitHub's machines with Docker 29.10.2, as our server has virtualization switched off. The other rows are from the projects' own pages. The tests are on the branch `homebot/sandbox-trials`, which is never to be merged as a whole.
+**Status: research and tests from 28 December 2026. For one job in each sandbox it was looked at again on 29 December: see section 7 of `2026-12-29-app-and-server-design.md`. E2B no longer needs a cluster.** Kata, gVisor, nerdbox and plain Docker were run on GitHub's machines with Docker 29.10.2, as our server has virtualization switched off. The other rows are from the projects' own pages. The tests are on the branch `homebot/sandbox-trials`, which is never to be merged as a whole.
 
 ## Result
 
