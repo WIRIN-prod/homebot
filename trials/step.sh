@@ -30,11 +30,11 @@ fi
 if [ $2 = docker ]; then
   # a project whose tests need a database: Docker inside the sandbox, without --privileged
   docker volume create inner >/dev/null
-  docker run -d --name d --runtime $R --cpus 2 --memory 3g --cap-add ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined -e DOCKER_TLS_CERTDIR= -v inner:/var/lib/docker docker:29-dind >/dev/null
-  for i in $(seq 40); do docker exec d docker info >/dev/null 2>&1 && break; sleep 1; done; echo "RESULT Docker inside: answers after $i s: $(docker exec d docker info --format '{{.ServerVersion}} {{.Driver}}' 2>&1 | tail -1)"
-  docker exec d docker run --rm alpine echo RESULT a container inside the sandbox works 2>&1 | tail -3
-  docker exec d docker run -d --name pg -e POSTGRES_PASSWORD=x postgres:17-alpine 2>&1 | tail -1; for i in $(seq 30); do docker exec d docker exec pg pg_isready -q 2>/dev/null && break; sleep 1; done
-  echo "RESULT Postgres inside: $(docker exec d docker exec pg pg_isready 2>&1 | tail -1)"; docker logs d 2>&1 | grep -iE 'fail|error' | tail -5
+  docker run -d --name dind --runtime $R --cpus 2 --memory 3g --cap-add ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined -e DOCKER_TLS_CERTDIR= -v inner:/var/lib/docker docker:29-dind >/dev/null
+  for i in $(seq 40); do docker exec dind docker info >/dev/null 2>&1 && break; sleep 1; done; echo "RESULT Docker inside: answers after $i s: $(docker exec dind docker info --format '{{.ServerVersion}} {{.Driver}}' 2>&1 | tail -1)"
+  docker exec dind docker run --rm alpine echo RESULT a container inside the sandbox works 2>&1 | tail -3
+  docker exec dind docker run -d --name pg -e POSTGRES_PASSWORD=x postgres:17-alpine 2>&1 | tail -1; for i in $(seq 30); do docker exec dind docker exec pg pg_isready -q 2>/dev/null && break; sleep 1; done
+  echo "RESULT Postgres inside: $(docker exec dind docker exec pg pg_isready 2>&1 | tail -1)"; docker logs dind 2>&1 | grep -iE 'fail|error' | tail -5
   # and a database in the same sandbox without Docker
   s=$(now); docker run --rm --runtime $R --memory 1g --cap-drop ALL --user 70 --tmpfs /var/run/postgresql:uid=70 --tmpfs /d:uid=70 -e PGDATA=/d/x postgres:17-alpine sh -c 'initdb >/dev/null && pg_ctl -w -l /d/l start >/dev/null && psql -d postgres -tc "select 1"' 2>&1 | tail -2; echo "RESULT Postgres as a plain program: $(( $(now) - s )) ms"
 fi

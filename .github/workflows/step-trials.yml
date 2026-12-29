@@ -7,7 +7,7 @@ jobs:
   step:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy: { fail-fast: false, matrix: { runtime: [runc, runsc, kata-rs], part: [build, many, docker] } }
+    strategy: { fail-fast: false, matrix: { runtime: [runc, runsc, kata-rs], part: [docker] } }
     env: { RT: '${{ matrix.runtime }}', KATA: 4.5.0, GH_TOKEN: '${{ github.token }}' }
     steps:
       - uses: actions/checkout@v4
@@ -42,13 +42,14 @@ jobs:
             sudo mkdir -p /etc/kata-containers/runtime-rs; sudo cp $c /etc/kata-containers/configuration.toml; sudo cp $c /etc/kata-containers/runtime-rs/configuration.toml
             J="{\"runtimes\":{\"$RT\":{\"runtimeType\":\"$shim\"}}}"
           fi
-          echo "$J" | sudo tee /etc/docker/daemon.json; sudo systemctl restart docker; docker info --format '{{range $n, $r := .Runtimes}}{{$n}} {{end}}'
+          echo "$J" | sudo tee /etc/docker/daemon.json; sudo systemctl restart docker || { sleep 12; sudo systemctl reset-failed docker; sudo systemctl start docker; }; docker info --format '{{range $n, $r := .Runtimes}}{{$n}} {{end}}'
       - name: The trial
         run: trials/step.sh $RT ${{ matrix.part }}
       - name: What went wrong
         if: always()
         run: sudo journalctl --no-pager -n 3000 | grep -iE 'kata|runsc|dockerd' | grep -iE 'error|fail' | tail -15 | cut -c1-300
   microsandbox:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
