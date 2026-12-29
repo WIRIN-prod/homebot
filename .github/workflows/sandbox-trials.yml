@@ -1,6 +1,6 @@
 # Throwaway: tries sandboxes on GitHub's machines, which have /dev/kvm. Only for the branch homebot/sandbox-trials, never merged.
 name: sandbox trials
-on: { push: { branches: [homebot/sandbox-trials] } }
+on: { workflow_dispatch: {} }
 permissions: { contents: read }
 concurrency: { group: sandbox-trials, cancel-in-progress: true }
 jobs:
