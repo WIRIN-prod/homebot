@@ -1,6 +1,6 @@
 # Homebot: design with seven services
 
-**Changed by the draft `2026-12-29-buildx-design.md`: chats and files move to people's computers. The diagrams here show the older picture.**
+**Changed by the draft `2026-12-29-app-and-server-design.md`: chats and files move to people's computers. The diagrams here show the older picture.**
 
 **Status: approved by the owner on 28 December 2026, with Kata, Python 3.14 and the answer on gRPC (section 11) added after that. What to do without hardware virtualization (section 10) waits for the owner.** It replaces `2026-12-28-microservices-design.md`. No code or server is changed by it.
 

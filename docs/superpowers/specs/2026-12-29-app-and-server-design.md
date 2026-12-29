@@ -1,4 +1,4 @@
-# buildx: apps on people's computers, one central server
+# Homebot: apps on people's computers, one central server
 
 **Status: draft of 29 December 2026, waiting for the owner's approval.** It changes `2026-12-28-seven-services-design.md`; whatever is not mentioned here stays as written there. No code or server is changed by it.
 
@@ -10,7 +10,7 @@ With everything on one server, a company with 500 people pays for all their agen
 
 ## 2. The parts
 
-Homebot gets a new name (see section 11); "buildx" in this file is only a placeholder.
+The name stays Homebot (owner's decision, 29 December 2026).
 
 | Part | What it is | Where the work runs | Where it is kept |
 |---|---|---|---|
@@ -167,7 +167,16 @@ The seven services stay; two get new names.
 - **Pydantic AI** for the web chat and for steps that are not Claude Code, Codex or OpenCode **(my call)**: MIT, works with every provider, and has its own connection to Prefect, which Flow uses. LangGraph is the alternative, heavier for what is needed here.
 - In the sandboxes, Claude runs through Anthropic's own Python kit, Codex and OpenCode through their interfaces.
 - **The app is Rust.** It has adapters of its own for the three agents. One shared set of recorded conversations tests both sides, so they do not drift apart.
-- The app speaks to the unchanged programs: Claude Code by its JSON stream, Codex by `app-server`, OpenCode by its HTTP interface. Homebot uses Claude's JavaScript kit today, and there is none for Rust, so in the app questions and approvals for Claude must be proven this way. **(trial)**
+- The app speaks to the unchanged programs. Support in Rust, checked on 29 December 2026:
+
+| Agent | Official for Rust | What the app uses **(my call)** |
+|---|---|---|
+| Codex | Written in Rust, open source. Its Rust client is not published as a package of its own, but `codex app-server` hands out its exact message formats | Types made from those formats |
+| OpenCode | No Rust kit, but its makers are building their own Rust client on the same HTTP interface, not released yet; it is an HTTP server with an OpenAPI description | Types made from that description |
+| Claude Code | **None.** The Agent SDK is for Python and TypeScript. Anthropic's Rust kit (beta) is for the model interface, not for Claude Code | Claude Code's JSON stream, through the community crate `claude-codes` (Apache 2.0) |
+
+- `claude-codes` is tested against Claude Code 2.1.358, but nearly all of it is one person's work. The version is pinned, and we can take the code over if it stops. Questions, approvals and resuming must be proven with it. **(trial)**
+- Way back if that fails: the Agent Client Protocol has an official Rust crate and one language for all three, but its Claude and Codex adapters need Node beside the app.
 
 **The price:** about 21,000 lines of JavaScript in the present service are written again in Python and Rust. Its 100 or so test files stay useful as the list of what must work. The pages are largely kept.
 
@@ -207,11 +216,7 @@ The seven services stay; two get new names.
 
 ## 11. Open
 
-1. **The name, with an X.** buildx is dropped: `docker buildx` is Docker's own command, and the name is taken on npm and crates.io. Checked on 29 December 2026 on npm, PyPI, crates.io and GitHub:
-   - **Workrix** (recommended): free on all four, `.dev` seems free, no product of that name found. Close in sound to Workrig, an HR program.
-   - **Tandex** (app and web in tandem): free on all four, `.dev` seems free, but Tandex Technologies held US trademarks from 1996 for selling computers and software.
-   - **Taskrix**, **Fluxyard**: free on all four, `.dev` not known.
-   - The `.com` is taken for every one. No real trademark search was made; that is needed before release.
+1. gVisor where there is no virtualization, or Kata only (section 9).
 
 ## 12. Sources
 
@@ -220,5 +225,7 @@ The seven services stay; two get new names.
 [Codex app-server](https://developers.openai.com/codex/app-server) ·
 [sandbox-runtime](https://github.com/anthropics/sandbox-runtime) ·
 [Tauri](https://github.com/tauri-apps/tauri) ·
-[docker buildx](https://github.com/docker/buildx).
+[Agent Client Protocol for Rust](https://github.com/agentclientprotocol/rust-sdk) ·
+[claude-codes](https://github.com/meawoppl/rust-code-agent-sdks) ·
+[Anthropic's Rust kit](https://github.com/anthropics/anthropic-sdk-rust).
 Kata and gVisor figures: `2026-12-28-sandbox-options.md`.
