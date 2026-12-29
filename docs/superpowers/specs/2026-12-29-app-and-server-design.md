@@ -224,24 +224,31 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 2. The fence on Mac and Windows.
 3. Work-in-progress branches with large projects and without touching the person's own Git state.
 4. Claude and Codex through the proxy with a company key.
-5. The Forge and Flow limits under load, with a restart in the middle.
+5. The engine for Forge and Flow: the test in section 11, with both limits under load.
 6. One chat going from app to web and back with each of the three agents, without losing the thread.
 7. How many web chats one server holds.
 8. A question to Anthropic and OpenAI on own sign-ins in this product. Anthropic's page on the Agent SDK says products built on it must use API keys unless approved, while its legal page lets a person sign in to the unchanged Claude Code. We use the first to start the second, so we need their answer.
 
 ## 11. Open
 
-1. **Prefect, the engine behind Flow.** It is a finished Python product. Two ways:
+1. **The engine behind Forge and Flow.** One for both, in place of Prefect. The owner chose Prefect and Redis on 28 December, so this change is the owner's to make. Read from licences and documentation on 29 December 2026; **none has been run by us yet**.
 
-| | Keep Prefect | An engine in TypeScript on Postgres (recommended) |
-|---|---|---|
-| Our own Python | A worker of our own, and the part inside the flows | None, except a small helper for people's Python flows |
-| Extra to run | Prefect, and Redis for scaling | Nothing; it uses Postgres |
-| Teams kept apart | Not assumed; an open risk since 28 December | By Homebot's own permissions |
-| Forge and Flow | Two ways of doing steps, waits and retries | One for both |
-| Work | Little: flows of today go on | About 2,800 lines of Python for apps and flows are replaced in part, and present flows must be moved |
+| | Hatchet (recommended) | Temporal | DBOS | Prefect |
+|---|---|---|---|---|
+| Licence | MIT | MIT | MIT; its Conductor is proprietary | Apache 2.0 |
+| Kits | TypeScript, Python, Go, Ruby | TypeScript, Python and more | TypeScript, Python and more | Python only |
+| Limit on all runs at once | Yes, also shared by several workflows | By the number of worker places | Yes | Yes |
+| Limit for one person, taking turns | Yes, both at once | Turns yes; no limit on running ones found | Limit yes; turns not found | Not built in |
+| A step waiting for days gives its place back | Yes | Yes | To be tried | Partly |
+| Extra to run, homelab | One container, on our Postgres | One container, on our Postgres | Nothing | Prefect |
+| Several copies | Helm chart for it | Yes, the most proven | Automatic recovery on another copy needs Conductor; without it each copy recovers only its own work after restarting | Needs Redis |
+| Against it | Version 0.x, so changes are likely; its single container is meant for low volume | More to learn and run | The gap in recovery; smallest project | Python; teams not kept apart |
 
-   First candidate: DBOS (MIT; schedules, queues with limits, steps that survive a restart). Second: pg-boss (MIT; queues and schedules only). **(trial: both limits, a restart in the middle, a step waiting for days)** It changes the owner's decision on Prefect and Redis, so it is the owner's to make.
+   Left out: Restate (Business Source Licence), Inngest (SSPL), n8n and Windmill (parts not free, or AGPL); Trigger.dev (needs Redis, ClickHouse, object storage and a registry, and starts containers itself, which is Runner's job); Vercel Workflow (its Postgres version calls itself a reference, not for production as it is); pg-boss, BullMQ and Graphile Worker (queues without steps that resume); Kestra, Conductor, Airflow, Dagster and Argo (a large Java, Python or Kubernetes system of their own); Absurd, OpenWorkflow, pgflow and Resonate (young or small).
+
+   - Hatchet only decides what runs when. **Runner starts the sandboxes**, and code in a sandbox never reaches Hatchet: it reports through Homebot. People never see Hatchet either.
+   - All calls to it sit in one module, so it can be exchanged for Temporal.
+   - **Trial, same test for Hatchet and Temporal:** both limits full, one person sending 100 runs, the engine and a worker killed in the middle, a step waiting for a person through a restart, memory when idle, an upgrade. A step can run twice after a crash, so each must stand that.
 2. gVisor where there is no virtualization, or Kata only (section 9).
 
 ## 12. Sources
@@ -254,6 +261,11 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 [Claude Agent SDK for TypeScript](https://github.com/anthropics/claude-agent-sdk-typescript) ·
 [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview) ·
 [AI SDK](https://github.com/vercel/ai) ·
+[Hatchet: concurrency](https://docs.hatchet.run/v1/concurrency) ·
+[Hatchet: durable tasks](https://docs.hatchet.run/v1/durable-tasks) ·
+[Temporal: small setup](https://docs.temporal.io/self-hosted-guide/small-deployment) ·
+[Temporal: fairness](https://docs.temporal.io/develop/task-queue-priority-fairness) ·
+[DBOS: recovery](https://docs.dbos.dev/production/workflow-recovery) ·
 [DBOS for TypeScript](https://github.com/dbos-inc/dbos-transact-ts) ·
 [pg-boss](https://github.com/timgit/pg-boss) ·
 [OpenCode client](https://github.com/anomalyco/opencode/tree/dev/packages/client).
