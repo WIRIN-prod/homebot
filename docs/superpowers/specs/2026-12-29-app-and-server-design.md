@@ -21,7 +21,7 @@ The name stays Homebot (owner's decision, 29 December 2026).
 
 | Program | Built with | Role |
 |---|---|---|
-| **App** | Rust with Tauri, showing the Next.js pages, with a small Python program inside that drives the agents | Runs chats, files and terminals on Linux, Mac and Windows |
+| **App** | Rust with Tauri, showing the Next.js pages, with a small TypeScript program inside that drives the agents | Runs chats, files and terminals on Linux, Mac and Windows |
 | **Web** | The same Next.js pages | Everything the app shows; its chats run on the server and have no project files |
 | **Server** | Python 3.14 | People, history, Forge, Flow, keys, limits, audit |
 
@@ -31,7 +31,7 @@ The pages are built once, as files without a Node server of their own **(my call
 flowchart TB
   subgraph PC["A person's computer: the app"]
     UI[Pages] --> R[App in Rust]
-    R -- "stdin and stdout" --> HP[Agent program in Python]
+    R -- "stdin and stdout" --> HP[Agent program in TypeScript]
     HP --> A[Claude, Codex, OpenCode] --> P[(Project folders, one fence each)]
   end
   Web([Web and phone]) --> S
@@ -164,34 +164,35 @@ The seven services stay; two get new names.
 | Gateway and Vault | Model proxy, secrets, way out |
 
 - FastAPI with Pydantic, Postgres with hand-written SQL. Each service's OpenAPI file gives the types for the pages and for Rust, so the three languages cannot disagree unnoticed.
-- **Everything on the server is Python (owner's decision)**, for its support of AI frameworks: also the web chat and the program in the Forge and Flow sandboxes.
+- **The server is Python (owner's decision)**, for its support of AI frameworks: Forge, Flow, web chat, history and keys. The one exception is the agent program inside the sandboxes, below.
 - **Pydantic AI** for the web chat and for steps that are not Claude Code, Codex or OpenCode **(my call)**: MIT, works with every provider, and has its own connection to Prefect, which Flow uses. LangGraph is the alternative, heavier for what is needed here.
 
 ### The agent program
 
-**The app is Rust, but the agents are driven in Python (owner's decision, 29 December 2026).** It is one Python package, used in both the app and the Forge and Flow sandboxes, so the agents are connected only once.
+**The app is Rust, and the agents are driven in TypeScript (owner's decision, 29 December 2026).** It is one package, used in both the app and the Forge and Flow sandboxes, so the agents are connected only once. The Python server starts it in a sandbox and exchanges messages with it.
 
-| Agent | Python kit, checked 29 December 2026 |
+| Agent | How, as Homebot does it today |
 |---|---|
-| Claude Code | `claude-agent-sdk`, by Anthropic, active; brings Claude Code along |
-| Codex | `openai-codex`, by OpenAI, active, Apache 2.0; brings Codex along |
-| OpenCode | The kit on PyPI is an alpha from August 2025 and too old. We make the types from OpenCode's own interface and call it over HTTP |
+| Claude Code | Anthropic's `@anthropic-ai/claude-agent-sdk` |
+| Codex | `codex app-server` directly, with our own approvals and questions |
+| OpenCode | Its makers' `@opencode/client` (MIT) |
 
-| Rust does | Python does |
+About 2,900 lines for the three agents exist in JavaScript, with tests. They are carried over and given types. Python was looked at and dropped for this part: everything would be written again, its OpenCode kit is an old alpha, and Codex's kit accepts requests unasked unless a less public layer is used.
+
+| Rust does | TypeScript does |
 |---|---|
 | Window, sign-in, the line to the server, local store of messages not yet sent | Starts, resumes and stops the agents |
 | Files, Git, terminals | Passes on messages, steps, questions and approvals |
-| The fence, starting and ending the Python program, memory limits, updates | Turns the three agents' events into Homebot's one form |
+| The fence, starting and ending the agent program, memory limits, updates | Turns the three agents' events into Homebot's one form |
 
-- **They talk in lines of JSON over stdin and stdout.** No port is opened. The message forms are written once in Pydantic, and the Rust types are made from them.
-- **One Python process for each running chat (my call)**, started by Rust inside that project's fence. If it fails, only that chat stops, and Rust resumes it.
-- Python keeps nothing of its own: no database, no line to the server. **That is what makes a later change to Rust possible**, one agent at a time, once its maker offers a Rust kit: same messages, other program.
-- **Python comes with the app**; nobody installs it. Claude Code and Codex are large, so they are downloaded, unchanged and checked, when a person first switches that agent on. **(my call)**
-- Tried here with a packed Python 3.14, without a model: both kits load, and Claude Code starts. Python is about 101 MB unpacked and the kits about 35 MB; Claude Code adds 312 MB and Codex about 440 MB. Loading both kits takes 1.7 s (3.4 s the first time) and about 105 MB of memory. A chat loads only the kit it needs, and one process is kept ready.
-- **Codex asks nobody by default.** Its simple Python interface knows only "refuse all" and "let a reviewer agent decide", and the layer below accepts every request when no handler is given. We must use that lower layer (`CodexClient`) with a handler of our own that asks the person, and refuses when no answer can come. It is not part of the public interface, so its version is pinned. **(trial)**
+- **They talk in lines of JSON over stdin and stdout.** No port is opened. The message forms are written once as a JSON Schema; the types for Rust, TypeScript and Python are made from it.
+- **One process for each running chat (my call)**, started by Rust inside that project's fence. If it fails, only that chat stops, and Rust resumes it.
+- The agent program keeps nothing of its own: no database, no line to the server. **That is what makes a later change to Rust possible**, one agent at a time, once its maker offers a Rust kit.
+- **Node comes with the app**; nobody installs it. Claude Code and Codex are large, so they are downloaded, unchanged and checked, when a person first switches that agent on. **(my call)**
+- Measured on this server: Node 24 is about 120 MB. Loading Claude's kit takes 0.22 s and 79 MB of memory, OpenCode's client 0.16 s and 47 MB.
 - On Mac and Windows every program inside the app must be signed as well. **(trial)**
 
-**The price:** about 21,000 lines of JavaScript in the present service are written again, mostly in Python. Its 100 or so test files stay useful as the list of what must work. The pages are largely kept.
+**The price:** about 21,000 lines of JavaScript in the present service are replaced: the part for the three agents is carried over, the rest is written again in Python and Rust. Its 100 or so test files stay useful as the list of what must work. The pages are largely kept.
 
 ## 9. Installing
 
@@ -218,7 +219,7 @@ The seven services stay; two get new names.
 
 **Trials**
 
-1. Rust starting the Python agent program, with all three agents: messages, questions, approvals, resuming, and a crash in the middle. Then packed and signed for Linux, Mac and Windows.
+1. Rust starting the TypeScript agent program, with all three agents: messages, questions, approvals, resuming, and a crash in the middle. Then packed and signed for Linux, Mac and Windows.
 2. The fence on Mac and Windows.
 3. Work-in-progress branches with large projects and without touching the person's own Git state.
 4. Claude and Codex through the proxy with a company key.
@@ -238,8 +239,7 @@ The seven services stay; two get new names.
 [Codex app-server](https://developers.openai.com/codex/app-server) ·
 [sandbox-runtime](https://github.com/anthropics/sandbox-runtime) ·
 [Tauri](https://github.com/tauri-apps/tauri) ·
-[Claude Agent SDK for Python](https://github.com/anthropics/claude-agent-sdk-python) ·
+[Claude Agent SDK for TypeScript](https://github.com/anthropics/claude-agent-sdk-typescript) ·
 [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview) ·
-[Codex SDK for Python](https://github.com/openai/codex/tree/main/sdk/python) ·
-[OpenCode kit on PyPI](https://pypi.org/project/opencode-ai/).
+[OpenCode client](https://github.com/anomalyco/opencode/tree/dev/packages/client).
 Kata and gVisor figures: `2026-12-28-sandbox-options.md`.
