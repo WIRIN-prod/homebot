@@ -1,0 +1,196 @@
+# buildx: apps on people's computers, one central server
+
+**Status: draft of 29 December 2026, waiting for the owner's approval.** It changes `2026-12-28-seven-services-design.md`; whatever is not mentioned here stays as written there. No code or server is changed by it.
+
+Marked **(my call)**: decided by the writer and open to correction. Marked **(trial)**: must be proven first.
+
+## 1. Why it changes
+
+With everything on one server, a company with 500 people pays for all their agents, builds and tests in one place. An idle sandbox is cheap (about 175 MB); work is not: one build of Homebot takes 2 to 3 GB, so 100 people building at once need 200 to 300 GB. Their own computers already have that.
+
+## 2. The parts
+
+Homebot becomes **buildx** (working name, see section 11).
+
+| Part | What it is | Where the work runs | Where it is kept |
+|---|---|---|---|
+| **Files** | A project's files | The person's computer | The Git host; the server holds a copy to show |
+| **Chat** | Talking with Claude, Codex, OpenCode | The person's computer | **Every chat on the server**, for audit and use from anywhere |
+| **Forge** (was Board) | Tickets, pipelines, reviews | The server, each step in a sandbox | The server |
+| **Flow** (was Apps) | Apps, schedules, webhooks | The server, each run in a sandbox | The server |
+
+| Program | Built with | Role |
+|---|---|---|
+| **App** | Rust with Tauri, showing the Next.js pages | Runs chats, files and terminals on Linux, Mac and Windows |
+| **Web** | The same Next.js pages | Everything the app shows; runs nothing itself |
+| **Server** | Python 3.14 | People, history, Forge, Flow, keys, limits, audit |
+
+The pages are built once, as files without a Node server of their own **(my call)**, so app and web cannot drift apart.
+
+```mermaid
+flowchart TB
+  subgraph PC["A person's computer: the app"]
+    UI[Pages] --> R[Runner core in Rust]
+    R --> A[Claude, Codex, OpenCode] --> P[(Project folders, one fence each)]
+  end
+  Web([Web and phone]) --> S
+  R -- "one line, opened by the app" --> S
+  subgraph Server
+    S[Core and Agents] --> Forge
+    S --> Flow
+    Forge --> Q[Runner: two separate queues]
+    Flow --> Q
+    Q --> K1[Forge sandboxes]
+    Q --> K2[Flow sandboxes]
+    G[Gateway and Vault]
+  end
+  A -- "company key: through the proxy" --> G
+  K1 --> G
+  K2 --> G
+  G --> M([Models])
+  A -. "own sign-in: direct" .-> M
+  P <-- "Git" --> H([Git host])
+  K1 <--> G
+  G <--> H
+```
+
+## 3. What passes between app and server
+
+One rule: **each thing has one owner.** The server owns what is shared, the app owns what is on the computer. Neither changes the other's data; they send messages.
+
+| Server to app | App to server |
+|---|---|
+| Projects the person may use, and their Git address | Which projects are here, and that the app is online |
+| Messages written on the web or phone | Every message, reply, step, command and its output, question and answer |
+| Answers to questions, and "stop" | Status, cost, branch and commit |
+| Rules, skills, agent settings | |
+| Development `.env` values when a project starts, held in memory | Files or a terminal not yet in Git, only while someone with access has them open |
+
+| Never leaves the computer | Never leaves the server |
+|---|---|
+| The person's Claude or Codex sign-in | Company model keys |
+| Personal keys, and files outside the project | Secrets of live apps |
+
+- **The line** is one WebSocket over HTTPS, always opened by the app. Messages are numbered and written down before sending; commands carry an id. The trials showed that nothing is lost or doubled after a cut.
+- **Joining:** the person signs in once in the browser; that computer gets a key of its own. An administrator can cut it off.
+- **Offline:** an agent on the person's own sign-in goes on, and its messages follow later. Work on a company key waits.
+- The app removes secret values it knows from what it sends. It cannot know all of them.
+
+## 4. Chat through the server
+
+All chats are stored on the server. How that happens depends on who pays:
+
+| | Company key | A person's own sign-in |
+|---|---|---|
+| Model requests | Through the server's proxy, which adds the key, counts cost and holds limits | Straight to Claude or OpenAI |
+| Record on the server | The proxy's record and the app's messages | The app's messages: the same full chat |
+| Can someone get around it | No | Yes, by changing the app |
+
+**Why own sign-ins do not go through the proxy:** Anthropic forbids products to "intermediate Claude.ai credentials or session tokens", and a proxy would see that token on every request. Claude Code can technically do it, and Anthropic describes it for a company's own gateway. Whether our product may is a question for Anthropic; until then it stays direct. **A company that needs a record nobody can avoid must use company keys**, and can switch own sign-ins off.
+
+- People see in the app that their chats are stored, and administrators see who read them. How long they are kept is a setting.
+- Anthropic also asks that Claude Code is installed unchanged, that its own sign-in methods are not blocked, and that its commercial terms are accepted to offer it in a product. **Switching own sign-ins off in our product must be cleared with them first.**
+
+## 5. Files, kept in step with Git
+
+- The app saves work in progress to a branch of its own for each person and computer: after each agent reply, and every few minutes when something changed. It does not touch the person's own branch, commits or staging. **(my call)**
+- Web and phone show that copy, with its age. Changes are made by asking the agent, or by editing while the app is online.
+- Another computer continues from that branch. Two computers never write to the same one.
+- Files ignored by Git are not synced, so `.env` stays out. The app looks for keys before it sends and stops if it finds one.
+- Every project needs a Git host. For a homelab without one, the server can hold the repository itself. **(my call)**
+
+## 6. Keeping projects apart on a computer
+
+No virtual machine, only a fence for each project, made by the operating system. Tried here on Linux: writing to, deleting in and reading another project were refused, also through a link or a second program; Git and Node worked; starting took 0.01 to 0.02 s.
+
+- An agent writes only in its own project. It cannot read other projects or personal keys.
+- Each ticket or chat can have a worktree; each project has its own ports and variables.
+- **Docker is a way around the fence**, so it is off and can be switched on for a project.
+- Memory limits stay, so one build does not freeze the computer.
+- Linux has Landlock and bubblewrap, Mac has Seatbelt, Windows a separate user. Anthropic's open source `sandbox-runtime` covers all three, but is a beta. **(trial, above all on Windows)**
+- What is left: an agent can use the internet, and the fence is not a wall against an attack on the system.
+
+## 7. Forge and Flow on the server
+
+- Each Forge step and each Flow run works in a sandbox of its own: **Kata** in its Rust version, tested with Docker 29.
+- **Two separate limits.** Neither can take the other's places.
+
+| Limit | Homelab at first | Enterprise at first | Beyond it |
+|---|---|---|---|
+| Forge steps at the same time | 2 | 20 | Wait in line, with their place shown |
+| Flow runs at the same time | 4 | 40 | Wait in line |
+| Of these, for one person | All | 3 of each | Their own next ones wait; others go first |
+| Apps that stay open for visitors | 5 | 50 | Publishing asks to stop one first |
+
+The numbers are examples to be set by the administrator. **Open apps have a limit of their own (my call)**: they never end, so inside the Flow limit they would block every schedule.
+
+- A step that waits for a person gives its place back.
+- At setup the server works out how many fit its memory, and warns if the limits are higher.
+- More machines can be added to the server for Forge and Flow. A person's computer is never used for them.
+- **Forge needs a key that belongs to the company**, as no single person is behind a step. A homelab owner can run it on their own sign-in inside their server's sandbox.
+
+## 8. The server in Python
+
+The seven services stay; two get new names.
+
+| Service | For |
+|---|---|
+| Core | People, permissions, projects, chat history, audit |
+| Agents | The lines to apps and sandboxes |
+| Forge | Tickets and pipelines |
+| Flow: apps, and Flow: runs | As Apps and Workflows before; Prefect behind it, also Python |
+| Runner | Starts sandboxes, holds both limits |
+| Gateway and Vault | Model proxy, secrets, way out |
+
+- FastAPI with Pydantic, Postgres with hand-written SQL. Each service's OpenAPI file gives the types for the pages and for Rust, so the three languages cannot disagree unnoticed.
+- **The program that runs agents is written once, in Rust (my call).** The same core sits in the app and in each server sandbox. Otherwise every agent would need two adapters, one in Rust and one in Python, that drift apart.
+- It speaks to the unchanged programs: Claude Code by its JSON stream, Codex by `app-server`, OpenCode by its HTTP interface. Homebot uses Claude's JavaScript kit today, and there is none for Rust, so questions and approvals for Claude must be proven this way. **(trial)**
+
+**The price:** about 21,000 lines of JavaScript in the present service are written again in Python and Rust. Its 100 or so test files stay useful as the list of what must work. The pages are largely kept.
+
+## 9. Installing
+
+| | Homelab | Enterprise |
+|---|---|---|
+| Server | One Docker Compose command | One Helm chart |
+| Needs | Virtualization for Kata, as Forge and Flow run there | Nodes that can run Kata |
+| People | Download the app, enter the server's address, sign in | The same, or handed out by the company |
+
+- Without virtualization: gVisor with a lasting warning, refused at the strict level. **(my call, still to be confirmed)**
+- The app updates itself, signed. The server works with the app's release before and after its own.
+
+## 10. Building it
+
+| Stage | Result that can be used |
+|---|---|
+| **0. Trials** | The list below |
+| **1. App and server** | Sign in, one project, one chat on the computer, stored on the server and visible on the web |
+| **2. Files** | Sync through Git, a second computer, the fence on all three systems |
+| **3. Forge** | Tickets in Kata sandboxes, with their limit |
+| **4. Flow** | Apps, schedules, webhooks, with theirs |
+| **5. Enterprise** | Helm, company login, several copies |
+| **6. Switch** | Import from Homebot, a week side by side |
+
+**Trials**
+
+1. The three agents driven from Rust: messages, questions, approvals, resuming.
+2. The fence on Mac and Windows.
+3. Work-in-progress branches with large projects and without touching the person's own Git state.
+4. Claude and Codex through the proxy with a company key.
+5. The Forge and Flow limits under load, with a restart in the middle.
+6. A question to Anthropic and OpenAI on own sign-ins in this product.
+
+## 11. Open
+
+1. **The name.** `docker buildx` is Docker's own, widely used build command, and the name is taken on npm and crates.io. Our users have it installed. It will be hard to find and may bring trouble over the name.
+2. **Web without the app.** This draft says: the web shows everything and writes to the person's running app; with no app online, a message waits, and a Forge ticket can be started instead. The other way is chats on the server, with a third limit.
+
+## 12. Sources
+
+[Claude Code: legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) ·
+[Claude Code: gateways](https://code.claude.com/docs/en/llm-gateway) ·
+[Codex app-server](https://developers.openai.com/codex/app-server) ·
+[sandbox-runtime](https://github.com/anthropics/sandbox-runtime) ·
+[Tauri](https://github.com/tauri-apps/tauri) ·
+[docker buildx](https://github.com/docker/buildx).
+Kata and gVisor figures: `2026-12-28-sandbox-options.md`.
