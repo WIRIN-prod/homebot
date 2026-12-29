@@ -134,19 +134,21 @@ No virtual machine, only a fence for each project, made by the operating system.
 ## 7. Forge and Flow on the server
 
 - Each Forge step and each Flow run works in a sandbox of its own: **Kata** in its Rust version, tested with Docker 29.
-- **Two separate limits.** Neither can take the other's places.
+- **The limit is the number of sandboxes that can exist at one time, and it follows from the resources given to each part (owner's decision).** Forge and Flow each get their own memory and processors. Neither can take the other's.
 
-| Limit | Homelab at first | Enterprise at first | Beyond it |
+| | Example homelab | Example enterprise | When it is full |
 |---|---|---|---|
-| Forge steps at the same time | 2 | 20 | Wait in line, with their place shown |
-| Flow runs at the same time | 4 | 40 | Wait in line |
-| Of these, for one person | All | 3 of each | Their own next ones wait; others go first |
-| Apps that stay open for visitors | 5 | 50 | Publishing asks to stop one first |
+| Forge | 8 GB, 4 GB a sandbox: 2 | 80 GB: 20 | The step waits in line, with its place shown |
+| Flow runs | 4 GB, 1 GB a sandbox: 4 | 40 GB: 40 | The run waits in line |
+| Apps that stay open | 2.5 GB, 512 MB a sandbox: 5 | 25 GB: 50 | Publishing asks to stop one first |
 
-The numbers are examples to be set by the administrator. **Open apps have a limit of their own (my call)**: they never end, so inside the Flow limit they would block every schedule.
+- The administrator sets what each part gets; Homebot shows how many sandboxes that makes. The processors count in the same way; whichever runs out first decides. A project that needs a larger sandbox takes more of the allocation, so fewer run beside it.
+- What Kata itself needs (about 175 MB for an idle sandbox) is counted in.
+- Turns: when people wait, each gets a sandbox in turn. An administrator can also set the most for one person.
+- **Open apps have an allocation of their own (my call)**: they never end, so inside Flow's they would block every schedule.
 
-- A step that waits for a person gives its place back.
-- At setup the server works out how many fit its memory, and warns if the limits are higher.
+- A step that waits for a person gives its sandbox back; its work is saved to its Git branch first.
+- At setup the server suggests an allocation from what the machine has, and refuses one that is larger.
 - More machines can be added to the server for Forge and Flow. A person's computer is never used for them.
 - **Forge needs a key that belongs to the company**, as no single person is behind a step. A homelab owner can run it on their own sign-in inside their server's sandbox.
 
@@ -249,7 +251,7 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
    - **The limits stay in Runner**, as section 8 already says. A step asks Runner for a sandbox and pauses until it gets one. So turns and both limits are our own rule, and we do not need the experimental lock.
    - Schedules: a small table and the job queue it already brings (Graphile Worker).
    - Its internal address accepts any caller, so it is closed to everything outside the server's own machine. **Checked in a test.**
-   - Its makers call the Postgres version a reference that is not tuned for scale. Forge and Flow start tens of sandboxes at once, not thousands of small jobs; the trial must show that it is enough.
+   - **There is little load on it (owner's point).** It only starts, follows and ends the work; agents, builds and flows run in the sandboxes, and Runner decides how many there are. That its makers call the Postgres version not tuned for scale therefore matters little. To keep it so, agents' messages and logs go to Core directly and never through the engine, which stores only each step's start, result and waits.
    - It has guides for Nitro and NestJS, none for Fastify, so the server's framework is chosen with it. Nitro is the first to try. **(my call)**
 
    The others, for comparison:
