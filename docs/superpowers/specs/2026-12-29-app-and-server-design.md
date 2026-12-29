@@ -238,8 +238,8 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 | Licence | MIT | MIT | MIT; its Conductor is proprietary | Apache 2.0 |
 | Kits | TypeScript, Python, Go, Ruby | TypeScript, Python and more | TypeScript, Python and more | Python only |
 | Limit on all runs at once | Yes, also shared by several workflows | By the number of worker places | Yes | Yes |
-| Limit for one person, taking turns | Yes, both at once | Turns yes; no limit on running ones found | Limit yes; turns not found | Not built in |
-| A step waiting for days gives its place back | Yes | Yes | To be tried | Partly |
+| Limit for one person, taking turns | Yes, both at once | Turns yes; no limit on running ones found | Limit yes; turns not found | Not checked |
+| A step waiting for days gives its place back | Yes | Yes | To be tried | Not checked |
 | Extra to run, homelab | One container, on our Postgres | One container, on our Postgres | Nothing | Prefect |
 | Several copies | Helm chart for it | Yes, the most proven | Automatic recovery on another copy needs Conductor; without it each copy recovers only its own work after restarting | Needs Redis |
 | Against it | Version 0.x, so changes are likely; its single container is meant for low volume | More to learn and run | The gap in recovery; smallest project | Python; teams not kept apart |
