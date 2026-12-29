@@ -10,19 +10,19 @@ With everything on one server, a company with 500 people pays for all their agen
 
 ## 2. The parts
 
-Homebot becomes **buildx** (working name, see section 11).
+Homebot gets a new name (see section 11); "buildx" in this file is only a placeholder.
 
 | Part | What it is | Where the work runs | Where it is kept |
 |---|---|---|---|
 | **Files** | A project's files | The person's computer | The Git host; the server holds a copy to show |
-| **Chat** | Talking with Claude, Codex, OpenCode | The person's computer | **Every chat on the server**, for audit and use from anywhere |
+| **Chat** | One chat, open in both the app and the web | In the app: the person's computer, with files. On the web: the server, without files | **Every chat on the server**, for audit and use from anywhere |
 | **Forge** (was Board) | Tickets, pipelines, reviews | The server, each step in a sandbox | The server |
 | **Flow** (was Apps) | Apps, schedules, webhooks | The server, each run in a sandbox | The server |
 
 | Program | Built with | Role |
 |---|---|---|
 | **App** | Rust with Tauri, showing the Next.js pages | Runs chats, files and terminals on Linux, Mac and Windows |
-| **Web** | The same Next.js pages | Everything the app shows; runs nothing itself |
+| **Web** | The same Next.js pages | Everything the app shows; its chats run on the server and have no project files |
 | **Server** | Python 3.14 | People, history, Forge, Flow, keys, limits, audit |
 
 The pages are built once, as files without a Node server of their own **(my call)**, so app and web cannot drift apart.
@@ -34,6 +34,7 @@ flowchart TB
     R --> A[Claude, Codex, OpenCode] --> P[(Project folders, one fence each)]
   end
   Web([Web and phone]) --> S
+  S --> WC[Web chat in Python: no files, no sandbox] --> G
   R -- "one line, opened by the app" --> S
   subgraph Server
     S[Core and Agents] --> Forge
@@ -61,7 +62,7 @@ One rule: **each thing has one owner.** The server owns what is shared, the app 
 | Server to app | App to server |
 |---|---|
 | Projects the person may use, and their Git address | Which projects are here, and that the app is online |
-| Messages written on the web or phone | Every message, reply, step, command and its output, question and answer |
+| What was said on the web since the app last had the chat; messages sent to a running agent | Every message, reply, step, command and its output, question and answer |
 | Answers to questions, and "stop" | Status, cost, branch and commit |
 | Rules, skills, agent settings | |
 | Development `.env` values when a project starts, held in memory | Files or a terminal not yet in Git, only while someone with access has them open |
@@ -76,7 +77,26 @@ One rule: **each thing has one owner.** The server owns what is shared, the app 
 - **Offline:** an agent on the person's own sign-in goes on, and its messages follow later. Work on a company key waits.
 - The app removes secret values it knows from what it sends. It cannot know all of them.
 
-## 4. Chat through the server
+## 4. Chat: one chat, two places
+
+As with Claude's chat and Claude Code, except that it is the **same** chat. It can be opened in both; what it can do depends on where it is open. (Owner's decision.)
+
+| | In the app | On the web and phone |
+|---|---|---|
+| Who answers | Claude Code, Codex or OpenCode on the computer | A chat agent in Python on the server |
+| Project files, terminal, Git | Yes | No |
+| Questions, planning, uploaded files, web search, company connectors | Yes | Yes |
+| Start a Forge ticket, run a Flow, see results | Yes | Yes |
+| Paid by | Company key, or own sign-in | A key only: company key, or an API key |
+| Needs the computer to be on | Yes | No |
+
+- **The server's history is the chat.** Each side adds to it in one common form. When a chat goes on in the app, the agent there is first given what was said on the web since; the other way round, the web chat gets the text, the steps and their results.
+- **One place answers at a time.** While an agent works in the app, the web shows it live and can answer its questions, send it a message or stop it.
+- Asked on the web for something that needs files, the chat says so and offers two buttons: go on in the app, or make it a Forge ticket.
+- **Web chats need no sandbox**, as they run no commands. So they cost the server little; most of the work is at the model provider. Spending limits hold for them. How many fit is measured. **(trial)**
+- **A Claude or Codex subscription cannot be used for web chats.** It belongs to the providers' own programs, and products may not route requests through it. Someone who has only a subscription can still use the web to steer the app while their computer is on.
+
+### Stored on the server
 
 All chats are stored on the server. How that happens depends on who pays:
 
@@ -143,8 +163,11 @@ The seven services stay; two get new names.
 | Gateway and Vault | Model proxy, secrets, way out |
 
 - FastAPI with Pydantic, Postgres with hand-written SQL. Each service's OpenAPI file gives the types for the pages and for Rust, so the three languages cannot disagree unnoticed.
-- **The program that runs agents is written once, in Rust (my call).** The same core sits in the app and in each server sandbox. Otherwise every agent would need two adapters, one in Rust and one in Python, that drift apart.
-- It speaks to the unchanged programs: Claude Code by its JSON stream, Codex by `app-server`, OpenCode by its HTTP interface. Homebot uses Claude's JavaScript kit today, and there is none for Rust, so questions and approvals for Claude must be proven this way. **(trial)**
+- **Everything on the server is Python (owner's decision)**, for its support of AI frameworks: also the web chat and the program in the Forge and Flow sandboxes.
+- **Pydantic AI** for the web chat and for steps that are not Claude Code, Codex or OpenCode **(my call)**: MIT, works with every provider, and has its own connection to Prefect, which Flow uses. LangGraph is the alternative, heavier for what is needed here.
+- In the sandboxes, Claude runs through Anthropic's own Python kit, Codex and OpenCode through their interfaces.
+- **The app is Rust.** It has adapters of its own for the three agents. One shared set of recorded conversations tests both sides, so they do not drift apart.
+- The app speaks to the unchanged programs: Claude Code by its JSON stream, Codex by `app-server`, OpenCode by its HTTP interface. Homebot uses Claude's JavaScript kit today, and there is none for Rust, so in the app questions and approvals for Claude must be proven this way. **(trial)**
 
 **The price:** about 21,000 lines of JavaScript in the present service are written again in Python and Rust. Its 100 or so test files stay useful as the list of what must work. The pages are largely kept.
 
@@ -164,7 +187,7 @@ The seven services stay; two get new names.
 | Stage | Result that can be used |
 |---|---|
 | **0. Trials** | The list below |
-| **1. App and server** | Sign in, one project, one chat on the computer, stored on the server and visible on the web |
+| **1. App and server** | Sign in, one project, one chat on the computer, stored on the server, going on in the web and back |
 | **2. Files** | Sync through Git, a second computer, the fence on all three systems |
 | **3. Forge** | Tickets in Kata sandboxes, with their limit |
 | **4. Flow** | Apps, schedules, webhooks, with theirs |
@@ -178,12 +201,17 @@ The seven services stay; two get new names.
 3. Work-in-progress branches with large projects and without touching the person's own Git state.
 4. Claude and Codex through the proxy with a company key.
 5. The Forge and Flow limits under load, with a restart in the middle.
-6. A question to Anthropic and OpenAI on own sign-ins in this product.
+6. One chat going from app to web and back with each of the three agents, without losing the thread.
+7. How many web chats one server holds.
+8. A question to Anthropic and OpenAI on own sign-ins in this product.
 
 ## 11. Open
 
-1. **The name.** `docker buildx` is Docker's own, widely used build command, and the name is taken on npm and crates.io. Our users have it installed. It will be hard to find and may bring trouble over the name.
-2. **Web without the app.** This draft says: the web shows everything and writes to the person's running app; with no app online, a message waits, and a Forge ticket can be started instead. The other way is chats on the server, with a third limit.
+1. **The name, with an X.** buildx is dropped: `docker buildx` is Docker's own command, and the name is taken on npm and crates.io. Checked on 29 December 2026 on npm, PyPI, crates.io and GitHub:
+   - **Workrix** (recommended): free on all four, `.dev` seems free, no product of that name found. Close in sound to Workrig, an HR program.
+   - **Tandex** (app and web in tandem): free on all four, `.dev` seems free, but Tandex Technologies held US trademarks from 1996 for selling computers and software.
+   - **Taskrix**, **Fluxyard**: free on all four, `.dev` not known.
+   - The `.com` is taken for every one. No real trademark search was made; that is needed before release.
 
 ## 12. Sources
 
