@@ -163,7 +163,7 @@ The design of 28 December had one lasting sandbox for each project, with everyon
 | Sleeps, wakes, storage of its own | Nothing of value stays inside: work goes to Git, results and logs to Core |
 | Personal sign-ins kept in it | None, except for a homelab owner who runs Forge on their own |
 
-**Open, the owner's decision: gVisor as the standard**, with Kata as the stricter choice and plain Docker only behind a warning. Until then Kata stays the standard, in its Rust version. **gVisor is now a good fallback**: what it failed before came from several jobs sharing one sandbox.
+**Open, the owner's decision. My recommendation since the trial on the owner's server (30 December): Kata where the machine has virtualization, gVisor where it does not, plain Docker only behind a warning.** Before that trial I had recommended gVisor as the standard, because of GitHub's figures below.
 
 Measured on GitHub's machines with Docker 29, a real step on Homebot's own code (clone, `npm ci`, build; 4 processors, 4 GB). The processors differed, so only rough comparisons hold:
 
@@ -175,6 +175,24 @@ Measured on GitHub's machines with Docker 29, a real step on Homebot's own code 
 | Eight started at once, all ready | 0.7 s | 0.9 s | 8.7 s | not tried |
 | 40 short steps, four at a time | 4 s | 6 s | 39 s, nothing left behind | not tried |
 | Docker inside, with a Postgres container (all capabilities, not `--privileged`) | Did not start | Works, up after 16 s | **Hung; stopped by the 25 minute limit, cause not known** | not tried |
+
+**Measured on the owner's server on 30 December 2026** (Ryzen 7 2700, 23 GB, virtualization on, Docker's data on a slow hard disk that other programs kept about 30% busy). Same limits as above; script `trials/here.sh` on branch `homebot/sandbox-trials`:
+
+| | Plain Docker | gVisor | Kata |
+|---|---|---|---|
+| The whole step from nothing, two runs | 131 s, 106 s | 124 s, 124 s | 132 s, 142 s |
+| The same build from a prepared copy, three runs | 31 to 32 s | 40 to 41 s | 40 to 43 s |
+| One sandbox ready | 2.1 to 3.5 s | 2.1 to 3.1 s | 4.9 to 6.6 s |
+| Eight started at once, all ready | 13.4 s | 11.7 s | 20.4 s |
+| Memory of an idle sandbox | about 9 MB | about 17 MB | about 179 MB |
+| A program eats all the memory | Only the program ends, 2.8 s | **The whole sandbox ends**, 10 to 11 s without swap, about 25 s with it | Only the program ends, 0.9 to 1.5 s |
+| Docker inside (all capabilities, not `--privileged`) | Not tried | Works | Works with two changes, below |
+
+An earlier build from a prepared copy gave 121 s for plain Docker, 31 s for gVisor and 36 s for Kata, one run each. Plain Docker ran first and did not repeat it, so it is left out of the table.
+
+- **On a real machine Kata builds about as fast as gVisor.** What it costs is about 3 s at each start and about 175 MB, which matters little for a step of minutes with 4 GB, and more for a Flow run with 1 GB.
+- **gVisor and memory:** in one trial with swap the program was still running after 60 s, and Docker at first could not remove the sandbox. So gVisor sandboxes get no swap (`--memory-swap` equal to `--memory`), and Runner must treat a sandbox that ends this way as "out of memory" and check that it is really gone.
+- **Docker inside Kata:** it stopped because `/sys/fs/cgroup` is read-only; mounting it again as writable fixes that. Containers then failed because Docker cannot put its layers on Kata's shared folder; with `/var/lib/docker` in memory (`--tmpfs`) a container ran. That uses the sandbox's memory, so a disk of its own is better. **(trial)** Whether this also explains the hang on GitHub is not known.
 
 **How a step gets its files (my call):**
 
@@ -316,7 +334,7 @@ About 2,900 lines for the three agents exist in JavaScript, with tests. They are
 
    - The engine only remembers steps and waits. **Runner starts the sandboxes**, and code in a sandbox never reaches the engine: it reports through Homebot.
    - **Trial, Workflow SDK first; Hatchet only if it fails:** both limits full, one person sending 100 runs, the engine and a worker killed in the middle, a step waiting for a person through a restart, memory when idle, an upgrade. A step can run twice after a crash, so each must stand that.
-2. gVisor where there is no virtualization, or Kata only (section 9).
+2. The standard sandbox: Kata, with gVisor where there is no virtualization (recommended), or gVisor everywhere, or Kata only (sections 7 and 9).
 
 ## 12. Sources
 
