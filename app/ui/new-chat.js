@@ -69,7 +69,7 @@ function NewChat({ shared, where, projects, loaded, down, onRetry, hostRoot, rea
   return <section className="new-chat flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="New chat">
     <header className="flex min-h-12 shrink-0 items-center gap-2 border-b py-1.5 pr-2 pl-3">{nav}<h1 className="text-base font-bold">New chat</h1></header>
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="chat-start m-auto flex w-full max-w-3xl flex-col gap-4 p-4">
+      <div className="chat-start mx-auto mt-[12dvh] mb-auto flex w-full max-w-3xl flex-col gap-4 p-4">
         <div className="chat-intro">
           <MessageSquarePlus className="mb-4 size-10 rounded-xl bg-sidebar-accent p-2 text-primary"/>
           <h2 className="text-2xl font-semibold tracking-tight">What are we working on?</h2>

@@ -3,6 +3,7 @@
 // The board, a software factory: start a ticket, answer what its plan step asks, and come back for its pull request. Its card follows
 // the step that is running. Everything about the ticket is in it: the questions, the plan, the tickets inside it, and every step's chat.
 // Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone the columns are one list, under folding headings.
+import { useIsMobile } from '@/hooks/use-mobile';
 import { arrows } from '../../lib/arrows';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, ExternalLink, ListFilter, MessageSquarePlus, MoreHorizontal, MessagesSquare, Plus, Settings2, Rocket, SquareKanban, Trash2, Workflow } from 'lucide-react';
@@ -50,12 +51,6 @@ const EDGE = { gray: 'border-l-zinc-500', blue: 'border-l-blue-500', green: 'bor
 const TINT = { gray: 'text-zinc-700 dark:text-zinc-400', blue: 'text-blue-700 dark:text-blue-400', green: 'text-emerald-700 dark:text-emerald-400', amber: 'text-amber-700 dark:text-amber-400', red: 'text-red-700 dark:text-red-400', violet: 'text-violet-700 dark:text-violet-400', teal: 'text-teal-700 dark:text-teal-400' };
 const PRIORITIES = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['urgent', 'Urgent']];
 const slug = (name, taken) => { const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/^(?![a-z])/, 'x').slice(0, 24) || 'x'; let id = base, i = 2; while (taken.includes(id)) id = `${base}-${i++}`; return id; };
-
-function useNarrow() {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => { const m = matchMedia('(max-width: 999px)'); const on = () => setNarrow(m.matches); on(); m.addEventListener('change', on); return () => m.removeEventListener('change', on); }, []);
-  return narrow;
-}
 
 function useBoard() {
   const [data, setData] = useState(null);
@@ -647,7 +642,7 @@ const SCREENS = { workflows: 'Workflows', pipelines: 'Pipelines', settings: 'Boa
 export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAnswer, ticket, onTicket, view: screen, onView, onBoard, bproject, onProject, onProjects, onName, drawChat, refresh }) {
   const noWork = useWhy('work');
   const { data, error, load, setData } = useBoard();
-  const narrow = useNarrow();
+  const narrow = useIsMobile();
   const listed = useSidebar().open && beside;
   const run = ticket.startsWith('p_') ? ticket : ''; // a notice about a run no ticket started
   const view = run ? 'pipelines' : ticket ? 'ticket' : screen || 'board';

@@ -368,7 +368,7 @@ await check('Overview shows usage, a waiting request with Allow, and a finished 
     await row.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 10000 });
     await tab.locator('.chat-row', { hasText: 'overview finished' }).waitFor();
     await tab.locator('.usage-window', { hasText: '5 hours' }).waitFor();
-    assert.deepEqual(await headings(tab), ['Needs you', 'Finished', 'Idle', 'Usage', 'Scheduled']);
+    assert.deepEqual(await headings(tab), ['Needs you', 'Finished', 'Idle', 'Scheduled', 'Usage']);
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
     await p.waitForTimeout(300);
     // a finger finds 44px on every control, and the card's menu does not lie over its Allow

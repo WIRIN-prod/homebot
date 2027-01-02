@@ -42,7 +42,12 @@ export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat
       {!noTerminal && !workspace.error && terminals.error && <Alert role="status" className="mx-2.5 mt-2 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
       <Inbox projects={workspace.projects} groups={groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>
       {quiet && workspace.projects.length > 0 && <p className="p-8 text-center text-sm text-muted-foreground">All caught up. New requests and running agents will appear here.</p>}
-      {(usage.length > 0 || answered) && <section>
+      {/* Scheduled stands above the meters, which answer last, so nothing below moves as they come */}
+      {(workspace.loaded || workspace.error) && <section className="overview-scheduled">
+        <Label>Scheduled</Label>
+        <ScheduleList workspace={workspace} onLater={(edit) => setLater(edit || {})}/>
+      </section>}
+      {(workspace.loaded || workspace.error) && (usage.length > 0 || answered) && <section>
         <Label>Usage</Label>
         {/* no plan to show, as with only OpenCode: the history is still here */}
         {!usage.length ? <UsageHistory/> : <button type="button" aria-label="Usage" className="w-full text-left hover:bg-accent active:bg-accent" onClick={() => setSheet(true)}>
@@ -50,10 +55,6 @@ export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat
         </button>}
         {meters.filter(([, u]) => /codex login/.test(u.got?.error)).map(([p, u]) => <div key={p} className="px-4 pt-3"><p className="pb-1 text-xs font-semibold">{PROVIDERS[p]}</p><UsageProblem error={u.got.error} onSignIn={onCodexSignIn}/></div>)}
       </section>}
-      <section className="overview-scheduled">
-        <Label>Scheduled</Label>
-        <ScheduleList workspace={workspace} onLater={(edit) => setLater(edit || {})}/>
-      </section>
     </div>
     <ScheduleDialog dialog={later} projects={workspace.projects} latest={latestByProject(workspace.projects, chats || [])} ready={workspace.ready} onDone={(made) => { setLater(null); if (made) workspace.refresh(); }}/>
     <UsageSheet open={sheet} onClose={() => setSheet(false)} providers={usage.map(([p]) => p)}/>

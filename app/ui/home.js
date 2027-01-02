@@ -6,6 +6,7 @@ import { Download, ExternalLink, EyeOff, Folder, Plus, Star } from 'lucide-react
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Progress, ProgressLabel } from '@/components/ui/progress';
+import { Skeleton } from '@/components/ui/skeleton';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } from '@/components/ui/sidebar';
 import { MainFacts, PrLink, PullList, useGit, usePulls } from './git-bar';
 import { AGENT_ICON, ChatRows, ProjectMenu, useChats } from './projects';
@@ -159,6 +160,7 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
       <Button variant="outline" size="sm" onClick={workspace.refresh}>Refresh</Button>
     </header>
     <div className="@container min-h-0 flex-1 overflow-y-auto">
+      {!loaded && !workspace.error && <div className="mx-auto max-w-7xl px-5 pt-5"><Skeleton className="h-7 w-72"/></div>}
       {counts.length > 0 && <div role="group" aria-label="Filter activity" className="mx-auto flex max-w-7xl flex-wrap gap-2 px-5 pt-5">
         <Button size="sm" variant={!selected ? 'secondary' : 'outline'} aria-pressed={!selected} onClick={() => setActivity('')}>All activity</Button>
         {counts.map(g => <Button key={g.key} size="sm" variant={selected === g.key ? 'secondary' : 'outline'} aria-pressed={selected === g.key} onClick={() => setActivity(selected === g.key ? '' : g.key)}>{g.label}<span className="font-mono">{g.count}</span></Button>)}

@@ -183,6 +183,7 @@ export const Preview = memo(function Preview({ file, onOpenFile, theme }) {
   }}>{file.content}</ReactMarkdown></div>;
 }, (a, b) => a.file === b.file && a.theme === b.theme);
 
+const PAGE = 300; // rows of a folder drawn at a time
 const CELL = 'px-2 py-2 whitespace-nowrap text-muted-foreground @max-lg:hidden';
 const BROWSER_VIEWED = ['.pdf','.mp4','.m4v','.webm','.mov','.ogv','.mp3','.m4a','.wav','.ogg','.oga','.flac','.aac','.opus','.html','.htm','.docx','.xlsx','.pptx'];
 
@@ -201,12 +202,13 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
   const [attempt, setAttempt] = useState(0);
   const body = useRef(null);
   const phone = useIsMobile();
+  const [shown, setShown] = useState(PAGE);
   const path = filePath ? parentOf(filePath.replace(/\/$/, '')) : folderPath;
 
   const here = `${path}\n${filePath}`;
   useEffect(() => {
     let stale = false;
-    setView((old) => ({ ...old, loading: true, error: '', file: null })); setSourceMode(false); setFilter('');
+    setView((old) => ({ ...old, loading: true, error: '', file: null })); setSourceMode(false); setFilter(''); setShown(PAGE);
     (async () => {
       const entries = await list(path, hidden, space);
       if (!filePath) return { entries, file: null };
@@ -272,7 +274,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
         {error&&<Alert variant="destructive" className="m-3 w-auto"><AlertDescription>{error}</AlertDescription><AlertAction>{missing ? <Button variant="outline" size="sm" onClick={()=>onNavigate({path})}>Open the folder</Button> : <Button variant="outline" size="sm" onClick={()=>setAttempt((n)=>n+1)}>Try again</Button>}</AlertAction></Alert>}
         {loading?<div className="flex flex-col gap-2 p-3">{Array.from({length:8},(_,i)=><Skeleton className="h-8" key={i}/>)}</div>:filteredEntries.length?<table className="file-grid w-full table-fixed text-sm">
           <thead className="border-b text-left text-xs text-muted-foreground"><tr><th className="py-2 pr-2 pl-4 font-semibold">Name</th><th className="w-24 px-2 py-2 font-semibold @max-lg:hidden">Size</th><th className="w-36 px-2 py-2 font-semibold @max-lg:hidden">Changed</th></tr></thead>
-          <tbody onKeyDown={arrows('button')}>{filteredEntries.map(item=>{
+          <tbody onKeyDown={arrows('button')}>{filteredEntries.slice(0, shown).map(item=>{
             const Icon=item.kind==='folder'?Folder:(FILE_ICON[item.kind]||FileText);
             return <tr key={item.path} className="file-card cursor-pointer border-b hover:bg-accent" onClick={()=>onNavigate(item.kind==='folder'?{path:item.path}:{file:item.path})}>
               {/* the button is for the keyboard; a click anywhere in the row reaches the same handler */}
@@ -281,6 +283,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
               <td className={CELL}>{changed(item.modified)}</td>
             </tr>;
           })}</tbody>
+          {filteredEntries.length > shown && <tfoot><tr><td colSpan={3} className="p-3 text-center"><Button variant="outline" size="sm" onClick={() => setShown((n) => n + PAGE)}>Show {Math.min(PAGE, filteredEntries.length - shown)} more of {filteredEntries.length}</Button></td></tr></tfoot>}
         </table>:!error&&<Empty className="m-3 border">
           <EmptyHeader><EmptyMedia variant="icon"><FolderOpen/></EmptyMedia><EmptyTitle>{filter?'Nothing matches that filter':'This folder is empty'}</EmptyTitle><EmptyDescription>{filter?'Try a shorter name or clear the filter.':'There is nothing to preview here.'}</EmptyDescription></EmptyHeader>
           <EmptyContent>{filter?<Button variant="outline" size="sm" onClick={()=>setFilter('')}>Clear filter</Button>:<Button variant="outline" size="sm" onClick={onSearch}><Search data-icon="inline-start"/>Search files</Button>}</EmptyContent>
