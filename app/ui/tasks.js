@@ -654,11 +654,11 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
         {!listed && <div className="w-40"><Pick label="Project" value={project || NONE} onChange={(p) => onProject(p === NONE ? '' : p)} items={[[NONE, 'All projects'], ...here.filter((p) => p.cwd).map((p) => [p.id, p.label])]}/></div>}
         <Input aria-label="Filter tickets" className="h-8 w-36 max-md:h-11 max-md:w-auto max-md:min-w-28 max-md:flex-1" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)}/>
       </div>}
-      {!listed && <>
+      {!listed && <div className="flex items-center gap-2 max-md:order-1 max-md:basis-full">{/* a row of their own on a phone, so New ticket stays beside the title */}
         <Button size="sm" variant={view === 'workflows' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'workflows' ? 'board' : 'workflows')}><Workflow/>Workflows</Button>
         <Button size="sm" variant={view === 'pipelines' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'pipelines' ? 'board' : 'pipelines')}><Rocket/>Pipelines</Button>
         <Button size="sm" variant={view === 'settings' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'settings' ? 'board' : 'settings')} aria-label="Board settings"><Settings2/></Button>
-      </>}
+      </div>}
       <Button size="sm" disabled={!!noWork} title={noWork || undefined} onClick={() => setView('new')}><Plus/>New ticket</Button>
     </header>
     {narrow && board && view === 'board' && <div className="flex shrink-0 gap-1 overflow-x-auto border-b px-3 py-1" role="group" aria-label="Board columns">

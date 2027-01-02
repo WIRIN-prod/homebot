@@ -100,7 +100,8 @@ function ShellRun({ run, note }) {
   </div>;
 }
 
-function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTask }) {
+// who: the agent's name, on the first words of its reply only
+function Item({ item, who, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTask }) {
   if (item.kind === 'user') {
     const { runs, text: said } = splitBash(item.text);
     const { text, files } = splitAttached(said);
@@ -116,7 +117,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
     </MessageContent></Message>;
   }
   if (item.kind === 'note') return <Marker className="msg-note text-xs"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
-  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><span className="mb-1 text-xs font-semibold text-primary">Agent</span><Bubble variant="ghost" className="w-full"><BubbleContent className="chat-text w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="msg-actions flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
+  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1">{who && <span className="msg-who mb-1 text-xs font-semibold text-primary">{who}</span>}<Bubble variant="ghost" className="w-full"><BubbleContent className="chat-text w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="msg-actions flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
   if (item.kind === 'thinking') return <Thinking item={item}/>;
   if (item.kind === 'task') return <Trace className={`msg-task ${item.status}`}>
     <TraceLine status={TRACE[item.status]} className="text-xs"><TraceIcon className="text-claude"><ListTodo/></TraceIcon><TraceTitle><b className="font-semibold">Task</b> {item.text}{item.output && <span className="text-muted-foreground">: {item.output}</span>}</TraceTitle></TraceLine>
@@ -368,11 +369,11 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     const wide = matchMedia('(min-width: 1100px)');
     const sync = () => setRoomy(wide.matches);
     sync();
-    try { if (wide.matches && localStorage.getItem('homebot-panel') === 'on') setAside(true); } catch {}
+    try { if (wide.matches && localStorage.getItem('homebot-session-panel') === 'on') setAside(true); } catch {}
     wide.addEventListener('change', sync);
     return () => wide.removeEventListener('change', sync);
   }, []);
-  const showPanel = (on) => { setAside(on); try { localStorage.setItem('homebot-panel', on ? 'on' : 'off'); } catch {} };
+  const showPanel = (on) => { setAside(on); try { localStorage.setItem('homebot-session-panel', on ? 'on' : 'off'); } catch {} };
   async function reloadSkills() {
     setNotice('');
     if (await act(`chats/${id}/control`, { action: 'reload' })) { setCatalogRound((n) => n + 1); setNotice('Skills and plugins reloaded.'); setTimeout(() => setNotice(''), 4000); }
@@ -406,11 +407,18 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     .then((r) => setView((old) => applyEvent(old, { type: 'inside', parent, items: r.items })), (e) => setError(e.message));
   const loadOlder = () => agentApi(`chats/${id}/older?before=${encodeURIComponent(view.older)}`)
     .then((r) => setView((old) => applyEvent(old, { type: 'older', ...r })), (e) => setError(e.message));
-  const draw = (item) => item.agent
+  const draw = (item, who) => item.agent
     ? <AgentCard item={item} inside={inside.get(item.id) || []} draw={draw} onStop={canStop ? stopTask : null} onLoad={loadInside}/>
-    : <Item item={item} cwd={cwd} onFile={openFile} relFor={relFor} markdown={markdown}
+    : <Item item={item} who={who} cwd={cwd} onFile={openFile} relFor={relFor} markdown={markdown}
       onEdit={editable ? fork : null} onRestore={editable && provider === 'claude' ? setRestoring : null}
       onStopTask={canStop ? (t) => stopTask(t.task) : null}/>;
+  // the row each reply's first words are in: later ones, after its tools, are the same reply
+  const leads = new Set();
+  let replying = false;
+  for (const { id: row, item } of rows) {
+    if (item?.kind === 'user') replying = false;
+    else if (item?.kind === 'assistant' && !replying) { leads.add(row); replying = true; }
+  }
   // a row's items, and what ran inside them
   const shownBy = (list) => list.flatMap((item) => [item, ...shownBy(inside.get(item.id) || [])]);
   const sessionPanel = (onClose) => <SessionPanel chatId={id} live={!!session} cwd={cwd} round={round} tasks={tasks} plan={planOf(items)} drawTask={draw} onClose={onClose} onMemory={onMemory && cwd ? () => onMemory(cwd) : null}
@@ -459,8 +467,8 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
             {view?.older && <Older key={view.older} onLoad={loadOlder}/>}
             {/* with a mouse a message's hidden buttons are themselves the gap to the next one */}
             {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id} className={['user', 'assistant'].includes(row.item?.kind) ? 'pointer-fine:mb-0!' : undefined}>
-              <Row deps={[...(row.ui ? [row.ui, JSON.stringify(row.answer), queued.has(row.act)] : shownBy(row.steps || [row.item])), working && at === rows.length - 1, !!editable, id, cwd, !!session]}
-                render={() => row.act ? <Act ui={row.ui} answer={row.answer} onSend={session && !queued.has(row.act) ? answerWith(row.act) : null}/> : row.ui ? <Element ui={row.ui}/> : row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
+              <Row deps={[...(row.ui ? [row.ui, JSON.stringify(row.answer), queued.has(row.act)] : shownBy(row.steps || [row.item])), working && at === rows.length - 1, !!editable, id, cwd, !!session, leads.has(row.id)]}
+                render={() => row.act ? <Act ui={row.ui} answer={row.answer} onSend={session && !queued.has(row.act) ? answerWith(row.act) : null}/> : row.ui ? <Element ui={row.ui}/> : row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item, leads.has(row.id) && PROVIDERS[provider])}/>
             </MessageScrollerItem>)}
             {commands.ran.map((r, i) => <MessageScrollerItem key={`ran${i}`} messageId={`ran${i}`}><ShellRun run={{ ...r, output: `${r.output}${r.timedOut ? '\n[did not finish in a minute]' : r.exit ? `\n[exit ${r.exit}]` : ''}` }} note={`${PROVIDERS[provider]} sees this with your next message.`}/></MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}

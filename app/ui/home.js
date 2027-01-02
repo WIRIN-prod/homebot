@@ -190,7 +190,7 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
             </SidebarMenu>
           </Section>
           <Section title="Usage left">
-            <div className="grid gap-6 px-3.5 @lg:grid-cols-2 @3xl:grid-cols-1">{METERED.map((p) => <Usage key={p} provider={p}/>)}</div>
+            <div className="mb-3 grid gap-6 px-3.5 @lg:grid-cols-2 @3xl:grid-cols-1">{METERED.map((p) => <Usage key={p} provider={p}/>)}</div>
             <UsageHistory/>
           </Section>
         </aside>

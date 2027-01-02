@@ -425,7 +425,7 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
     overflow: auto; scrollbar-width: thin; gap: 4px;
 }
 .workspace-shell .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; min-height: 52px; font-size: 16px; font-weight: 650; letter-spacing: -.04em; }
-.brand svg { background: var(--primary); color: var(--primary-foreground); padding: 4px; border-radius: 7px; }
+.brand svg { flex-shrink: 0; background: var(--primary); color: var(--primary-foreground); padding: 4px; border-radius: 7px; }
 .workspace-shell nav[aria-label="Sections"] > button {
     width: 100%; flex-direction: row; justify-content: flex-start; padding: 0 10px; gap: 10px;
     border-radius: 8px; height: 38px; flex-shrink: 0; color: var(--sidebar-foreground);

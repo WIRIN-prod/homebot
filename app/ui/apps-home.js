@@ -61,7 +61,7 @@ function AppCard({ a, onOpen, onAsk }) {
   const Icon = a.ui ? AppWindow : a.cron ? Clock : Workflow;
   const page = a.ui && addresses(a).port; // only an app on the platform has a page
   return <Card size="sm" className="app-card shadow-xs" role="group" aria-label={a.name}>
-    <CardHeader><CardTitle className="flex items-center gap-2"><Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden/>
+    <CardHeader><CardTitle className="flex min-w-0 items-center gap-2"><Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden/>
       <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => onOpen(a.id)}>{a.name}</button>
       <span className="app-state flex items-center gap-1.5 text-xs font-normal"><StatusDot state={state.tone}/>{state.word}</span></CardTitle></CardHeader>
     <CardContent className="flex flex-1 flex-col gap-1 text-xs text-muted-foreground">

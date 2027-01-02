@@ -230,7 +230,11 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     const size = matchMedia(NARROW);
     const onSize = () => setRoute(settle()); // the window crossed to the other layout
     const onKey = (event) => {
-      if (event.isComposing || event.defaultPrevented || event.target.closest?.('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]')) return;
+      if (event.isComposing || event.defaultPrevented) return;
+      if (event.target.closest?.('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]')) {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='k') event.preventDefault(); // else the browser's own Ctrl+K leaves the page
+        return;
+      }
       // keys typed into a terminal belong to it; Ctrl+Shift+K is the one that opens search from there
       if (event.target.closest?.('.xterm')) {
         if (event.ctrlKey && event.shiftKey && event.key.toLowerCase()==='k') { event.preventDefault(); event.stopPropagation(); openSearch(); }

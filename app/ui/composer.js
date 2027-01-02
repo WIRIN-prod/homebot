@@ -94,7 +94,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     setPicked(0);
     if (token?.kind !== 'file') return;
     let stale = false;
-    setFound([]);
+    setFound((old) => old.filter((f) => f.toLowerCase().includes(token.query.toLowerCase()))); // the server's own match, so the list neither flickers nor offers a wrong file while it answers
     const timer = setTimeout(() => agentApi(`files?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(token.query)}`)
       .then((d) => { if (!stale) setFound(d.files); }, () => { if (!stale) setFound([]); }), 150);
     return () => { stale = true; clearTimeout(timer); };

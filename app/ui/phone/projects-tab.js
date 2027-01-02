@@ -52,7 +52,7 @@ export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, on
   return <div className="flex min-h-0 flex-1 flex-col">
     <header className="flex h-12 shrink-0 items-center gap-2 border-b pr-2 pl-4">
       <StatusDot state={connected ? 'finished' : 'failed'} role="status" aria-label={connected ? 'Connected' : 'Offline'}/>
-      <h1 className="flex-1 text-base font-bold">Chats &amp; projects</h1>
+      <h1 className="min-w-0 flex-1 truncate text-base font-bold">Chats</h1>
       <Button size="sm" onClick={() => onNewChat()}>New chat</Button>
       <Button variant="ghost" size="icon-sm" onClick={onSearch} aria-label="Search"><Search/></Button>
       <Button variant="ghost" size="icon-sm" onClick={onAdd} aria-label="Add project"><Plus/></Button>
