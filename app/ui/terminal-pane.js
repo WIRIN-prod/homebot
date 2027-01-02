@@ -91,7 +91,7 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
       <h1 className="sr-only">Terminal {session}</h1>
       {nav}
       {onShowFiles && !phone && <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>}
-      {tabs && <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1 flex-row items-center gap-1">
+      {tabs && <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1 items-center gap-1 data-horizontal:flex-row">
         <TabsList className="term-tabs min-w-0 shrink justify-start overflow-x-auto no-scrollbar" aria-label="Open sessions">
           {tabs.map((name) => {
             const s = sessions.find((x) => x.name === name), on = name === session;

@@ -220,6 +220,8 @@ try {
     const type = async (t) => { await p.keyboard.type(t); };
     await p.goto(`${BASE}/?term=e2e`);
     await p.locator('.term-conn.ok').waitFor();
+    const [head, tab] = [await p.locator('.term-head').boundingBox(), await p.locator('.term-tab').boundingBox()];
+    assert.ok(tab.y >= head.y && tab.y + tab.height <= head.y + head.height, 'the tab stays inside the header');
     await p.locator('.xterm-screen').tap();
     await p.waitForTimeout(800);
     await tap('^C');

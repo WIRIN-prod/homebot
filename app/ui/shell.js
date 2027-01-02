@@ -645,7 +645,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       {listOpen && !focus && <ListHandle width={listWidth} onChange={(w) => { setListWidth(w); try { localStorage.setItem('homebot-list-width', w); } catch {} }}/>}
       <div className="title-bar flex h-(--tabs) shrink-0 items-center justify-center border-b bg-sidebar px-2">
         <Button variant="ghost" size="icon-sm" aria-label="Home" title="Home" onClick={rail.home}><Home/></Button>
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{named || 'Home'}</span>
+        {/* where tabs show, they name the page */}
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{(atHome || screenId) && (named || 'Home')}</span>
         <Button variant="ghost" size="icon-sm" aria-label="Search files, chats, commands" title="Search (Ctrl K)" onClick={openSearch}><Search/></Button>
         <Button variant="ghost" size="icon-sm" aria-label="Toggle terminal panel" title="Terminal panel (Ctrl `)" onClick={togglePanel}><PanelBottom/></Button>
         <Button variant="ghost" size="icon-sm" aria-label="Toggle theme" title={theme === 'dark' ? 'Light theme' : 'Dark theme'} onClick={toggleTheme}><SunMoon/></Button>

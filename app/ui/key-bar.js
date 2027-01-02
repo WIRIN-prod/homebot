@@ -30,7 +30,7 @@ export default function KeyBar({ engine, mods, onCommands }) {
     if (repeats) timer.current = setTimeout(() => { repeated.current = true; act(what); timer.current = setInterval(() => engine.current?.key(what), 60); }, 380);
   };
 
-  return <div ref={bar} onScroll={look} className={`term-keys flex shrink-0 gap-2 overflow-x-auto border-t bg-background px-2 py-2 no-scrollbar select-none ${more ? 'mask-r-from-[calc(100%-3rem)]' : ''}`} role="toolbar" aria-label="Terminal keys" onContextMenu={(e) => e.preventDefault()}>
+  return <div className="shrink-0 bg-background"><div ref={bar} onScroll={look} className={`term-keys flex gap-2 overflow-x-auto border-t px-2 py-2 no-scrollbar select-none ${more ? 'mask-r-from-[calc(100%-3rem)]' : ''}`} role="toolbar" aria-label="Terminal keys" onContextMenu={(e) => e.preventDefault()}>
     <Button type="button" variant="outline" className="h-11 min-w-11 touch-pan-x rounded-full" aria-label="Quick commands" onPointerDown={(e) => e.preventDefault()} onClick={onCommands}><Zap/></Button>
     {KEYS.map((key, i) => {
       if (!key) return <Separator key={i} orientation="vertical" className="mx-0.5 my-2"/>;
@@ -40,5 +40,5 @@ export default function KeyBar({ engine, mods, onCommands }) {
         onPointerDown={(e) => down(e, what, repeats)} onPointerUp={stop} onPointerCancel={stop} onPointerLeave={stop}
         onClick={() => { if (repeated.current) repeated.current = false; else act(what); }}>{label}</Button>;
     })}
-  </div>;
+  </div></div>;
 }
