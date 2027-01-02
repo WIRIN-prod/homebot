@@ -30,9 +30,12 @@ export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat
   const groups = overviewGroups({ ...workspace, terminals: terminals.sessions }, (t) => terminalState(t).group, { seen: loadSeen(), now });
   const noTerminal = useWhy('terminal');
   const quiet = workspace.loaded && (noTerminal || !terminals.error) && !groups.length; // said also under the usage, so the tab never looks unfinished
-  return <div className="flex min-h-0 flex-1 flex-col">
+  return <div className="phone-overview flex min-h-0 flex-1 flex-col">
     <header className="flex h-12 shrink-0 items-center border-b px-4"><h1 className="text-base font-bold">Overview</h1></header>
     <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
+      {!noTerminal && terminals.error && <Alert role="status" className="mx-2.5 mt-2 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
+      <Inbox groups={groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>
+      {quiet && <p className="p-8 text-center text-sm text-muted-foreground">Nothing is open.</p>}
       {(usage.length > 0 || answered) && <section>
         <Label>Usage</Label>
         {/* no plan to show, as with only OpenCode: the history is still here */}
@@ -40,9 +43,6 @@ export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat
           {usage.map(([p, u]) => <div key={p} className="px-2 pt-1"><p className="px-2 text-xs font-semibold">{PROVIDERS[p]}</p><Meters provider={p} got={u.got} now={u.now} compact/></div>)}
         </button>}
       </section>}
-      {!noTerminal && terminals.error && <Alert role="status" className="mx-2.5 mt-2 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
-      <Inbox groups={groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>
-      {quiet && <p className="p-8 text-center text-sm text-muted-foreground">Nothing is open.</p>}
       <section className="overview-scheduled">
         <Label>Scheduled</Label>
         <ScheduleList workspace={workspace} onLater={() => setLater({})}/>

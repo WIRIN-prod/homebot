@@ -91,7 +91,7 @@ export default function Login({ join = false }) {
   const choosing = screen === 'setup' || screen === 'invite' || screen === 'reset';
   const asking = screen === 'forgot' && !mail; // no mail server: only an administrator can help
 
-  return <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-muted p-6">
+  return <main className="auth-screen flex min-h-dvh flex-col items-center justify-center gap-6 bg-muted p-6">
     {/* the screen's heading only: never the address it was opened for */}
     <title>{title.includes('Homebot') ? title : `${title} · Homebot`}</title>
     <div className="flex items-center gap-2 font-medium">

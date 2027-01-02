@@ -3,7 +3,7 @@ import './globals.css';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 export const metadata = {
-  description: 'A quiet, fast reader for your local files.',
+  description: 'Homebot · Projects, agents and tools in one workspace.',
   icons: { icon: '/icon.svg' },
 };
 
@@ -18,7 +18,7 @@ export const viewport = {
 // Before the first paint, so a dark theme never flashes white; also the sign-in screen. The browser's bar follows the
 // chosen look, not the device: a theme-color of our own, ahead of the ones above, so theirs are left as React made them.
 const THEME = `try{const d=document.documentElement;
-try{d.classList.toggle('dark',localStorage.getItem('homebot-theme')!=='light');if(localStorage.getItem('homebot-look')==='graphite')d.dataset.look='graphite'}catch(e){}
+try{d.classList.toggle('dark',localStorage.getItem('homebot-theme')!=='light');const look=localStorage.getItem('homebot-look');if(look!=='classic')d.dataset.look=look==='graphite'?'graphite':'obsidian'}catch(e){}
 const m=document.createElement('meta');m.name='theme-color';document.head.prepend(m);
 const bar=()=>{const c=getComputedStyle(d).getPropertyValue('--background').trim();if(c)m.content=c};
 bar();addEventListener('load',bar);new MutationObserver(bar).observe(d,{attributeFilter:['class','data-look']})}catch(e){}`;

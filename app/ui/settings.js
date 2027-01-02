@@ -56,8 +56,8 @@ export function SettingsScreen({ id, onBack, onPart, bodyRef, nav, notify, theme
       <ToggleGroup variant="outline" value={[theme || 'dark']} onValueChange={([v]) => v && v !== theme && onTheme()} aria-label="Theme">
         <ToggleGroupItem value="light">Light</ToggleGroupItem><ToggleGroupItem value="dark">Dark</ToggleGroupItem>
       </ToggleGroup>
-      <ToggleGroup variant="outline" value={[look || 'vscode']} onValueChange={([v]) => v && onLook(v)} aria-label="Look">
-        <ToggleGroupItem value="vscode">VS Code</ToggleGroupItem><ToggleGroupItem value="graphite">Graphite</ToggleGroupItem>
+      <ToggleGroup variant="outline" value={[look || 'obsidian']} onValueChange={([v]) => v && onLook(v)} aria-label="Look">
+        <ToggleGroupItem value="obsidian">Obsidian</ToggleGroupItem><ToggleGroupItem value="classic">VS Code</ToggleGroupItem><ToggleGroupItem value="graphite">Graphite</ToggleGroupItem>
       </ToggleGroup>
     </div>,
     about: <div className="flex flex-col gap-1">

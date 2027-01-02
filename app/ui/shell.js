@@ -199,7 +199,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
 
   useEffect(() => {
     try { claim(localStorage, user); } catch {} // before anything kept here is read
-    try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setLook(localStorage.getItem('homebot-look') === 'graphite' ? 'graphite' : 'vscode'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
+    try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); const savedLook = localStorage.getItem('homebot-look'); setLook(['classic', 'graphite'].includes(savedLook) ? savedLook : 'obsidian'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     try { setTabs(loadTabs(localStorage.getItem('homebot-tabs'))); } catch { setTabs([]); }
     try { setPanel(localStorage.getItem('homebot-panel') || ''); } catch { setPanel(''); }
     // a phone opened cold on a screen (a notification, a shared link) gets its tab under it, so Back lands there and not out of the app.
@@ -242,7 +242,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   }, []);
 
   useEffect(()=>{if(!theme)return;document.documentElement.classList.toggle('dark',theme==='dark');try{localStorage.setItem('homebot-theme',theme)}catch{}},[theme]);
-  useEffect(()=>{if(!look)return;if(look==='graphite')document.documentElement.dataset.look=look;else delete document.documentElement.dataset.look;try{localStorage.setItem('homebot-look',look)}catch{}},[look]);
+  useEffect(()=>{if(!look)return;if(look!=='classic')document.documentElement.dataset.look=look;else delete document.documentElement.dataset.look;try{localStorage.setItem('homebot-look',look)}catch{}},[look]);
   useEffect(()=>{
     setNavChildren({}); setNavExpanded({});
     fetch(inSpace(`/api/files?path=&hidden=${hidden}`,space),{cache:'no-store'}).then(r=>r.json()).then(data=>setRootEntries(data.entries||[])).catch(()=>setRootEntries([]));

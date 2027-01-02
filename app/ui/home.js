@@ -151,11 +151,11 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   return <section className="home flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
     <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-2 pr-3 pl-3">
       {nav}
-      <h1 className="flex-1 text-lg font-semibold tracking-tight">Home</h1>
+      <h1 className="flex-1 text-lg font-semibold tracking-tight">Workspace overview</h1>
       <Button size="sm" onClick={() => onNewChat()}><Plus data-icon="inline-start"/>New chat</Button>
     </header>
     <div className="@container min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto grid w-full max-w-5xl gap-4 p-4 @3xl:grid-cols-[minmax(0,1fr)_16rem] @3xl:items-start">
+      <div className="mx-auto grid w-full max-w-7xl gap-5 p-5 @3xl:grid-cols-[minmax(0,1fr)_minmax(16rem,30%)] @3xl:items-start">
         <div className="stagger flex min-w-0 flex-col gap-4">
           <Problem onRetry={workspace.refresh}>{workspace.error || failed}</Problem>
           {loaded && chats && !chats.length && !sessions.length && <Welcome onAccount={onAccount} onNewChat={onNewChat}/>}
@@ -173,17 +173,19 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
           <Section className="home-scheduled" title="Scheduled">
             <ScheduleList workspace={workspace} onLater={() => setLater({})}/>
           </Section>
+        </div>
+        <aside className="flex min-w-0 flex-col gap-4">
           <Section className="home-recent" title="Recent chats" empty={loaded && chats && !quiet.length && 'No other open chats. Past ones are under each project.'}>
             <SidebarMenu>
               {(!loaded || !chats) && !failed && <SidebarMenuSkeleton/>}
               <ChatRows sessions={quiet} now={now} onOpen={onOpenChat} onEdit={onEditChat} onFlag={onFlag}/>
             </SidebarMenu>
           </Section>
-        </div>
-        <Section title="Usage left">
-          <div className="grid gap-6 px-3.5 @lg:grid-cols-2 @3xl:grid-cols-1">{METERED.map((p) => <Usage key={p} provider={p}/>)}</div>
-          <UsageHistory/>
-        </Section>
+          <Section title="Usage left">
+            <div className="grid gap-6 px-3.5 @lg:grid-cols-2 @3xl:grid-cols-1">{METERED.map((p) => <Usage key={p} provider={p}/>)}</div>
+            <UsageHistory/>
+          </Section>
+        </aside>
       </div>
     </div>
     <ScheduleDialog dialog={later} projects={projects} latest={latest} ready={workspace.ready} onDone={(made) => { setLater(null); if (made) workspace.refresh(); }}/>
