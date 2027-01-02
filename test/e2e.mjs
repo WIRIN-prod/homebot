@@ -303,7 +303,7 @@ try {
     await page.goto(`${BASE}/?term=e2e`);
     const tab = (name) => side().getByRole('button', { name, exact: true }).click();
     const bell = page.getByRole('switch', { name: 'Notifications', exact: true });
-    const notifications = async () => { await tab('More'); await tab('Notifications'); };
+    const notifications = async () => { await tab('Settings'); await tab('Notifications'); };
     await notifications();
     await bell.click();
     assert.equal(await bell.getAttribute('aria-checked'), 'false');

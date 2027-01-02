@@ -801,6 +801,8 @@ await check('the phone has a Board tab listing every status, with headings that 
   await full.waitFor({ state: 'detached' });
   await phone.locator('.workflow-draft').getByRole('button', { name: 'Discard' }).tap();
   // the step form and its advanced settings on the phone
+  await flow.getByRole('button', { name: 'Fit', exact: true }).tap(); // it was zoomed and moved: the step may be under the buttons
+  await phone.waitForTimeout(500);
   await phone.locator('.react-flow__node', { hasText: 'Review' }).first().click();
   await phone.getByRole('button', { name: 'Advanced', exact: true }).click();
   await phone.getByLabel('Extra instructions', { exact: false }).fill('Check the phone layout too.');
