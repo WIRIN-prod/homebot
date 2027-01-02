@@ -117,7 +117,7 @@ await check('a list that cannot be read says so and is asked again', async () =>
 await check('a phone has the same screens, as a group of Settings', async () => {
   const phone = await open('phone', 'stage@example.test');
   await phone.goto(`${HOME}/?tab=settings`);
-  const settings = phone.locator('.phone-pager section[aria-label=Settings]');
+  const settings = phone.locator('.phone-pager section[aria-label=More]');
   await settings.getByRole('heading', { name: 'Admin' }).waitFor();
   await phone.screenshot({ path: `${SHOTS}/admin-settings-phone.png` });
   for (const [row, inside, shot] of [['People', 'button[type=submit]', 'people'], ['Teams', 'section[aria-label=Red]', 'teams'], ['Organisation', '.organisation', 'organisation']]) {

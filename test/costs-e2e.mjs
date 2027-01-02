@@ -59,7 +59,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 90
     await screen.getByRole('combobox', { name: 'Split by' }).click();
     await page.getByRole('option', { name: 'By agent' }).click();
     await screen.locator('.cost-group').first().waitFor();
-    assert.equal(await text(screen.locator('.cost-total')), 'Total 4k tokens, $2.00 + ≈ $3.00 estimated + 1 record of unknown cost');
+    assert.equal(await text(screen.locator('.cost-total')), 'Total tokens 4k Total cost $2.00 + ≈ $3.00 estimated + 1 record of unknown cost Active days 1');
     assert.deepEqual((await screen.locator('.cost-group').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')), [
       'codex 3k tokens, ≈ $3.00 estimated + 1 record of unknown cost', 'claude 1k tokens, $2.00']);
     assert.equal(await screen.locator('.cost-day').count(), 1);

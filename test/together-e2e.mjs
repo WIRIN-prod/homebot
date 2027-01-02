@@ -57,7 +57,7 @@ async function every(page, name) {
 
 const SIZES = {
   desktop: {
-    extra: { viewport: { width: 1440, height: 900 } }, list: '/', projects: '/', ticket: (id) => `/?s=${id}`,
+    extra: { viewport: { width: 1440, height: 900 } }, list: '/', projects: '/?new=1', ticket: (id) => `/?s=${id}`,
     async graphite(page) {
       await page.goto(`${BASE}/?set=appearance`);
       await page.getByRole('group', { name: 'Look' }).getByRole('button', { name: 'Graphite' }).click();
@@ -71,7 +71,7 @@ const SIZES = {
       await page.goto(`${BASE}/?set=appearance`);
       await page.getByRole('group', { name: 'Look' }).getByRole('button', { name: 'Graphite' }).click();
     },
-    later: (page) => page.getByRole('button', { name: 'Run later' }).click(),
+    later: (page) => page.locator('header').getByRole('button', { name: 'Run later' }).click(),
     commands: (page) => page.getByRole('button', { name: 'Quick commands' }).click(),
   },
 };
@@ -169,7 +169,7 @@ try {
     });
 
     await check(`${size}: Run later and quick commands open in both looks`, async () => {
-      await go(size === 'phone' ? at.list : at.projects);
+      await go(at.list);
       await at.later(page);
       await page.getByRole('dialog', { name: 'Run later' }).waitFor();
       await page.getByLabel('Check command (optional)').scrollIntoViewIfNeeded();

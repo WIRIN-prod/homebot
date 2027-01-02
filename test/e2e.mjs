@@ -188,7 +188,7 @@ try {
     await page.locator('.xterm').waitFor();
     await page.locator('.split-files').waitFor({ state: 'detached' }); // once the files have slid away
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
-    await page.getByRole('button', { name: 'Files', exact: true }).click();
+    await page.locator('.phone-stack').getByRole('button', { name: 'Files', exact: true }).click();
     await page.locator('.split-files').waitFor();
     await page.locator('.xterm').waitFor({ state: 'detached' });
     await page.setViewportSize({ width: 1400, height: 860 });
