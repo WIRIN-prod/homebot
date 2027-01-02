@@ -19,6 +19,7 @@ const SKILL_RE = /^[\w:.-]{1,80}$/;
 const TASK_RE = /^t_[0-9a-f]{10}$/;
 const NOTES = '.task'; // notes a step may leave in the worktree when it cannot use the ticket tools; it ignores itself
 const NOTE_MAX = 40_000;
+const CHANGED = 'Changed since you opened it. Nothing was saved.'; // app/ui/confirm.js looks for its first words
 const ROLES = ['backlog', 'todo', 'work', 'needs', 'done'];
 const COLORS = ['gray', 'blue', 'green', 'amber', 'red', 'violet', 'teal'];
 const MAX_INSIDE = 60; // sub-tickets one run works through
@@ -1085,8 +1086,9 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       if (mine.board.types.some((t) => t.workflow === id)) throw fail(409, 'A ticket type uses this workflow. Change that in the board settings first.');
       mine.workflows = mine.workflows.filter((w) => w.id !== id); save();
     },
-    saveBoard(b, scope = '') {
+    saveBoard(b, scope = '', was) {
       const mine = boardAt(scope);
+      if (was && JSON.stringify(was) !== JSON.stringify(mine.board)) throw fail(409, CHANGED);
       for (const id of new Set(onBoard(scope).map((t) => t.type))) if (!b?.types?.some?.((t) => t?.id === id)) throw fail(409, `Tickets of type “${id}” exist. Change or forget them before removing the type.`);
       const clean = checkBoard(b, mine.workflows);
       mine.board = clean; save();
@@ -1106,8 +1108,10 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       if (author === 'you' && (into.role === 'work' || into.start) && workflowFor(t)) await api.move(t.id, into.id).catch((e) => { t.error = e.message; save(); }); // the ticket is there either way, and says why it did not start
       return brief(t);
     },
-    edit(id, f) {
+    // was: what the changed fields said when you opened them
+    edit(id, f, was) {
       const t = get(id);
+      if (was && ['title', 'text', 'priority', 'points', 'labels'].some((k) => k in was && String(t[k] ?? '') !== String(was[k] ?? ''))) throw fail(409, CHANGED);
       Object.assign(t, checkFields(f, t), { updated: Date.now() });
       save();
       return brief(t);

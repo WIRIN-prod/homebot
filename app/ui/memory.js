@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { agentApi } from '../../lib/chat';
-import { sure } from './confirm';
+import { saveOver, sure } from './confirm';
 import { mayLeave, unsaved } from '../../lib/unsaved';
 import { Problem } from './forms';
 import { Preview } from './files';
@@ -38,13 +38,13 @@ export default function MemoryPane({ cwd, nav }) {
   }, [dirty, draft]);
   const theme = typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 
-  const write = async (target, body, remove = false) => {
+  const write = async (target, body, remove = false, was) => {
     setBusy(true);
-    try { const d = await agentApi('memory', { cwd, ...target, ...(remove ? { remove: true } : { body }) }); setData(d); setError(''); return d; }
+    try { const d = await saveOver((force) => agentApi('memory', { cwd, ...target, ...(remove ? { remove: true } : { body, ...(force ? {} : { was }) }) }), 'This file'); if (d) setData(d); setError(''); return d; }
     catch (e) { setError(e.message); return null; } finally { setBusy(false); }
   };
   const save = async () => {
-    const d = await write(open.target, draft);
+    const d = await write(open.target, draft, false, open.exists ? open.text ?? open.body : '');
     if (!d) return;
     const m = open.target.file ? d.memories.find((x) => x.file === open.target.file) : d.instructions.find((x) => x.id === open.target.rule);
     setOpen({ ...open, body: m?.body ?? draft, ...(open.target.file ? { text: m?.text ?? draft } : {}), exists: true }); setDraft(null);

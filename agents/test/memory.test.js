@@ -72,6 +72,15 @@ test('writeMemory edits memories and rule files by name only, never through a li
   await assert.rejects(writeMemory(home, project, { file: 'big.md', body: 'a'.repeat(300 * 1024) }), /256 KB/);
 });
 
+test('writeMemory does not overwrite what changed since you opened it', async () => {
+  const { home, project } = setup();
+  await assert.rejects(writeMemory(home, project, { rule: 'project', body: 'mine', was: 'older' }), (e) => e.status === 409 && /^Changed since/.test(e.message));
+  assert.equal(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8'), 'project');
+  await writeMemory(home, project, { rule: 'project', body: 'mine', was: 'project' });
+  await writeMemory(home, project, { rule: 'local', body: 'new', was: '' }).catch((e) => assert.match(e.message, /No such rule/)); // listed only once it exists
+  await writeMemory(home, project, { rule: 'rule:project:new.md', body: 'x', was: '' });
+});
+
 test('readMemory lists both CLAUDE.md files even when missing, so they can be started', async () => {
   const r = await readMemory(tmp(), tmp());
   assert.deepEqual(r.instructions.map((i) => [i.id, i.exists]), [['global', false], ['project', false], ['opencode', false]]);

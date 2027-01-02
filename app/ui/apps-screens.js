@@ -70,7 +70,7 @@ export function AppsDashboard({ apps, onOpen, nav }) {
           <CardHeader><CardTitle className="flex items-baseline justify-between"><span>Runs</span><span className="text-sm font-normal text-muted-foreground">{runs.length} total</span></CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-3">
             <RunBars runs={runs} label={`${runs.length} runs, ${counts.FAILED} failed`}/>
-            <ToggleGroup variant="outline" className="w-full flex-wrap" value={[current]} onValueChange={([v]) => v && setTab(v)} aria-label="Run state">
+            <ToggleGroup variant="outline" className="w-full flex-wrap max-sm:grid max-sm:grid-cols-3" value={[current]} onValueChange={([v]) => v && setTab(v)} aria-label="Run state">
               {STATES.map(([key, name, , tone]) => <ToggleGroupItem key={key} value={key} className="state-tab h-auto min-w-24 flex-1 flex-col gap-0.5 py-1.5" aria-label={`${name}: ${counts[key]}`}>
                 <span className={cn('h-0.5 w-5 rounded-full', tone)}/><span className="text-base font-semibold tabular-nums">{counts[key]}</span><span className="text-xs text-muted-foreground">{name}</span></ToggleGroupItem>)}
             </ToggleGroup>

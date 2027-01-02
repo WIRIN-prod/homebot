@@ -2,7 +2,7 @@
 
 // One pipeline run: its live view, the log of the step you choose, and what you can do with it. Only the OK here starts a deploy.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, CircleAlert, Clock, LoaderCircle, X } from 'lucide-react';
+import { ArrowDown, Check, CircleAlert, Clock, LoaderCircle, X } from 'lucide-react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Problem, Rows } from './forms';
@@ -23,9 +23,12 @@ export function RunState({ state }) {
 // follows the end while you are there; scroll up and it stays put
 function Log({ name, text }) {
   const ref = useRef(null), stuck = useRef(true);
+  const [away, setAway] = useState(false);
   useEffect(() => { if (stuck.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [text]);
-  return <pre ref={ref} tabIndex={0} role="log" aria-live="off" aria-label={`Log of ${name}`} onScroll={(e) => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}
-    className="run-log max-h-64 overflow-auto rounded-lg border bg-muted/40 p-2 font-mono text-xs break-words whitespace-pre-wrap outline-none focus-visible:ring-3 focus-visible:ring-ring">{text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '') || 'Nothing written yet.'}</pre>;
+  const end = () => { ref.current.scrollTop = ref.current.scrollHeight; };
+  return <div className="relative"><pre ref={ref} tabIndex={0} role="log" aria-live="off" aria-label={`Log of ${name}`} onScroll={(e) => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; setAway(!stuck.current); }}
+    className="run-log max-h-64 overflow-auto rounded-lg border bg-muted/40 p-2 font-mono text-xs break-words whitespace-pre-wrap outline-none focus-visible:ring-3 focus-visible:ring-ring">{text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '') || 'Nothing written yet.'}</pre>
+    {away && <Button size="sm" variant="secondary" className={`log-latest absolute right-3 bottom-3 border shadow-sm ${tall}`} onClick={end}><ArrowDown/>Latest</Button>}</div>;
 }
 
 // what a failed step says went wrong, marked, and the way to the rest

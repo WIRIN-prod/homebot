@@ -8,7 +8,7 @@ import { claim, lock } from '../../lib/lock';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { Blocks, Brain, CalendarClock, User, ChevronRight, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban, Settings, Ticket, ShieldCheck, Plug, Sparkles, Rocket, Settings2 } from 'lucide-react';
+import { Blocks, Brain, CalendarClock, User, ChevronRight, FileText, Folder, FolderPlus, History, Home, Maximize2, MessageSquare, Minimize2, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban, Settings, Ticket, ShieldCheck, Plug, Sparkles, Rocket, Settings2 } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -20,6 +20,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/componen
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarInset, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarProvider } from '@/components/ui/sidebar';
 import { Toaster } from '@/components/ui/sonner';
 import NavButton from './nav';
+import ListHandle from './list-handle';
 import Files, { FILE_ICON, parentOf } from './files';
 import { SessionDialog, useSessions } from './sessions';
 import { hostPath } from '../../lib/terminal/api';
@@ -148,7 +149,10 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const [panel, setPanel] = useState(null); // the terminal session in the bottom panel, '' when it is closed
   // what fades when you move (./fade): the page, its two halves, the side list, and on a phone what changes without a slide
   const pageRef = useRef(null), filesRef = useRef(null), sideRef = useRef(null), listRef = useRef(null), boardRef = useRef(null), partRef = useRef(null);
-  const panelKey = useRef(null);
+  const panelKey = useRef(null), focusKey = useRef(null);
+  const [focus, setFocus] = useState(false);
+  const [listOpen, setListOpen] = useState(true);
+  const [listWidth, setListWidth] = useState(0); // what you dragged the list to; 0 until you do
   const narrow = useNarrow();
   const seen = useRef(new Set());
   const { sessions, loaded, error, refresh } = useSessions();
@@ -204,6 +208,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     try { claim(localStorage, user); } catch {} // before anything kept here is read
     try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); const savedLook = localStorage.getItem('homebot-look'); setLook(['classic', 'graphite'].includes(savedLook) ? savedLook : 'obsidian'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     try { setTabs(loadTabs(localStorage.getItem('homebot-tabs'))); } catch { setTabs([]); }
+    try { setListOpen(localStorage.getItem('homebot-list') !== 'off'); setListWidth(Number(localStorage.getItem('homebot-list-width')) || 0); } catch {}
     try { setPanel(localStorage.getItem('homebot-panel') || ''); } catch { setPanel(''); }
     // a phone opened cold on a screen (a notification, a shared link) gets its tab under it, so Back lands there and not out of the app.
     // So does a screen of the Board, at both sizes: the Board is under it.
@@ -242,6 +247,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
         return;
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='k') { event.preventDefault(); openSearch(); }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code==='KeyF' && focusKey.current) { event.preventDefault(); focusKey.current(); }
       if (event.ctrlKey && event.code==='Backquote') { event.preventDefault(); panelKey.current?.(); }
       if (event.key==='/' && !event.altKey && !event.metaKey && !event.ctrlKey && !event.target.isContentEditable && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)) { event.preventDefault(); setSearchOpen(true); }
     };
@@ -527,14 +533,17 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     title={tabTitle} icon={(t) => (t.kind === 'app' && t.id === TASKS ? SquareKanban : TAB_ICON[t.kind])} attention={needsYou} onOpen={openTab} onClose={shutTab}/>;
   const showMemory = () => { const cwd = chatSession?.cwd || projectFor(projects, hereOnDisk)?.cwd; if (cwd) navigate({ memory: cwd }); else showToast('Open a project or chat first'); };
   // the panel shows only where the workbench does, and only a session that is still open
-  const panelOn = !narrow && !!panel && sessions.some((s) => s.name === panel);
+  const panelOn = !narrow && !focus && !!panel && sessions.some((s) => s.name === panel);
   const togglePanel = () => {
     if (narrow) return;
     if (panelOn) return setPanel('');
     if (sessions[0]) setPanel(sessions[0].name); else setDialog({ type: 'new', ...newHere(), panel: true });
   };
   panelKey.current = togglePanel;
-  const commands = [['New chat', Plus, () => newChat()], ['New ticket', Ticket, () => navigate(narrow ? { ...HOME, tab: 'board', view: 'new', bproject: readRoute().bproject } : { app: TASKS, view: 'new' })], ['Scheduled', CalendarClock, showScheduled], ['Open board', SquareKanban, () => navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS })], ['Open settings', Settings, () => (narrow ? navigate({ ...HOME, tab: 'settings' }) : rail.settings())], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel, 'Ctrl `']]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
+  // only the title bar and the page; opening the navigation again leaves it
+  const toggleFocus = () => setFocus((f) => !f);
+  focusKey.current = narrow ? null : toggleFocus;
+  const commands = [['New chat', Plus, () => newChat()], ['New ticket', Ticket, () => navigate(narrow ? { ...HOME, tab: 'board', view: 'new', bproject: readRoute().bproject } : { app: TASKS, view: 'new' })], ['Scheduled', CalendarClock, showScheduled], ['Open board', SquareKanban, () => navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS })], ['Open settings', Settings, () => (narrow ? navigate({ ...HOME, tab: 'settings' }) : rail.settings())], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel, 'Ctrl `'], [focus ? 'Leave focus mode' : 'Focus mode', Maximize2, toggleFocus, 'Ctrl Shift F']]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
     ['Past chats', History, () => navigate({ ...HOME, set: 'history' })], ['Show memory', Brain, showMemory], ['Connectors', Plug, () => openSettings('connectors')], ['Skills', Sparkles, () => openSettings('skills')], ['Plugins', Blocks, () => openSettings('plugins')], ...(admin.length ? [['Admin', ShieldCheck, () => openSettings(admin[0])]] : []), ['Toggle theme', SunMoon, toggleTheme], ...(narrow ? [['Files', Folder, () => navigate({ path: '' })]] : [])].filter(([label]) => !words || label.toLowerCase().includes(words));
 
   const chatList = <ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
@@ -612,7 +621,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     [boardRef, onBoard(route) && !isPushed(route) ? `${route.view}:${route.ticket}` : undefined],
     [partRef, CONNECTORS.includes(route.set) ? route.set : undefined],
   ];
-  return <Where.Provider value={broken}><OpenCosts.Provider value={() => openSettings('costs')}><SidebarProvider className={`workspace-shell h-dvh overflow-hidden ${section === 'home' ? 'workspace-home' : ''}`} style={{ '--sidebar-width': 'var(--workspace-width)' }}>
+  return <Where.Provider value={broken}><OpenCosts.Provider value={() => openSettings('costs')}><SidebarProvider className={`workspace-shell h-dvh overflow-hidden ${section === 'home' ? 'workspace-home' : ''} ${focus ? 'workspace-focus' : ''}`} style={{ '--sidebar-width': 'var(--workspace-width)', ...(listWidth && { '--list-width': `${listWidth}px` }) }}
+    open={listOpen && !focus} onOpenChange={(open) => { setFocus(false); setListOpen(open); try { localStorage.setItem('homebot-list', open ? 'on' : 'off'); } catch {} }}>
     {narrow ? <PhoneShell route={route} navigate={navigate} tabs={phoneTabs} onBack={() => history.back()}
       screen={pushed && <Boundary back={() => history.back()}>{pushed}</Boundary>}
       screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${CONNECTORS.includes(route.set) ? 'connectors' : route.set}`}/> : <>
@@ -625,14 +635,15 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       apps={appList}
       board={boardList}/>
 
+    {listOpen && !focus && <ListHandle width={listWidth} onChange={(w) => { setListWidth(w); try { localStorage.setItem('homebot-list-width', w); } catch {} }}/>}
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
       <div className="title-bar flex h-(--tabs) shrink-0 items-center justify-center border-b bg-sidebar px-2">
-        <Button variant="ghost" size="sm" onClick={rail.home}><Home/>Home</Button>
-        {/* the tab strip under it names the rest */}
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{screenId && named}</span>
+        <Button variant="ghost" size="icon-sm" aria-label="Home" title="Home" onClick={rail.home}><Home/></Button>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{named || 'Home'}</span>
         <Button variant="ghost" size="icon-sm" aria-label="Search files, chats, commands" title="Search (Ctrl K)" onClick={openSearch}><Search/></Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Toggle terminal panel" onClick={togglePanel}><PanelBottom/></Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Toggle theme" onClick={toggleTheme}><SunMoon/></Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Toggle terminal panel" title="Terminal panel (Ctrl `)" onClick={togglePanel}><PanelBottom/></Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Toggle theme" title={theme === 'dark' ? 'Light theme' : 'Dark theme'} onClick={toggleTheme}><SunMoon/></Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Focus mode" aria-pressed={focus} title={focus ? 'Leave focus mode (Ctrl Shift F)' : 'Focus mode: only the page (Ctrl Shift F)'} onClick={toggleFocus}>{focus ? <Minimize2/> : <Maximize2/>}</Button>
         <Button size="sm" onClick={() => newChat(newHere().project || newHere().cwd)}><Plus/>New chat</Button>
         <Button variant="outline" size="icon-sm" className="rounded-full" aria-label="Account settings" title="Account" onClick={() => openSettings('security')}><User/></Button>
       </div>

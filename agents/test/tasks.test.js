@@ -452,8 +452,9 @@ test('a ticket that fails or is stopped is not told as done', async (t) => {
   await wait(50);
   assert.deepEqual([card(tasks, a.id).state, card(tasks, b.id).state], ['failed', 'stopped']);
   assert.deepEqual(done(), []);
-  assert.deepEqual(tasks.news().map((x) => [x.state, x.failed]), [['needs', true], ['idle', undefined]], 'one you stopped yourself does not need you');
-  assert.deepEqual(tasks.news().map((x) => x.state), ['needs', 'idle'], 'and stays so on the next look');
+  const news = () => tasks.news().map((x) => [x.state, x.failed]).sort(); // both changed in the same moment, so their order is not fixed
+  assert.deepEqual(news(), [['idle', undefined], ['needs', true]], 'one you stopped yourself does not need you');
+  assert.deepEqual(news(), [['idle', undefined], ['needs', true]], 'and stays so on the next look');
 });
 
 test('a ticket whose pull request was merged, here or on GitHub, is marked merged and goes to Done', async (t) => {
@@ -647,6 +648,18 @@ test('a removed person’s runs stop, and their tickets are handed over or delet
   assert.deepEqual([tasks.owned('sam'), tasks.owned('kim')], [0, 2]);
   tasks.purge({ projects: new Set(['p']), scope: 'kim' });
   assert.deepEqual(tasks.view().tasks, []);
+});
+
+test('an edit is refused when the same field or the board changed since it was opened', async (t) => {
+  const { tasks } = setup(t);
+  const made = await tasks.add({ project: 'p', title: 'first', text: 'a' });
+  tasks.edit(made.id, { title: 'second' }, { title: 'first' });
+  assert.throws(() => tasks.edit(made.id, { title: 'mine' }, { title: 'first' }), (e) => e.status === 409 && /^Changed since/.test(e.message));
+  tasks.edit(made.id, { priority: 'high' }, { priority: 'medium' }); // another field: both changes stay
+  assert.equal(card(tasks, made.id).title, 'second');
+  const was = structuredClone(tasks.boardView('').board);
+  tasks.saveBoard({ ...was, sessions: 2 }, '', was);
+  assert.throws(() => tasks.saveBoard({ ...was, sessions: 3 }, '', was), /^Error: Changed since/);
 });
 
 test('a refused ticket action leaves who started the run unchanged', async (t) => {

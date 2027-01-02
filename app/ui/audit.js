@@ -89,7 +89,7 @@ export function Audit() {
     {!data.rows.length && <div className="flex flex-col items-start gap-2"><Muted>{on ? 'No records match the filter.' : 'Nothing has been recorded yet.'}</Muted>{on > 0 && <Button size="sm" variant="outline" onClick={() => setFilters({})}>Clear filter</Button>}</div>}
     <ul className="flex flex-col gap-1.5">{data.rows.map((r) => <li key={r.id}>
       <button type="button" className={`audit-row ${ROW}`} onClick={() => setOpen(r)}>
-        <span className="font-medium">{actionWords(r.action)}</span><span className="min-w-0 flex-1 truncate text-muted-foreground">{who(r)}{r.whose && ` read ${r.whose}’s chat`}</span>
+        <span className="font-medium">{actionWords(r.action)}</span><span className="min-w-0 flex-1 truncate text-muted-foreground max-md:order-last max-md:basis-full">{who(r)}{r.whose && ` read ${r.whose}’s chat`}</span>
         {r.result !== 'allowed' && <Badge variant="destructive">{r.result}</Badge>}
         <span className="text-xs text-muted-foreground tabular-nums">{when(r.at)}</span>
       </button></li>)}</ul>

@@ -155,7 +155,7 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   return <section className="home flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
     <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-2 pr-3 pl-3">
       {nav}
-      <h1 className="flex-1 text-lg font-semibold tracking-tight">Home command center</h1>
+      <h1 className="flex-1 text-lg font-semibold tracking-tight">Home</h1>
       <Button variant="outline" size="sm" onClick={workspace.refresh}>Refresh</Button>
     </header>
     <div className="@container min-h-0 flex-1 overflow-y-auto">

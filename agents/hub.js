@@ -329,6 +329,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           // a turn the agent started by itself is a new one too
           if (event.state === 'working' && !chat.working && !(chat.traced && !chat.traced.over)) startTurn(chat, null);
           if (event.state === 'working' && !chat.working && !chat.hold && chat.key) hold(chat).catch((e) => halt(chat, e.message));
+          if (event.state === 'working' && !chat.working) chat.since = Date.now();
           chat.working = event.state === 'working';
           if (finished) {
             settle(chat); askList(chat);

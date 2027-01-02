@@ -973,7 +973,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
   post('/api/memory', 'tools', async ({ res, input, me, who }) => { // edit a memory or a rule file, by name from the list above
     const b = await input();
     const at = await memoryOf(who, await me(), path.resolve(String(b.cwd || '/')), true);
-    send(res, 200, await at.write({ file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, remove: b.remove === true }));
+    send(res, 200, await at.write({ file: b.file ?? null, rule: b.rule == null ? null : String(b.rule), body: b.body, was: b.was, remove: b.remove === true }));
   });
 
   // a project's worktrees: those in your own workspace, and in a team project's also those its board made
@@ -1175,7 +1175,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       else drafts?.drop(tasks.saveWorkflow(b.workflow, scope).id, { user: workspace.personKey(mine.user), scope });
       send(res, 200, await listed(mine, who));
     });
-    post('/api/tasks/board', 'work', async ({ res, me, who, input }) => { const b = await input(), mine = await me(); tasks.saveBoard(b.board, scopeOf(mine, b)); send(res, 200, await listed(mine, who)); });
+    post('/api/tasks/board', 'work', async ({ res, me, who, input }) => { const b = await input(), mine = await me(); tasks.saveBoard(b.board, scopeOf(mine, b), b.was); send(res, 200, await listed(mine, who)); });
     const act = (action, change) => post(`/api/tasks/:id/${action}`, 'work', async ({ res, me, who, input, params }) => {
       const b = await input(), mine = await me();
       myWork(mine, tasks.projectOf(params.id), true, 'ticket');
@@ -1185,7 +1185,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
       const run = () => change(params.id, b, mine);
       send(res, 200, await (drives ? tasks.driving(params.id, who.user, run) : run()));
     });
-    act('edit', (id, b, mine) => { const fields = args({ args: b.fields }); useProject(mine, fields.project); return { task: tasks.edit(id, fields) }; });
+    act('edit', (id, b, mine) => { const fields = args({ args: b.fields }); useProject(mine, fields.project); return { task: tasks.edit(id, fields, b.was) }; });
     act('move', async (id, b) => ({ task: await tasks.move(id, String(b.column || '')) }));
     act('approve', (id, b) => tasks.approve(id, String(b.step || '')));
     act('answer', async (id, b) => ({ task: await tasks.answer(id, String(b.step || ''), b.answers) }));

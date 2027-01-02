@@ -239,7 +239,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
   return <div className="file-workspace flex size-full min-h-0 min-w-0 flex-col bg-background">
     <header className="@container flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1.5">
       {nav}
-      <Breadcrumb className="min-w-0 flex-1 basis-56">
+      <Breadcrumb className="min-w-0 flex-1 basis-56 max-md:basis-28">
         <BreadcrumbList className="flex-nowrap overflow-x-auto no-scrollbar">
           <BreadcrumbItem><BreadcrumbLink render={<button type="button" onClick={()=>onNavigate({path:''})}/>}>Files</BreadcrumbLink></BreadcrumbItem>
           {crumbs.map((crumb,index)=>{const crumbPath=crumbs.slice(0,index+1).join('/');const last=!file&&index===crumbs.length-1;return <Fragment key={crumbPath}><BreadcrumbSeparator/><BreadcrumbItem className="shrink-0">{last?<BreadcrumbPage>{crumb}</BreadcrumbPage>:<BreadcrumbLink render={<button type="button" onClick={()=>onNavigate({path:crumbPath})}/>}>{crumb}</BreadcrumbLink>}</BreadcrumbItem></Fragment>;})}

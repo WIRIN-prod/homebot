@@ -1,13 +1,14 @@
 'use client';
 
 // What the project, chat and terminal dialogs share.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, Copy, RefreshCw } from 'lucide-react';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { isLong, requestOf } from '../../lib/said';
+import { unsaved } from '../../lib/unsaved';
 
 export function ProjectSelect({ id, value, onChange, projects }) {
   const items = [{ value: 'none', label: 'No project' }, ...projects.map((p) => ({ value: p.id, label: p.label }))];
@@ -22,6 +23,17 @@ export function useLast(value) {
   const last = useRef(value);
   if (value) last.current = value;
   return last.current;
+}
+
+// asks before the page or the tab is left while something is not saved
+export function useUnsaved(dirty) {
+  useEffect(() => {
+    if (!dirty) return;
+    unsaved(true);
+    const warn = (e) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => { window.removeEventListener('beforeunload', warn); unsaved(false); };
+  }, [dirty]);
 }
 
 // what to send to whoever looks after the server

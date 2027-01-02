@@ -18,7 +18,10 @@ import { useSidebar } from '@/components/ui/sidebar';
 import { Spinner } from '@/components/ui/spinner';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Columns as BoardShape } from './placeholders';
-import { Problem, Rows } from './forms';
+import { unsaved } from '../../lib/unsaved';
+import { saveOver } from './confirm';
+import { Problem, Rows, useUnsaved } from './forms';
+import { dropDraft, keepDraft, readDraft } from '../../lib/drafts';
 import { useKept } from './keep';
 import { keptScroll } from '../../lib/keep';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
@@ -72,8 +75,11 @@ function Settings({ board, workflows, scope, onSaved }) {
   const setCol = (i, v) => setB({ ...b, columns: b.columns.map((c, j) => (j === i ? { ...c, ...v } : c)) });
   const setType = (i, v) => setB({ ...b, types: b.types.map((t, j) => (j === i ? { ...t, ...v } : t)) });
   const swap = (i, d) => { const c = [...b.columns]; [c[i], c[i + d]] = [c[i + d], c[i]]; setB({ ...b, columns: c }); };
+  const [from] = useState(board); // what you started from
+  const now = { ...b, points: points.split(/[\s,]+/).filter(Boolean).map(Number) };
+  useUnsaved(JSON.stringify(now) !== JSON.stringify(from));
   const save = async () => {
-    try { onSaved(await agentApi('tasks/board', { scope, board: { ...b, points: points.split(/[\s,]+/).filter(Boolean).map(Number) } })); setError(''); } catch (e) { setError(e.message); }
+    try { const d = await saveOver((force) => agentApi('tasks/board', { scope, board: now, ...(force ? {} : { was: from }) }), 'The board'); if (d) { unsaved(false); onSaved(d); } setError(''); } catch (e) { setError(e.message); }
   };
   return <div className="flex flex-col gap-4">
     <section className="flex flex-col gap-2">
@@ -230,7 +236,7 @@ function TicketForm({ board, workflows, projects, tickets, initial, value, onCha
     try { onDone((await agentApi('tasks', { ...rest, ...(workflow && !f.parent ? { workflow } : {}), column, points: ty.points ? f.points : '', labels: f.labels.split(',').map((l) => l.trim()).filter(Boolean) })).task); }
     catch (err) { setError(err.message); } finally { setBusy(false); }
   };
-  return <form className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={submit}>
+  return <form className="grid w-full max-w-3xl min-w-0 grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={submit}>
     <Field id="tk-project" label="Project" className="sm:col-span-2"><Pick id="tk-project" value={f.project} onChange={(project) => setF({ ...f, project, parent: '', after: [] })} items={usable.map((p) => [p.id, p.label])}/></Field>
     <Field id="tk-title" label="Title" className="sm:col-span-2"><Input id="tk-title" value={f.title} maxLength={100} required onChange={(e) => setF({ ...f, title: e.target.value })}/></Field>
     <Field id="tk-text" label="What it is and what done looks like (Markdown)" className="sm:col-span-2"><Textarea id="tk-text" rows={6} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })}/></Field>
@@ -292,8 +298,11 @@ function useTicketDraft(start) {
   return { f, draft, talking, problem, change, talk, drop, setF };
 }
 
+const DRAFT = 'new-ticket'; // what you typed, kept in this browser until it is added or you press Cancel
+
 function NewTicket({ board, workflows, projects, tickets, initial, narrow, drawChat, refresh, onDone, onCancel }) {
-  const { f, draft, talking, problem, change, talk, drop, setF } = useTicketDraft(() => blankTicket(projects, initial));
+  const { f, draft, talking, problem, change, talk, drop, setF } = useTicketDraft(() => { let kept = {}; try { kept = JSON.parse(readDraft(DRAFT)) || {}; } catch {} return { ...blankTicket(projects, initial), ...kept }; });
+  useEffect(() => keepDraft(DRAFT, f.title || f.text ? JSON.stringify({ title: f.title, text: f.text }) : ''), [f.title, f.text]);
   const [tab, setTab] = useState('form');
   const [session, setSession] = useState('');
   useEffect(() => { if (draft?.session && draft.session !== session) refresh().then(() => setSession(draft.session)); else if (!draft?.session) setSession(''); }, [draft?.session]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -306,8 +315,8 @@ function NewTicket({ board, workflows, projects, tickets, initial, narrow, drawC
       : <div className="ticket-draft flex flex-wrap items-center gap-2" role="status"><span className="min-w-0 flex-1 text-xs text-muted-foreground">{draft?.note ? `The chat ${draft.note}. Check it, then press Add.` : 'Say in the chat what you want; it fills in the form. Nothing is added until you press Add.'}</span>
         <Button size="sm" variant="ghost" onClick={async () => { await drop(); setF(blankTicket(projects, initial)); }}>Start over</Button></div>}
     <Problem>{problem}</Problem>
-    <TicketForm board={board} workflows={workflows} projects={projects} tickets={tickets} value={f} onChange={onChange} onCancel={onCancel}
-      onDone={async (t) => { if (talking) await drop(); onDone(t); }}/>
+    <TicketForm board={board} workflows={workflows} projects={projects} tickets={tickets} value={f} onChange={onChange} onCancel={onCancel && (() => { dropDraft(DRAFT); onCancel(); })}
+      onDone={async (t) => { dropDraft(DRAFT); if (talking) await drop(); onDone(t); }}/>
   </div>;
   if (!talking) return form;
   const chat = <section className="flex min-h-0 flex-1 flex-col" aria-label="Ticket chat">
@@ -448,6 +457,9 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const [sending, setSending] = useState(); // the same, for Send back
   const [own, setOwn] = useState([]); // line comments on a finished ticket, for Send back
   const [gone, setGone] = useState(false);
+  const before = useRef(null);
+  const changed = edit ? Object.fromEntries(Object.entries(edit).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before.current.f[k]))) : {};
+  useUnsaved(Object.keys(changed).length > 0);
   const load = useCallback(() => agentApi(`tasks/${id}`).then((d) => { setT(d); setGone(false); }, (e) => (e.status === 404 ? setGone(true) : setError(e.message))), [id]);
   useEffect(() => { setT(null); setEdit(null); load(); const i = setInterval(load, 5000); return () => clearInterval(i); }, [load]);
   // a session that waits for you: the one asking for permission first, as that can be answered here
@@ -458,7 +470,15 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   if (gone) return <Empty className="ticket-gone border"><EmptyHeader><EmptyMedia variant="icon"><SquareKanban/></EmptyMedia><EmptyTitle>This ticket was deleted</EmptyTitle><EmptyDescription>Or it is on a board you cannot open.</EmptyDescription></EmptyHeader><EmptyContent><Button onClick={() => onOpen('')}>Back to the board</Button></EmptyContent></Empty>;
   if (!t) return error ? <Problem onRetry={() => { setError(''); load(); }}>{error}</Problem> : <Rows n={4} className="h-10"/>;
   const act = (what, body = {}) => agentApi(`tasks/${t.id}/${what}`, body).then(() => { setError(''); onChanged(what); load(); return true; }, (e) => { setError(e.message); });
-  const saveEdit = () => act('edit', { fields: { ...edit, ...('labels' in edit ? { labels: edit.labels.split(',').map((l) => l.trim()).filter(Boolean) } : {}) } }).then((ok) => ok && setEdit(null));
+  const startEdit = () => { const f = { title: t.title, text: t.text, type: t.type, parent: t.parent, after: t.after, points: t.points, priority: t.priority, labels: (t.labels || []).join(', '), ...(!t.steps ? { workflow: t.chosen || '' } : {}) }; before.current = { f, was: t }; setEdit(f); };
+  // only what you changed is sent, so a change to another field at the same time stays
+  const saveEdit = () => {
+    const keys = Object.keys(changed);
+    if (!keys.length) return setEdit(null);
+    const fields = { ...changed, ...('labels' in changed ? { labels: edit.labels.split(',').map((l) => l.trim()).filter(Boolean) } : {}) };
+    const was = Object.fromEntries(keys.map((k) => [k, before.current.was[k]]));
+    return saveOver((force) => agentApi(`tasks/${t.id}/edit`, { fields, ...(force ? {} : { was }) }), 'This ticket').then((ok) => { setError(''); if (ok) { setEdit(null); onChanged('edit'); load(); } }, (e) => setError(e.message));
+  };
   const firstWork = board.columns.find((c) => c.role === 'work');
   const runnable = !!(t.steps || t.workflowId);
   const asking = t.workflow?.nodes.map((n) => ({ id: n.id, at: sessionsOf(t.steps[n.id]).find((r) => r.state === 'asking') })).find((x) => x.at);
@@ -514,7 +534,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       <div className="flex gap-2 sm:col-span-2"><Button size="sm" onClick={saveEdit}>Save</Button><Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Cancel</Button></div>
     </div> : <div className="flex flex-col gap-1">
       <div className="flex items-start gap-2"><h3 className="min-w-0 flex-1 text-lg font-semibold tracking-tight">{t.title}</h3>
-        <Button size="sm" variant="ghost" onClick={() => setEdit({ title: t.title, text: t.text, type: t.type, parent: t.parent, after: t.after, points: t.points, priority: t.priority, labels: (t.labels || []).join(', '), ...(!t.steps ? { workflow: t.chosen || '' } : {}) })}>Edit</Button></div>
+        <Button size="sm" variant="ghost" onClick={startEdit}>Edit</Button></div>
       <p className="text-xs text-muted-foreground">
         {projects.find((p) => p.id === t.project)?.label || t.project}{parent && <> · in <button type="button" className="underline" onClick={() => onOpen(parent.id)}>{typeOf(board, parent).name} #{parent.n}</button></>}
         {t.points != null && ` · ${t.points} points`} · {t.priority} priority{t.labels?.length ? ` · ${t.labels.join(', ')}` : ''} · added {when(t.created)}

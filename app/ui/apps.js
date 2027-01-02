@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { Problem } from './forms';
 import StatusDot from './status-dot';
+import { startsBy } from '../../lib/app-state';
 import { agentApi } from '../../lib/chat';
 
 export const when = (t) => (t ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'never');
@@ -52,7 +53,7 @@ export function AppList({ apps, error, active, onOpen }) {
     <SidebarMenu>{apps.map((a) => <SidebarMenuItem key={a.id}>
       <SidebarMenuButton className="app-row h-auto min-h-12 flex-col items-start gap-0 rounded-none px-3.5 py-2" isActive={active === a.id} onClick={() => onOpen(a.id)}>
         <span className="flex w-full items-center gap-2"><StatusDot state={dot(a.last)} said/><span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>{a.ui && <Badge variant="secondary" className="app-has-page" title="Has its own page">Page</Badge>}{a.notMoved ? <Badge variant="outline" className="app-old">Not moved yet</Badge> : a.asleep ? <Badge variant="outline">Asleep</Badge> : a.running === false && <Badge variant="outline">Not running</Badge>}{!a.active && <Badge variant="outline">Paused</Badge>}</span>
-        <span className="w-full truncate pl-4 text-xs text-muted-foreground">{a.cron ? `${a.cron}${a.timezone ? ` ${a.timezone}` : ''}` : a.ui && !a.notMoved ? 'Opens from its page' : 'Manual'}{a.next ? `, next ${when(a.next)}` : ''}</span>
+        <span className="w-full truncate pl-4 text-xs text-muted-foreground">{startsBy(a)}{a.next ? `, next ${when(a.next)}` : ''}</span>
       </SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu>
   </>;
 }

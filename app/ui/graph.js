@@ -4,6 +4,7 @@
 // With the rules on a ReactFlow, the box around it needs `graphClass(pan)`.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ControlButton, Controls } from '@xyflow/react';
+import { dragging } from './list-handle';
 import { Expand, Maximize } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 
@@ -56,20 +57,7 @@ export function useGraphHeight() {
 }
 
 export function HeightHandle({ height, onChange }) {
-  const drag = (e) => {
-    const bar = e.currentTarget, from = e.clientY;
-    e.preventDefault();
-    bar.setPointerCapture(e.pointerId);
-    bar.onpointermove = (m) => onChange(height + m.clientY - from);
-    bar.onlostpointercapture = () => { bar.onpointermove = null; };
-  };
-  const key = (e) => {
-    const to = { ArrowUp: height - 40, ArrowDown: height + 40, Home: LEAST, End: MOST }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    onChange(to);
-  };
-  return <div role="separator" tabIndex={0} aria-orientation="horizontal" aria-label="Graph height" aria-valuenow={Math.round(height)} aria-valuemin={LEAST} aria-valuemax={MOST} onPointerDown={drag} onKeyDown={key}
+  return <div {...dragging({ size: height, least: LEAST, most: MOST, onChange })} aria-label="Graph height"
     className="group flex h-3 cursor-row-resize touch-none items-center justify-center rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring">
     <span className="h-1 w-10 rounded-full bg-border group-hover:bg-muted-foreground"/>
   </div>;

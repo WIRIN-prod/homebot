@@ -10,6 +10,7 @@ const NAME_RE = /^[\w][\w.-]{0,80}\.md$/;
 const refuse = (status, message) => Object.assign(new Error(message), { status });
 
 // shortcut: Claude Code hashes paths over 200 chars; those folders won't be found, fix if anyone has one
+const CHANGED = 'Changed since you opened it. Nothing was saved.'; // app/ui/confirm.js looks for its first words
 export const memoryFolder = (home, cwd) => path.join(home, '.claude/projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), 'memory');
 
 async function readText(file) {
@@ -80,7 +81,8 @@ export async function readMemory(home, cwd) {
 }
 
 // writes or removes one file: a memory by file name (a new one too), or a rule file by id (rule:global|project:<name>.md starts a new rule); never through a link
-export async function writeMemory(home, cwd, { file, rule, body, remove = false }) {
+// was: the text the change was made from; when the file says something else by now (an agent wrote it too) nothing is written
+export async function writeMemory(home, cwd, { file, rule, body, was, remove = false }) {
   if (!remove && (typeof body !== 'string' || Buffer.byteLength(body) > LIMIT)) throw refuse(400, 'Write up to 256 KB.');
   let target;
   if (file != null) {
@@ -97,6 +99,7 @@ export async function writeMemory(home, cwd, { file, rule, body, remove = false 
   try { if ((await fs.promises.lstat(target)).isSymbolicLink()) throw refuse(409, 'That file is a link; edit it where it points.'); }
   catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (remove) { await fs.promises.rm(target, { force: true }); return; }
+  if (typeof was === 'string' && await readText(target).then((r) => r.text, () => '') !== was) throw refuse(409, CHANGED);
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
   const temp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   try {
