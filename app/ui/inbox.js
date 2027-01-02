@@ -19,7 +19,7 @@ export default function Inbox({ groups, projects, now, onAnswer, onOpenChat, onE
       {g.key === 'needs' && g.tickets.map((t) => <WaitingRow key={t.id} className="ticket-row" name={t.name} icon={Ticket} onOpen={() => onOpenTicket(t.id)}
         says={<><StatusDot state={t.failed ? 'failed' : 'asking'} className="mr-1.5 inline-block" said/>Ticket</>} command={t.line}/>)}
       {g.key === 'working' && g.tickets.map((t) => <SessionRow key={t.id} className="ticket-row" name={t.name} icon={Ticket} state="running" onOpen={() => onOpenTicket(t.id)}>{t.line || 'Running'}</SessionRow>)}
-      {g.rows.map(({ id, at, unread, chat, ticket }) => (chat ? <ChatRows key={id} sessions={[chat]} unread={unread} now={now} onOpen={onOpenChat} onEdit={onEditChat}/>
+      {g.rows.map(({ id, at, unread, chat, ticket }) => (chat ? <ChatRows key={id} sessions={[chat]} beside={g.rows.flatMap((r) => r.chat || [])} unread={unread} now={now} onOpen={onOpenChat} onEdit={onEditChat}/>
         : <SessionRow key={id} className="ticket-row" name={ticket.name} icon={Ticket} state="finished" bold={unread} time={ago(at, now)} onOpen={() => onOpenTicket(id)}>{ticket.line || 'Finished'}</SessionRow>))}
       <SessionList sessions={g.terminals} onOpen={onOpenTerm} onGo={onGo}
         onRename={(s) => onEditTerm({ type: 'rename', name: s.name, project: s.project })} onClose={(s) => onEditTerm({ type: 'close', name: s.name })}/>

@@ -76,7 +76,7 @@ await check('the status bar says connected and how much usage is left', async ()
   const bar = page.locator('footer[aria-label="Status"]');
   await bar.getByText('Connected').waitFor();
   await bar.getByText(/Claude: \d+% left/).waitFor({ timeout: 8000 });
-  await bar.getByRole('button', { name: /usage/i }).click();
+  await bar.getByRole('button', { name: /^Claude: / }).click();
   await page.getByText(/resets in/).first().waitFor();
   await page.keyboard.press('Escape');
 });

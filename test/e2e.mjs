@@ -321,7 +321,7 @@ try {
     await finished.click();
     assert.equal(await finished.getAttribute('aria-checked'), 'true');
   });
-  const tabs = () => page.locator('[role=tablist][aria-label="Side tabs"] [role="tab"]');
+  const tabs = () => page.locator('[role=tablist][aria-label="Side tabs"]').locator('..').getByRole('tab');
   const names = () => tabs().allInnerTexts().then((l) => l.map((t) => t.trim()));
   await check('session tabs: open, switch, close without ending the session, Alt shortcuts', async () => {
     await page.evaluate(() => localStorage.removeItem('homebot-tabs'));

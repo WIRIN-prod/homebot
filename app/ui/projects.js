@@ -81,13 +81,14 @@ export function Waiting({ session: s, projects = [], onOpen, onEdit, onAnswer })
 }
 
 // unread: given for the rows of the Finished list, which are bold until opened
-export function ChatRows({ sessions, active, now, unread, onOpen, onEdit, onFlag }) {
+// beside: every chat of the list, when these rows are only some of it
+export function ChatRows({ sessions, beside = sessions, active, now, unread, onOpen, onEdit, onFlag }) {
   const flags = (s) => onFlag && <>
     <DropdownMenuItem onClick={() => onFlag(s, { pinned: !s.pinned }, s.pinned ? 'Unpinned' : 'Pinned')}>{s.pinned ? <PinOff/> : <Pin/>}{s.pinned ? 'Unpin' : 'Pin to top'}</DropdownMenuItem>
     <DropdownMenuItem onClick={() => onFlag(s, { settled: !s.settled, snooze: 0 }, s.settled ? 'Brought back' : 'Settled')}><CheckCheck/>{s.settled ? 'Bring back' : 'Settle'}</DropdownMenuItem>
     <DropdownMenuItem onClick={() => onFlag(s, { snooze: s.snooze > now ? 0 : now + 3_600_000 }, s.snooze > now ? 'Woken' : 'Snoozed for an hour')}><AlarmClock/>{s.snooze > now ? 'Wake now' : 'Snooze 1 hour'}</DropdownMenuItem>
   </>;
-  const twins = alike(sessions.map((s) => s.name));
+  const twins = alike(beside.map((s) => s.name));
   const finished = (s) => s.state === 'done' || unread !== undefined;
   return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} long={twins.has(s.name)} warn={finished(s) && s.failed > 0} title={s.cwd} active={active === s.id} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} pinned={s.pinned} extra={flags(s)}
     bold={unread} state={s.state === 'working' ? 'running' : finished(s) ? 'finished' : ''} says={`${PROVIDERS[s.provider]} ${s.state === 'working' ? 'working' : finished(s) ? 'done' : 'idle'}:`} time={ago(s.updated, now)}

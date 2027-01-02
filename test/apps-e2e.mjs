@@ -141,7 +141,7 @@ await check('a run opens on its logs, task runs and parameters', async () => {
   await page.locator('.runs-view .run-card', { hasText: 'quiet-lynx' }).locator('.run-name').click();
   const run = page.locator('.run-view');
   await run.locator('.run-title', { hasText: 'quiet-lynx' }).waitFor(); // the title comes with the run's details: wait for it before reading
-  assert.equal((await run.locator('.run-title').innerText()).trim(), 'quiet-lynx');
+  assert.match(await run.locator('.run-title').innerText(), / · quiet-lynx$/);
   assert.match(await run.locator('.run-logs').innerText(), /INFO[\s\S]*forecast sent to you/);
   await run.getByRole('tab', { name: 'Steps' }).click(); assert.match(await run.innerText(), /fetch[\s\S]*save/);
   await run.getByRole('tab', { name: 'Settings' }).click(); assert.match(await run.locator('.run-params').innerText(), /"n": 1/);
