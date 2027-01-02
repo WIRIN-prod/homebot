@@ -121,40 +121,7 @@ test('Claude: a resumed chat says so, and a turn cut off before its result repor
   assert.deepEqual([cut.session, cut.claude.resumed, cut.claude.cumulative, cut.claude.seen[MODEL].output], ['s9', true, {}, 6]);
 });
 
-// ---- Codex ----
-
-async function codex(t) {
-  const events = [], calls = [];
-  const threads = new Map();
-  const server = { threads, call: async (method, params) => { calls.push([method, params]); return { thread: { id: 'th' }, model: 'gpt-6-sol' }; } };
-  const session = await codexProvider(server).open({ cwd: '/', mode: 'ask', emit: (e) => events.push(e), ask: async () => ({}) });
-  const thread = threads.get('th');
-  const used = (totalTokens, input, output, cached = 0, threadId = 'th') => thread.event('thread/tokenUsage/updated', { threadId, tokenUsage: {
-    total: { totalTokens }, last: { totalTokens: input + output, inputTokens: input, cachedInputTokens: cached, cacheWriteInputTokens: 0, outputTokens: output, reasoningOutputTokens: 1 }, modelContextWindow: 1000 } });
-  return { session, thread, used, events, calls };
-}
-
-test('Codex: the requests of one turn and of its subagents make one row, cached input apart', async (t) => {
-  const c = await codex(t);
-  c.used(500, 400, 100); // said again on resume, before any turn: history, not this turn
-  c.thread.event('turn/started', { turn: { id: 'T1' } });
-  c.used(500, 400, 100);
-  c.used(620, 100, 20, 60);
-  c.used(620, 100, 20, 60); // repeated
-  c.used(50, 40, 10, 0, 'child');
-  c.thread.event('turn/completed', { turn: { id: 'T1', status: 'interrupted' } });
-  assert.deepEqual(usageOf(c.events).map((e) => e.rows.map((r) => [r.model, r.input, r.output, r.cacheRead, r.reasoning])), [[['gpt-6-sol', 80, 30, 60, 2]]]);
-});
-
-test('Codex: a turn cut off by closing still counts', async (t) => {
-  const c = await codex(t);
-  c.thread.event('turn/started', { turn: { id: 'T1' } });
-  c.used(100, 90, 10);
-  c.session.close();
-  assert.equal(usageOf(c.events)[0].rows[0].input, 90);
-  c.session.close();
-  assert.equal(usageOf(c.events).length, 1);
-});
+// Codex: codex-sdk.test.js
 
 // ---- OpenCode ----
 

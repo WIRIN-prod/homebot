@@ -49,7 +49,7 @@ export function useAgentSettings({ ready, cwd }) {
 export function AgentMenu({ provider, onAgent, onTerminal, disabled = [], handoff = false, blocked = false }) {
   const Icon = AGENT_ICON[provider];
   return <DropdownMenu>
-    <DropdownMenuTrigger render={<Button variant="ghost" size="sm" disabled={blocked} className="agent-menu shrink-0 rounded-full border bg-muted/50 max-md:h-11"/>} aria-label={`Provider: ${PROVIDERS[provider]}`}>
+    <DropdownMenuTrigger render={<Button variant="ghost" size="sm" disabled={blocked} className="agent-menu shrink-0 rounded-full border bg-muted/50 max-md:h-11"/>} aria-label={`Agent: ${PROVIDERS[provider]}`}>
       <Icon data-icon="inline-start"/>{PROVIDERS[provider]}<ChevronDown data-icon="inline-end"/>
     </DropdownMenuTrigger>
     <DropdownMenuContent className="w-48" side="top">

@@ -485,33 +485,33 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     drop(t, id, r, why); letGo(r.chat);
   }
 
+  // a step whose agent has no usage left goes on with another, in the same folder; if that one cannot start, it waits for the reset as it was
   const continueWith = async (t, id, r, provider) => {
-    const base = actor(t, id), node = { ...base, provider,
-      model: '', effort: '', mode: base.mode === 'auto' ? 'edits' : base.mode };
-    Object.assign(r, { provider, fallbackFrom: r.fallbackFrom || base.provider, fallbackPending: false, state: 'running', questions: [], notes: '', line: '' });
-    const setup = provider === 'codex' || provider === 'opencode' ? (base.system ? { system: base.system } : null) : setupOf(base);
+    const base = actor(t, id), was = { ...r }, sub = r.sub && find(r.sub);
+    Object.assign(r, { provider, fallbackFrom: r.fallbackFrom || base.provider, fallbackPending: false, state: 'running', questions: [], line: '' });
     try {
-      if (r.session) await workspace.resume(r.session, 'cancel').catch(() => {});
-      const sub = r.sub && find(r.sub);
       const session = await workspace.createSession({ provider, cwd: r.cwd || t.cwd, project: t.project,
-        name: `#${sub?.n || t.n} ${sub?.title || t.title} · ${base.name}${provider !== base.provider ? ` (${provider})` : ''}`,
-        mode: node.mode, model: '', effort: '', ticket: t.id, setup, by: t.startedBy });
-      r.session = session.id;
+        name: `#${sub?.n || t.n} ${sub?.title || t.title} · ${base.name} (${provider})`,
+        mode: base.mode === 'auto' ? 'edits' : base.mode, model: '', effort: '', ticket: t.id, setup: base.system ? { system: base.system } : null, by: t.startedBy });
       const own = sub ? { cwd: r.cwd, branch: `${t.branch}--${sub.n}` } : undefined;
       const { chat } = await workspace.send(session.id, { text: `${prompt(t, id, sub, own, r)}\n\nContinue the work already in this folder. Check the current branch, files, and commits before changing anything.`, by: t.startedBy });
-      r.chat = chat;
+      Object.assign(r, { session: session.id, chat });
       (t.chats ||= []).push(chat);
-      t.updated = now(); save();
+      await workspace.resume(was.session, 'cancel').catch(() => {}); // or both would work on it after the reset
+      letGo(was.chat);
     } catch (error) {
-      broke(t, id, r, `Could not continue this step with ${provider}: ${error.message}`);
+      console.error(`#${t.n}: ${provider} could not take over: ${error.message}`);
+      Object.assign(r, { provider: was.provider, fallbackFrom: was.fallbackFrom });
     }
+    t.updated = now(); save();
   };
 
   hub.onEnd((chat, limit, failed) => {
     const t = state.tasks.find((x) => stepChat(x, chat));
     if (!t || t.stopped) return;
     const [id, s] = stepChat(t, chat);
-    if (limit) {
+    if (limit && !s.notes) { // with its report in, the step is over all the same
+      if (!['running', 'asking'].includes(s.state)) return;
       const provider = s.provider || actor(t, id).provider;
       if (provider === 'claude') { void continueWith(t, id, s, 'codex'); return; }
       if (provider === 'codex') {

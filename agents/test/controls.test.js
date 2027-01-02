@@ -10,6 +10,7 @@ import { createServer } from '../server.js';
 import { fakeProvider } from '../fake.js';
 import { claudeReader, claudeProvider } from '../claude.js';
 import { codexItem, codexProvider } from '../codex.js';
+import { codexServer } from './codex-worker.js';
 
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 const temp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name));
@@ -274,36 +275,34 @@ test('Claude: options, attachments, controls and fork use the SDK as it expects'
   assert.equal(await claude.fork('old', 'u:u1:0', '/tmp'), '', 'nothing before the first message');
 });
 
-test('Codex: effort and images go with the turn; context, MCP, compact and fork use app-server', async () => {
-  const calls = [];
-  const threads = new Map();
+test('Codex: effort and images go with the turn; context, MCP, compact and fork', async () => {
   const turns = [{ id: 'turn1', items: [{ type: 'userMessage', id: 'i1', content: [{ type: 'text', text: 'a' }] }] }, { id: 'turn2', items: [{ type: 'userMessage', id: 'i2', content: [{ type: 'text', text: 'b' }] }] }];
-  const server = { threads, async call(method, params) {
-    calls.push([method, params]);
-    if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: 't1' } };
+  const server = codexServer(async (method, _, s) => {
     if (method === 'thread/read') return { thread: { turns } };
     if (method === 'thread/fork') return { thread: { id: 't2' } };
+    if (method === 'thread/compact/start') setTimeout(() => s.threads.get('th').event('turn/completed', { turn: { status: 'completed' } }), 5);
     if (method === 'mcpServerStatus/list') return { data: [{ name: 'x', runtimeStatus: 'ready', authStatus: 'unsupported', tools: { a: {} }, toolsError: null }] };
     return {};
-  } };
+  });
   const codex = codexProvider(server);
-  const session = await codex.open({ cwd: '/tmp', mode: 'ask', model: 'm', effort: 'high', emit: () => {}, ask: async () => ({}) });
+  const session = await codex.open({ cwd: '/tmp', mode: 'ask', model: 'm', effort: 'high', emit: () => {} });
   session.send('see', ['/up/a.png', '/up/b.pdf']);
   await wait(20);
-  const turn = calls.find(([m]) => m === 'turn/start')[1];
-  assert.deepEqual([turn.effort, turn.model], ['high', 'm']);
-  assert.deepEqual(turn.input.map((i) => i.type), ['text', 'localImage']);
+  assert.deepEqual([server.put[0].effort, server.put[0].model], ['high', 'm']);
+  assert.deepEqual(server.put[1], { type: 'send', text: 'see', files: ['/up/a.png'] });
   assert.equal(await session.control('context'), null);
-  threads.get('t1').event('thread/tokenUsage/updated', { tokenUsage: { last: { totalTokens: 50 }, modelContextWindow: 200 } });
+  server.workers[0].say({ type: 'context', used: 50, max: 200 });
+  await wait(20);
   assert.deepEqual(await session.control('context'), { used: 50, max: 200, percent: 25, parts: [] });
   assert.deepEqual(await session.control('mcp'), [{ name: 'x', status: 'ready', tools: 1, error: '', canControl: false }]);
   await session.control('compact');
-  assert.equal(calls.at(-1)[0], 'thread/compact/start');
+  assert.equal(server.calls.at(-1)[0], 'thread/compact/start');
   await assert.rejects(async () => session.control('rewind', {}), /not supported/i);
   assert.equal(await codex.fork('t1', 'i2'), 't2');
-  assert.equal(calls.at(-1)[1].lastTurnId, 'turn1');
+  assert.equal(server.calls.at(-1)[1].lastTurnId, 'turn1');
   assert.equal(await codex.fork('t1', 'i1'), '');
   assert.deepEqual(codexItem({ type: 'reasoning', id: 'r', summary: ['Thinking it through'], content: [] }), { id: 'r', kind: 'thinking', text: 'Thinking it through' });
+  session.close();
 });
 
 test('the service knows which chats a restart would stop', async (t) => {

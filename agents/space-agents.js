@@ -6,7 +6,7 @@ import { OpenCode } from '@opencode/client';
 import { createAccounts, createBack, KEY_NAMES, UPSTREAM } from './agent-accounts.js';
 import { fail } from './check.js';
 import { claudeProvider, terminalEnv } from './claude.js';
-import { codexEnvOverrides, codexProvider, rpc } from './codex.js';
+import { codexProvider, homebotConfig, rpc, sdkRules } from './codex.js';
 import { opencodeProvider } from './opencode.js';
 import { oneAnswer } from './spend.js';
 import { BRIDGE } from './runner.js';
@@ -113,16 +113,11 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
       await child.started;
       return child;
     };
-    server.sdkConfig = async ({ terminal, setup }) => {
+    server.sdkConfig = async ({ terminal, setup, env }) => {
       await getPipe();
-      const config = own.filter((_, i) => i % 2 === 1).map((entry) => entry.replaceAll('{back}', pipe.url));
-      const rules = [given.rules, setup?.system].filter(Boolean).join('\n\n');
-      if (rules) config.push(`developer_instructions=${JSON.stringify(rules)}`);
-      if (terminal) {
-        config.push(`mcp_servers.homebot.command=${JSON.stringify('node')}`, `mcp_servers.homebot.args=${JSON.stringify([`${CODE}/terminal-mcp.js`])}`,
-          ...codexEnvOverrides({ ...terminal, url: pipe.url }), 'mcp_servers.homebot.default_tools_approval_mode="approve"', 'mcp_servers.homebot.tool_timeout_sec=86400');
-      }
-      return config;
+      if (terminal) env.HOMEBOT_AGENTS = pipe.url;
+      return [...own.filter((_, i) => i % 2 === 1).map((entry) => entry.replaceAll('{back}', pipe.url)), ...sdkRules(given.rules, setup?.system),
+        ...(terminal ? homebotConfig(terminal, { command: 'node', args: [`${CODE}/terminal-mcp.js`] }) : [])];
     };
     server.sandbox = sandbox;
     server.rules = given.rules;

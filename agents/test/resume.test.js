@@ -10,6 +10,7 @@ import { createNotices } from '../notices.js';
 import { fakeProvider } from '../fake.js';
 import { claudeProvider } from '../claude.js';
 import { codexProvider } from '../codex.js';
+import { codexServer } from './codex-worker.js';
 
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 const HOUR = 3_600_000;
@@ -33,13 +34,13 @@ test('Claude: a turn refused for the limit is told apart from other failures', a
 });
 
 test('Codex: a failed turn over the limit says so', async () => {
-  let thread;
-  const events = [];
-  const codex = codexProvider({ call: async () => ({ thread: { id: 't' } }), threads: { set: (_, t) => { thread = t; }, delete() {} } });
-  await codex.open({ cwd: '/tmp', mode: 'ask', emit: (e) => events.push(e), ask: async () => ({}) });
-  thread.event('turn/completed', { turn: { id: '1', status: 'failed', error: { message: 'Out of usage', codexErrorInfo: 'usageLimitExceeded' } } });
-  thread.event('turn/completed', { turn: { id: '2', status: 'failed', error: { message: 'Broken', codexErrorInfo: 'other' } } });
-  assert.equal(events.filter((e) => e.type === 'limit').length, 1);
+  const events = [], server = codexServer();
+  const session = await codexProvider(server).open({ cwd: '/tmp', mode: 'ask', emit: (e) => events.push(e) });
+  session.send('hi', []); await wait(20);
+  for (const m of [{ type: 'limit', resets: null }, { type: 'failure', message: 'Out of usage' }, { type: 'idle' }]) server.workers[0].say(m);
+  await wait(20);
+  assert.deepEqual(events.slice(-3).map((e) => e.type), ['limit', 'item', 'state']);
+  session.close();
 });
 
 function setup(t, { file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'resume-')), 'workspace.json'), claude = fakeProvider('claude'), clock = { now: Date.now() } } = {}) {

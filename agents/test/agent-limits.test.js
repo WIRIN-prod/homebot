@@ -7,7 +7,6 @@ import path from 'node:path';
 import { createHub } from '../hub.js';
 import { createWorkspace } from '../workspace.js';
 import { claudeProvider } from '../claude.js';
-import { codexProvider } from '../codex.js';
 import { callTool, mcpBridge } from '../homebot-tools.js';
 import { NEEDS_YOU } from '../terminal.js';
 
@@ -218,32 +217,6 @@ test('a Claude approval card shows every argument, uncut', async () => {
   await seen[0].canUseTool('Bash', { command: `echo ${long}END` }, {});
   assert.match(asked[0].detail, /^url: https:\/\/a\.example\nbody: x+END\nto: \[\s+"b"\s+\]$/);
   assert.equal(asked[1].detail, `echo ${long}END`);
-});
-
-test('a Codex approval card lists every file and the whole command', async () => {
-  const threads = new Map(), asked = [];
-  const server = { threads, call: async () => ({ thread: { id: 't1' } }), close() {} };
-  await codexProvider(server).open({ cwd: '/tmp', mode: 'ask', emit() {}, ask: async (a) => { asked.push(a); return { decision: 'deny' }; } });
-  const t = threads.get('t1');
-  const changes = Array.from({ length: 30 }, (_, i) => ({ path: `/a/long/folder/name/file-${i}.txt`, diff: '' }));
-  t.event('item/started', { item: { id: 'f1', type: 'fileChange', changes } });
-  await t.request('item/fileChange/requestApproval', { itemId: 'f1', reason: 'tidy', grantRoot: '/a' });
-  await t.request('item/commandExecution/requestApproval', { command: `echo ${'y'.repeat(5000)}END` });
-  for (const c of changes) assert.ok(asked[0].detail.includes(c.path), c.path);
-  assert.match(asked[0].detail, /tidy/);
-  assert.match(asked[0].detail, /\/a\b.*$/m);
-  assert.ok(asked[1].detail.endsWith('END'));
-});
-
-test('a Codex approval card shows each change whole, and where a file moves', async () => {
-  const threads = new Map(), asked = [];
-  const server = { threads, call: async () => ({ thread: { id: 't1' } }), close() {} };
-  await codexProvider(server).open({ cwd: '/tmp', mode: 'ask', emit() {}, ask: async (a) => { asked.push(a); return { decision: 'deny' }; } });
-  const t = threads.get('t1');
-  const diff = `+${'z'.repeat(9000)}END`;
-  t.event('item/started', { item: { id: 'f1', type: 'fileChange', status: 'inProgress', changes: [{ path: '/a', kind: { type: 'update', move_path: '/b' }, diff }, { path: '/c', kind: { type: 'delete' }, diff: '' }] } });
-  await t.request('item/fileChange/requestApproval', { itemId: 'f1' });
-  for (const part of ['update /a → moved to /b', 'delete /c', diff]) assert.ok(asked[0].detail.includes(part), part.slice(0, 40));
 });
 
 test('marks that reorder text are refused in commands and spelled out on cards', async (t) => {

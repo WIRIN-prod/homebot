@@ -10,6 +10,7 @@ import { createHub } from '../hub.js';
 import { createWorkspace } from '../workspace.js';
 import { fakeProvider } from '../fake.js';
 import { checkWorkflow, createTasks, DEFAULT, setupOf } from '../tasks.js';
+import { codexServer } from './codex-worker.js';
 
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'setup-'));
 const until = async (f) => { for (let i = 0; i < 400; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } throw new Error(`never: ${f}`); };
@@ -117,10 +118,7 @@ test('Claude gets the step’s setup as SDK options; Homebot’s own tools and s
 });
 
 test('Codex gets the extra instructions, on a new thread and a resumed one', async () => {
-  const calls = [];
-  const server = { threads: new Map(), call: async (method, params) => { calls.push([method, params]); return { thread: { id: 'th' } }; } };
-  const p = codexProvider(server);
-  for (const id of ['', 'th']) (await p.open({ id, cwd: '/', mode: 'edits', setup: { system: 'Be brief.' }, emit() {}, ask() {} })).close();
-  await p.open({ cwd: '/', mode: 'edits', emit() {}, ask() {} });
-  assert.deepEqual(calls.filter(([m]) => /thread\/(start|resume)/.test(m)).map(([m, x]) => [m, x.developerInstructions]), [['thread/start', 'Be brief.'], ['thread/resume', 'Be brief.'], ['thread/start', undefined]]);
+  const server = codexServer(), p = codexProvider(server);
+  for (const more of [{ setup: { system: 'Be brief.' } }, { id: 'th', setup: { system: 'Be brief.' } }, {}]) (await p.open({ cwd: '/', mode: 'edits', emit() {}, ...more })).close();
+  assert.deepEqual(server.put.filter((m) => m.type === 'start').map((m) => [m.id, m.configOverrides]), [[undefined, ['developer_instructions="Be brief."']], ['th', ['developer_instructions="Be brief."']], [undefined, []]]);
 });

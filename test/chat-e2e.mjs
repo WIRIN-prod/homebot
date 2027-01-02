@@ -30,6 +30,14 @@ const side = (page) => page.locator('[data-sidebar="sidebar"]');
 const dialog = (page) => page.locator('[data-slot=dialog-content], [data-slot=alert-dialog-content]');
 const pick = (page, name) => page.getByRole('menuitem', { name }).click();
 const act = async (page, name, what) => { await side(page).getByRole('button', { name: `Actions for ${name}` }).click(); await pick(page, what); };
+// the New chat page: the agent is chosen there, and the first message opens the chat
+const begin = async (page, agent, text) => {
+  const screen = page.getByRole('region', { name: 'New chat' });
+  await screen.getByRole('group', { name: 'Agent' }).getByRole('button', { name: agent }).click();
+  await screen.getByRole('textbox').fill(text);
+  await screen.getByRole('textbox').press('Enter');
+  await page.waitForURL(/s=s_/);
+};
 const unfold = async (page) => { const more = side(page).locator('.more-projects[aria-expanded="false"]'); if (await more.count()) await more.click(); };
 const tab = (page, name) => side(page).getByRole('button', { name, exact: true }).click();
 const row = (page, text) => side(page).locator('.chat-row', { hasText: text });
@@ -95,11 +103,10 @@ try {
     await unfold(page);
     await project(page, 'Notes').locator('.project-name').click();
     await page.locator('.file-card', { hasText: 'note.md' }).waitFor({ timeout: 8000 });
-    await page.getByRole('button', { name: 'Open Claude here' }).click();
-    await page.waitForURL(/s=s_/);
+    await page.getByRole('button', { name: 'New chat here' }).click();
+    await begin(page, 'Claude', 'please run the tests');
     await tab(page, 'Chats'); // the files stay beside it, and with them the Files list: Chats puts them away
-    await side(page).locator('.chat-row', { hasText: 'Claude' }).waitFor({ timeout: 8000 });
-    await send(page, 'please run the tests');
+    await side(page).locator('.chat-row', { hasText: 'please run the tests' }).waitFor({ timeout: 8000 });
     await pane(page).getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 8000 });
     await side(page).locator('.chat-row em.blocked').waitFor({ timeout: 8000 });
     await page.screenshot({ path: `${SHOTS}/chat-ask.png` });
@@ -201,9 +208,8 @@ try {
   });
   await check('open Codex and a terminal from the project; all stay after a reload', async () => {
     await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
-    await pick(page, 'Codex');
-    await pane(page).locator('.chat-empty').waitFor({ timeout: 8000 });
-    await send(page, 'hello codex');
+    await pick(page, 'New chat');
+    await begin(page, 'Codex', 'hello codex');
     await said(page, 'You said: hello codex');
     await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
     await pick(page, 'Terminal');
@@ -241,8 +247,9 @@ try {
   const mine = (text) => pane(page).locator('.msg-user', { hasText: text });
   const start = async () => {
     await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
-    await pick(page, 'Claude');
-    await pane(page).locator('.chat-empty').waitFor({ timeout: 8000 });
+    await pick(page, 'New chat');
+    await begin(page, 'Claude', 'good morning');
+    await said(page, 'You said: good morning');
   };
   await check('! runs a command; its output shows in the chat and the agent gets it with the next message', async () => {
     await start();

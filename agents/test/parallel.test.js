@@ -18,13 +18,14 @@ const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodi
 
 // the stand-in ends its turn at once; here each turn stays open until the test ends it, as a working agent's does
 const turns = new Map(); // chat key: ends its turn
-function held() {
-  const real = fakeProvider('claude');
+const limits = new Map(); // chat key: its usage runs out
+function held(name = 'claude') {
+  const real = fakeProvider(name);
   return { ...real, open: (o) => {
     let id = o.id;
     return real.open({ ...o, emit: (e) => {
-      if (e.type === 'id') id = e.id;
-      if (e.type === 'state' && e.state === 'idle') turns.set(`claude:${id}`, () => o.emit(e));
+      if (e.type === 'id') { id = e.id; limits.set(`${name}:${id}`, () => o.emit({ type: 'limit', resets: Date.now() + 3_600_000 })); }
+      if (e.type === 'state' && e.state === 'idle') turns.set(`${name}:${id}`, () => o.emit(e));
       else o.emit(e);
     } });
   } };
@@ -36,8 +37,8 @@ async function report(tasks, chat, args) {
   await endTurn(chat);
 }
 
-function setup(t, { at = dir(), told = [], now } = {}) {
-  const hub = createHub({ claude: held() }, { idleMs: 30, cacheMs: 0 });
+function setup(t, { at = dir(), told = [], now, agents = ['claude'] } = {}) {
+  const hub = createHub(Object.fromEntries(agents.map((a) => [a, held(a)])), { idleMs: 30, cacheMs: 0 });
   const workspace = createWorkspace({ hub, file: path.join(at, 'workspace.json'), every: 0 });
   if (!workspace.view().projects.length) {
     const repo = path.join(at, 'repo');
@@ -334,6 +335,27 @@ test('the usage limit pauses a session and nothing pushes it on', async (t) => {
   assert.equal((await said(hub, a.chat)).length, 2);
   assert.equal(impl(tasks, id).open.length, 2);
   assert.equal((await said(hub, b.chat)).length, 1);
+});
+
+test('with Claude’s usage gone Codex takes the step over; with both gone you are asked about OpenCode', async (t) => {
+  const { tasks, workspace, hub } = setup(t, { agents: ['claude', 'codex', 'opencode'] });
+  const { id } = await planned(tasks, ['a']);
+  await tasks.start(id, 'implement');
+  const one = async (provider) => until(() => { const [r] = records(impl(tasks, id)); return r?.chat?.startsWith(`${provider}:`) && { ...r }; });
+  const records = (s) => s.open || [s];
+  const exhaust = async (r) => { await until(() => turns.get(r.chat)); limits.get(r.chat)(); await endTurn(r.chat); };
+  const first = await one('claude');
+  await exhaust(first);
+  const second = await one('codex');
+  assert.match((await said(hub, second.chat))[0], /continued from claude/);
+  await until(() => !sessionOf(workspace, first.session)?.resume);
+  await exhaust(second);
+  await until(() => records(impl(tasks, id))[0].state === 'asking');
+  await tasks.answer(id, 'implement', ['Use OpenCode']);
+  const third = await one('opencode');
+  assert.equal(records(impl(tasks, id))[0].state, 'running');
+  assert.ok(!sessionOf(workspace, second.session)?.resume);
+  assert.notEqual(third.session, second.session);
 });
 
 test('waiting for a ticket whose own run is going: the step waits; once that run is not going, it ends and says so', async (t) => {

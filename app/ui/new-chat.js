@@ -50,7 +50,7 @@ function NewChat({ shared, where, projects, loaded, hostRoot, ready, nav, onWher
     going.current = true; setStarting(true); setError('');
     let session;
     try {
-      ({ session } = await agentApi('sessions', { provider, cwd, project: chosen.id === 'files' ? '' : chosen.id, ...settings, ...(worktree && git.info?.repo ? { worktree: true, worktreeName: text.slice(0, 40) } : {}) }));
+      ({ session } = await agentApi('sessions', { provider, cwd, project: folders.some((p) => p.id === chosen.id) ? chosen.id : '', ...settings, ...(worktree && git.info?.repo ? { worktree: true, worktreeName: text.slice(0, 40) } : {}) }));
       await agentApi(`sessions/${session.id}/send`, { text, files });
     } catch (e) {
       if (session) await agentApi(`sessions/${session.id}/close`, {}).catch(() => {}); // nothing was said in it

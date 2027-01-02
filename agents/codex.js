@@ -1,5 +1,6 @@
 // Codex's TypeScript SDK inside each workspace, with the workspace's own Codex sign-in.
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
@@ -16,12 +17,12 @@ export function codexItem(i) {
   if (i.type === 'reasoning') { const text = (i.summary || []).join('\n\n'); return text.trim() ? { id: i.id, kind: 'thinking', text: clip(text) } : null; }
   if (i.type === 'contextCompaction') return { id: i.id, kind: 'note', text: 'Conversation compacted' };
   const tool = (name, summary, files = [], output = '', failed = false, diff = '') => ({ id: i.id, kind: 'tool', name, summary: clip(summary, 300), files, status: failed ? 'error' : STATUS[i.status] || 'ok', output: clip(output), ...(diff ? { diff: clip(diff, 8000) } : {}) });
-  if (i.type === 'commandExecution') return tool('Run', i.command, [], i.aggregatedOutput || '', (i.status === 'failed' || (i.exitCode !== undefined && i.exitCode !== 0)));
-  if (i.type === 'fileChange') return tool('Edit files', i.changes.map((c) => c.path).join(', '), i.changes.map((c) => c.path), '', false, i.changes.map((c) => c.diff).join('\n'));
+  if (i.type === 'commandExecution') return tool('Run', i.command, [], i.aggregatedOutput || '', !!i.exitCode);
+  if (i.type === 'fileChange') return tool('Edit files', i.changes.map((c) => c.path).join(', '), i.changes.map((c) => c.path), '', false, i.changes.map((c) => c.diff).filter(Boolean).join('\n'));
   if (i.type === 'mcpToolCall') {
     // the result is MCP content blocks; a call the service refused (isError) is a failed step, so the page draws no element for it
     const text = i.error?.message || (i.result?.content || []).map((c) => c?.text || '').join('\n');
-    return { ...tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], text, i.status === 'failed' || !!i.error || i.result?.isError === true), ...(i.server === 'homebot' && UI_NAMES.has(i.tool) ? { ui: { tool: i.tool, data: i.arguments ?? {} } } : i.server === 'homebot' ? appUi(i.tool, i.arguments) : {}) };
+    return { ...tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], text, !!i.error || i.result?.isError === true), ...(i.server === 'homebot' && UI_NAMES.has(i.tool) ? { ui: { tool: i.tool, data: i.arguments ?? {} } } : i.server === 'homebot' ? appUi(i.tool, i.arguments) : {}) };
   }
   if (i.type === 'webSearch') return tool('Web search', i.query || '');
   return null;
@@ -49,7 +50,7 @@ export function lines(child, each, most = LINE) {
 // The app-server provides Codex catalog, history, usage and MCP status. SDK workers run chat turns
 // in the same host or workspace. `launch()` starts this metadata process on first use and restarts it if it dies.
 export function rpc(launch = () => spawn('codex', ['app-server'], { stdio: ['pipe', 'pipe', 'inherit'] })) {
-  let child = null, ready = null, id = 0, closed = false;
+  let child = null, ready = null, id = 0, closed = false, exited = () => {};
   const waiting = new Map(), threads = new Map(); // threadId -> { event, request }
   const parents = new Map(); // a subagent's thread -> the one that started it
   const write = (o) => child?.stdin.write(`${JSON.stringify(o)}\n`);
@@ -66,7 +67,7 @@ export function rpc(launch = () => spawn('codex', ['app-server'], { stdio: ['pip
       threads.clear();
     };
     child.on('error', (e) => gone(e.message));
-    child.on('exit', () => gone('Codex stopped.'));
+    child.on('exit', () => { gone('Codex stopped.'); exited(); });
     const take = async (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
       if (!m || typeof m !== 'object') return;
@@ -97,7 +98,16 @@ export function rpc(launch = () => spawn('codex', ['app-server'], { stdio: ['pip
     start() { return (ready ||= start().catch((e) => { ready = null; throw e; })); },
     async call(method, params) { await this.start(); return raw(method, params); },
     threads,
-    close() { closed = true; child?.kill('SIGTERM'); },
+    // a second process, closed after one job: a thread an app-server has opened stays its own, and the SDK could not go on with it
+    aside: () => rpc(launch),
+    // resolves once the process is gone, and what it held is free
+    close() {
+      closed = true;
+      if (!child) return Promise.resolve();
+      const gone = new Promise((ok) => { exited = ok; setTimeout(ok, 5000).unref(); });
+      child.kill('SIGTERM');
+      return gone;
+    },
   };
 }
 
@@ -110,11 +120,14 @@ export function codexLimits(answer) {
 // Homebot's tool server for Codex; a tool waiting for the person may take long, and Codex would cut it at 60 s
 export const homebotServer = (terminal) => ({ command: process.execPath, args: [terminal.script], env: terminalEnv(terminal), default_tools_approval_mode: 'approve', tool_timeout_sec: 86400 });
 
-// Codex parses each CLI override as TOML. Set individual keys to build the env table.
-export const codexEnvOverrides = (terminal) => Object.entries(terminalEnv(terminal))
-  .map(([key, value]) => `mcp_servers.homebot.env.${key}=${JSON.stringify(value)}`);
+// the same as settings of the SDK, each a line of TOML; its environment goes apart (codex-sdk-runner.js)
+export const homebotConfig = (terminal, { command, args } = homebotServer(terminal)) => Object.entries({ command, args, env_vars: Object.keys(terminalEnv(terminal)), default_tools_approval_mode: 'approve', tool_timeout_sec: 86400 })
+  .map(([key, value]) => `mcp_servers.homebot.${key}=${JSON.stringify(value)}`);
+export const sdkRules = (...rules) => { const text = rules.filter(Boolean).join('\n\n'); return text ? [`developer_instructions=${JSON.stringify(text)}`] : []; };
 
 export function codexProvider(server = rpc()) {
+  const sent = new Map(); // by thread, the messages sent from here: the SDK does not say which id Codex keeps them under
+  const apart = async (job) => { const own = server.aside(); try { return await job(own); } finally { await own.close(); } };
   return {
     fingerprint: (cwd) => fingerprint(os.homedir(), 'codex', cwd),
     async list() {
@@ -157,64 +170,94 @@ export function codexProvider(server = rpc()) {
       let lastTurnId;
       if (before) {
         const { thread } = await server.call('thread/read', { threadId: id, includeTurns: true });
-        const at = thread.turns.findIndex((t) => t.items.some((i) => i.id === before));
+        let at = thread.turns.findIndex((t) => t.items.some((i) => i.id === before));
+        const mine = sent.get(id) || [], nth = mine.findIndex((m) => m.id === before);
+        if (at < 0 && nth >= 0) { // counted from the end, and only if it says the same
+          const asked = thread.turns.filter((t) => t.items.some((i) => i.type === 'userMessage')), turn = asked.at(nth - mine.length);
+          if (turn?.items.some((i) => i.type === 'userMessage' && codexItem(i).text === mine[nth].text)) at = thread.turns.indexOf(turn);
+        }
         if (at < 0) throw Object.assign(new Error('That message is no longer in the conversation.'), { status: 404 });
         if (at === 0) return '';
         lastTurnId = thread.turns[at - 1].id;
       }
-      return (await server.call('thread/fork', { threadId: id, excludeTurns: true, ...(lastTurnId ? { lastTurnId } : {}) })).thread.id;
+      return apart(async (own) => (await own.call('thread/fork', { threadId: id, excludeTurns: true, ...(lastTurnId ? { lastTurnId } : {}) })).thread.id);
     },
     // setup: a board step's extra settings; Codex takes only its extra instructions (tasks.js checkSetup keeps no more for it)
     async open({ id, cwd, mode, model, effort, setup, terminal, emit }) {
       const worker = server.sdkWorker ? await server.sdkWorker() : spawn(process.execPath,
         [fileURLToPath(new URL('./codex-sdk-runner.js', import.meta.url))], { stdio: ['pipe', 'pipe', 'inherit'] });
-      let threadId = id || '', closed = false, readyOk, readyFail;
+      let threadId = id || '', closed = false, context = null, trouble = '', compacting = null, readyOk, readyFail;
+      const unsaid = []; // messages sent before Codex named the thread
       const ready = new Promise((resolve, reject) => { readyOk = resolve; readyFail = reject; });
       const put = (value) => worker.stdin.write(`${JSON.stringify(value)}\n`);
-      const fail = (message) => emit({ type: 'item', item: { id: `n:${Date.now()}`, kind: 'note', text: message || 'Codex could not finish.' } });
+      const note = (text) => emit({ type: 'item', item: { id: `n:${crypto.randomUUID()}`, kind: 'note', text } });
+      const fail = (message) => { trouble = message || 'Codex could not finish.'; note(trouble); };
+      const keep = (message) => { if (!threadId) unsaid.push(message); else sent.set(threadId, [...(sent.get(threadId) || []), message]); };
+      const ended = (why) => { if (!closed) { closed = true; readyFail(new Error(why)); emit({ type: 'closed', error: why }); } };
       const event = (message) => {
-        if (message.type === 'ready') { readyOk(); return; }
-        if (message.type === 'startError') { readyFail(new Error(message.message)); return; }
-        if (message.type === 'id') { threadId = message.id; emit({ type: 'id', id: threadId }); return; }
-        if (message.type === 'delta') { emit({ type: 'delta', id: message.id, text: message.text }); return; }
-        if (message.type === 'item') { const item = codexItem(message.item); if (item) emit({ type: 'item', item }); return; }
-        if (message.type === 'usage') { emit({ type: 'usage', rows: message.rows }); return; }
-        if (message.type === 'limit') { emit({ type: 'limit', resets: message.resets }); return; }
-        if (message.type === 'failure') { fail(message.message); return; }
-        if (message.type === 'stopped') { emit({ type: 'item', item: { id: `n:${Date.now()}`, kind: 'note', text: 'Stopped' } }); return; }
-        if (message.type === 'idle') emit({ type: 'state', state: 'idle' });
+        if (message.type === 'ready') readyOk();
+        else if (message.type === 'startError') readyFail(new Error(message.message));
+        else if (message.type === 'id') { threadId = message.id; unsaid.splice(0).forEach(keep); emit({ type: 'id', id: threadId }); }
+        else if (message.type === 'item') { const item = codexItem(message.item); if (item) emit({ type: 'item', item }); }
+        else if (message.type === 'usage') emit({ type: 'usage', rows: message.rows });
+        else if (message.type === 'context') context = message;
+        else if (message.type === 'limit') emit({ type: 'limit', resets: message.resets });
+        else if (message.type === 'failure') fail(message.message);
+        else if (message.type === 'stopped') note('Stopped');
+        else if (message.type === 'idle' && threadId) emit({ type: 'state', state: 'idle' });
+        else if (message.type === 'idle') { ended(trouble || 'Codex did not start.'); worker.stdin.end(); } // no thread came of the first message
       };
       lines(worker, (line) => { try { event(JSON.parse(line)); } catch (error) { console.error(`codex-sdk: ${error.message}`); } });
-      worker.once('error', (error) => { readyFail(error); fail(error.message); });
-      worker.once('exit', () => { if (!closed) { readyFail(new Error('Codex SDK stopped.')); emit({ type: 'closed', error: 'Codex SDK stopped.' }); } });
-      const configOverrides = await (server.sdkConfig ? server.sdkConfig({ cwd, terminal, setup }) : Promise.resolve([
-        ...(server.rules || setup?.system ? [`developer_instructions=${JSON.stringify([server.rules, setup?.system].filter(Boolean).join('\n\n'))}`] : []),
-        ...(terminal ? [`mcp_servers.homebot.command=${JSON.stringify('node')}`, `mcp_servers.homebot.args=${JSON.stringify([terminal.script])}`,
-          ...codexEnvOverrides(terminal), 'mcp_servers.homebot.default_tools_approval_mode="approve"', 'mcp_servers.homebot.tool_timeout_sec=86400'] : []),
-      ]));
-      put({ type: 'start', id, cwd, mode, model, effort, sandbox: server.sandbox !== false, configOverrides });
-      await ready;
+      worker.stdin.on('error', () => {}); // its end is told by `exit`
+      worker.once('error', (error) => ended(error.message));
+      worker.once('exit', () => ended('Codex stopped.'));
+      const env = terminal ? terminalEnv(terminal) : {};
+      const configOverrides = server.sdkConfig ? await server.sdkConfig({ terminal, setup, env }) : [...sdkRules(server.rules, setup?.system), ...(terminal ? homebotConfig(terminal) : [])];
+      put({ type: 'start', id, cwd, mode, model, effort, sandbox: server.sandbox !== false, configOverrides, env });
+      const stopWorker = () => { worker.stdin.end(); const late = setTimeout(() => worker.kill('SIGTERM'), 5000); late.unref(); worker.once('exit', () => clearTimeout(late)); };
+      try { await ready; } catch (error) { closed = true; stopWorker(); throw error; }
       if (id) emit({ type: 'id', id });
+      const compact = () => {
+        if (!threadId) return Promise.reject(new Error('There is nothing to compact yet.'));
+        emit({ type: 'state', state: 'working' });
+        return apart(async (own) => {
+          compacting = own;
+          await own.call('thread/resume', { threadId, excludeTurns: true });
+          await new Promise((ok, no) => {
+            own.threads.set(threadId, {
+              closed: (why) => no(new Error(why)), request: async () => null,
+              event(method, p) {
+                if (method === 'item/completed') { const item = codexItem(p.item); if (item) emit({ type: 'item', item }); }
+                if (method === 'turn/completed') { if (p.turn.status === 'failed') no(new Error(p.turn.error?.message || 'Codex could not finish.')); else ok(); }
+              },
+            });
+            own.call('thread/compact/start', { threadId }).catch(no);
+          });
+        }).finally(() => { compacting = null; emit({ type: 'state', state: 'idle' }); });
+      };
       return {
         send(text, files) {
+          const message = { id: `u:${crypto.randomUUID()}`, text };
+          emit({ type: 'item', item: { ...message, kind: 'user' } }); // the SDK does not echo it
+          if (text.trim() === '/compact') return void compact().catch((error) => fail(error.message));
+          keep(message); trouble = '';
           emit({ type: 'state', state: 'working' });
-          if (text.trim() === '/compact') return void server.call('thread/compact/start', { threadId }).catch((error) => { fail(error.message); emit({ type: 'state', state: 'idle' }); });
           put({ type: 'send', text, files: imageFiles(files) });
         },
         async control(action) {
-          if (action === 'context') return null;
-          if (action === 'mcp') return (await server.call('mcpServerStatus/list', { threadId, detail: 'toolsAndAuthOnly' })).data
+          if (action === 'context') return context?.max ? { used: context.used, max: context.max, percent: Math.round((context.used / context.max) * 100), parts: [] } : null;
+          if (action === 'mcp') return (await server.call('mcpServerStatus/list', { detail: 'toolsAndAuthOnly' })).data
             .map((s) => ({ name: s.name, status: s.runtimeStatus || s.authStatus, tools: Object.keys(s.tools || {}).length, error: s.toolsError || '', canControl: false }));
-          if (action === 'compact') { await server.call('thread/compact/start', { threadId }); return null; }
+          if (action === 'compact') { await compact(); return null; }
           if (action === 'reload') { await server.call('skills/list', { cwds: [cwd], forceReload: true }); return null; }
           throw Object.assign(new Error('That is not supported by Codex.'), { status: 400 });
         },
-        stop() { put({ type: 'stop' }); return Promise.resolve(); },
+        stop() { if (compacting) void compacting.close(); else put({ type: 'stop' }); return Promise.resolve(); },
         close() {
           if (closed) return;
           closed = true;
-          put({ type: 'close' });
-          worker.kill?.('SIGTERM');
+          void compacting?.close();
+          stopWorker();
         },
       };
     },
