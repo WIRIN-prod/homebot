@@ -95,6 +95,7 @@ async function run(size, page) {
     const pane = page.getByRole('region', { name: 'Memory' });
     await pane.waitFor();
     const memory = new URL(page.url()).search;
+    await page.getByRole('dialog').waitFor({ state: 'detached' }); // the search box is still fading out
     await page.keyboard.press('Control+k');
     await page.getByRole('option', { name: 'Toggle theme' }).waitFor();
     await page.getByRole('option', { name: 'Home' }).click();

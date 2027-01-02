@@ -461,6 +461,7 @@ try {
     assert.ok(await wide());
     await phone.screenshot({ path: `${SHOTS}/home-phone.png` });
     await phone.goto(`${BASE}/?new=1`);
+    await options(phone.locator('.phone-stack'));
     await phone.locator('.phone-stack .new-chat .git-bar').waitFor();
     assert.ok(await wide());
     await phone.screenshot({ path: `${SHOTS}/new-chat-phone.png` });

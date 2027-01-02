@@ -64,6 +64,7 @@ await check('Ctrl+K finds a ticket by number or title and opens it, by keyboard 
   await page.getByRole('option', { name: /Send a reset email/ }).waitFor();
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'Send a reset email' }).waitFor();
+  await page.getByRole('dialog').waitFor({ state: 'detached' }); // the search box is still fading out
   await page.keyboard.press('Control+k');
   await page.getByRole('dialog').getByRole('combobox').fill('New ticket');
   await page.getByRole('option', { name: 'New ticket', selected: true }).waitFor();
