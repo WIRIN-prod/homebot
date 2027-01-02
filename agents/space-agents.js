@@ -97,32 +97,24 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
       own.push(...(s.url ? [...set(`${at}.url`, s.url), ...Object.entries(s.headers).flatMap(([k, v]) => set(`${at}.http_headers.${k}`, v))]
         : [...set(`${at}.command`, s.command), ...set(`${at}.args`, s.args), ...Object.entries(s.env).flatMap(([k, v]) => set(`${at}.env.${k}`, v))]));
     }
-    let pipe = null;
-    const getPipe = async () => (pipe ||= await space.pipe(backFor(space, use, token, { agent: 'codex', owner })));
-    const server = rpc(async () => {
-      await getPipe();
-      const child = pipe.spawn({ cmd: 'codex', args: ['app-server', ...own], env: key ? { HOMEBOT_MODEL_KEY: key } : {} });
+    // a connection carries one process: the app-server and every chat's SDK have their own
+    const run = async (what) => {
+      const pipe = await space.pipe(backFor(space, use, token, { agent: 'codex', owner }));
+      const child = pipe.spawn({ ...what, env: key ? { HOMEBOT_MODEL_KEY: key } : {} });
       child.stderr.resume();
-      await child.started;
-      return child;
-    });
-    server.sdkWorker = async () => {
-      await getPipe();
-      const child = pipe.spawn({ cmd: 'node', args: [`${CODE}/codex-sdk-runner.js`], env: key ? { HOMEBOT_MODEL_KEY: key } : {} });
-      child.stderr.resume();
-      await child.started;
-      return child;
+      try { await child.started; } catch (e) { pipe.close(); throw e; }
+      return Object.assign(child, { url: pipe.url });
     };
-    server.sdkConfig = async ({ terminal, setup, env }) => {
-      await getPipe();
-      if (terminal) env.HOMEBOT_AGENTS = pipe.url;
-      return [...own.filter((_, i) => i % 2 === 1).map((entry) => entry.replaceAll('{back}', pipe.url)), ...sdkRules(given.rules, setup?.system),
+    const server = rpc(() => run({ cmd: 'codex', args: ['app-server', ...own] }));
+    server.sdkWorker = () => run({ cmd: 'codex-sdk' });
+    server.sdkConfig = ({ worker, terminal, setup, env }) => {
+      if (terminal) env.HOMEBOT_AGENTS = worker.url;
+      return [...own.filter((_, i) => i % 2 === 1).map((entry) => entry.replaceAll('{back}', worker.url)), ...sdkRules(given.rules, setup?.system),
         ...(terminal ? homebotConfig(terminal, { command: 'node', args: [`${CODE}/terminal-mcp.js`] }) : [])];
     };
     server.sandbox = sandbox;
     server.rules = given.rules;
-    const close = () => { server.close(); pipe?.close(); };
-    return { provider: codexProvider(server), close, note: sandbox ? '' : ' · Codex’s own sandbox is off here; the workspace’s walls are what protect you' };
+    return { provider: codexProvider(server), close: () => server.close(), note: sandbox ? '' : ' · Codex’s own sandbox is off here; the workspace’s walls are what protect you' };
   }
 
   function opencodeAt(space, use, shared, given = { rules: '', mcp: {} }, owner = null) {

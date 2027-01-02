@@ -157,6 +157,13 @@ try {
     assert.match(second.text, /second-turn/);
     console.log(`${provider}: resume: OK`);
 
+    command = 'echo beside-the-first';
+    await hub.catalog(provider, '/home/homebot', { by: 'ana' });
+    const beside = await chat(provider, '', 'another');
+    assert.match(beside.text, /beside-the-first/);
+    hub.release(beside.key);
+    console.log(`${provider}: a second chat beside the first: OK`);
+
     // closing the chat ends its processes
     command = 'sleep 321';
     await hub.send(first.key, 'wait', 'auto');

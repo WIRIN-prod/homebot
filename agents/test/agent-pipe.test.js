@@ -74,7 +74,7 @@ test('a server in a workspace is asked like any other', async (t) => {
 test('a pipe needs the workspace’s key, and runs only the agents, only in the workspace', async (t) => {
   const { open, root } = await workspace(t);
   await assert.rejects(open(undefined, 'z'.repeat(64)), /key/);
-  for (const what of [{ cmd: 'bash', cwd: root }, { cmd: 'claude', cwd: '/etc' }, { cmd: 'claude', cwd: root, write: [{ file: '../x', text: '' }] }]) {
+  for (const what of [{ cmd: 'bash', cwd: root }, { cmd: 'node', cwd: root }, { cmd: 'claude', cwd: '/etc' }, { cmd: 'claude', cwd: root, write: [{ file: '../x', text: '' }] }]) {
     const pipe = await open();
     await assert.rejects(pipe.spawn(what).started, /did not start/);
     pipe.close();

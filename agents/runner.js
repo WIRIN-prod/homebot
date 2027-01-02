@@ -132,7 +132,8 @@ async function shell(jobs, { job, command, cwd, ms }, out, gone) {
 
 // ---- an agent's process: one for each connection, which also carries what it asks Homebot, and what Homebot asks it ----
 
-const PROGRAMS = new Set(['claude', 'codex', 'opencode']);
+const PROGRAMS = new Set(['claude', 'codex', 'opencode', 'codex-sdk']);
+const CODEX_SDK = fileURLToPath(new URL('./codex-sdk-runner.js', import.meta.url)); // named apart: `node` itself could run anything
 export const CHUNK = 256_000; // bytes of a stream in one line
 export const chunks = (data, each) => { for (let at = 0; at < data.length; at += CHUNK) each(data.subarray(at, at + CHUNK).toString('base64')); };
 const freePort = () => new Promise((ok, no) => { const s = net.createServer().once('error', no).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
@@ -179,7 +180,8 @@ async function session({ send, end, under, root, programs }) {
       fs.writeFileSync(at, set(text), { mode: 0o600 });
     }
     if (closed) return;
-    child = spawn(programs[cmd] || cmd, args.map((a) => (a === '{port}' ? String(port) : set(a))), { cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
+    const own = cmd === 'codex-sdk';
+    child = spawn(own ? process.execPath : programs[cmd] || cmd, own ? [CODEX_SDK] : args.map((a) => (a === '{port}' ? String(port) : set(a))), { cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, ...Object.fromEntries(Object.entries(env).map(([k, v]) => [k, set(v)])) } });
     child.stdin.on('error', () => {});
     child.stdout.on('data', (d) => chunks(d, (data) => send({ out: data })));

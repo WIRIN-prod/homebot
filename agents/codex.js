@@ -212,7 +212,7 @@ export function codexProvider(server = rpc()) {
       worker.once('error', (error) => ended(error.message));
       worker.once('exit', () => ended('Codex stopped.'));
       const env = terminal ? terminalEnv(terminal) : {};
-      const configOverrides = server.sdkConfig ? await server.sdkConfig({ terminal, setup, env }) : [...sdkRules(server.rules, setup?.system), ...(terminal ? homebotConfig(terminal) : [])];
+      const configOverrides = server.sdkConfig ? server.sdkConfig({ worker, terminal, setup, env }) : [...sdkRules(server.rules, setup?.system), ...(terminal ? homebotConfig(terminal) : [])];
       put({ type: 'start', id, cwd, mode, model, effort, sandbox: server.sandbox !== false, configOverrides, env });
       const stopWorker = () => { worker.stdin.end(); const late = setTimeout(() => worker.kill('SIGTERM'), 5000); late.unref(); worker.once('exit', () => clearTimeout(late)); };
       try { await ready; } catch (error) { closed = true; stopWorker(); throw error; }
