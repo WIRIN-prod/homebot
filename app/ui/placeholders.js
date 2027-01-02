@@ -1,6 +1,6 @@
 // What stands where a page will be until its code and data are here: its shape, under a header as tall as the real one,
 // so nothing jumps when the page arrives. A header here copies its page's own classes: change the two together.
-import { Plus, Rocket, Workflow } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const Loading = ({ className = '', children }) => <div className={`placeholder flex size-full min-h-0 flex-1 flex-col ${className}`} role="status" aria-label="Loading">{children}</div>;
@@ -19,9 +19,7 @@ export const Rows = () => <Loading><RowList/></Loading>;
 
 export const BoardPage = () => <Loading>
   <Header className="min-h-13 gap-2 px-4 py-1.5 max-md:gap-1 max-md:px-2.5 max-md:py-1"><Skeleton className="h-6 w-16"/><span className="flex-1"/>
-    {/* a desktop has these three in the list beside the board */}
-    <div className="order-1 flex basis-full gap-2 md:hidden"><Named icon={Workflow} className="h-11">Workflows</Named><Named icon={Rocket} className="h-11">Pipelines</Named><Skeleton className="h-11 w-11"/></div><Named icon={Plus} className="max-md:h-11">New ticket</Named>
-    <Skeleton className="h-8 w-36 max-md:order-last max-md:h-11 max-md:basis-full"/></Header>
+    <Skeleton className="h-8 w-36 max-md:hidden"/><Named icon={Plus} className="max-md:h-11">New ticket</Named><Skeleton className="size-11 md:hidden"/></Header>
   <div className="min-h-0 flex-1 overflow-hidden p-3"><Columns/></div>
 </Loading>;
 
