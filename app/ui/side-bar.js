@@ -25,11 +25,11 @@ function Drawer({ signal }) {
 }
 
 function RailButton({ label, short = label, icon: Icon, active, count, className, onClick }) {
-  return <Button variant="ghost" onClick={onClick} aria-label={label} aria-current={active ? 'page' : undefined} title={label}
+  return <Button variant="ghost" onClick={onClick} aria-label={count > 0 ? `${label}, ${count} waiting` : label} aria-current={active ? 'page' : undefined} title={label}
     className={cn('relative h-12 w-full flex-col gap-0.5 rounded-none text-muted-foreground before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-[image:var(--accent-gradient)] before:opacity-0 before:transition-opacity focus-visible:bg-sidebar-accent focus-visible:ring-0 max-md:h-14 max-md:flex-1 max-md:before:inset-x-3 max-md:before:inset-y-auto max-md:before:top-0 max-md:before:h-0.5 max-md:before:w-auto', active && 'text-accent-foreground before:opacity-100', className)}>
     <Icon className="size-5"/>
     <span className="rail-label" aria-hidden="true">{label}</span>
-    {count > 0 && <span className="count-pill absolute top-1.5 left-1/2 ml-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-xs font-bold text-background">{count}</span>}
+    {count > 0 && <span className="count-pill absolute top-1.5 left-1/2 ml-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-xs font-bold text-background" aria-hidden="true">{count}</span>}
   </Button>;
 }
 
@@ -52,10 +52,10 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
       <div className="flex min-h-0 flex-1 max-md:flex-col-reverse">
         <nav className="flex w-12 shrink-0 flex-col bg-rail max-md:w-full max-md:flex-row" aria-label="Sections">
           <div className="brand"><PanelsTopLeft aria-hidden/>Homebot</div>
-          {spaces?.length > 0 && canSeeWorkspaces && <button className="rail-workspace" title="Workspace settings" aria-label="Workspace settings" onClick={() => onScreen('workspaces')}>
+          {spaces?.length > 0 && canSeeWorkspaces && <button className="rail-workspace" title="Workspace settings" onClick={() => onScreen('workspaces')}>
             <span className="truncate">{workspace}</span><span className="text-xs text-muted-foreground">Workspace</span>
           </button>}
-          <Button aria-label="Search" className="rail-search" size="sm" variant="outline" onClick={onSearch}><Search/>Search <kbd>Ctrl K</kbd></Button>
+          <Button className="rail-search" size="sm" variant="outline" onClick={onSearch}><Search/>Search <kbd aria-hidden="true">Ctrl K</kbd></Button>
           <RailButton label="Home" icon={House} active={section === 'home'} onClick={go.home}/>
           {rail('chats', { count: waiting })}
 

@@ -1,6 +1,6 @@
 import * as React from "react"
 
-const MOBILE_BREAKPOINT = 768
+const MOBILE_BREAKPOINT = 1000 // as NARROW in app/ui/shell.js and --breakpoint-md
 
 export function useIsMobile() {
   const [isMobile, setIsMobile] = React.useState(undefined)

@@ -2,8 +2,10 @@
 
 // The Chats list and its past chats, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
 import { said } from '@/lib/said';
+import { alike } from '@/lib/title';
+import { DAY } from '@/lib/seen';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, MessageCircle, Pin, PinOff, Folder, FolderGit2, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
+import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CalendarClock, CheckCheck, ChevronRight, Code2, Eye, EyeOff, MessageCircle, Pin, PinOff, Folder, FolderGit2, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
 import { cn } from 'cn';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -21,7 +23,7 @@ import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, Side
 import { same } from '../../lib/same';
 import SessionRow, { WaitingRow } from './session-row';
 import { Problem, ProjectSelect, useLast } from './forms';
-import { agentApi, ago, isClutter, newProject, projectFor, PROVIDERS, relOf, shownProjects } from '../../lib/chat';
+import { agentApi, ago, isClutter, newProject, projectFor, PROVIDERS, relOf, shownProjects, risky } from '../../lib/chat';
 import { hostPath } from '../../lib/terminal/api';
 import { SessionList, terminalState } from './sessions';
 import { wantsHiddenUpdates } from './agents';
@@ -59,7 +61,8 @@ function wants(ask, who) {
   return tool ? `${who} wants to use ${tool}` : `${who} asks: ${ask.title}`;
 }
 
-export function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
+// projects: to name the one it would happen in
+export function Waiting({ session: s, projects = [], onOpen, onEdit, onAnswer }) {
   const [sent, setSent] = useState('');
   const { ask } = s;
   const answerable = ask?.kind === 'permission' && !ask.long;
@@ -70,7 +73,8 @@ export function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
   return <WaitingRow className="chat-row" name={s.name} title={s.cwd} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} onOpen={() => onOpen(s.id)}
     onRename={s.ticket || s.readOnly ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}
     says={<><span className="sr-only">needs you: </span>{wants(ask, PROVIDERS[s.provider])}</>}
-    command={ask?.kind === 'question' ? s.line : ask?.detail}
+    place={projects.find((p) => p.id === s.project)?.label || folderName(s.cwd)}
+    command={ask?.kind === 'question' ? s.line : ask?.detail} review={risky(ask?.detail)}
     allow={answerable && <Button size="xs" disabled={sent === ask.id} onClick={() => answer('allow')}>{ask.yes || 'Allow'}</Button>}>
     {answerable && <Button size="xs" variant="ghost" disabled={sent === ask.id} onClick={() => answer('deny')}>{ask.no || 'Deny'}</Button>}
   </WaitingRow>;
@@ -83,10 +87,13 @@ export function ChatRows({ sessions, active, now, unread, onOpen, onEdit, onFlag
     <DropdownMenuItem onClick={() => onFlag(s, { settled: !s.settled, snooze: 0 }, s.settled ? 'Brought back' : 'Settled')}><CheckCheck/>{s.settled ? 'Bring back' : 'Settle'}</DropdownMenuItem>
     <DropdownMenuItem onClick={() => onFlag(s, { snooze: s.snooze > now ? 0 : now + 3_600_000 }, s.snooze > now ? 'Woken' : 'Snoozed for an hour')}><AlarmClock/>{s.snooze > now ? 'Wake now' : 'Snooze 1 hour'}</DropdownMenuItem>
   </>;
-  return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} title={s.cwd} active={active === s.id} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} pinned={s.pinned} extra={flags(s)}
-    bold={unread} state={s.state === 'working' ? 'running' : s.state === 'done' || unread !== undefined ? 'finished' : ''} says={`${PROVIDERS[s.provider]} ${s.state === 'working' ? 'working' : s.state === 'done' || unread !== undefined ? 'done' : 'idle'}:`} time={ago(s.updated, now)}
+  const twins = alike(sessions.map((s) => s.name));
+  const finished = (s) => s.state === 'done' || unread !== undefined;
+  return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} long={twins.has(s.name)} warn={finished(s) && s.failed > 0} title={s.cwd} active={active === s.id} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]} pinned={s.pinned} extra={flags(s)}
+    bold={unread} state={s.state === 'working' ? 'running' : finished(s) ? 'finished' : ''} says={`${PROVIDERS[s.provider]} ${s.state === 'working' ? 'working' : finished(s) ? 'done' : 'idle'}:`} time={ago(s.updated, now)}
     onOpen={() => onOpen(s.id)} onRename={s.ticket || s.readOnly ? undefined : () => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}>
-    {s.line || (s.state === 'working' ? 'Working' : PROVIDERS[s.provider])}
+    {finished(s) && s.failed > 0 && <span className="text-warning">Finished · {s.failed} {s.failed === 1 ? 'step' : 'steps'} failed · </span>}
+    {s.resume ? `Paused until ${new Date(s.resume.at).toLocaleString(undefined, { ...(s.resume.at - now > DAY / 2 ? { weekday: 'short' } : {}), hour: 'numeric', minute: '2-digit' })}` : s.line || (s.state === 'working' ? 'Working' : PROVIDERS[s.provider])}
   </SessionRow>);
 }
 
@@ -111,17 +118,18 @@ export function useChats(openChats) {
 }
 
 // favourite, move, hide: what you do to a project from its list
-export function ProjectMenu({ project, onArrange, onEdit, onMemory }) {
+export function ProjectMenu({ project, onArrange, onEdit, onMemory, onLater }) {
   const [trees, setTrees] = useState(false);
   const noFiles = useWhy('files');
   return <><DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs"/>} aria-label={`Options for ${project.label}`}><MoreHorizontal/></DropdownMenuTrigger>
-    <DropdownMenuContent className="w-44">
+    <DropdownMenuContent className="w-52">
       <DropdownMenuGroup>
         <DropdownMenuItem onClick={() => onArrange(project.id, 'fav')}><Star/>{project.fav ? 'Remove favourite' : 'Favourite'}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => onArrange(project.id, 'up')}><ArrowUp/>Move up</DropdownMenuItem>
         <DropdownMenuItem onClick={() => onArrange(project.id, 'down')}><ArrowDown/>Move down</DropdownMenuItem>
         <DropdownMenuItem onClick={() => onArrange(project.id, 'hide')}>{project.hidden ? <Eye/> : <EyeOff/>}{project.hidden ? 'Show again' : 'Hide'}</DropdownMenuItem>
+        {onLater && <DropdownMenuItem onClick={onLater}><CalendarClock/>Schedule a message</DropdownMenuItem>}
         {onMemory && project.cwd && <DropdownMenuItem onClick={() => onMemory(project.cwd)}><Brain/>Memory</DropdownMenuItem>}
         {project.cwd && !noFiles && <DropdownMenuItem onClick={() => setTrees(true)}><FolderGit2/>Worktrees</DropdownMenuItem>}
         {onEdit && <DropdownMenuItem onClick={() => onEdit({ project })}><Pencil/>Edit project…</DropdownMenuItem>}
@@ -196,11 +204,11 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
   };
 
   return <>
-    {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
+    <Problem className="mx-2.5 w-auto" onRetry={workspace.refresh}>{error}</Problem>
     {!noTerminal && terminals.error && <Alert role="status" className="mx-2.5 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
     {!loaded && !error && <SidebarMenu><SidebarMenuSkeleton/><SidebarMenuSkeleton/></SidebarMenu>}
     {waiting.chats.length + waiting.shells.length > 0 && <Group label="Waiting for you">
-      {waiting.chats.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
+      {waiting.chats.map((s) => <Waiting key={s.id} session={s} projects={projects} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
       {shells(waiting.shells)}
     </Group>}
     {notify.canAllow && <Button variant="ghost" size="xs" className="mx-2.5 w-fit text-muted-foreground" onClick={notify.allow}><Bell data-icon="inline-start"/>Also notify me outside this tab</Button>}
@@ -218,8 +226,10 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
       {shownProjects(projects, showHidden).map(group)}
       {group({ id: 'none', label: 'No project', cwd: '' })}
       {projects.some((p) => p.hidden) && <SidebarMenuItem><SidebarMenuButton className="show-hidden rounded-none pl-3.5 text-xs text-muted-foreground" aria-pressed={showHidden} onClick={() => setShowHidden(!showHidden)}><EyeOff/><span>{showHidden ? 'Hide hidden projects' : `Show ${projects.filter((p) => p.hidden).length} hidden`}</span></SidebarMenuButton></SidebarMenuItem>}
-      <SidebarMenuItem><SidebarMenuButton className="rounded-none pl-3.5 text-muted-foreground" onClick={() => onEditProject({ cwd: folder })}><FolderPlus/><span>New project</span></SidebarMenuButton></SidebarMenuItem>
     </Group>}
+    <SidebarMenu>
+      <SidebarMenuItem><SidebarMenuButton className="rounded-none pl-3.5 text-muted-foreground" onClick={() => onEditProject({ cwd: folder })}><FolderPlus/><span>New project</span></SidebarMenuButton></SidebarMenuItem>
+    </SidebarMenu>
     {sessions.some(parked) && <Group label={`Settled and snoozed (${sessions.filter(parked).length})`}>
       <SidebarMenuItem><SidebarMenuButton className="show-parked rounded-none pl-3.5 text-xs text-muted-foreground" aria-expanded={showParked} onClick={() => setShowParked(!showParked)}><span>{showParked ? 'Hide them' : 'Show them'}</span></SidebarMenuButton></SidebarMenuItem>
       {showParked && <ChatRows sessions={sessions.filter(parked).sort((a, b) => b.updated - a.updated)} active={activeChat} now={now} onOpen={onOpenChat} onEdit={onEditChat} onFlag={onFlag}/>}
@@ -244,17 +254,19 @@ export function PastSection({ reveal, ...props }) {
   </Collapsible>;
 }
 
-function PastChats({ openChats, projects, active, onOpen, onLoaded }) {
+function PastChats({ openChats, projects, active, find, onOpen, onLoaded }) {
   const [everything, setEverything] = useState(false);
   const [chats, setChats] = useState(null);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => { if (find) setFilter(find.find); }, [find]);
   useEffect(() => {
     const load = () => agentApi('chats').then((d) => { setChats((old) => same(old, d.chats)); setError(d.errors.join('. ')); }, (e) => setError(e.message));
     load();
     const timer = setInterval(() => { if (!document.hidden) load(); }, 15000);
     return () => clearInterval(timer);
-  }, []);
+  }, [attempt]);
   const ready = !!chats;
   useEffect(() => { if (ready) onLoaded(); }, [ready, onLoaded]);
   const want = filter.trim().toLowerCase();
@@ -276,7 +288,7 @@ function PastChats({ openChats, projects, active, onOpen, onLoaded }) {
   return <SidebarGroup className="gap-1 px-0">
     <div className="px-2.5"><Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a past chat or what was said…" aria-label="Find a past chat"/></div>
     {hidden > 0 && <label className="show-clutter flex items-center gap-2 px-3.5 py-1 text-xs text-muted-foreground"><Switch size="sm" checked={everything} onCheckedChange={setEverything}/>Show {hidden} test and cron chats</label>}
-    {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
+    <Problem className="mx-2.5 w-auto" onRetry={() => setAttempt((n) => n + 1)}>{error}</Problem>
     <SidebarMenu>
       {!chats && !error && <><SidebarMenuSkeleton/><SidebarMenuSkeleton/></>}
       {rows.map((c) => { const Icon = AGENT_ICON[c.provider]; return <SidebarMenuItem key={c.id}>
@@ -424,11 +436,16 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
               <SelectContent><SelectGroup>{who.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectGroup></SelectContent>
             </Select>
           </Field>}
-          <Field><FieldLabel htmlFor="project-app">Where the app runs</FieldLabel><Input id="project-app" type="url" value={app} onChange={(e) => setApp(e.target.value)} placeholder="https://" spellCheck={false}/></Field>
-          <Field><FieldLabel htmlFor="project-build">Where builds are saved</FieldLabel><Input id="project-build" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="dist, or the file itself" spellCheck={false}/></Field>
-          <Field><FieldLabel htmlFor="project-test">Test command</FieldLabel><Input id="project-test" value={test} onChange={(e) => setTest(e.target.value)} maxLength={500} placeholder="npm test" spellCheck={false} aria-describedby="project-test-hint"/><FieldDescription id="project-test-hint">Homebot runs it on a ticket’s branch before the pull request.</FieldDescription></Field>
-          <Field><FieldLabel htmlFor="project-copy">Files to copy</FieldLabel><Textarea id="project-copy" value={copy} onChange={(e) => setCopy(e.target.value)} maxLength={4000} rows={3} placeholder={'.env'} spellCheck={false} aria-describedby="project-copy-hint"/><FieldDescription id="project-copy-hint">Copied into each new worktree, one path per line, only files git ignores. They may hold secrets, and every agent working in the new folder can read them.</FieldDescription></Field>
-          <Field><FieldLabel htmlFor="project-setup">Setup command</FieldLabel><Input id="project-setup" value={setup} onChange={(e) => setSetup(e.target.value)} maxLength={500} placeholder="npm ci" spellCheck={false} aria-describedby="project-setup-hint"/><FieldDescription id="project-setup-hint">Runs once in each new worktree, before any work starts there.</FieldDescription></Field>
+          <Collapsible>
+            <CollapsibleTrigger render={<Button type="button" variant="ghost" size="sm" className="-ml-2 [&[data-panel-open]>svg]:rotate-90"/>}><ChevronRight className="transition-transform motion-reduce:transition-none" aria-hidden="true"/>Build and test settings</CollapsibleTrigger>
+            <CollapsibleContent><FieldGroup className="pt-3">
+              <Field><FieldLabel htmlFor="project-app">Where the app runs</FieldLabel><Input id="project-app" type="url" value={app} onChange={(e) => setApp(e.target.value)} placeholder="https://" spellCheck={false}/></Field>
+              <Field><FieldLabel htmlFor="project-build">Where builds are saved</FieldLabel><Input id="project-build" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="dist, or the file itself" spellCheck={false}/></Field>
+              <Field><FieldLabel htmlFor="project-test">Test command</FieldLabel><Input id="project-test" value={test} onChange={(e) => setTest(e.target.value)} maxLength={500} placeholder="npm test" spellCheck={false} aria-describedby="project-test-hint"/><FieldDescription id="project-test-hint">Homebot runs it on a ticket’s branch before the pull request.</FieldDescription></Field>
+              <Field><FieldLabel htmlFor="project-copy">Files to copy</FieldLabel><Textarea id="project-copy" value={copy} onChange={(e) => setCopy(e.target.value)} maxLength={4000} rows={3} placeholder={'.env'} spellCheck={false} aria-describedby="project-copy-hint"/><FieldDescription id="project-copy-hint">Copied into each new worktree, one path per line, only files git ignores. They may hold secrets, and every agent working in the new folder can read them.</FieldDescription></Field>
+              <Field><FieldLabel htmlFor="project-setup">Setup command</FieldLabel><Input id="project-setup" value={setup} onChange={(e) => setSetup(e.target.value)} maxLength={500} placeholder="npm ci" spellCheck={false} aria-describedby="project-setup-hint"/><FieldDescription id="project-setup-hint">Runs once in each new worktree, before any work starts there.</FieldDescription></Field>
+            </FieldGroup></CollapsibleContent>
+          </Collapsible>
           <Problem>{error || why}</Problem>
           {editing && <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => move(-1)} disabled={at <= 0}>Move up</Button>

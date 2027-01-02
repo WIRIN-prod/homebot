@@ -100,7 +100,7 @@ export function SessionDialog({ dialog, hostRoot, projects, onDone }) {
 
   useEffect(() => {
     if (!dialog) return;
-    setName(dialog.type === 'rename' ? dialog.name : ''); setCwd(dialog.cwd || (sleeps ? '~' : hostRoot)); setCmd(''); setProject(dialog.project || ''); setError(''); setBusy(false);
+    setName(dialog.type === 'rename' ? dialog.name : ''); setCwd(dialog.cwd || (sleeps ? '~' : hostRoot)); setCmd(dialog.cmd || ''); setProject(dialog.project || ''); setError(''); setBusy(false);
     if (dialog.type === 'new') tmux('/api/presets').then(setPresets, (e) => setError(e.message));
   }, [dialog, hostRoot, sleeps]);
 
@@ -133,7 +133,7 @@ export function SessionDialog({ dialog, hostRoot, projects, onDone }) {
       <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><Button variant="destructive" onClick={submit} disabled={busy}>Close session</Button></AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
-  const run = [...(presets.some((p) => p.cmd === '') ? [] : [{ value: 'shell', label: 'Shell' }]), ...presets.map((p) => ({ value: p.cmd || 'shell', label: p.label }))];
+  const run = [...(shown?.cmd ? [{ value: shown.cmd, label: shown.cmd }] : []), ...(presets.some((p) => p.cmd === '') ? [] : [{ value: 'shell', label: 'Shell' }]), ...presets.map((p) => ({ value: p.cmd || 'shell', label: p.label }))];
   return <Dialog open={!!dialog} onOpenChange={cancel}>
     <DialogContent>
       <DialogHeader><DialogTitle>{type === 'rename' ? 'Rename session' : 'New session'}</DialogTitle></DialogHeader>

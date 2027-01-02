@@ -1,5 +1,6 @@
 // The live chats. Providers own the history; this only holds what is running or waiting for you.
 import { begin, current, within } from '../lib/trace.js';
+import { cut } from '../lib/title.js';
 import crypto from 'node:crypto';
 import { fail } from './check.js';
 import { NEEDS_YOU } from './terminal.js';
@@ -19,6 +20,7 @@ const visible = (v) => (typeof v === 'string' ? v.replace(MARKS, (c) => `\\u${c.
   : Array.isArray(v) ? v.map(visible) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, visible(x)])) : v);
 const GONE = 'The original chat was deleted, so this copy can only be read.';
 
+const firstWords = (chat) => cut([...chat.items.values()].find((i) => i.kind === 'user')?.text || '');
 const byParent = (items) => {
   const inside = new Map();
   for (const i of items) if (i.parent) inside.set(i.parent, [...(inside.get(i.parent) || []), i]);
@@ -89,7 +91,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const unattended = (chat) => askless.some((f) => f(chat.key));
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
-  const snapshot = (items, chat) => ({ type: 'snapshot', ...page(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask', ...(chat?.account ? { account: chat.account } : {}) });
+  const snapshot = (items, chat) => ({ type: 'snapshot', ...page(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', ...(chat?.working && chat.since ? { since: chat.since } : {}), mode: chat?.mode || 'ask', ...(chat?.account ? { account: chat.account } : {}) });
   const askList = (chat) => tell(chat.key, { type: 'asks', asks: [...chat.asks.values()].map((a) => a.ask) });
 
   async function info(key) {
@@ -189,7 +191,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     });
   }
   // a message to your phone; never allowed to break the chat
-  const tellPhone = (chat, kind, text) => { try { Promise.resolve(notify?.({ kind, chat: chat.key, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat', text })).catch(() => {}); } catch {} };
+  const tellPhone = (chat, kind, text) => { try { Promise.resolve(notify?.({ kind, chat: chat.key, title: chat.title || firstWords(chat) || 'Chat', text })).catch(() => {}); } catch {} };
   const tellPage = (chat, kind) => { for (const fn of tellers) fn(chat.key, kind); };
   const queueList = (chat) => tell(chat.key, { type: 'queue', queue: chat.queue });
   const note = (chat, text) => { const it = { id: `x${Date.now()}-${++queued}`, kind: 'note', text }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); };
@@ -253,6 +255,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   async function dispatchNow(chat, { text, files, by }) {
     clearTimeout(chat.timer);
     chat.working = true; // claimed before any await, so two messages cannot both get through
+    chat.since = Date.now();
     ended.delete(chat.key);
     chat.sender = by; // whose budget this turn is checked against and counted to; none: the chat's owner
     const message = chat.sending = { id: `q${++queued}`, text, files: files || [], ...(by ? { by } : {}) }; // until the agent has it, Stop takes it back
@@ -454,7 +457,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     },
     active() {
       return [...live.values()].filter((c) => c.working || c.asks.size || [...c.items.values()].some(background))
-        .map((c) => ({ chat: c.key, title: c.title || [...c.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'New chat' }));
+        .map((c) => ({ chat: c.key, title: c.title || firstWords(c) || 'New chat' }));
     },
     note(key, text) { const chat = live.get(key); if (chat) note(chat, text); },
     state(key) {
@@ -463,7 +466,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const asking = chat.asks.values().next().value?.ask;
       const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text && !i.parent);
       const ask = asking && (({ id, kind, title, detail = '', yes, no, app }) => ({ id, kind, title, ...(app || detail.length > ASK_IN_LIST ? { long: true } : { detail }), ...(yes ? { yes, no } : {}) }))(asking);
-      return { state: asking ? 'needs' : chat.working ? 'working' : ended.get(key) || 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
+      const items = [...chat.items.values()].filter((i) => !i.parent);
+      const failed = asking || chat.working ? 0 : items.slice(items.findLastIndex((i) => i.kind === 'user') + 1).filter((i) => i.kind === 'tool' && i.status === 'error').length;
+      return { ...(failed ? { failed } : {}), state: asking ? 'needs' : chat.working ? 'working' : ended.get(key) || 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
     },
     // the newest thing the agent said, for showing where a chat stands without opening it
     async last(key) {
@@ -508,7 +513,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         catch (e) { errors.push(`${name}: ${e.message}`); }
       }));
       for (const [key, chat] of live) {
-        chats.set(key, { title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 80) || 'New chat', created: chat.created, ...chats.get(key), id: key, provider: chat.provider, cwd: chat.cwd, updated: chat.updated, ...this.state(key) });
+        chats.set(key, { title: chat.title || firstWords(chat) || 'New chat', created: chat.created, ...chats.get(key), id: key, provider: chat.provider, cwd: chat.cwd, updated: chat.updated, ...this.state(key) });
       }
       for (const c of await db('archived') || []) {
         if (!chats.has(c.key) && providers[c.provider]) chats.set(c.key, { id: c.key, provider: c.provider, cwd: c.cwd, title: c.title, created: c.created, updated: c.created, archived: true, state: 'idle', line: '' });
@@ -716,7 +721,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         }
       }
       // kept with the version, to get back to the chat that made it; never what the model says it is
-      const from = chat.key ? { id: chat.key, title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 60) || 'Chat' } : undefined;
+      const from = chat.key ? { id: chat.key, title: chat.title || firstWords(chat) || 'Chat' } : undefined;
       const out = { guide: () => mine.guide(), test: () => mine.test(a), list: () => mine.list(), get: () => mine.get(a.id, { agent: true }), logs: () => mine.logs(a.id, a.run),
         secrets: () => mine.secrets(), create: () => mine.create({ ...a, chat: from }), update: () => mine.update({ ...a, chat: from }), delete: () => mine.remove(a.id), run: () => mine.run(a.id, a.parameters || {}, a.flow) }[tool];
       if (!out) throw fail(400, 'Unknown app tool.');

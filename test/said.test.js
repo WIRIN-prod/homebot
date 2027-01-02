@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isLong, said } from '../lib/said.js';
+import { isLong, requestOf, said } from '../lib/said.js';
 
-test('an error shown to a person carries its request id', () => {
-  assert.equal(said({ error: 'No.', request: 'abc' }, 'x'), 'No. (request abc)');
+test('an error is its sentence; its request id is kept beside it', () => {
+  assert.equal(said({ error: 'No.', request: 'abc' }, 'x'), 'No.');
+  assert.equal(requestOf('No.'), 'abc');
+  said({ error: 'No.' }, 'x');
+  assert.equal(requestOf('No.'), undefined, 'the newest answer had none');
   assert.equal(said({}, 'Could not.'), 'Could not.');
 });
 
-test('the request id does not by itself fold a short message away', () => {
+test('a long message folds away', () => {
   assert.equal(isLong(said({ error: 'x'.repeat(110), request: '0123456789abcdef0123456789abcdef' })), false);
   assert.equal(isLong(said({ error: 'x'.repeat(121) })), true);
 });

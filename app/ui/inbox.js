@@ -10,11 +10,11 @@ import StatusDot from './status-dot';
 import { ago } from '../../lib/chat';
 
 // onEditChat, onEditTerm: rename or close from a row's menu (Shell's dialogs)
-export default function Inbox({ groups, now, onAnswer, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onOpenTicket }) {
+export default function Inbox({ groups, projects, now, onAnswer, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onOpenTicket }) {
   return groups.map((g) => <section data-inbox={g.key} key={g.key} aria-label={g.label}>
     <h2 className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{g.label}<span className="ml-2 rounded-md bg-muted px-2 py-0.5 font-mono tabular-nums">{g.chats.length + g.tickets.length + g.rows.length + g.terminals.length}</span></h2>
     <SidebarMenu>
-      {g.key === 'needs' ? g.chats.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)
+      {g.key === 'needs' ? g.chats.map((s) => <Waiting key={s.id} session={s} projects={projects} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)
         : <ChatRows sessions={g.chats} now={now} onOpen={onOpenChat} onEdit={onEditChat}/>}
       {g.key === 'needs' && g.tickets.map((t) => <WaitingRow key={t.id} className="ticket-row" name={t.name} icon={Ticket} onOpen={() => onOpenTicket(t.id)}
         says={<><StatusDot state={t.failed ? 'failed' : 'asking'} className="mr-1.5 inline-block" said/>Ticket</>} command={t.line}/>)}

@@ -123,10 +123,10 @@ export default function GitBar({ cwd, round, onComment, project }) {
   if (error) return <p className="git-bar px-2 text-xs text-muted-foreground">Git details: {error}</p>;
   if (!info?.repo) return null;
   const [last] = info.commits;
-  return <div className={cn('git-bar flex flex-col gap-1', project && 'max-md:[&_:is(a,button)]:min-h-11')} role="group" aria-label="Git">
+  return <div className={cn('git-bar flex flex-col gap-1', 'max-md:[&_:is(a,button)]:min-h-11')} role="group" aria-label="Git">
     <div className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
       <DropdownMenu onOpenChange={(open) => open && reload()}>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="git-branch max-w-56 text-foreground"/>} aria-label={`Branch ${info.branch}. Change branch`}>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="git-branch max-w-56 text-foreground"/>} aria-label={`${info.detached ? `at ${info.branch}` : info.branch}, branch. Change it`}>
           <GitBranch data-icon="inline-start"/><span className="truncate font-mono">{info.detached ? `at ${info.branch}` : info.branch}</span><ChevronDown data-icon="inline-end"/>
         </DropdownMenuTrigger>
         <DropdownMenuContent className="max-h-80 w-64" align="start">
@@ -147,7 +147,7 @@ export default function GitBar({ cwd, round, onComment, project }) {
         ? <Button variant="ghost" size="xs" className="git-changes text-warning" onClick={() => setChanges(true)}>{info.dirty} uncommitted</Button>
         : <Button variant="ghost" size="xs" className="git-changes" title="Review changes and recent commits" onClick={() => setChanges(true)}>Nothing uncommitted</Button>}
       {last && <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="git-commits min-w-0 max-w-72 shrink"/>} aria-label="Recent commits" title={last.subject}>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="git-commits min-w-0 max-w-72 shrink"/>} title={`Recent commits. ${last.subject}`}>
           <span className="truncate">Last: {last.subject}</span><ChevronDown data-icon="inline-end"/>
         </DropdownMenuTrigger>
         <DropdownMenuContent className="max-h-80 w-96 max-w-[calc(100vw-2rem)]" align="start">

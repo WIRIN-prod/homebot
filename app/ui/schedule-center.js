@@ -13,12 +13,12 @@ export default function ScheduleCenter({ workspace, mode, setMode }) {
   return <>
     <Dialog open={mode === 'list'} onOpenChange={open => { if (!open) close(); }}>
       <DialogContent className="max-h-[85dvh] overflow-auto">
-        <DialogTitle>Scheduled chats</DialogTitle>
-        <DialogDescription>Upcoming runs in your local time</DialogDescription>
-        <ScheduleList workspace={workspace} onLater={() => setMode('create')}/>
+        <DialogTitle>Scheduled</DialogTitle>
+        <DialogDescription>Messages that send themselves, in your local time.</DialogDescription>
+        <ScheduleList workspace={workspace} onLater={(edit) => setMode(edit || 'create')}/>
       </DialogContent>
     </Dialog>
-    <ScheduleDialog dialog={mode === 'create' ? createDialog : null} projects={workspace.projects} latest={latestByProject(workspace.projects, chats || [])}
+    <ScheduleDialog dialog={mode === 'create' ? createDialog : mode?.edit ? mode : null} projects={workspace.projects} latest={latestByProject(workspace.projects, chats || [])}
       ready={workspace.ready} onDone={made => { if (made) workspace.refresh(); close(); }}/>
   </>;
 }

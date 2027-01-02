@@ -386,7 +386,7 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     const project = workspace.projects().find((p) => p.id === s.project);
     const write = me.writeChat(s.chat, s);
     const unnamed = !write && !!s.chat && me.byRank(s.chat, s);
-    return { ...s, ...(unnamed ? { name: OTHERS_CHAT, line: undefined, byRank: true } : {}), ...(write ? {} : { readOnly: true, ask: undefined, resume: undefined, waiting: undefined }), ...(s.team ? { shared: true } : {}), ...(write && me.mine(s) && project?.team && !boardOnly(s) ? { canShare: true } : {}) };
+    return { ...s, ...(unnamed ? { name: OTHERS_CHAT, line: undefined, failed: undefined, byRank: true } : {}), ...(write ? {} : { readOnly: true, ask: undefined, resume: undefined, waiting: undefined }), ...(s.team ? { shared: true } : {}), ...(write && me.mine(s) && project?.team && !boardOnly(s) ? { canShare: true } : {}) };
   };
   const chatsFor = (me, chats) => chats.filter((c) => !onBoard(c.id) && me.seeChat(c.id)).map((c) => (me.writeChat(c.id) ? c : { ...c, readOnly: true }));
   const listed = (me, chats) => chatsFor(me, chats).map((c) => (c.readOnly && me.byRank(c.id) ? { ...c, title: OTHERS_CHAT, line: '', byRank: true } : c));
@@ -1214,7 +1214,9 @@ export function createServer({ hub, workspace, key, auth = null, db = null, team
     if (check && !mine.can('terminal')) throw refused('terminal');
     if (chat) myChat(mine, chat, true);
     else if (!w.projects.some((p) => p.id === project && mine.useProject(p))) throw fail(400, 'Choose a project that has a folder.');
-    const schedule = await workspace.addSchedule({ by: who?.user, project, provider: String(b.provider || ''), chat, text: b.text, at: b.at, repeat: b.repeat, zone: b.zone, check, mode: b.mode });
+    const replaces = String(b.replaces || ''); // a changed one takes the place of the one it was, once it is known to be good
+    if (replaces && !w.schedules.some((x) => x.id === replaces && mine.seeSchedule(x))) throw fail(404, 'That is not scheduled any more.');
+    const schedule = await workspace.addSchedule({ replaces, by: who?.user, project, provider: String(b.provider || ''), chat, text: b.text, at: b.at, repeat: b.repeat, zone: b.zone, check, mode: b.mode });
     if (who) workspace.ownSchedule(schedule.id, who.user);
     send(res, 200, { schedule });
   });

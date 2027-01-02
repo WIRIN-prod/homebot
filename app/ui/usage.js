@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { cn } from 'cn';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Button } from '@/components/ui/button';
 import { Progress, ProgressLabel } from '@/components/ui/progress';
 import { agentApi, METERED, PROVIDERS, resetsIn } from '../../lib/chat';
 
@@ -35,7 +36,15 @@ export function useUsage(provider, turn) {
   return { got: got?.provider === provider ? got : null, now };
 }
 
-const SHORT = { '5 hours': '5h', Week: 'wk' };
+// onSignIn: where Codex is signed in again, offered when that is what is wrong
+export const UsageProblem = ({ error, onSignIn }) => {
+  const signedOut = onSignIn && /codex login/.test(error);
+  return <div className="flex flex-col items-start gap-2"><p className="text-sm text-muted-foreground wrap-anywhere">{signedOut ? 'You are signed out of Codex.' : error}</p>
+    {signedOut && <Button size="sm" variant="outline" className="max-md:min-h-11" onClick={onSignIn}>Sign in to Codex</Button>}</div>;
+};
+
+// a window as the status bar says it
+export const leftOf = (w) => `${w.left}% left ${{ '5 hours': 'these 5 hours', Week: 'this week' }[w.label] || `(${w.label})`}`;
 
 // the meters themselves: one per window, with how much is left and when it resets
 export function Meters({ provider, got, now, compact }) {
@@ -52,17 +61,17 @@ export function Meters({ provider, got, now, compact }) {
   </aside>;
 }
 
-// turn: changes when a reply finishes, which is when the numbers move. compact: one line ("5h 32% · wk 15%") that opens the meters.
+// turn: changes when a reply finishes, which is when the numbers move. compact: one line ("Claude: 15% left this week", the window nearest its end) that opens the meters.
 export default function UsageBar({ provider, turn, compact }) {
   const { got, now } = useUsage(provider, turn);
   if (!got || !METERED.includes(provider)) return null;
   const windows = windowsOf(got, now);
   const meters = <Meters provider={provider} got={got} now={now} compact={compact}/>;
   if (!compact) return meters;
-  const low = windows.some((w) => w.left <= 20);
+  const tightest = windows.reduce((a, b) => (b.left < a.left ? b : a), windows[0]);
   return <DropdownMenu>
-    <DropdownMenuTrigger render={<button type="button"/>} className={cn('usage-compact flex h-full items-center gap-1 px-1.5 tabular-nums hover:bg-accent', low && 'text-destructive')} aria-label={`${PROVIDERS[provider]} usage`}>
-      {got.error ? 'Usage unavailable' : windows.map((w) => `${SHORT[w.label] || w.label} ${w.left}%`).join(' · ') || 'No limits'}
+    <DropdownMenuTrigger render={<button type="button"/>} className={cn('usage-compact flex h-full items-center gap-1 px-1.5 tabular-nums hover:bg-accent')} title={windows.map((w) => `${w.label}: ${w.left}% left`).join(', ')}>
+      {PROVIDERS[provider]}: {got.error ? 'usage unavailable' : tightest ? <span className={cn(tightest.left <= 20 && 'text-destructive')}>{leftOf(tightest)}</span> : 'no limits'}
     </DropdownMenuTrigger>
     <DropdownMenuContent className="w-auto" align="start" side="top">{meters}</DropdownMenuContent>
   </DropdownMenu>;

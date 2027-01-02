@@ -1,7 +1,7 @@
 'use client';
 
 // What the agent did: one compact row per tool, and a long run of them folded into one line.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bot, Brain, Check, ChevronRight, Download, FilePen, FileText, Globe, ListTodo, Plug, Search, SquareTerminal, Wrench, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -71,14 +71,24 @@ function FileChip({ path, open, download }) {
 export function Steps({ items, live, summary, onFile, relFor, children }) {
   const [chosen, setChosen] = useState(null);
   const open = chosen ?? live;
+  const box = useRef(null);
+  // unfolds this and the first step that failed, and goes there
+  const showFailed = () => {
+    setChosen(true);
+    requestAnimationFrame(() => {
+      const step = box.current?.querySelector('.msg-tool.error'), head = step?.querySelector('button');
+      if (head?.getAttribute('aria-expanded') === 'false') head.click();
+      head?.focus({ preventScroll: true }); step?.scrollIntoView({ block: 'nearest' });
+    });
+  };
   const failed = items.filter((i) => i.status === 'error').length;
   const changed = [...new Set(items.filter((i) => i.kind === 'tool' && i.status === 'ok' && toolKind(i.name) === 'edit').flatMap((i) => i.files || []))]
     .map((path) => ({ path, open: onFile(path), download: relFor(path) })).filter((f) => f.open);
-  return <div className="msg-steps flex flex-col gap-1.5">
-    <Button variant="ghost" size="sm" className="w-fit max-w-full justify-start text-muted-foreground" aria-expanded={open} onClick={() => setChosen(!open)}>
+  return <div ref={box} className="msg-steps flex flex-col gap-1.5">
+    <div className="flex max-w-full flex-wrap items-center gap-x-1"><Button variant="ghost" size="sm" className="w-fit max-w-full justify-start text-muted-foreground" aria-expanded={open} onClick={() => setChosen(!open)}>
       <ChevronRight data-icon="inline-start" className={cn('transition-transform', open && 'rotate-90')}/>
-      <span className="truncate">{summary}</span>{failed > 0 && <span className="text-destructive">{failed} failed</span>}
-    </Button>
+      <span className="truncate">{summary}</span>
+    </Button>{failed > 0 && <Button variant="ghost" size="sm" className="steps-failed text-destructive underline underline-offset-4 hover:text-destructive" onClick={showFailed}>{failed} failed</Button>}</div>
     {open && <div className="flex flex-col gap-1.5 border-l pl-3">{children}</div>}
     {!open && changed.map((f) => <FileChip key={f.path} {...f}/>)}
   </div>;
