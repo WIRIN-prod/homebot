@@ -350,6 +350,7 @@ try {
     const side = page.locator('[data-sidebar="sidebar"]');
     await side.getByRole('button', { name: 'Options for Repo' }).click();
     await page.getByRole('menuitem', { name: 'Edit project…' }).click();
+    await page.getByRole('button', { name: 'Build and test settings' }).click();
     await page.getByLabel('Where the app runs').fill('https://example.invalid:8443/app');
     await page.getByLabel('Where builds are saved').fill('dist');
     await page.getByRole('button', { name: 'Save' }).click();

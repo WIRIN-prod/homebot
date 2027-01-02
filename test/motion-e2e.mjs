@@ -148,7 +148,7 @@ try {
       ['the board', size === 'phone' ? '/?tab=board' : '/?app=_tasks', '.tasks-pane > header', size === 'phone' && 'Back to the board'],
       ['apps', size === 'phone' ? '/?tab=apps' : '/?app=_apps', '.apps-home > header', size === 'phone' && 'apps-dash'],
       ['the apps overview', '/?app=_overview', '.apps-dashboard > header'],
-      ['memory', `/?memory=${encodeURIComponent(`${STAGE}/docs`)}`, 'header:has(h2:text("Memory and rules"))'],
+      ['memory', `/?memory=${encodeURIComponent(`${STAGE}/docs`)}`, 'header:has(h1:text("Memory and rules"))'],
       ['a terminal', '/?term=motion', '.term-pane > header'],
     ]) {
       await check(`${size}: the header of ${name} does not move when the page arrives`, async () => {

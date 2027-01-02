@@ -48,8 +48,8 @@ const project = (page, name) => side(page).locator('.project', { has: page.locat
 const said = (page, text) => pane(page).locator('.msg-agent', { hasText: text }).last().waitFor({ timeout: 8000 });
 // the turn's steps fold closes when the turn ends; open it again
 const unfoldSteps = async (page) => {
-  await page.waitForFunction(() => [...document.querySelectorAll('.chat-pane .msg-steps > button[aria-expanded]')].at(-1)?.getAttribute('aria-expanded') === 'false', null, { timeout: 8000 });
-  await pane(page).locator('.msg-steps > button[aria-expanded]').last().click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.chat-pane .msg-steps > div:first-child > button[aria-expanded]')].at(-1)?.getAttribute('aria-expanded') === 'false', null, { timeout: 8000 });
+  await pane(page).locator('.msg-steps > div:first-child > button[aria-expanded]').last().click();
 };
 // unsent text stays when you leave the chat and come back, and after a reload; sending clears it
 const draftStays = async (page, leave) => {

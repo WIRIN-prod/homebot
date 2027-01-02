@@ -137,7 +137,6 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const [searching, setSearching] = useState(false);
   const [scheduleMode, setScheduleMode] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [picked, setPicked] = useState(''); // the search box's marked row
   const [pastFind, setPastFind] = useState(null); // { find }: what the search box was asked to look for in Past chats
   const [hidden, setHidden] = useState(false);
   const [moves, setMoves] = useState(0);
@@ -277,7 +276,10 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const ticketHits = useMemo(() => boardTickets.filter((t) => !words || `#${t.n} ${t.title}`.toLowerCase().includes(words.replace(/^#/, '#'))).slice(0, 6), [boardTickets, words]);
   // what is found arrives after the row “Search past chats”, above it: Enter opens the find, not that row
   const firstHit = ticketHits.length ? `t:${ticketHits[0].id}` : chatHits.length ? `c:${chatHits[0].id}` : projectHits.length ? `p:${projectHits[0].id}` : sessionHits.length ? `s:${sessionHits[0].name}` : results[0]?.path;
-  useEffect(() => { if (firstHit) setPicked((now) => (now === 'past' ? firstHit : now)); }, [firstHit]);
+  useEffect(() => {
+    const past = firstHit && document.querySelector('[cmdk-item][data-value="past"][aria-selected="true"]');
+    past?.closest('[cmdk-root]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); // its own “to the first row”
+  }, [firstHit]);
   useEffect(() => { if (searchOpen) agentApi('tasks').then((d) => setBoardTickets(d.tasks || []), () => {}); }, [searchOpen]); // fresh each time it opens
 
   const showToast = useCallback((message) => { sonner(message); }, []);
@@ -690,7 +692,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     </>}
 
     <CommandDialog open={searchOpen} onOpenChange={(open) => { setSearchOpen(open); if (!open) setSearch(''); }} title="Search" description="Jump to a chat, project, file or terminal session, or start a chat" className="overflow-hidden border-t-2 border-t-transparent [border-image:var(--accent-gradient)_1] max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none sm:max-w-lg">
-      <Command shouldFilter={false} value={picked} onValueChange={setPicked}>
+      <Command shouldFilter={false}>
         <CommandInput value={search} onValueChange={setSearch} placeholder="Jump to a chat or project, or search files…" aria-label="Search your files"/>
         {words && !commands.length && !ticketHits.length && !chatHits.length && !projectHits.length && !sessionHits.length && !(search.trim().length > 1 && results.length) && <p role="status" className="px-3 pt-6 pb-4 text-center text-sm wrap-anywhere">{searching ? 'Finding matching files…' : `No files, chats or commands match “${search.trim()}”.`}</p>}
         <CommandList>

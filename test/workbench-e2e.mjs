@@ -291,7 +291,7 @@ await check('phone screens slide in and Back slides them out; reduced motion and
   const nbox = p.locator('.new-chat').getByRole('textbox', { name: 'Message' }); await nbox.fill('typed first'); await options(p); await p.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'Codex' }).click();
   await p.getByRole('combobox', { name: 'Project' }).click(); await p.getByRole('option', { name: 'Other' }).click(); await p.waitForTimeout(500);
   assert.equal(await p.locator('.new-chat').getByRole('textbox', { name: 'Message' }).inputValue(), 'typed first');
-  assert.equal(await p.getByRole('button', { name: /Codex/ }).getAttribute('aria-pressed'), 'true', 'agent choice kept');
+  assert.equal(await p.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'Codex' }).getAttribute('aria-pressed'), 'true', 'agent choice kept');
   await post('/agents/api/projects', { projects: [{ id: 'bench', label: 'Bench', cwd: DOCS }] });
   await go(''); await page.keyboard.press('Control+k'); await page.getByRole('option', { name: /New terminal/ }).click(); await page.waitForTimeout(400);
   const dlg = await page.evaluate(() => [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].map((e) => e.className).join(' '));
