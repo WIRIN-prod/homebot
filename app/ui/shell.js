@@ -230,6 +230,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     const size = matchMedia(NARROW);
     const onSize = () => setRoute(settle()); // the window crossed to the other layout
     const onKey = (event) => {
+      if (event.isComposing || event.defaultPrevented || event.target.closest?.('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]')) return;
       // keys typed into a terminal belong to it; Ctrl+Shift+K is the one that opens search from there
       if (event.target.closest?.('.xterm')) {
         if (event.ctrlKey && event.shiftKey && event.key.toLowerCase()==='k') { event.preventDefault(); event.stopPropagation(); openSearch(); }
@@ -237,7 +238,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='k') { event.preventDefault(); openSearch(); }
       if (event.ctrlKey && event.code==='Backquote') { event.preventDefault(); panelKey.current?.(); }
-      if (event.key==='/' && !['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) { event.preventDefault(); setSearchOpen(true); }
+      if (event.key==='/' && !event.altKey && !event.metaKey && !event.ctrlKey && !event.target.isContentEditable && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)) { event.preventDefault(); setSearchOpen(true); }
     };
     window.addEventListener('popstate',onPop); window.addEventListener('keydown',onKey,true); size.addEventListener('change',onSize);
     return ()=>{window.removeEventListener('popstate',onPop);window.removeEventListener('keydown',onKey,true);size.removeEventListener('change',onSize)};
@@ -360,7 +361,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   useEffect(() => {
     if (!tabs) return;
     const onKey = (e) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.target.closest?.('[role="dialog"],[role="alertdialog"]')) return;
       // Alt (Option on a Mac) types characters in text boxes; the terminal's own textarea still takes the shortcuts
       if (e.target.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]') && !e.target.closest('.xterm')) return;
       const list = tabs.filter((t) => groupOf(t.kind) === 'side'), n = list.length;

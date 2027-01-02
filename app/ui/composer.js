@@ -1,7 +1,7 @@
 'use client';
 
 // Where you write: text, files, / commands, @ files, model, effort and permissions.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowUp, FileText, Mic, Square, X, Paperclip } from 'lucide-react';
 import { cn } from 'cn';
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
@@ -94,6 +94,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     setPicked(0);
     if (token?.kind !== 'file') return;
     let stale = false;
+    setFound([]);
     const timer = setTimeout(() => agentApi(`files?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(token.query)}`)
       .then((d) => { if (!stale) setFound(d.files); }, () => { if (!stale) setFound([]); }), 150);
     return () => { stale = true; clearTimeout(timer); };
@@ -131,23 +132,30 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     if (!await onSend(message)) { setText(kept.text); setFiles(kept.files); }
   }
 
+  const listId = useId();
+  const current = Math.min(picked, suggestions.length - 1);
+  useEffect(() => {
+    if (current >= 0) document.getElementById(listId + '-' + current)?.scrollIntoView({ block: 'nearest' });
+  }, [current, listId, tokenKey]);
+
   function keys(e) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (suggestions.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setPicked((p) => (p + (e.key === 'ArrowDown' ? 1 : suggestions.length - 1)) % suggestions.length); return; }
       const chosen = suggestions[Math.min(picked, suggestions.length - 1)];
       // a command typed in full is sent by Enter, not completed again
-      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && chosen.insert.trim() !== text.trim())) { e.preventDefault(); accept(chosen); return; }
+      if ((e.key === 'Tab' && !e.shiftKey) || (e.key === 'Enter' && !e.shiftKey && chosen.insert.trim() !== text.trim())) { e.preventDefault(); accept(chosen); return; }
       if (e.key === 'Escape') { e.preventDefault(); setDismissed(tokenKey); return; }
     }
     // on a phone Enter makes a new line; the button sends
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); send(); }
-    if (e.key === 'Escape' && busy) onStop();
+    if (e.key === "Escape" && busy && canStop) onStop();
   }
 
   const shell = /^!/.test(text); // `!command` runs in the terminal, so the box says so
   return <div className="composer flex flex-col gap-2" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); attach(e.dataTransfer.files); }}>
-    {suggestions.length > 0 && <div className="suggestions flex max-h-56 flex-col overflow-auto rounded-xl border bg-popover p-1 shadow-lg" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
-      {suggestions.map((s, i) => <Button key={s.key || s.insert} variant="ghost" size="sm" role="option" aria-selected={i === picked} className={cn('h-auto shrink-0 justify-start gap-2 py-1.5 text-left', i === picked && 'bg-muted')}
+    {suggestions.length > 0 && <div id={listId} className="suggestions flex max-h-56 flex-col overflow-auto rounded-xl border bg-popover p-1 shadow-lg" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
+      {suggestions.map((s, i) => <Button key={s.key || s.insert} variant="ghost" size="sm" role="option" id={listId + '-' + i} tabIndex={-1} aria-selected={i === current} className={cn('h-auto shrink-0 justify-start gap-2 py-1.5 text-left', i === current && 'bg-sidebar-accent text-sidebar-accent-foreground')}
         onMouseDown={(e) => e.preventDefault()} onClick={() => accept(s)}>
         <span className="shrink-0 font-mono text-xs text-link">{s.name}</span>{s.hint && <span className="max-w-32 shrink-0 truncate font-mono text-xs text-muted-foreground">{s.hint}</span>}{s.description && <span className="truncate text-xs font-normal text-muted-foreground">{s.description}</span>}
       </Button>)}
@@ -162,7 +170,8 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
       </Attachment>)}
     </AttachmentGroup>}
     <InputGroup data-shell={shell || undefined} className="rounded-xl bg-card shadow-md focus-within:shadow-[var(--glow)] has-disabled:bg-card dark:bg-card has-disabled:opacity-100 data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30 data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:border-destructive data-[shell]:has-[[data-slot=input-group-control]:focus-visible]:ring-destructive/30">
-      <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={answering ? 'Sending a message answers the question above' : busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
+      <InputGroupTextarea ref={box} aria-autocomplete="list" aria-controls={current >= 0 ? listId : undefined}
+        aria-activedescendant={current >= 0 ? listId + '-' + current : undefined} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={answering ? 'Sending a message answers the question above' : busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(''); }}
         onSelect={(e) => setCaret(e.target.selectionStart)}
         onPaste={(e) => {
@@ -171,7 +180,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
           if (long.length >= 32768) { e.preventDefault(); attach([new globalThis.File([long], 'pasted.txt', { type: 'text/plain' })]); } // Ctrl+Shift+V pastes it inline
         }}
         onKeyDown={keys}/>
-      <InputGroupAddon align="block-end" className="min-w-0 gap-1">
+      <InputGroupAddon align="block-end" className="composer-tools min-w-0 gap-1">
         <input ref={input} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = ''; }}/>
         <InputGroupButton size="icon-sm" onClick={() => input.current.click()} aria-label="Attach files" title="Attach files or images"><Paperclip/></InputGroupButton>
         {canDictate && <InputGroupButton size="icon-sm" className={cn(listening && 'text-destructive')} onClick={dictate} aria-pressed={listening} aria-label={listening ? 'Stop dictating' : 'Dictate'} title={listening ? 'Stop dictating' : 'Speak your message'}><Mic/></InputGroupButton>}

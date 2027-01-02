@@ -1,6 +1,6 @@
 'use client';
 
-// The four tab screens side by side, one screen wide each, in a native scroll-snap row: a swipe moves between them.
+// The five tab screens side by side, one screen wide each, in a native scroll-snap row: a swipe moves between them.
 // Things that scroll sideways themselves, code and tables keep the swipe (guarded below, and the .phone-pager rules in globals.css).
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
@@ -32,11 +32,11 @@ export default function Pager({ pages, active, onSettle, locked }) {
   }, [index]);
   // where a swipe comes to rest is the tab; scrollend is missing on older WebViews, so a quiet moment counts instead
   const latest = useRef();
-  latest.current = { pages, onSettle };
+  latest.current = { pages, onSettle, locked };
   useEffect(() => {
     const box = el.current;
     let timer;
-    const settle = () => { clearTimeout(timer); timer = setTimeout(() => { const { pages: list, onSettle: done } = latest.current; if (box.clientWidth) done(list[Math.round(box.scrollLeft / box.clientWidth)]?.id); }, 120); };
+    const settle = () => { clearTimeout(timer); timer = setTimeout(() => { const { pages: list, onSettle: done } = latest.current; if (!latest.current.locked && box.clientWidth) done(list[Math.round(box.scrollLeft / box.clientWidth)]?.id); }, 120); };
     // a touch that starts in a code block, table, key bar or anything that scrolls sideways keeps its sideways drag:
     // the pager stops scrolling until a touch starts elsewhere (overscroll-behavior alone lets a non-scrolling pre through).
     // Not freed on touchend: the drag's fling comes after it and would still turn the page.
@@ -46,6 +46,6 @@ export default function Pager({ pages, active, onSettle, locked }) {
     return () => { clearTimeout(timer); box.removeEventListener('scroll', settle); box.removeEventListener('touchstart', hold, { capture: true }); };
   }, []);
   return <div ref={el} className={`phone-pager flex min-h-0 flex-1 snap-x snap-mandatory overflow-y-hidden no-scrollbar ${locked ? 'overflow-x-hidden' : 'overflow-x-auto'}`} inert={locked || undefined}>
-    {pages.map((p) => <section key={p.id} aria-label={p.label} className="flex w-full shrink-0 snap-start snap-always flex-col overflow-x-hidden overflow-y-auto">{p.node}</section>)}
+    {pages.map((p) => <section key={p.id} inert={p.id !== active || undefined} aria-label={p.label} className="flex w-full shrink-0 snap-start snap-always flex-col overflow-x-hidden overflow-y-auto">{p.node}</section>)}
   </div>;
 }

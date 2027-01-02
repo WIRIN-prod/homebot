@@ -46,3 +46,17 @@ test('Graphite sets every colour the VS Code look has', () => {
     assert.deepEqual(want.filter((n) => !(n in block(ours))), [], theirs);
   }
 });
+
+for (const dark of [false, true]) {
+  test(`Obsidian ${dark ? 'dark' : 'light'} preserves readable surface and focus contrast`, () => {
+    const theme = ':root[data-look="obsidian"]';
+    const colors = { ...block(':root'), ...(!dark && block(theme + ':not(.dark)')), ...(dark && block('.dark')), ...block(theme), ...(dark && block(theme + '.dark')) };
+    const resolve = key => colors[key].replace(/^var\(--([\w-]+)\)$/, (_, token) => colors[token]);
+    const failures = [];
+    for (const [fg, bg, min] of pairs(dark).filter(([key]) => !key.startsWith('term-'))) {
+      const measured = ratio(resolve(fg), resolve(bg));
+      if (measured < min) failures.push(`${fg} on ${bg}: ${measured.toFixed(2)}`);
+    }
+    assert.deepEqual(failures, []);
+  });
+}

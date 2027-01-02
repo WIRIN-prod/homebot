@@ -80,7 +80,7 @@ function Settings({ board, workflows, scope, onSaved }) {
       <p className="text-xs text-muted-foreground">Cards move left to right. Dropping a card in a working column starts its workflow; each workflow step says which column its card sits in. A limit caps how many sessions work in a column at once; the rest wait.</p>
       <div className="flex items-center gap-2"><Label htmlFor="board-sessions">Sessions at once</Label><Input id="board-sessions" className="w-20" type="number" min={1} max={20} value={b.sessions} onChange={(e) => setB({ ...b, sessions: Number(e.target.value) || 0 })}/></div>
       <p className="text-xs text-muted-foreground">How many agent sessions the whole board runs at once. Tickets inside one that do not wait for each other are built at the same time, each in its own git worktree; 1 builds them one after another.</p>
-      {b.columns.map((c, i) => <div key={c.id} className="grid grid-cols-[1fr_auto] gap-2 rounded border p-2 sm:grid-cols-[1.2fr_1.6fr_5rem_13rem_auto]">
+      {b.columns.map((c, i) => <div key={c.id} className="column-config grid grid-cols-1 gap-2 rounded border p-2">
         <Input aria-label="Column name" value={c.name} maxLength={30} onChange={(e) => setCol(i, { name: e.target.value })}/>
         <div className="flex gap-1 sm:order-last">
           <Button size="icon-sm" variant="ghost" aria-label="Move earlier" disabled={!i} onClick={() => swap(i, -1)}><ArrowUp/></Button>
@@ -229,7 +229,7 @@ function TicketForm({ board, workflows, projects, tickets, initial, value, onCha
     try { onDone((await agentApi('tasks', { ...rest, ...(workflow && !f.parent ? { workflow } : {}), column, points: ty.points ? f.points : '', labels: f.labels.split(',').map((l) => l.trim()).filter(Boolean) })).task); }
     catch (err) { setError(err.message); } finally { setBusy(false); }
   };
-  return <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
+  return <form className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={submit}>
     <Field id="tk-project" label="Project"><Pick id="tk-project" value={f.project} onChange={(project) => setF({ ...f, project, parent: '', after: [] })} items={usable.map((p) => [p.id, p.label])}/></Field>
     <Field id="tk-type" label="Type"><Pick id="tk-type" value={f.type} onChange={(type) => setF({ ...f, type, parent: '', after: [] })} items={board.types.map((t) => [t.id, t.name])}/></Field>
     <Field id="tk-title" label="Title" className="sm:col-span-2"><Input id="tk-title" value={f.title} maxLength={100} required onChange={(e) => setF({ ...f, title: e.target.value })}/></Field>
@@ -242,7 +242,7 @@ function TicketForm({ board, workflows, projects, tickets, initial, value, onCha
     <Field id="tk-labels" label="Labels, separated by commas"><Input id="tk-labels" value={f.labels} onChange={(e) => setF({ ...f, labels: e.target.value })}/></Field>
     <p className="text-xs text-muted-foreground sm:col-span-2">{startIn ? 'Started, it is planned first and may ask you questions. After your answers it runs to its pull request without you.' : f.parent ? 'The run of the ticket it is in builds it.' : 'Without a workflow it is worked inside another ticket: put it inside one, or choose a workflow.'}</p>
     <Problem>{error}</Problem>
-    <div className="flex gap-2 sm:col-span-2">{startIn && <Button type="submit" value={startIn} disabled={busy || !f.project || !f.title.trim()}>Add and start</Button>}<Button type="submit" variant={startIn ? 'outline' : 'default'} disabled={busy || !f.project || !f.title.trim()}>{f.parent ? 'Add ticket' : 'Keep for later'}</Button>{onCancel && <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>}</div>
+    <div className="flex flex-wrap gap-2 sm:col-span-2">{startIn && <Button type="submit" value={startIn} disabled={busy || !f.project || !f.title.trim()}>Add and start</Button>}<Button type="submit" variant={startIn ? 'outline' : 'default'} disabled={busy || !f.project || !f.title.trim()}>{f.parent ? 'Add ticket' : 'Keep for later'}</Button>{onCancel && <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>}</div>
   </form>;
 }
 
@@ -312,7 +312,7 @@ function NewTicket({ board, workflows, projects, tickets, initial, narrow, drawC
       <Button size="sm" variant="ghost" onClick={() => talk(true)}><MessageSquarePlus/>New chat</Button></div>
     <div className="min-h-0 flex-1">{(session && drawChat(session, 'Say what you want done. It asks what is unclear, may read the project’s code, and then fills in the form beside it. Nothing is added until you press Add.')) || <div className="p-3"><Skeleton className="h-24"/></div>}</div>
   </section>;
-  if (!narrow) return <div className="flex h-full min-h-0 gap-3">{form}<aside className="flex w-96 min-h-0 shrink-0 flex-col rounded border">{chat}</aside></div>;
+  if (!narrow) return <div className="flex h-full min-h-0 gap-3">{form}<aside className="flex w-[32%] min-w-60 min-h-0 shrink-0 flex-col rounded border">{chat}</aside></div>;
   return <div className="flex h-full min-h-0 flex-col gap-3">
     <div className="grid shrink-0 grid-cols-2 gap-1" role="tablist">{[['form', 'Form'], ['chat', 'Chat']].map(([k, label]) => <Button key={k} role="tab" aria-selected={tab === k} variant={tab === k ? 'secondary' : 'ghost'} onClick={() => setTab(k)}>{label}{k === 'form' && tab === 'chat' && draft?.note ? ' · filled in' : ''}</Button>)}</div>
     {tab === 'form' ? form : <div className="flex min-h-0 flex-1 flex-col rounded border">{chat}</div>}

@@ -82,7 +82,7 @@ function SidebarProvider({
   React.useEffect(() => {
     const handleKeyDown = (event) => {
       // keys typed into a terminal belong to it (Ctrl+B is tmux's prefix)
-      if (event.target.closest?.(".xterm")) return
+      if (event.defaultPrevented || event.isComposing || event.target.closest?.(".xterm, [role=dialog], [role=alertdialog], [contenteditable=true]")) return
       if (
         event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
         (event.metaKey || event.ctrlKey)

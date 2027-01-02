@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, FolderKanban } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -17,9 +17,9 @@ function Secret({ id, label, hint, error, ...props }) {
   return <Field data-invalid={error ? true : undefined}>
     <FieldLabel htmlFor={id}>{label}</FieldLabel>
     <InputGroup>
-      <InputGroupInput id={id} type={visible ? 'text' : 'password'} aria-invalid={error ? true : undefined} required {...props}/>
+      <InputGroupInput id={id} type={visible ? 'text' : 'password'} aria-describedby={error ? 'auth-error' : undefined} aria-invalid={error ? true : undefined} required {...props}/>
       <InputGroupAddon align="inline-end">
-        <InputGroupButton size="icon-xs" aria-label={`${visible ? 'Hide' : 'Show'} ${label.toLowerCase()}`} onClick={() => setVisible((v) => !v)}>{visible ? <EyeOff/> : <Eye/>}</InputGroupButton>
+        <InputGroupButton size="icon-xs" aria-pressed={visible} aria-label={`${visible ? 'Hide' : 'Show'} ${label.toLowerCase()}`} onClick={() => setVisible((v) => !v)}>{visible ? <EyeOff/> : <Eye/>}</InputGroupButton>
       </InputGroupAddon>
     </InputGroup>
     {hint && <FieldDescription>{hint}</FieldDescription>}
@@ -44,7 +44,9 @@ export default function Login({ join = false }) {
   const [mail, setMail] = useState(false);
   const [token, setToken] = useState('');
   const [form, setForm] = useState({ passphrase: '', name: '', email: '', password: '', code: '' });
+  const errorBox = useRef(null);
   const [error, setError] = useState('');
+  useEffect(() => { if (error) errorBox.current?.focus(); }, [error]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const field = (name) => ({ value: form[name], onChange: (e) => setForm((f) => ({ ...f, [name]: e.target.value })) });
@@ -107,7 +109,7 @@ export default function Login({ join = false }) {
       <CardContent>
         {screen === null ? <div className="flex justify-center"><Spinner/></div> : screen === 'second' ? <div className="flex flex-col gap-3">
           <TwoStepSetup onDone={enter}/>
-          {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+          {error && <Alert ref={errorBox} role="alert" tabIndex={-1} id="auth-error" variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
           <Button type="button" variant="link" size="sm" onClick={leave}>Sign out</Button>
         </div> : <form onSubmit={submit}>
           <FieldGroup>
@@ -115,15 +117,15 @@ export default function Login({ join = false }) {
             {(screen === 'setup' || screen === 'invite') && <Field><FieldLabel htmlFor="name">Your name</FieldLabel><Input id="name" autoComplete="name" autoFocus={screen === 'invite'} {...field('name')}/></Field>}
             {screen !== 'reset' && !asking && !second && <Field data-invalid={error ? true : undefined}>
               <FieldLabel htmlFor="email">Email</FieldLabel>
-              <Input id="email" type="email" autoComplete="username" required readOnly={screen === 'invite'} autoFocus={screen === 'login' || screen === 'forgot'} aria-invalid={error ? true : undefined} {...field('email')}/>
+              <Input id="email" type="email" autoComplete="username" required readOnly={screen === 'invite'} autoFocus={screen === 'login' || screen === 'forgot'} aria-describedby={error ? 'auth-error' : undefined} aria-invalid={error ? true : undefined} {...field('email')}/>
             </Field>}
             {screen === 'code' && <Field data-invalid={error ? true : undefined}>
               <FieldLabel htmlFor="code">Code</FieldLabel>
-              <Input id="code" autoComplete="one-time-code" required autoFocus aria-invalid={error ? true : undefined} {...field('code')}/>
+              <Input id="code" autoComplete="one-time-code" required autoFocus aria-describedby={error ? 'auth-error' : undefined} aria-invalid={error ? true : undefined} {...field('code')}/>
               <FieldDescription>Or one of your recovery codes.</FieldDescription>
             </Field>}
             {screen !== 'forgot' && !second && <Secret id="password" label={screen === 'reset' ? 'New password' : 'Password'} error={error} autoComplete={choosing ? 'new-password' : 'current-password'} minLength={choosing ? 12 : undefined} hint={choosing ? 'At least 12 characters' : ''} {...field('password')}/>}
-            {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+            {error && <Alert ref={errorBox} role="alert" tabIndex={-1} id="auth-error" variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
             {note && <Alert role="status"><AlertDescription>{note}</AlertDescription></Alert>}
             {!asking && <Button busy={busy} type="submit" disabled={busy}>{action}</Button>}
             {screen === 'login' && <Button type="button" variant="link" size="sm" onClick={() => go('forgot')}>Forgot your password?</Button>}

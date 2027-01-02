@@ -16,7 +16,7 @@ export default function Stack({ screen, screenKey, back }) {
   useEffect(() => { last.current = screen; });
   useEffect(() => {
     if (!shown.leaving) return;
-    const timer = setTimeout(() => setShown((s) => ({ ...s, leaving: null })), SLIDE);
+    const timer = setTimeout(() => setShown((s) => ({ ...s, leaving: null })), matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : SLIDE);
     return () => clearTimeout(timer);
   }, [shown.leaving]);
 
@@ -27,7 +27,7 @@ export default function Stack({ screen, screenKey, back }) {
   // a stable order: moving a layer in the DOM would reload what is inside it
   layers.sort((a, b) => (a.key < b.key ? -1 : 1));
   return <div className="phone-stack pointer-events-none absolute inset-0 z-20 overflow-hidden">
-    {layers.map((l) => <div key={l.key} className={`phone-screen pointer-events-auto absolute inset-0 flex flex-col bg-background pb-[env(safe-area-inset-bottom)] ${l.cls}`}
-      style={{ zIndex: l.top ? 2 : 1 }} inert={l.key !== screenKey || undefined}>{l.node}</div>)}
+    {layers.map((l) => <div key={l.key} className={`phone-screen absolute inset-0 flex flex-col bg-background pb-[env(safe-area-inset-bottom)] ${l.cls}`}
+      style={{ zIndex: l.top ? 2 : 1, pointerEvents: l.key === screenKey ? "auto" : "none" }} inert={l.key !== screenKey || undefined}>{l.node}</div>)}
   </div>;
 }

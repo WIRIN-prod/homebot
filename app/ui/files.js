@@ -244,7 +244,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
         </BreadcrumbList>
       </Breadcrumb>
       {!file && <InputGroup className="order-last w-full @3xl:order-none @3xl:w-56"><InputGroupInput placeholder="Filter this folder" aria-label="Filter this folder" value={filter} onChange={e=>setFilter(e.target.value)}/><InputGroupAddon><Search/></InputGroupAddon></InputGroup>}
-      <div className="flex items-center gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
         {switcher && <SpaceSwitch onChange={() => { onNavigate({ path: '' }); }}/>}
         {actions?.(path)}
         <Toggle size="sm" pressed={hidden} onPressedChange={onToggleHidden} aria-label="Hidden files" title="Show hidden files">{hidden ? <Eye/> : <EyeOff/>}</Toggle>
