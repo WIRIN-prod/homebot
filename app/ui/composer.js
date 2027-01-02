@@ -171,7 +171,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
           if (long.length >= 32768) { e.preventDefault(); attach([new globalThis.File([long], 'pasted.txt', { type: 'text/plain' })]); } // Ctrl+Shift+V pastes it inline
         }}
         onKeyDown={keys}/>
-      <InputGroupAddon align="block-end" className="min-w-0 flex-wrap gap-1">
+      <InputGroupAddon align="block-end" className="min-w-0 gap-1">
         <input ref={input} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = ''; }}/>
         <InputGroupButton size="icon-sm" onClick={() => input.current.click()} aria-label="Attach files" title="Attach files or images"><Paperclip/></InputGroupButton>
         {canDictate && <InputGroupButton size="icon-sm" className={cn(listening && 'text-destructive')} onClick={dictate} aria-pressed={listening} aria-label={listening ? 'Stop dictating' : 'Dictate'} title={listening ? 'Stop dictating' : 'Speak your message'}><Mic/></InputGroupButton>}

@@ -50,13 +50,13 @@ export function AgentMenu({ provider, onAgent, onTerminal, disabled = [], handof
   const Icon = AGENT_ICON[provider];
   return <DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="sm" disabled={blocked} className="agent-menu shrink-0 rounded-full border bg-muted/50 max-md:h-11"/>} aria-label={`Agent: ${PROVIDERS[provider]}`}>
-      <Icon data-icon="inline-start"/>{PROVIDERS[provider]}<ChevronDown data-icon="inline-end"/>
+      <Icon data-icon="inline-start"/><span className={cn(handoff && 'max-md:hidden')}>{PROVIDERS[provider]}</span><ChevronDown data-icon="inline-end"/>
     </DropdownMenuTrigger>
     <DropdownMenuContent className="w-48" side="top">
       <DropdownMenuRadioGroup value={provider} onValueChange={onAgent}>
         {Object.entries(PROVIDERS).map(([key, name]) => { const Mark = AGENT_ICON[key]; return <DropdownMenuRadioItem key={key} value={key} closeOnClick disabled={disabled.includes(key)}><Mark/>{name}{disabled.includes(key) && <span className="ml-auto text-xs">not set up</span>}</DropdownMenuRadioItem>; })}
       </DropdownMenuRadioGroup>
-      {handoff && <DropdownMenuLabel className="max-w-52 whitespace-normal font-normal">Starts a new chat with recent conversation context.</DropdownMenuLabel>}
+      {handoff && <p className="px-2 py-1.5 text-xs text-muted-foreground">Starts a new chat with the recent conversation in it.</p>}
       {onTerminal && <><DropdownMenuSeparator/><DropdownMenuItem onClick={onTerminal}><SquareTerminal/>Terminal</DropdownMenuItem></>}
     </DropdownMenuContent>
   </DropdownMenu>;

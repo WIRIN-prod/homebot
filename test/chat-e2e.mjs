@@ -245,11 +245,11 @@ try {
   const menu = async (name) => { await pane(page).getByRole('button', { name: 'Chat options' }).click(); await page.getByRole('menuitem', { name }).click(); };
   const box = () => pane(page).getByRole('textbox', { name: 'Message' });
   const mine = (text) => pane(page).locator('.msg-user', { hasText: text });
-  const start = async () => {
+  const start = async (hello = 'good morning') => {
     await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
     await pick(page, 'New chat');
-    await begin(page, 'Claude', 'good morning');
-    await said(page, 'You said: good morning');
+    await begin(page, 'Claude', hello);
+    await said(page, `You said: ${hello}`);
   };
   await check('! runs a command; its output shows in the chat and the agent gets it with the next message', async () => {
     await start();
@@ -561,14 +561,14 @@ try {
     await page.screenshot({ path: `${SHOTS}/controls.png` });
   });
   await check('a waiting chat can be allowed from the list without opening it', async () => {
-    await start();
+    await start('a chat for the list');
     await send(page, 'run it from the list');
     const card = side(page).locator('.waiting-card', { hasText: 'wants to run a command' });
     await card.getByText('npm test').waitFor({ timeout: 8000 });
     await page.goto(BASE); // away from that chat
     await card.getByRole('button', { name: 'Allow', exact: true }).click();
     await card.waitFor({ state: 'detached', timeout: 8000 });
-    await side(page).locator('.chat-row', { hasText: 'run it from the list' }).locator('.session-open').click();
+    await side(page).locator('.chat-row', { hasText: 'a chat for the list' }).locator('.session-open').click();
     await said(page, 'All done.');
   });
   await check('unsent text stays when you go to another page and come back', async () => {
@@ -578,6 +578,19 @@ try {
       await page.locator('.file-card', { hasText: 'note.md' }).waitFor({ timeout: 8000 });
       await page.goBack();
     });
+  });
+  await check('another agent takes the chat over: a new chat with what was said, and your unsent text', async () => {
+    await start('remember the blue door');
+    await box().fill('not sent yet');
+    const was = page.url();
+    await pane(page).getByRole('button', { name: 'Agent: Claude' }).click();
+    await page.getByRole('menuitemradio', { name: 'Codex' }).click();
+    await page.waitForURL((url) => url.href !== was);
+    await pane(page).getByRole('button', { name: 'Agent: Codex' }).waitFor({ timeout: 8000 });
+    await mine('Continue this conversation as Codex').filter({ hasText: 'remember the blue door' }).waitFor({ timeout: 8000 });
+    assert.equal(await box().inputValue(), 'not sent yet');
+    await send(page, 'and on we go');
+    await said(page, 'You said: and on we go');
   });
   await check('deleting a project keeps its sessions', async () => {
     await unfold(page);
