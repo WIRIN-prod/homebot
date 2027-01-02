@@ -29,7 +29,9 @@ await post('/tmux/api/sessions/wbterm', null, 'DELETE');
 await post('/tmux/api/sessions', { name: 'wbterm', cwd: DOCS, project: 'bench' });
 await page.evaluate(() => localStorage.removeItem('homebot-tabs'));
 
-const strip = (group) => page.locator(`[role=tablist][aria-label="${group} tabs"]`);
+const strip = (group) => page.locator(`[role=tablist][aria-label="${group} tabs"]`).locator('..'); // it owns its tabs, which sit beside it
+// agent, permissions, own branch and git details are folded under the message box
+const options = async (p) => { const t = p.locator('.chat-options').getByRole('button').first(); await t.waitFor(); if (await t.getAttribute('aria-expanded') !== 'true') await t.click(); };
 const tab = (group, name) => strip(group).getByRole('tab', { name, exact: true });
 const go = async (query) => { await page.goto(`${BASE}/${query}`); await page.waitForTimeout(700); };
 
@@ -73,7 +75,7 @@ await check('the status bar says connected and how much usage is left', async ()
   await go(`?s=${session.id}`);
   const bar = page.locator('footer[aria-label="Status"]');
   await bar.getByText('Connected').waitFor();
-  await bar.getByText(/5h 32%/).waitFor({ timeout: 8000 });
+  await bar.getByText(/Claude: \d+% left/).waitFor({ timeout: 8000 });
   await bar.getByRole('button', { name: /usage/i }).click();
   await page.getByText(/resets in/).first().waitFor();
   await page.keyboard.press('Escape');
@@ -136,13 +138,13 @@ await check('below 1000px there are no tab strips', async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 
-await check('a waiting chat is a compact row: Allow and Deny at most 24px tall', async () => {
+await check('a waiting chat is a small row: Allow and Deny at most 24px tall', async () => {
   await go('?new=1');
   await post(`/agents/api/sessions/${session.id}/send`, { text: 'please run it' });
   const row = page.locator('[data-sidebar=sidebar] .waiting-card', { hasText: 'bench chat' });
   await row.waitFor({ timeout: 8000 });
   for (const name of ['Allow', 'Deny']) assert.ok((await row.getByRole('button', { name, exact: true }).boundingBox()).height <= 24, `${name} is compact`);
-  assert.ok((await row.boundingBox()).height <= 60, 'two short lines, not a card');
+  assert.ok((await row.boundingBox()).height <= 120, 'its name, what it asks and where, not a card');
   await page.screenshot({ path: `${process.env.SHOTS || STAGE}/workbench-waiting.png` });
   await row.getByRole('button', { name: 'Deny', exact: true }).click();
   await row.waitFor({ state: 'detached', timeout: 8000 });
@@ -286,7 +288,7 @@ await check('phone screens slide in and Back slides them out; reduced motion and
   await post('/agents/api/projects', { projects: [{ id: 'bench', label: 'Bench', cwd: DOCS }, { id: 'other', label: 'Other', cwd: `${DOCS}/..` }] });
   await p.setViewportSize({ width: 1440, height: 800 });
   await p.goto(`${BASE}/?new=bench`); await p.waitForTimeout(700);
-  const nbox = p.locator('.new-chat').getByRole('textbox', { name: 'Message' }); await nbox.fill('typed first'); await p.getByRole('button', { name: /Codex/ }).click();
+  const nbox = p.locator('.new-chat').getByRole('textbox', { name: 'Message' }); await nbox.fill('typed first'); await options(p); await p.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'Codex' }).click();
   await p.getByRole('combobox', { name: 'Project' }).click(); await p.getByRole('option', { name: 'Other' }).click(); await p.waitForTimeout(500);
   assert.equal(await p.locator('.new-chat').getByRole('textbox', { name: 'Message' }).inputValue(), 'typed first');
   assert.equal(await p.getByRole('button', { name: /Codex/ }).getAttribute('aria-pressed'), 'true', 'agent choice kept');

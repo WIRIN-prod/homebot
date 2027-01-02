@@ -609,6 +609,7 @@ await check('every Board screen works by link, reload and Back, and Back stays o
     await board.getByRole('button', { name: 'Back to the board' }).tap(); await search('?tab=board');
     await board.getByRole('button', { name: 'Board menu' }).tap(); await p.getByRole('menuitem', { name: 'Workflows' }).tap(); await search('?tab=board&view=workflows');
     await p.goBack(); await search('?tab=board');
+    await board.getByRole('button', { name: 'Board menu' }).tap(); await p.getByRole('menuitem', { name: 'Filter' }).tap();
     await board.getByRole('combobox', { name: 'Project' }).tap();
     await p.getByRole('option', { name: 'Pocket', exact: true }).tap();
     await search('?tab=board&bproject=pocket');

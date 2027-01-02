@@ -77,7 +77,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
     await page.goto(`${BASE}/?${size === 'phone' ? 'tab=apps' : 'app=_apps'}`);
     const card = home.getByRole('group', { name: 'Shopping list' });
     await card.waitFor();
-    assert.match(await card.innerText(), /Running[\s\S]*Its page[\s\S]*Has not run yet/);
+    assert.match(await card.innerText(), /Ready[\s\S]*Its page[\s\S]*Has not run yet/);
     await page.screenshot({ path: `${SHOTS}/apps-cards-${size}-${theme}.png` });
   }
   await home.getByRole('button', { name: 'New app' }).click();

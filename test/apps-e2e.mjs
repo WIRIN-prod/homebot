@@ -20,12 +20,12 @@ await check('the Apps rail button lists the apps with their schedule', async () 
   await page.getByRole('button', { name: 'Apps', exact: true }).click();
   const row = page.locator('.app-row', { hasText: 'Morning weather' });
   await row.waitFor();
-  assert.match(await row.innerText(), /0 7 \* \* \*/);
+  assert.match(await row.innerText(), /Every day at 07:00/);
 });
 await check('the Apps tab opens a card per app, saying its state and what starts it', async () => {
   const card = page.getByRole('region', { name: 'Apps', exact: true }).getByRole('group', { name: 'Morning weather' });
   await card.waitFor();
-  assert.match(await card.innerText(), /Running[\s\S]*Every day at 07:00 · Its page[\s\S]*Last ran/);
+  assert.match(await card.innerText(), /Ready[\s\S]*Every day at 07:00 · Its page[\s\S]*Last ran/);
 });
 await check('the Dashboard row opens one: run bars, state counts, runs by app, steps and the worker', async () => {
   await page.locator('.app-overview-row').click();
@@ -138,7 +138,7 @@ await check('Runs lists every Prefect flow run, Prefect-style, with a chart and 
   assert.equal(await view.locator('.run-card').count(), 1);
 });
 await check('a run opens on its logs, task runs and parameters', async () => {
-  await page.locator('.runs-view .run-name', { hasText: 'quiet-lynx' }).click();
+  await page.locator('.runs-view .run-card', { hasText: 'quiet-lynx' }).locator('.run-name').click();
   const run = page.locator('.run-view');
   await run.locator('.run-title', { hasText: 'quiet-lynx' }).waitFor(); // the title comes with the run's details: wait for it before reading
   assert.equal((await run.locator('.run-title').innerText()).trim(), 'quiet-lynx');
