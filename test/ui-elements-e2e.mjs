@@ -79,9 +79,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     await send('show bad', 'That picture could not be shown.');
     assert.equal(await pane.locator('.ui-image').count(), 2);
     // the turn's fold closes when it ends and says what failed; open it
-    const fold = pane.locator('.msg-steps > button[aria-expanded="false"]', { hasText: '1 failed' }).last();
-    await fold.click();
-    await pane.locator('.msg-tool.error [data-slot=trace-collapsible-trigger]').last().click();
+    await pane.locator('.steps-failed', { hasText: '1 failed' }).last().click(); // unfolds the step that failed too
     assert.match(await pane.locator('.msg-tool.error pre').last().innerText(), /Image not found/);
   });
   await check(`${label}: files, uploads, uneven data and odd items`, async () => {
@@ -208,7 +206,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1440, height: 9
     assert.equal(await queued.locator('span').nth(1).innerText(), 'GitHub');
     assert.ok(!(await pane.innerText()).includes('answer-to'), 'no mark anywhere in the chat');
     assert.ok(await choice.getByRole('button', { name: 'GitLab', exact: true }).isDisabled(), 'a queued answer does not answer again');
-    await pane.getByLabel('Stop', { exact: true }).click();
+    await pane.getByRole('button', { name: 'Stop', exact: true }).click();
     await queued.waitFor({ state: 'detached' });
     // the answer was taken back, so the question can be answered again with a tap
     await page.waitForFunction(() => { const b = [...document.querySelectorAll('.chat-pane .ui-choice')].pop()?.querySelectorAll('button'); return b && [...b].some((x) => x.textContent.trim() === 'GitLab' && !x.disabled); });

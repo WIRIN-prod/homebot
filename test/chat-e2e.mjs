@@ -130,7 +130,7 @@ try {
     await page.route('**/agents/api/sessions/*/send', async (route) => { await new Promise((ok) => setTimeout(ok, 700)); await route.continue(); }, { times: 1 });
     await pane(page).getByRole('textbox', { name: 'Message' }).fill('wait here');
     await page.keyboard.press('Enter');
-    await pane(page).getByLabel('Stop', { exact: true }).click();
+    await pane(page).getByRole('button', { name: 'Stop', exact: true }).click();
     await pane(page).locator('.msg-note', { hasText: 'Stopped' }).waitFor({ timeout: 8000 });
     await pane(page).getByLabel('Send', { exact: true }).waitFor();
   });
@@ -149,7 +149,7 @@ try {
     await page.waitForTimeout(1500);
     const below = await gapBelow('newest wait'), end = await fromEnd();
     assert.ok(end < 40 && below < 160, `${end}px short of the end, ${below}px under the new message`);
-    await pane(page).getByLabel('Stop', { exact: true }).click();
+    await pane(page).getByRole('button', { name: 'Stop', exact: true }).click();
   });
   await check('agent text cannot run script or load things; its files open in a drawer', async () => {
     await send(page, 'edit the note');
@@ -306,14 +306,14 @@ try {
   });
   await check('a message typed while it works goes into the running reply, as in Claude Code', async () => {
     await send(page, 'wait please');
-    await pane(page).getByLabel('Stop', { exact: true }).waitFor();
+    await pane(page).getByRole('button', { name: 'Stop', exact: true }).waitFor();
     await box().fill('more words');
     await pane(page).getByLabel('Send into this reply').click();
     await mine('more words').waitFor({ timeout: 8000 });
     assert.equal(await pane(page).locator('.queued').count(), 0);
     await said(page, 'You said: more words');
-    await pane(page).getByLabel('Stop', { exact: true }).click();
-    await pane(page).getByLabel('Stop', { exact: true }).waitFor({ state: 'detached', timeout: 8000 });
+    await pane(page).getByRole('button', { name: 'Stop', exact: true }).click();
+    await pane(page).getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'detached', timeout: 8000 });
   });
   await check('switching to Auto answers the question that is waiting, without a new message', async () => {
     await pane(page).getByLabel('Permissions').click();
@@ -332,7 +332,7 @@ try {
     await box().fill('queued words');
     await pane(page).getByLabel('Queue message').click();
     await pane(page).locator('.queued', { hasText: 'queued words' }).waitFor({ timeout: 8000 });
-    await pane(page).getByLabel('Stop', { exact: true }).click();
+    await pane(page).getByRole('button', { name: 'Stop', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.chat-pane textarea')?.value === 'queued words', null, { timeout: 8000 });
     await pane(page).locator('.queued').waitFor({ state: 'detached' });
     await box().fill('');
@@ -362,7 +362,8 @@ try {
     const toggle = steps.locator('button[aria-expanded]').first();
     await page.waitForFunction(() => [...document.querySelectorAll('.msg-steps button[aria-expanded]')].at(-1)?.getAttribute('aria-expanded') === 'false', null, { timeout: 8000 });
     await toggle.scrollIntoViewIfNeeded();
-    assert.match(await toggle.innerText(), /Read a file, searched, ran a command, edited a file.*1 failed/s);
+    assert.match(await toggle.innerText(), /Read a file, searched, ran a command, edited a file/);
+    assert.equal(await steps.locator('.steps-failed').innerText(), '1 failed');
     assert.equal(await steps.locator('.msg-tool').count(), 0);
     await toggle.click();
     assert.equal(await steps.locator('.msg-tool').count(), 4);
@@ -622,7 +623,7 @@ try {
     await pane(phone).getByRole('button', { name: 'Deny' }).waitFor({ timeout: 8000 });
     await phone.screenshot({ path: `${SHOTS}/chat-phone.png` });
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    const box = await pane(phone).getByLabel('Stop', { exact: true }).boundingBox();
+    const box = await pane(phone).getByRole('button', { name: 'Stop', exact: true }).boundingBox();
     assert.ok(box.y + box.height <= 780 && box.x + box.width <= 390, 'composer is on screen');
     assert.ok((await pane(phone).locator('header').first().boundingBox()).height <= 56, 'the header stays on one line');
     await pane(phone).getByRole('button', { name: 'Deny' }).click();

@@ -764,7 +764,8 @@ await check('the phone has a Board tab listing every status, with headings that 
   await phone.screenshot({ path: `${SHOTS}/board-ticket-phone.png` });
   const node = (name) => phone.getByRole('group', { name: 'Live view of the run' }).getByRole('button', { name }).boundingBox();
   assert.ok((await node(/Review/)).y > (await node(/Plan/)).y, 'top to bottom on a phone');
-  await phone.getByRole('button', { name: 'Workflows' }).click();
+  await phone.getByRole('button', { name: 'Back to the board' }).click();
+  await phone.getByRole('button', { name: 'Board menu' }).click(); await phone.getByRole('menuitem', { name: 'Workflows' }).click();
   await phone.locator('.react-flow__node', { hasText: 'Review' }).first().waitFor();
   await phone.screenshot({ path: `${SHOTS}/workflow-phone.png` });
   // the graph: the same buttons; one finger scrolls past it until it is zoomed in, and still drags a step
@@ -830,7 +831,7 @@ await check('the phone has a Board tab listing every status, with headings that 
   await phone.getByRole('tab', { name: 'Chat' }).click();
   await phone.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value === 'typed on the phone'));
   await phone.getByRole('textbox', { name: 'Message' }).fill('');
-  await phone.getByRole('button', { name: 'Workflows' }).click(); // back to the board
+  await phone.getByRole('button', { name: 'Back to the board' }).click();
   await pickWorkflow(phone);
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the form does not spill sideways');
   await phone.screenshot({ path: `${SHOTS}/board-new-workflow-phone.png` });

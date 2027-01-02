@@ -64,7 +64,9 @@ async function run(size, page) {
 
   const steps = page.locator('.pipeline-step');
   const edit = async () => {
-    await page.getByRole('button', { name: 'Pipelines' }).click();
+    const menu = page.getByRole('button', { name: 'Board menu' });
+    await menu.or(page.getByRole('button', { name: 'Pipelines' })).first().waitFor();
+    if (await menu.count()) { await menu.click(); await page.getByRole('menuitem', { name: 'Pipelines' }).click(); } else await page.getByRole('button', { name: 'Pipelines' }).click();
     await page.getByRole('button', { name: 'Add a build or test step' }).click();
     await steps.getByLabel('Name').fill('Unsaved');
   };
@@ -75,7 +77,7 @@ async function run(size, page) {
     if (phone) await tab('Board'); else await rail('Board');
     await edit();
     // a link inside the page
-    await stays(() => page.getByRole('button', { name: 'Workflows' }).click(), kept);
+    await stays(async () => { if (phone) { await page.getByRole('button', { name: 'Board menu' }).click(); await page.getByRole('menuitem', { name: 'Workflows' }).click(); } else await page.getByRole('button', { name: 'Workflows' }).click(); }, kept);
     await stays(() => page.getByRole('button', { name: 'Back to the board' }).click(), kept, true);
     // the rail, or a phone's tab
     await stays(() => (phone ? tab('Apps') : rail('Apps')), kept);
