@@ -581,7 +581,7 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
     .column-config > div:has([aria-label="Move earlier"]) { order: initial; }
 }
 @container (min-width: 825px) {
-    .column-config { grid-template-columns: minmax(0,1fr) minmax(0,1.2fr) 12rem 13rem auto; }
+    .column-config { grid-template-columns: minmax(0,1fr) minmax(0,2fr) 12rem 13rem auto; }
     .column-config > div:has([aria-label="Move earlier"]) { order: 1; }
 }
 @container (max-width: 540px) {
