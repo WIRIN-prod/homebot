@@ -284,7 +284,8 @@ try {
     await page.getByRole('button', { name: 'I understand' }).click();
     await page.goto(`${HOME}/?set=people`);
     const dialog = page.locator('.settings-screen');
-    await dialog.getByRole('button', { name: `Remove ${ann.email}`, exact: true }).click();
+    await dialog.getByRole('button', { name: `More for ${ann.email}` }).click();
+    await page.getByRole('menuitem', { name: 'Remove…' }).click();
     const form = dialog.getByRole('form', { name: `What ${ann.email} owned` });
     await form.getByRole('button', { name: /^Remove/ }).click();
     await until(async () => (await ann.call('/agents/api/workspace')).status === 401, 'the session to end');

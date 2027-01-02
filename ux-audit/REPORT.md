@@ -315,6 +315,6 @@ Rule: a fix is **not done** until a new screenshot of the same route, state, wid
 
 Also checked:
 
-- ☐ The fixes in `15c807d` and `821d2e3` listed above: part of this branch and covered by its test suites, but not photographed one by one.
+- ☑ The fixes in `15c807d` and `821d2e3` listed above: their own suite (`ux-e2e`) passes at all four widths. Not photographed one by one.
 - ☑ Nothing scrolls sideways at any width: measured in 1,162 new captures.
-- ☑ The browser test suites pass (25 of 26; `opencode-e2e` needs the real OpenCode program, which this server does not have).
+- ☑ 31 of the 34 browser test suites pass, and so does one app’s whole life with real containers. Not run: `opencode-e2e` (needs the real OpenCode program), `move-e2e` and `upgrade-e2e` (upgrading an old Homebot; no screens).
