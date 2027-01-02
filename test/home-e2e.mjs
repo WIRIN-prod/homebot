@@ -39,6 +39,8 @@ async function open(viewport, extra = {}) {
 const post = (page, path, body) => page.evaluate(([p, b]) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.status), [path, body]);
 const check = async (name, fn) => { await fn(); console.log('ok -', name); };
 const box = (page) => page.getByRole('textbox', { name: 'Message' });
+// agent, permissions, own branch and git details are folded under the message box
+const options = async (p) => { const t = p.locator('.chat-options').getByRole('button').first(); await t.waitFor(); if (await t.getAttribute('aria-expanded') !== 'true') await t.click(); };
 const send = async (page, text) => { await box(page).fill(text); await page.keyboard.press('Escape'); await page.getByLabel('Send', { exact: true }).click(); };
 
 let page, made;
@@ -65,8 +67,9 @@ try {
     await page.locator('.home-project', { hasText: 'Repo' }).getByRole('button', { name: 'New chat in Repo' }).click();
     await page.locator('.new-chat').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('new'), 'repo');
+    await options(page);
     const bar = page.locator('.git-bar');
-    await bar.getByRole('button', { name: /Branch main/ }).waitFor();
+    await bar.getByRole('button', { name: /^main, branch/ }).waitFor();
     await bar.getByText('Last: First commit').waitFor();
     await page.screenshot({ path: `${SHOTS}/new-chat.png` });
   });
@@ -74,20 +77,20 @@ try {
     await page.getByRole('button', { name: '1 uncommitted' }).click();
     await page.locator('.review .review-line', { hasText: 'two' }).waitFor();
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Recent commits' }).click();
+    await page.getByRole('button', { name: /^Last: / }).click();
     await page.locator('.git-commit', { hasText: 'First commit' }).waitFor();
     await page.keyboard.press('Escape');
   });
   await check('the branch can be changed from the bar', async () => {
-    await page.getByRole('button', { name: /Branch main/ }).click();
+    await page.getByRole('button', { name: /^main, branch/ }).click();
     await page.getByRole('menuitemradio', { name: 'other' }).click();
-    await page.getByRole('button', { name: /Branch other/ }).waitFor();
+    await page.getByRole('button', { name: /^other, branch/ }).waitFor();
     assert.equal(git('branch', '--show-current'), 'other');
     assert.equal(fs.readFileSync(`${REPO}/a.txt`, 'utf8'), 'two\n', 'uncommitted work is kept');
   });
   await check('a branch can be pushed after asking, and the remote catching up can be pulled', async () => {
     git('commit', '-q', '--allow-empty', '-m', 'Local work');
-    await page.reload();
+    await page.reload(); await options(page);
     await page.getByRole('button', { name: 'Push' }).click();
     await page.getByRole('alertdialog').getByText('Push other to origin?').waitFor();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Push' }).click();
@@ -99,7 +102,7 @@ try {
     fs.writeFileSync(`${clone}/remote.txt`, 'x');
     for (const args of [['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'From elsewhere'], ['push', '-q']]) execFileSync('git', ['-C', clone, ...args], { stdio: 'pipe' });
     git('fetch', '-q');
-    await page.reload();
+    await page.reload(); await options(page);
     await page.getByRole('button', { name: 'Pull' }).click();
     await page.getByText('1 behind').waitFor({ state: 'detached' });
     assert.equal(fs.existsSync(`${REPO}/remote.txt`), true);
@@ -131,7 +134,7 @@ try {
     await page.waitForURL(/[?&]s=s_/);
     made = new URL(page.url()).searchParams.get('s');
     await page.locator('.chat-pane .msg-user', { hasText: 'hello from home' }).waitFor();
-    await page.locator('.chat-pane .git-bar').getByRole('button', { name: /Branch other/ }).waitFor();
+    await page.locator('.chat-pane .git-bar').getByRole('button', { name: /^other, branch/ }).waitFor();
     await page.screenshot({ path: `${SHOTS}/chat-git.png` });
   });
   await check('review: comment on a line, and the comment goes into the message box', async () => {
@@ -314,6 +317,7 @@ try {
   });
   await check('a chat can start on its own branch, and token history opens', async () => {
     await page.goto(`${BASE}/?new=repo`);
+    await options(page);
     await page.locator('.own-branch').waitFor();
     await page.locator('.own-branch').getByRole('switch').click();
     await send(page, 'in a worktree');

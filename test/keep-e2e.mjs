@@ -127,6 +127,7 @@ const whole = (p) => board(p).locator(':scope > div').last();
 
 await check(phone, 'phone: the Board comes back after a ticket and a reload, with its filter', async () => {
   await phone.goto(`${BASE}/?tab=board`);
+  await phone.getByRole('button', { name: 'Board menu' }).click(); await phone.getByRole('menuitem', { name: 'Filter' }).click();
   await filter(phone).fill('Kept');
   const was = await scroll(whole(phone), 600);
   const back = async () => { await isAt(whole(phone), was); assert.equal(await filter(phone).inputValue(), 'Kept'); };

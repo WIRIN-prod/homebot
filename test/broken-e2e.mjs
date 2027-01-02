@@ -198,7 +198,7 @@ await check('the sign-in and invitation pages say what they are', async () => {
   const out = await open({}, false);
   await out.waitForFunction(() => document.title === 'Sign in to Homebot');
   await out.goto(`${BASE}/join#invite=abc`);
-  await titled(out, 'Make your account');
+  await titled(out, 'This link does not work'); // abc is no invitation
 });
 
 await browser.close();

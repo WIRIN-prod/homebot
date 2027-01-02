@@ -178,10 +178,12 @@ const press = (p, name) => card(p).getByRole('button', { name, exact: true }).cl
 const finished = (p, word) => p.locator('.chat-pane .msg-agent', { hasText: `Finished ${word}.` }).last().waitFor();
 const stop = (p) => pane(p).getByRole('button', { name: 'Stop', exact: true });
 const say = async (p, text) => { await pane(p).getByRole('textbox', { name: 'Message' }).fill(text); await pane(p).getByLabel('Send', { exact: true }).click(); };
+// agent, permissions, own branch and git details are folded under the message box
+const options = async (p) => { const t = p.locator('.chat-options').getByRole('button').first(); await t.waitFor(); if (await t.getAttribute('aria-expanded') !== 'true') await t.click(); };
 const exists = (name) => fs.existsSync(path.join(CWD, name));
 async function newChat(p, model, text) {
   await p.goto(`${BASE}/?new=oc-e2e`);
-  await p.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
+  await options(p); await p.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
   const option = p.locator('.model-picker').getByRole('option', { name: model, exact: true }).first();
   await until(async () => { // the button is swapped for the searchable picker once the models have loaded
     if (!(await option.isVisible())) await pane(p).getByRole('button', { name: 'Model and effort' }).click();
@@ -224,7 +226,7 @@ try {
 
   await check('computer: set up OpenCode, add an own address and key, test and save it', async () => {
     await desk.goto(`${BASE}/?new=oc-e2e`);
-    await desk.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
+    await options(desk); await desk.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
     const setup = desk.locator('.new-chat .opencode-setup');
     if (DOWNLOAD) {
       await setup.getByRole('button', { name: 'Set up OpenCode' }).click();

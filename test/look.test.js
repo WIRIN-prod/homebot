@@ -40,7 +40,7 @@ for (const [name, selector, dark] of [['light', ':root[data-look="graphite"]', f
 
 test('Graphite sets every colour the VS Code look has', () => {
   const sizes = ['row', 'tabs', 'status', 'radius']; // not colours
-  for (const [ours, theirs] of [[':root[data-look="graphite"]', ':root'], [':root[data-look="graphite"].dark', '.dark']]) {
+  for (const [ours, theirs] of [[':root[data-look="graphite"]', ':root'], [':root[data-look="graphite"].dark', ':root.dark']]) {
     const want = Object.keys(block(theirs)).filter((n) => !sizes.includes(n));
     assert.ok(want.includes('background'), theirs);
     assert.deepEqual(want.filter((n) => !(n in block(ours))), [], theirs);
@@ -50,7 +50,7 @@ test('Graphite sets every colour the VS Code look has', () => {
 for (const dark of [false, true]) {
   test(`Obsidian ${dark ? 'dark' : 'light'} preserves readable surface and focus contrast`, () => {
     const theme = ':root[data-look="obsidian"]';
-    const colors = { ...block(':root'), ...(!dark && block(theme + ':not(.dark)')), ...(dark && block('.dark')), ...block(theme), ...(dark && block(theme + '.dark')) };
+    const colors = { ...block(':root'), ...(!dark && block(theme + ':not(.dark)')), ...(dark && block(':root.dark')), ...block(theme), ...(dark && block(theme + '.dark')) };
     const resolve = key => colors[key].replace(/^var\(--([\w-]+)\)$/, (_, token) => colors[token]);
     const failures = [];
     for (const [fg, bg, min] of pairs(dark).filter(([key]) => !key.startsWith('term-'))) {

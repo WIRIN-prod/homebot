@@ -66,6 +66,7 @@ await check('Ctrl+K finds a ticket by number or title and opens it, by keyboard 
   await page.getByRole('heading', { name: 'Send a reset email' }).waitFor();
   await page.keyboard.press('Control+k');
   await page.getByRole('dialog').getByRole('combobox').fill('New ticket');
+  await page.getByRole('option', { name: 'New ticket', selected: true }).waitFor();
   await page.keyboard.press('Enter');
   await page.getByLabel('Title').waitFor();
   await page.getByRole('button', { name: 'Cancel' }).click();
@@ -878,7 +879,9 @@ await post('/agents/api/projects', { projects: [{ id: 'board', label: 'Board rep
 const pipeline = async () => (await post('/agents/api/pipelines?project=pipe'));
 const names = async () => (await pipeline()).steps.map((s) => `${s.group}:${s.name}`);
 const openPipelines = async (p) => {
-  await p.getByRole('button', { name: 'Pipelines' }).click();
+  const menu = p.getByRole('button', { name: 'Board menu' });
+  await menu.or(p.getByRole('button', { name: 'Pipelines' })).first().waitFor();
+  if (await menu.count()) { await menu.click(); await p.getByRole('menuitem', { name: 'Pipelines' }).click(); } else await p.getByRole('button', { name: 'Pipelines' }).click();
   await p.locator('#pl-project').click();
   await p.getByRole('option', { name: 'Pipe repo', exact: true }).click();
 };

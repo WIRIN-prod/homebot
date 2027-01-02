@@ -88,11 +88,12 @@ await check('a team is made, with its keys and budget at hand, and a person put 
 });
 
 await check('a dangerous action says what it ends, with numbers', async () => {
-  await dialog.getByRole('button', { name: `Suspend ${email}` }).click();
+  const more = async (what) => { await dialog.getByRole('button', { name: `More for ${email}` }).click(); await boss.getByRole('menuitem', { name: what }).click(); };
+  await more('Suspend');
   const sure = boss.getByRole('alertdialog');
   assert.match(await sure.innerText(), /This ends 1 session\./);
   await sure.getByRole('button', { name: 'Cancel' }).click();
-  await dialog.getByRole('button', { name: `Remove ${email}`, exact: true }).click();
+  await more('Remove…');
   await dialog.getByRole('form', { name: `What ${email} owned` }).getByText(/This ends 1 session\./).waitFor();
   await dialog.getByRole('form', { name: `What ${email} owned` }).getByRole('button', { name: 'Cancel' }).click();
   await tab('Organisation').click();

@@ -294,7 +294,7 @@ for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 
   const inList = async (p, id) => {
     const row = tab(p).locator(`.project-row[data-project="${id}"]`);
     await tab(p).locator('.project-row').first().waitFor();
-    if (!await row.count()) await tab(p).getByRole('button', { name: /^All projects/ }).click();
+    if (!await row.count()) await tab(p).getByRole('button', { name: /^(All|Other) projects/ }).click();
     return row;
   };
   await check(`${label}: a project in the Projects tab pushes its screen, whose Files show its folder; Back returns to the tab`, async () => {

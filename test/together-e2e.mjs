@@ -62,7 +62,7 @@ const SIZES = {
       await page.goto(`${BASE}/?set=appearance`);
       await page.getByRole('group', { name: 'Look' }).getByRole('button', { name: 'Graphite' }).click();
     },
-    later: (page) => page.getByRole('button', { name: 'Run something later in Together' }).click(),
+    later: async (page) => { await page.getByRole('button', { name: 'Options for Together' }).first().click(); await page.getByRole('menuitem', { name: 'Schedule a message' }).click(); },
     commands: (page) => page.locator('.term-commands').click(),
   },
   phone: {
@@ -139,13 +139,14 @@ try {
       writeFileSync(`${STAGE}/gh-merged`, '');
       await go(at.projects);
       if (size === 'phone') { // a project not used lately is folded away
-        const row = page.locator('[data-project="together"]'), all = page.getByRole('button', { name: /^All projects/ });
+        const row = page.locator('[data-project="together"]'), all = page.getByRole('button', { name: /^(All|Other) projects/ });
         await row.or(all).first().waitFor();
         if (!await row.count()) await all.click();
         await row.click();
       }
       await page.getByRole('button', { name: 'Options for Together' }).first().click();
       await page.getByRole('menuitem', { name: 'Edit project…' }).click();
+      await page.getByRole('button', { name: 'Build and test settings' }).click();
       await page.getByLabel('Files to copy').scrollIntoViewIfNeeded();
       assert.deepEqual([await page.getByLabel('Files to copy').inputValue(), await page.getByLabel('Setup command').inputValue()], ['.env', 'echo ok > .setup-done']);
       await every(page, `project-setup-${size}`);

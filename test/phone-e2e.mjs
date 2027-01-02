@@ -133,15 +133,15 @@ await check('reduced motion makes push instant', async () => {
 await check('Projects groups favourite and active projects on top, 3 recent, the rest folded', async () => {
   await page.goto(BASE);
   const tab = page.locator('.phone-pager section[aria-label=Chats]');
-  const rows = (name) => tab.getByRole('group', { name, exact: true }).locator('.project-row').evaluateAll((els) => els.map((e) => e.dataset.project));
+  const rows = (name) => tab.getByRole('list', { name, exact: true }).locator('.project-row').evaluateAll((els) => els.map((e) => e.dataset.project));
   await tab.locator('.project-row[data-project=busy]').waitFor();
   assert.deepEqual(await rows('Active'), ['pocket', 'busy'], 'the favourite, then the project with a finished chat not yet opened');
   assert.deepEqual(await rows('Recent'), ['echo', 'delta', 'charlie']);
-  const all = tab.getByRole('button', { name: /^All projects \(\d+\)$/ });
+  const all = tab.getByRole('button', { name: /^Other projects \(\d+\)$/ });
   assert.equal(await all.getAttribute('aria-expanded'), 'false');
   assert.equal(await tab.locator('.project-row[data-project=alpha]').count(), 0, 'the rest is folded');
   await all.tap();
-  assert.deepEqual(await rows('All projects'), ['alpha', 'bravo', 'zulu']);
+  assert.deepEqual(await rows('Other projects'), ['alpha', 'bravo', 'zulu']);
   assert.deepEqual(await rows('Hidden'), ['ghost']);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways page scroll');
   // opening the finished chat on this phone counts as seen: Busy leaves the top
@@ -167,11 +167,12 @@ await check("tapping a project opens its chats with a new-chat box; Files shows 
   await screen.getByRole('button', { name: 'Options for Pocket' }).waitFor();
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${SHOTS}/phone-project.png` });
-  await screen.getByRole('button', { name: 'Files', exact: true }).tap();
+  const view = screen.getByRole('group', { name: 'View' });
+  await view.getByRole('button', { name: 'Files' }).tap();
   await screen.getByText('README.md').first().waitFor();
-  assert.equal(await screen.getByRole('button', { name: 'Files', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await view.getByRole('button', { name: 'Files' }).getAttribute('aria-pressed'), 'true');
   await page.screenshot({ path: `${SHOTS}/phone-project-files.png` });
-  await screen.getByRole('button', { name: 'Chats', exact: true }).tap();
+  await view.getByRole('button', { name: 'Chats' }).tap();
   await screen.getByRole('textbox', { name: 'New chat in Pocket' }).fill('hello from the box');
   await screen.getByRole('button', { name: 'Send', exact: true }).tap();
   await page.locator('.phone-stack .chat-pane').waitFor();
@@ -259,7 +260,7 @@ await check("a git project's page says where it stands and lists open pull reque
   try {
     await p.goto(`${BASE}/?project=ahead`);
     const bar = p.locator('.phone-stack .project-screen .git-bar');
-    await bar.getByRole('button', { name: /Branch feature/ }).waitFor();
+    await bar.getByRole('button', { name: /^feature, branch/ }).waitFor();
     for (const text of ['main branch: main', '1 ahead, 0 behind main', '1 uncommitted']) await bar.getByText(text).waitFor();
     const link = bar.getByRole('list', { name: 'Open pull requests' }).getByRole('link', { name: /A coloured banner/ });
     await link.waitFor();
@@ -318,7 +319,7 @@ await check('a chat shows the red 5-hour bar at the share left, with its label',
     const left = 100 - got.windows.find((w) => w.label === '5 hours').used;
     const ratio = await fiveBar.evaluate((el) => el.querySelector('.five-hour-fill').getBoundingClientRect().width / el.querySelector('.five-hour-track').getBoundingClientRect().width);
     assert.ok(Math.abs(ratio - left / 100) <= 0.02, `fill ${ratio} for ${left}% left`);
-    assert.match((await fiveBar.locator('.five-hour-label').textContent()).trim(), new RegExp(`^5h ${left}% left · resets `));
+    assert.match((await fiveBar.locator('.five-hour-label').textContent()).trim(), new RegExp(`^Claude: ${left}% left these 5 hours, resets `));
     // directly under the chat's header
     const [head, top] = await Promise.all([p.locator('.phone-stack .chat-pane header').first().boundingBox(), fiveBar.boundingBox()]);
     assert.ok(Math.abs(top.y - (head.y + head.height)) <= 1, 'under the header');
@@ -447,15 +448,15 @@ await check('every Settings row opens its screen and Back returns', async () => 
       ['OpenCode providers', 'providers', (s) => s.locator('.providers')],
       ['OpenCode settings', 'opencode', (s) => s.locator('.opencode-settings, .opencode-setup').or(s.getByRole('button', { name: 'Forms' }))],
       ['Shared with agents', 'shared', (s) => s.locator('.shared-defaults')],
+      ['Account', 'security', (s) => s.getByRole('button', { name: 'Change password' })],
+      ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
+      ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],
       ['People', 'people', (s) => s.getByRole('button', { name: 'Invite' })],
       ['Secrets', 'secrets', (s) => s.getByRole('button', { name: 'Save secret' })],
       ['Audit log', 'audit', (s) => s.locator('.audit')],
       ['Data', 'data', (s) => s.getByRole('button', { name: /Export/ })],
       ['Status', 'status', (s) => s.locator('.status-check')],
       ['Usage and costs', 'costs', (s) => s.locator('.costs').getByRole('tab', { name: 'Budgets' })],
-      ['Account', 'security', (s) => s.getByRole('button', { name: 'Change password' })],
-      ['Notifications', 'notifications', (s) => s.getByRole('switch', { name: 'Notifications' })],
-      ['Appearance', 'appearance', (s) => s.getByRole('button', { name: 'Light', exact: true }).or(s.getByRole('radio', { name: 'Light', exact: true }))],
       ['About', 'about', (s) => s.getByText('Homebot', { exact: true })]];
     assert.deepEqual(await tab.locator('.settings-row').evaluateAll((els) => els.map((e) => e.textContent.trim())), rows.map(([label]) => label));
     await tab.getByRole('button', { name: 'Lock', exact: true }).waitFor(); // signs out: not pressed here
@@ -606,7 +607,7 @@ await check('every Board screen works by link, reload and Back, and Back stays o
     await p.goto(`${BASE}/?app=_tasks&view=settings`); // the desktop's link
     await search('?tab=board&view=settings');
     await board.getByRole('button', { name: 'Back to the board' }).tap(); await search('?tab=board');
-    await board.getByRole('button', { name: 'Workflows' }).tap(); await search('?tab=board&view=workflows');
+    await board.getByRole('button', { name: 'Board menu' }).tap(); await p.getByRole('menuitem', { name: 'Workflows' }).tap(); await search('?tab=board&view=workflows');
     await p.goBack(); await search('?tab=board');
     await board.getByRole('combobox', { name: 'Project' }).tap();
     await p.getByRole('option', { name: 'Pocket', exact: true }).tap();

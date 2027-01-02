@@ -29,6 +29,8 @@ const confirm = (page) => page.locator('.auto-confirm');
 const permissions = (scope) => scope.getByRole('combobox', { name: 'Permissions' });
 const chooseMode = async (page, scope, name) => { await permissions(scope).click(); await page.getByRole('option', { name, exact: true }).click(); };
 
+// agent, permissions, own branch and git details are folded under the message box
+const options = async (p) => { const t = p.locator('.chat-options').getByRole('button').first(); await t.waitFor(); if (await t.getAttribute('aria-expanded') !== 'true') await t.click(); };
 async function confirmAuto(page, scope) {
   assert.match(await permissions(scope).innerText(), /Ask before acting/, 'a new chat starts on Ask');
   await chooseMode(page, scope, 'Auto (no safety check)');
@@ -50,7 +52,7 @@ try {
 
   await check('computer: start an OpenCode chat, with Auto confirmed and a searched model', async () => {
     await desk.goto(`${BASE}/?new=oc`);
-    await desk.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
+    await options(desk); await desk.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
     await confirmAuto(desk, pane(desk));
     await pane(desk).getByRole('button', { name: 'Model and effort' }).click();
     const picker = desk.locator('.model-picker');
@@ -97,7 +99,7 @@ try {
     await desk.route('**/agents/api/opencode/install', (r) => r.fulfill({ json: (state = { state: 'installing', progress: 40, message: 'Downloading OpenCode 2.6.6: 40%' }) }));
     await desk.route('**/agents/api/catalog?provider=opencode*', (r) => r.fulfill({ json: { models: [{ value: '', label: 'Default', efforts: [] }], commands: [] } }));
     await desk.goto(`${BASE}/?new=oc`);
-    await desk.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
+    await options(desk); await desk.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
     const card = desk.locator('.opencode-setup');
     await card.getByText('about 270 MB').waitFor();
     await card.getByText('~/.local/share/homebot/opencode').waitFor();
@@ -117,7 +119,7 @@ try {
   const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await check('phone: start an OpenCode chat, with Auto confirmed', async () => {
     await phone.goto(`${BASE}/?new=oc`);
-    await phone.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
+    await options(phone); await phone.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'OpenCode' }).click();
     await confirmAuto(phone, pane(phone));
     await phone.screenshot({ path: `${SHOTS}/opencode-phone.png` });
     await pane(phone).getByRole('textbox', { name: 'Message' }).fill('hello from the phone');

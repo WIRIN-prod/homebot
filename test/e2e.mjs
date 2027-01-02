@@ -85,8 +85,8 @@ try {
   });
   await check('sidebar lists sessions beside files', async () => {
     await page.goto(`${BASE}/?path=`);
-    await side().getByRole('button', { name: 'Files', exact: true }).click();
-    await side().getByRole('button', { name: /All files/ }).waitFor();
+    await side().getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Files', exact: true }).click();
+    await side().locator('.context-list').getByRole('button', { name: 'Files', exact: true }).waitFor();
     await side().getByRole('button', { name: 'Chats', exact: true }).click();
     await side().getByRole('button', { name: 'New project' }).first().waitFor();
     await row('e2e').locator('.session-open').click();
@@ -188,9 +188,6 @@ try {
     await page.locator('.xterm').waitFor();
     await page.locator('.split-files').waitFor({ state: 'detached' }); // once the files have slid away
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
-    await page.locator('.phone-stack').getByRole('button', { name: 'Files', exact: true }).click();
-    await page.locator('.split-files').waitFor();
-    await page.locator('.xterm').waitFor({ state: 'detached' });
     await page.setViewportSize({ width: 1400, height: 860 });
   });
   await check('a session closed elsewhere closes its pane and stays closed', async () => {

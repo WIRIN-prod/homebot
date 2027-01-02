@@ -30,9 +30,12 @@ const side = (page) => page.locator('[data-sidebar="sidebar"]');
 const dialog = (page) => page.locator('[data-slot=dialog-content], [data-slot=alert-dialog-content]');
 const pick = (page, name) => page.getByRole('menuitem', { name }).click();
 const act = async (page, name, what) => { await side(page).getByRole('button', { name: `Actions for ${name}` }).click(); await pick(page, what); };
+// agent, permissions, own branch and git details are folded under the message box
+const options = async (p) => { const t = p.locator('.chat-options').getByRole('button').first(); await t.waitFor(); if (await t.getAttribute('aria-expanded') !== 'true') await t.click(); };
 // the New chat page: the agent is chosen there, and the first message opens the chat
 const begin = async (page, agent, text) => {
   const screen = page.getByRole('region', { name: 'New chat' });
+  await options(screen);
   await screen.getByRole('group', { name: 'Agent' }).getByRole('button', { name: agent }).click();
   await screen.getByRole('textbox').fill(text);
   await screen.getByRole('textbox').press('Enter');
@@ -607,7 +610,7 @@ try {
     const tab = phone.locator('.phone-pager section[aria-label=Chats]');
     await tab.locator('.project-row').first().waitFor({ timeout: 8000 });
     const notes = tab.locator('.project-row', { hasText: 'Notes' });
-    if (!await notes.count()) await tab.getByRole('button', { name: /^All projects/ }).click();
+    if (!await notes.count()) await tab.getByRole('button', { name: /^(All|Other) projects/ }).click();
     await phone.screenshot({ path: `${SHOTS}/projects-phone.png` });
     await notes.first().click();
     await phone.locator('.phone-stack .chat-row', { hasText: 'please run the tests' }).locator('.session-open').first().click();
