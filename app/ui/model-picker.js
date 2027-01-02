@@ -16,7 +16,7 @@ export default function ModelPicker({ models, model, effort, label, onPick, onEf
       <span className="truncate">{label}{effort && ` · ${effort}`}</span><ChevronDown data-icon="inline-end"/>
     </Button>
     <CommandDialog open={open} onOpenChange={setOpen} title="Model" description="Search the models of your providers" className="model-picker">
-      <Command label="Search models">
+      <Command label="Search models"><div className="flex items-center justify-between px-4 pt-3 font-semibold">Model and effort<Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Done</Button></div>
         <CommandInput placeholder="Search models…"/>
         <CommandList className="max-h-[50dvh]">
           <CommandEmpty>No model matches.</CommandEmpty>

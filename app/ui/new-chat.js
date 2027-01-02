@@ -2,6 +2,7 @@
 
 // A chat that has not started: choose where and with whom, then type. It is made when the first message goes.
 import { useEffect, useRef, useState } from 'react';
+import { MessageSquarePlus } from 'lucide-react';
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
@@ -63,8 +64,13 @@ function NewChat({ shared, where, projects, loaded, hostRoot, ready, nav, onWher
 
   return <section className="new-chat flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="New chat">
     <header className="flex min-h-12 shrink-0 items-center gap-2 border-b py-1.5 pr-2 pl-3">{nav}<h1 className="text-base font-bold">New chat</h1></header>
-    <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[calc(50%+24rem)] flex-col gap-2 p-3">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="chat-start m-auto flex w-full max-w-3xl flex-col gap-4 p-4">
+        <div className="chat-intro">
+          <MessageSquarePlus className="mb-4 size-10 rounded-xl bg-sidebar-accent p-2 text-primary"/>
+          <h2 className="text-2xl font-semibold tracking-tight">What are we working on?</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Choose a project and agent. Type / for commands or @ to attach a file.</p>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <Select value={chosen.id} onValueChange={(id) => { keep('homebot-new-where', id); onWhere(id); }} items={items}>
             <SelectTrigger size="sm" className="max-w-full" aria-label="Project"><SelectValue/></SelectTrigger>

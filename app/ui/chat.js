@@ -104,7 +104,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
   if (item.kind === 'user') {
     const { runs, text: said } = splitBash(item.text);
     const { text, files } = splitAttached(said);
-    return <Message className="msg-user group/msg" align="end"><MessageContent className="items-end gap-1">
+    return <Message className="msg-user group/msg" align="end"><MessageContent className="items-end gap-1"><span className="text-xs font-medium text-muted-foreground">You</span>
       {files.length > 0 && <AttachmentGroup className="max-w-full">{files.map((f) => <Attachment key={f} size="xs" title={f}><AttachmentMedia><FileText/></AttachmentMedia><AttachmentContent><AttachmentTitle>{fileName(f)}</AttachmentTitle></AttachmentContent></Attachment>)}</AttachmentGroup>}
       {runs.map((r, i) => <ShellRun key={i} run={r}/>)}
       {text && <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="chat-text rounded-2xl rounded-br-md bg-bubble! px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>}
@@ -116,7 +116,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
     </MessageContent></Message>;
   }
   if (item.kind === 'note') return <Marker className="msg-note text-xs"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
-  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="chat-text w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="msg-actions flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
+  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><span className="mb-1 text-xs font-semibold text-primary">Agent</span><Bubble variant="ghost" className="w-full"><BubbleContent className="chat-text w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="msg-actions flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
   if (item.kind === 'thinking') return <Thinking item={item}/>;
   if (item.kind === 'task') return <Trace className={`msg-task ${item.status}`}>
     <TraceLine status={TRACE[item.status]} className="text-xs"><TraceIcon className="text-claude"><ListTodo/></TraceIcon><TraceTitle><b className="font-semibold">Task</b> {item.text}{item.output && <span className="text-muted-foreground">: {item.output}</span>}</TraceTitle></TraceLine>

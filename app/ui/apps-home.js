@@ -80,6 +80,8 @@ function AppCard({ a, onOpen, onAsk }) {
 
 // title: false where the frame around it already says Apps (the phone's tab)
 export default function AppsHome({ apps, error, reload, onOpen, onAsk, onBuild, nav, title = true, hostRoot, ready, onCustomize }) {
+  const [query, setQuery] = useState('');
+  const visible = apps?.filter(app => app.name.toLowerCase().includes(query.trim().toLowerCase()));
   const [making, setMaking] = useState(false);
   // the dialog closes first: two dialogs beside each other would close one another
   const form = <NewApp hostRoot={hostRoot} ready={ready} onBuild={onBuild} onCustomize={(tab) => { setMaking(false); onCustomize(tab); }}/>;
@@ -94,8 +96,13 @@ export default function AppsHome({ apps, error, reload, onOpen, onAsk, onBuild, 
     <div className="@container min-h-0 flex-1 overflow-auto p-3.5">
       <Problem onRetry={reload}>{error}</Problem>
       {!apps && <div role="status" aria-label="Loading"><AppCards/></div>}
-      {apps && !apps.length && !error && <div className="apps-none mx-auto flex max-w-lg flex-col gap-4 py-4"><div><h3 className="text-base font-semibold">No apps yet</h3><p className="text-sm text-muted-foreground">Describe one, and it gets a page and an address of its own.</p></div>{form}</div>}
-      {apps?.length > 0 && <ul className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3">{apps.map((a) => <li key={a.id} className="flex min-w-0 *:w-full"><AppCard a={a} onOpen={onOpen} onAsk={onAsk}/></li>)}</ul>}
+      {apps && !apps.length && !error && <div className="apps-none mx-auto flex max-w-xl flex-col gap-5 rounded-xl border bg-card p-6 shadow-sm"><div><h3 className="text-base font-semibold">Build your first app</h3><p className="text-sm text-muted-foreground">Describe one, and it gets a page and an address of its own.</p></div>{form}</div>}
+      {apps?.length > 0 && <div className="mb-5 flex flex-wrap items-center gap-3">
+        <h3 className="flex-1 text-lg font-semibold">Your apps <span className="font-mono text-sm text-muted-foreground">{visible.length}</span></h3>
+        <input type="search" className="workspace-search max-w-64" value={query} onChange={e => setQuery(e.target.value)} aria-label="Search apps" placeholder="Search apps"/>
+      </div>}
+      {apps?.length > 0 && !visible.length && <p role="status">No matching apps</p>}
+      {apps?.length > 0 && <ul className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3">{visible.map((a) => <li key={a.id} className="flex min-w-0 *:w-full"><AppCard a={a} onOpen={onOpen} onAsk={onAsk}/></li>)}</ul>}
     </div>
     <Dialog open={making} onOpenChange={setMaking}><DialogContent className="max-h-[85dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>New app</DialogTitle><DialogDescription className="sr-only">Describe the app you want.</DialogDescription></DialogHeader>

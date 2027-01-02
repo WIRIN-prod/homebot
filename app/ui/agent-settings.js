@@ -1,6 +1,7 @@
 'use client';
 
 // Which agent, model, effort and permissions: the controls and their state, for every place that starts or runs a chat.
+import { useIsMobile } from '@/hooks/use-mobile';
 import { useEffect, useState } from 'react';
 import { ChevronDown, SquareTerminal } from 'lucide-react';
 import { cn } from 'cn';
@@ -63,11 +64,12 @@ export function AgentMenu({ provider, onAgent, onTerminal, disabled = [], handof
 }
 
 export function ModelMenu({ catalog, model, effort, onChange }) {
+  const mobile = useIsMobile();
   const models = catalog?.models || [];
   const chosen = models.find((m) => m.value === (model || '')) || models.find((m) => m.value === '');
   const label = chosen?.value === (model || '') ? chosen.short || chosen.label : model || 'Model';
   const pick = (value) => onChange({ model: value, ...(models.find((m) => m.value === value)?.efforts.includes(effort) ? {} : { effort: '' }) });
-  if (models.some((m) => m.group)) return <ModelPicker models={models} model={model} effort={effort} label={label} onPick={pick} onEffort={(value) => onChange({ effort: value })}/>;
+  if ((mobile && models.length) || models.some((m) => m.group)) return <ModelPicker models={models} model={model} effort={effort} label={label} onPick={pick} onEffort={(value) => onChange({ effort: value })}/>;
   return <DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="model-menu min-w-0 shrink rounded-full border bg-muted/50 max-md:h-11"/>} aria-label="Model and effort" title="Applies from your next message">
       <span className="truncate">{label}{effort && ` · ${effort}`}</span><ChevronDown data-icon="inline-end"/>

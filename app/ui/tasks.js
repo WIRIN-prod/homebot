@@ -573,7 +573,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
 // ---------- the board ----------
 
 // place: which board and project, for where each list was scrolled to
-function Columns({ board, tickets, narrow, place, onOpen, onMove }) {
+function Columns({ board, tickets, narrow, place, onOpen, onMove, stage }) {
   const visible = tickets.filter((t) => !t.nested); // what is inside a ticket shows in it
   const [folded, setFolded] = useState(() => { try { return JSON.parse(localStorage.getItem('homebot-board-folded')) || {}; } catch { return {}; } }); // the phone's headings, by column id
   const fold = (id, open) => { const next = { ...folded, [id]: !open }; setFolded(next); try { localStorage.setItem('homebot-board-folded', JSON.stringify(next)); } catch {} };
@@ -597,13 +597,14 @@ function Columns({ board, tickets, narrow, place, onOpen, onMove }) {
           <ChevronRight className="transition-transform motion-reduce:transition-none" aria-hidden="true"/><span className="flex-1 text-left">{c.name}</span>{count}</CollapsibleTrigger></h3>
       <CollapsibleContent>{list.length > 0 && <div className="stagger flex flex-col gap-2 pt-2">{cards}</div>}</CollapsibleContent>
     </Collapsible>;
-    return <section key={c.id} aria-label={c.name} className={`${look} min-h-0 w-72 shrink-0 gap-2 bg-muted/40 p-2`} {...drop}>
+    return <section key={c.id} data-stage={c.role} aria-label={c.name} className={`${look} min-h-0 w-72 shrink-0 gap-2 bg-muted/40 p-2`} {...drop}>
       <h3 className="flex items-center gap-2 px-1 py-1 text-xs font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>{count}</h3>
+      {!cards.length && <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">No tickets</p>}
       <div ref={keptScroll(`board:${place}:column:${c.id}`)} className="stagger flex min-h-12 flex-col gap-2 overflow-y-auto">{cards}</div>
     </section>;
   };
   // a phone: every column in one list, which the pane scrolls
-  if (narrow) return <div className="flex flex-col gap-2">{board.columns.map(column)}</div>;
+  if (narrow) return <div className="flex flex-col gap-2">{board.columns.filter(c => !stage || c.id === stage).map(column)}</div>;
   return <div ref={keptScroll(`board:${place}:side`)} className="flex h-full min-h-0 gap-3 overflow-x-auto pb-1">{board.columns.map(column)}</div>;
 }
 
@@ -619,6 +620,7 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
   const setView = (v) => (v === 'board' ? onBoard() : onView(v));
   const openTicket = (id, how) => (id ? onTicket(id, how) : onBoard());
   const [query, setQuery] = useKept('board-filter', '');
+  const [stage, setStage] = useState('');
   const [problem, setProblem] = useState('');
   // Each team and person has a board of their own. The one shown: the open ticket's, the picked one, or your own
   // unless your projects are all on others'. A filtered project is on its own board, and the pick lasts over a reload.
@@ -659,12 +661,18 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
       </>}
       <Button size="sm" disabled={!!noWork} title={noWork || undefined} onClick={() => setView('new')}><Plus/>New ticket</Button>
     </header>
+    {narrow && board && view === 'board' && <div className="flex shrink-0 gap-1 overflow-x-auto border-b px-3 py-1" role="group" aria-label="Board columns">
+      {[{id:'',name:'All'},...board.columns].map(c => {
+        const active = c.id === (board.columns.some(col => col.id === stage) ? stage : '');
+        return <Button className="h-11 shrink-0" key={c.id} variant={active ? 'secondary' : 'ghost'} aria-pressed={active} onClick={() => setStage(c.id)}>{c.name}</Button>;
+      })}
+    </div>}
     {/* a phone's Board is one list that this scrolls; the other screens start at the top */}
     <div ref={keptScroll(data && narrow && view === 'board' ? `board:${place}:list` : '')} className={`min-h-0 flex-1 p-3 ${view === 'workflows' || view === 'new' || (view === 'board' && !narrow) ? 'overflow-hidden' : 'overflow-auto'}`}>
       <Problem onRetry={error ? load : undefined}>{error || problem}</Problem>
       {data && !data.ready && <Problem>Workflows run on Prefect, which reaches Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide). You can still plan on the board.</Problem>}
       {!data && !error && <BoardShape/>}
-      {data && view === 'board' && (data.tasks.some((t) => t.scope === scope) ? <Columns board={board} tickets={tickets} narrow={narrow} place={place} onOpen={openTicket} onMove={move}/>
+      {data && view === 'board' && (data.tasks.some((t) => t.scope === scope) ? <Columns stage={board.columns.some(c => c.id === stage) ? stage : ''} board={board} tickets={tickets} narrow={narrow} place={place} onOpen={openTicket} onMove={move}/>
         : <Empty className="tickets-empty border"><EmptyHeader><EmptyMedia variant="icon"><SquareKanban/></EmptyMedia><EmptyTitle>No tickets yet</EmptyTitle><EmptyDescription>Say what you want and start it. The AI plans it, asks what it needs to know, builds and reviews it, and opens a pull request.</EmptyDescription></EmptyHeader><EmptyContent>{noWork && <p className="text-sm text-muted-foreground">{noWork}</p>}<Button disabled={!!noWork} onClick={() => setView('new')}><Plus data-icon="inline-start"/>New ticket</Button></EmptyContent></Empty>)}
       {data && !loaded && (view === 'new' || view === 'pipelines') && <Rows n={3} className="h-20"/>}
       {data && loaded && view === 'new' && <NewTicket key={scope} board={board} workflows={workflows} projects={here} tickets={data.tasks} initial={project ? { project } : {}} narrow={narrow} drawChat={drawChat} refresh={refresh} onDone={(t) => { load(); openTicket(t.id, { replace: true }); }} onCancel={onBoard}/>}

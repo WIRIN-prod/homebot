@@ -39,6 +39,7 @@ export function SettingsScreen({ id, onBack, onPart, bodyRef, nav, notify, theme
   const part = CONNECTOR_PARTS.find(([key]) => key === id);
   // a phone has one screen for the three parts; a desktop names the one chosen beside it
   const title = part ? (onBack ? 'Connectors' : part[1]) : SETTINGS.find(([key]) => key === id)?.[1] || 'Settings';
+  const Icon = part?.[2] || SETTINGS.find(([key]) => key === id)?.[2] || SlidersHorizontal;
   const app = native();
   const body = part ? <>
     {onBack && <ToggleGroup variant="outline" className="mb-2" value={[id]} onValueChange={([v]) => v && onPart(v)} aria-label="Show">
@@ -52,10 +53,12 @@ export function SettingsScreen({ id, onBack, onPart, bodyRef, nav, notify, theme
       <div className="flex flex-col gap-3 border-t pt-3"><KindSwitches notify={notify}/></div>
       {notify.canAllow && <Button variant="outline" size="sm" className="w-fit" onClick={notify.allow}><Bell data-icon="inline-start"/>Also notify me outside this tab</Button>}
     </div>,
-    appearance: <div className="flex flex-col items-start gap-4">
+    appearance: <div className="flex flex-col items-start gap-4 rounded-xl border bg-card p-4">
+      <h2 className="font-semibold">Color mode</h2>
       <ToggleGroup variant="outline" value={[theme || 'dark']} onValueChange={([v]) => v && v !== theme && onTheme()} aria-label="Theme">
         <ToggleGroupItem value="light">Light</ToggleGroupItem><ToggleGroupItem value="dark">Dark</ToggleGroupItem>
       </ToggleGroup>
+      <h2 className="font-semibold">Workspace style</h2>
       <ToggleGroup variant="outline" value={[look || 'obsidian']} onValueChange={([v]) => v && onLook(v)} aria-label="Look">
         <ToggleGroupItem value="obsidian">Obsidian</ToggleGroupItem><ToggleGroupItem value="classic">VS Code</ToggleGroupItem><ToggleGroupItem value="graphite">Graphite</ToggleGroupItem>
       </ToggleGroup>
@@ -67,11 +70,13 @@ export function SettingsScreen({ id, onBack, onPart, bodyRef, nav, notify, theme
     </div>,
   }[id] || (SETTINGS.some(([key]) => key === id) && <SettingsPane id={id}/>);
   // the same header and width for every screen, so nothing jumps between them
-  return <section className="settings-screen flex size-full min-h-0 flex-1 flex-col" aria-label={title}>
-    {onBack ? <PhoneHeader title={title} onBack={onBack}/> : <header className="flex h-(--tabs) shrink-0 items-center gap-1 border-b px-3.5">{nav}<h1 className="truncate font-semibold">{title}</h1></header>}
+  return <section data-screen={id} className="settings-screen flex size-full min-h-0 flex-1 flex-col" aria-label={title}>
+    {onBack ? <PhoneHeader title={title} onBack={onBack}/> : <header className="flex shrink-0 items-center gap-3 border-b bg-card px-5 py-4">{nav}
+      <Icon className="size-9 rounded-lg bg-sidebar-accent p-2 text-primary"/>
+      <div><span className="text-xs text-muted-foreground">{part ? 'Connectors' : 'Settings'}</span><h1 className="text-lg font-semibold tracking-tight">{title}</h1></div></header>}
     <div ref={bodyRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4 [scrollbar-gutter:stable]">
       {/* keyed: screens share SettingsPane and Connectors, which must not keep the other's state */}
-      <div key={id} className={onBack ? 'contents' : 'mx-auto flex max-w-3xl flex-col'}>{body || <p className="text-sm text-muted-foreground">Nothing here.</p>}</div>
+      <div key={id} className={onBack ? 'contents' : 'settings-content mx-auto flex max-w-5xl flex-col gap-3'}>{body || <p className="text-sm text-muted-foreground">Nothing here.</p>}</div>
     </div>
   </section>;
 }

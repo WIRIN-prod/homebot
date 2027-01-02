@@ -31,7 +31,7 @@ export default function OverviewTab({ workspace, terminals, onAnswer, onOpenChat
   const noTerminal = useWhy('terminal');
   const quiet = workspace.loaded && (noTerminal || !terminals.error) && !groups.length; // said also under the usage, so the tab never looks unfinished
   return <div className="phone-overview flex min-h-0 flex-1 flex-col">
-    <header className="flex h-12 shrink-0 items-center border-b px-4"><h1 className="text-base font-bold">Overview</h1></header>
+    <header className="flex h-12 shrink-0 items-center border-b px-4"><h1 className="text-base font-bold">Home</h1><button className="ml-auto min-h-11 text-sm font-semibold text-primary" onClick={() => setLater({})}>Run later</button></header>
     <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2">
       {!noTerminal && terminals.error && <Alert role="status" className="mx-2.5 mt-2 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
       <Inbox groups={groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>

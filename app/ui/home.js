@@ -142,6 +142,9 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   const quiet = sessions.filter((s) => s.state !== 'needs' && s.state !== 'working' && !finished.has(s.id) && !s.settled && !(s.snooze > now)).sort((a, b) => b.updated - a.updated).slice(0, 5);
   const closedChats = (chats || []).filter((c) => !open.has(c.id) && !isClutter(c, projects)).sort((a, b) => b.updated - a.updated);
   const pastOf = (p) => closedChats.filter((c) => projectFor(projects, c.cwd)?.id === p.id);
+  const [activity, setActivity] = useState('');
+  const counts = groups.map(g => ({ key: g.key, label: g.label, count: g.chats.length + g.tickets.length + g.rows.length + g.terminals.length }));
+  const selected = counts.some(g => g.key === activity) ? activity : '';
   const [showHidden, setShowHidden] = useState(false);
   const latest = latestByProject(projects, chats || []);
   // favourites first, then in the order you chose
@@ -151,17 +154,22 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
   return <section className="home flex size-full min-h-0 min-w-0 flex-col bg-background" aria-label="Home">
     <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-2 pr-3 pl-3">
       {nav}
-      <h1 className="flex-1 text-lg font-semibold tracking-tight">Workspace overview</h1>
-      <Button size="sm" onClick={() => onNewChat()}><Plus data-icon="inline-start"/>New chat</Button>
+      <h1 className="flex-1 text-lg font-semibold tracking-tight">Home command center</h1>
+      <Button variant="outline" size="sm" onClick={workspace.refresh}>Refresh</Button>
+      <Button size="sm" onClick={() => setLater({})}>Run later</Button>
     </header>
     <div className="@container min-h-0 flex-1 overflow-y-auto">
+      {counts.length > 0 && <div role="group" aria-label="Filter activity" className="mx-auto flex max-w-7xl flex-wrap gap-2 px-5 pt-5">
+        <Button size="sm" variant={!selected ? 'secondary' : 'outline'} aria-pressed={!selected} onClick={() => setActivity('')}>All activity</Button>
+        {counts.map(g => <Button key={g.key} size="sm" variant={selected === g.key ? 'secondary' : 'outline'} aria-pressed={selected === g.key} onClick={() => setActivity(selected === g.key ? '' : g.key)}>{g.label}<span className="font-mono">{g.count}</span></Button>)}
+      </div>}
       <div className="mx-auto grid w-full max-w-7xl gap-5 p-5 @3xl:grid-cols-[minmax(0,1fr)_minmax(16rem,30%)] @3xl:items-start">
         <div className="stagger flex min-w-0 flex-col gap-4">
           <Problem onRetry={workspace.refresh}>{workspace.error || failed}</Problem>
           {loaded && chats && !chats.length && !sessions.length && <Welcome onAccount={onAccount} onNewChat={onNewChat}/>}
           <div className="home-now flex flex-col rounded-xl border bg-card pb-2 shadow-xs">
-            {!loaded ? <SidebarMenu><SidebarMenuSkeleton/></SidebarMenu> : !groups.length && <p className="px-4 pt-3 pb-1 text-muted-foreground">Nothing needs you, is running or has just finished.</p>}
-            <Inbox groups={groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>
+            {!loaded ? <SidebarMenu><SidebarMenuSkeleton/></SidebarMenu> : !groups.length && <p className="px-4 pt-3 pb-1 text-muted-foreground">All caught up. New requests and running agents will appear here.</p>}
+            <Inbox groups={selected ? groups.filter(g => g.key === selected) : groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>
           </div>
           <Section className="home-projects" title="Projects" empty={loaded && !folders.length && 'No projects yet. Open a folder under Files and choose Add project.'}>
             <SidebarMenu>

@@ -3,15 +3,15 @@
 // The phone below 1000px: five tabs in a bottom bar over a swipeable pager, and pushed screens on top that Back pops.
 // The route (the URL) says which tab and which screen; Shell owns it and builds what goes in them.
 import { useCallback } from 'react';
-import { ChevronLeft, Folder, LayoutGrid, Settings, SquareKanban, Workflow } from 'lucide-react';
+import { ChevronLeft, MessageCircle, LayoutGrid, Ellipsis, SquareKanban, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import Pager from './pager';
 import Stack from './stack';
 import { keptScroll } from '../../../lib/keep';
 
 export const TABS = ['overview', 'projects', 'board', 'apps', 'settings'];
-const LABEL = { projects: 'Projects', overview: 'Overview', board: 'Board', apps: 'Apps', settings: 'Settings' };
-const ICON = { projects: Folder, overview: LayoutGrid, board: SquareKanban, apps: Workflow, settings: Settings };
+const LABEL = { projects: 'Chats', overview: 'Home', board: 'Board', apps: 'Apps', settings: 'More' };
+const ICON = { projects: MessageCircle, overview: LayoutGrid, board: SquareKanban, apps: Workflow, settings: Ellipsis };
 const PUSHED = ['s', 'file', 'term', 'path', 'chat', 'app', 'new', 'memory', 'project', 'set'];
 
 // a screen opened with no tab named sits on the tab that owns it

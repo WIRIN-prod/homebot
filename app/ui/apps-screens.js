@@ -239,7 +239,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, view
           {!old && <AlertAction><Button size="sm" variant="outline" onClick={() => ask(`My Homebot app “${app.name}” (id ${id}) failed on ${when(last.run.at)}.${last.run.message ? appOutput(last.run.message) : ' '}Read the run with app_logs, find the cause, fix it, test it with app_test and update the app.`)}><MessageCircle data-icon="inline-start"/>Ask Claude to fix it</Button></AlertAction>}</Alert>}
 
       </div>}
-      <TabsList className="mx-3.5 my-2 shrink-0">{tabs.map(([v, l]) => <TabsTrigger key={v} value={v}>{l}</TabsTrigger>)}</TabsList>
+      <TabsList className="mx-3.5 my-2 max-w-[calc(100%-1.75rem)] shrink-0 justify-start overflow-x-auto">{tabs.map(([v, l]) => <TabsTrigger key={v} value={v}>{l}</TabsTrigger>)}</TabsList>
 
       {!old && <TabsContent value="canvas" className="flex min-h-80 flex-col border-t"><AppCanvas app={app} chosen={chosen} onChoose={setChosen} nudge={nudge} onNews={load} onSaved={async () => { await load(); onReload(); }} onAsk={onAsk}/></TabsContent>}
 

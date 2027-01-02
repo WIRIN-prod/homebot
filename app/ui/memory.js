@@ -69,7 +69,7 @@ export default function MemoryPane({ cwd, nav }) {
       <h2 className="font-semibold">Memory and rules · {baseName(cwd)}</h2>
       <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={cwd}>{cwd}</span>
     </header>
-    <div className="min-h-0 flex-1 overflow-auto p-4">
+    <div className="memory-layout min-h-0 flex-1 overflow-auto p-4">
       <Problem>{error}</Problem>
       {!data ? !error && <p className="p-2 text-muted-foreground">Reading…</p> : <>
         {fresh && <form className="mb-4 flex items-center gap-2 rounded-xl border bg-card p-3" onSubmit={(e) => { e.preventDefault(); create(); }}>
@@ -77,6 +77,7 @@ export default function MemoryPane({ cwd, nav }) {
           <Input autoFocus aria-label="File name" className="h-8" placeholder="name.md" value={fresh.name} onChange={(e) => setFresh({ ...fresh, name: e.target.value })}/>
           <Button size="sm" type="submit" disabled={busy || !fresh.name.trim()}>Create</Button><Button size="sm" type="button" variant="ghost" onClick={() => setFresh(null)}>Cancel</Button>
         </form>}
+        <div className="rule-index">
         {['Global', 'Project'].map((scope) => <div key={scope} className="mb-4 rounded-xl border bg-card p-1 shadow-xs">
           {heading(`${scope === 'Global' ? 'Your rules (every project)' : 'Project rules'}`, addButton(scope.toLowerCase(), `New ${scope.toLowerCase()} rule file`))}
           {data.instructions.filter((i) => i.scope === scope).map((i) => row(i.id, i.label, i.exists ? i.path : 'not created yet', { body: i.body, target: { rule: i.id }, removable: i.id.startsWith('rule:'), exists: i.exists, note: i.note }))}
@@ -87,7 +88,8 @@ export default function MemoryPane({ cwd, nav }) {
           <h4 className="px-2 text-xs text-muted-foreground">{label}</h4>
           {list.map((m) => row(m.file, m.name || m.file, m.description, { body: m.body, text: m.text, target: { file: m.file }, removable: true, exists: true, cut: m.cut }))}
         </div>; })}
-        {open && <div className="mt-2 flex flex-col gap-2 border-t pt-2">
+        </div>
+        {open && <div className="rule-editor flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
           <div className="flex items-center gap-2">
             <h3 className="min-w-0 flex-1 truncate font-semibold">{open.title}</h3>
             {draft == null && !open.cut && <Button size="sm" variant="ghost" onClick={() => setDraft(open.text ?? open.body)}><Pencil/>{open.exists ? 'Edit' : 'Create'}</Button>}

@@ -82,7 +82,10 @@ function Used() {
     {!got && !error && <Rows/>}
     {got && !got.groups.length && <Muted>Nothing was used in this period.</Muted>}
     {got?.groups.length > 0 && <>
-      <p className="cost-total flex flex-wrap justify-between gap-x-2 rounded-xl border bg-card px-4 py-2 text-sm"><span className="font-semibold">Total</span><Figures figures={got.total}/></p>
+      <dl className="cost-total grid grid-cols-2 gap-3 lg:grid-cols-3">
+        {[['Total tokens',tokensText(got.total.tokens)],['Total cost',<Cost key="amount" figures={got.total}/>],['Active days',got.overTime.filter(d => d.tokens > 0).length]].map(([label,value]) =>
+          <div key={label} className="rounded-xl border bg-card p-4"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{value}</dd></div>)}
+      </dl><div className="usage-breakdown">
       <section aria-label={`By ${name}`}>
         <h3 className="mb-1 text-sm font-semibold">By {name}</h3>
         <ul className="flex flex-col divide-y text-xs">{got.groups.map((g) => <li key={g.key} className="cost-group flex flex-wrap items-baseline justify-between gap-x-2 py-1.5">
@@ -95,7 +98,7 @@ function Used() {
           <span className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true"><span className="bg-sidebar-primary" style={{ width: `${(d.tokens / top) * 100}%` }}/></span>
           <span className="col-start-2 flex justify-end"><Figures figures={d}/></span>
         </li>)}</ul>
-      </section>
+      </section></div>
     </>}
   </div>;
 }

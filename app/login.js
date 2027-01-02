@@ -94,11 +94,12 @@ export default function Login({ join = false }) {
   return <main className="auth-screen flex min-h-dvh flex-col items-center justify-center gap-6 bg-muted p-6">
     {/* the screen's heading only: never the address it was opened for */}
     <title>{title.includes('Homebot') ? title : `${title} · Homebot`}</title>
-    <div className="flex items-center gap-2 font-medium">
+    <div className="auth-brand flex items-center gap-2 font-medium">
       <div className="flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground"><FolderKanban className="size-4"/></div>
       Homebot
+      <div className="auth-copy"><strong>Your workspace, on your server.</strong><p>Manage projects, run agents and review their work in one place.</p></div>
     </div>
-    <Card className="w-full max-w-sm">
+    <Card className="auth-form w-full max-w-sm">
       <CardHeader className="text-center">
         <CardTitle>{title}</CardTitle>
         <CardDescription>{asking ? 'Ask an administrator of this Homebot for a link to set a new password.' : description}</CardDescription>

@@ -233,7 +233,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
   const openLinked = (target, folder = false) => onNavigate(folder ? { path: target } : { file: target });
   function downloadCurrent() { if(!file)return;const a=document.createElement('a');a.href=inSpace(`/api/raw?path=${encodeURIComponent(file.path)}&download=1`,file.space);a.download=file.name;a.click(); }
 
-  return <div className="flex size-full min-h-0 min-w-0 flex-col bg-background">
+  return <div className="file-workspace flex size-full min-h-0 min-w-0 flex-col bg-background">
     <header className="@container flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1.5">
       {nav}
       <Breadcrumb className="min-w-0 flex-1 basis-56">
@@ -254,6 +254,10 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
 
     <div ref={body} className="flex min-h-0 flex-1 flex-col"><div ref={keptScroll(listed ? `files:${space}:${path}` : '')} className="min-h-0 flex-1 overflow-auto">
       {!file?<section className="@container flex w-full flex-col">
+        {!loading && !error && <div className="flex items-center gap-3 border-b bg-card px-4 py-3">
+          <Folder className="size-5 shrink-0 text-primary"/><h2 className="min-w-0 flex-1 truncate font-semibold">{path?.split('/').filter(Boolean).pop() || 'Library'}</h2>
+          <span className="text-xs tabular-nums text-muted-foreground">{filteredEntries.length} {filteredEntries.length === 1 ? 'item' : 'items'}</span>
+        </div>}
         {error&&<Alert variant="destructive" className="m-3 w-auto"><AlertDescription>{error}</AlertDescription><AlertAction><Button variant="outline" size="xs" onClick={()=>setAttempt((n)=>n+1)}>Try again</Button></AlertAction></Alert>}
         {loading?<div className="flex flex-col gap-2 p-3">{Array.from({length:8},(_,i)=><Skeleton className="h-8" key={i}/>)}</div>:filteredEntries.length?<table className="file-grid w-full table-fixed text-sm">
           <thead className="border-b text-left text-xs text-muted-foreground"><tr><th className="py-2 pr-2 pl-4 font-semibold">Name</th><th className="w-24 px-2 py-2 font-semibold @max-lg:hidden">Size</th><th className="w-36 px-2 py-2 font-semibold @max-lg:hidden">Changed</th></tr></thead>

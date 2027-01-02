@@ -340,7 +340,7 @@ function One({ id, scope, saved, start, workflows, board, options, narrow, onPic
       {saved && <Button variant="ghost" onClick={remove}><Trash2/>Remove workflow</Button>}</div>
   </div>;
   const chat = !draft ? <div className="p-3"><Skeleton className="h-24"/></div> : <Chat id={id} on={on} push={push} draw={drawChat} refresh={refresh}/>;
-  if (!narrow) return <div className="flex h-full min-h-0 gap-3">{graph}<aside className="flex w-96 min-h-0 shrink-0 flex-col rounded border">{chat}</aside></div>;
+  if (!narrow) return <div className="workflow-layout flex h-full min-h-0 gap-3">{graph}<aside className="flex w-[32%] min-w-60 min-h-0 shrink-0 flex-col rounded border">{chat}</aside></div>;
   return <div className="flex h-full min-h-0 flex-col gap-3">
     <div className="grid shrink-0 grid-cols-2 gap-1" role="tablist">{[['graph', 'Graph'], ['chat', 'Chat']].map(([k, label]) => <Button key={k} role="tab" aria-selected={tab === k} variant={tab === k ? 'secondary' : 'ghost'} onClick={() => setTab(k)}>{label}{k === 'graph' && tab === 'chat' && draft?.note ? ' · changed' : ''}</Button>)}</div>
     {tab === 'graph' ? graph : <div className="flex min-h-0 flex-1 flex-col rounded border">{chat}</div>}

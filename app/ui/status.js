@@ -25,6 +25,6 @@ export default function Status() {
       </div>
       <Badge variant={c.ok === false ? 'destructive' : 'secondary'}>{c.ok === false ? 'Failing' : c.ok ? 'OK' : 'Not checked'}</Badge>
     </Row>)}
-    {NOW.map(([key, label]) => <Row key={key}><span className="flex-1">{label}</span><span className="tabular-nums">{data.now[key]}</span></Row>)}
+    <dl className="order-first grid grid-cols-2 gap-3 lg:grid-cols-4">{NOW.map(([key, label]) => <div className="rounded-xl border bg-card p-4" key={key}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-2 font-mono text-2xl">{data.now[key]}</dd></div>)}</dl>
   </div>;
 }

@@ -64,6 +64,7 @@ export default function People({ onAsk }) {
   const [data, setData] = useState();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [searchPeople, setSearchPeople] = useState('');
   const [shown, setShown] = useState(''); // whose teams and sessions are open
   const [form, setForm] = useState({ email: '', role: 'member' });
   const [sent, setSent] = useState(null); // { to, mailed, link, problem }
@@ -152,7 +153,8 @@ export default function People({ onAsk }) {
       <Muted>Pass this link to {sent.to}. It works once.</Muted>
       <div className="flex gap-2"><Input readOnly className="font-mono" aria-label={`Link for ${sent.to}`} value={sent.link} onFocus={(e) => e.target.select()}/><Button variant="outline" onClick={copy}><Copy data-icon="inline-start"/>Copy</Button></div>
     </div>)}
-    {data.people.map((p) => <Fragment key={p.id}><Row className="flex-wrap">
+    <input type="search" className="workspace-search" aria-label="Find people" placeholder="Find a person by name or email" value={searchPeople} onChange={e => setSearchPeople(e.target.value)}/>
+    {data.people.filter(p => [p.name,p.email].join(' ').toLowerCase().includes(searchPeople.trim().toLowerCase())).map((p) => <Fragment key={p.id}><Row className="flex-wrap">
       <div className="min-w-0 flex-1 basis-40"><div className="truncate font-medium">{p.name || p.email}</div>{p.name && <div className="truncate text-xs text-muted-foreground">{p.email}</div>}</div>
       {p.suspended && <Badge variant="destructive">Suspended</Badge>}
       {p.id === data.me || p.suspended ? <Badge variant="outline">{roleName(p.role)}</Badge>

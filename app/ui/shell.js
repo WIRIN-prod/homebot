@@ -12,6 +12,7 @@ import { Blocks, Brain, ChevronRight, FileText, Folder, FolderPlus, History, Hom
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import ScheduleCenter from './schedule-center';
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Kbd } from '@/components/ui/kbd';
@@ -133,6 +134,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const onName = useCallback((id, name) => setNames((old) => (old[id] === name ? old : { ...old, [id]: name })), []);
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [scheduleMode, setScheduleMode] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [moves, setMoves] = useState(0);
@@ -441,7 +443,9 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   // a rail button opens its page and, with it, its list; already there, no extra Back step
   const visit = (changes, how) => { if (Object.entries(changes).every(([key, value]) => readRoute()[key] === value)) setMoves((n) => n + 1); else navigate(changes, how); };
   const away = { path: null, file: '' };
+  const showScheduled = () => setScheduleMode('list');
   const rail = {
+    scheduled: showScheduled,
     home: () => visit(HOME),
     // the chat or terminal had open last, or a new chat
     chats: () => visit({ ...away, ...(recall(readTalks(), (kind, id) => (kind === 'term' ? !loaded || sessions.some((s) => s.name === id) : kind === 's' ? !workspace.loaded || workspace.all.some((s) => s.id === id) : true)) || { new: readRoute().new || '1' }) }),
@@ -519,7 +523,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     if (sessions[0]) setPanel(sessions[0].name); else setDialog({ type: 'new', ...newHere(), panel: true });
   };
   panelKey.current = togglePanel;
-  const commands = [['New chat', Plus, () => newChat()], ['New ticket', Ticket, () => navigate(narrow ? { ...HOME, tab: 'board', view: 'new', bproject: readRoute().bproject } : { app: TASKS, view: 'new' })], ['Open board', SquareKanban, () => navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS })], ['Open settings', Settings, () => (narrow ? navigate({ ...HOME, tab: 'settings' }) : rail.settings())], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel, 'Ctrl `']]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
+  const commands = [['New chat', Plus, () => newChat()], ['New ticket', Ticket, () => navigate(narrow ? { ...HOME, tab: 'board', view: 'new', bproject: readRoute().bproject } : { app: TASKS, view: 'new' })], ['Scheduled chats', History, showScheduled], ['Open board', SquareKanban, () => navigate(narrow ? { ...HOME, tab: 'board' } : { app: TASKS })], ['Open settings', Settings, () => (narrow ? navigate({ ...HOME, tab: 'settings' }) : rail.settings())], ...(narrow ? [] : [['Toggle panel', PanelBottom, togglePanel, 'Ctrl `']]), ['New terminal', SquareTerminal, () => setDialog({ type: 'new', ...newHere() })], ['Add project', FolderPlus, () => setProjectDialog({ cwd: hereOnDisk })],
     ['Past chats', History, () => navigate({ ...HOME, set: 'history' })], ['Show memory', Brain, showMemory], ['Connectors', Plug, () => openSettings('connectors')], ['Skills', Sparkles, () => openSettings('skills')], ['Plugins', Blocks, () => openSettings('plugins')], ...(admin.length ? [['Admin', ShieldCheck, () => openSettings(admin[0])]] : []), ['Toggle theme', SunMoon, toggleTheme], ...(narrow ? [['All files', Folder, () => navigate({ path: '' })]] : [])].filter(([label]) => !words || label.toLowerCase().includes(words));
 
   const chatList = <ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
@@ -580,7 +584,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onOpenTicket={openTicket}/></Boundary>,
     apps: <Boundary><TabPage title="Apps">{appsHome({ title: false })}</TabPage></Boundary>,
     board: <Boundary><div ref={boardRef} className="flex min-h-0 flex-1 flex-col"><TasksPane {...boardProps}/></div></Boundary>,
-    settings: <Boundary><SettingsTab onOpen={(id) => navigate({ set: id })} onLock={logout}/></Boundary>,
+    settings: <Boundary><SettingsTab onFiles={() => navigate({ ...HOME, tab: 'settings', path: '' })} onScheduled={showScheduled} onSearch={openSearch} onOpen={(id) => navigate({ set: id })} onLock={logout}/></Boundary>,
   };
   const settingsProps = { notify: agentList, theme, onTheme: toggleTheme, look, onLook: setLook };
   const settingsScreen = route.set && route.set !== 'history' && <SettingsScreen id={route.set} onBack={() => history.back()} onPart={(set) => navigate({ set }, { replace: true })} bodyRef={partRef} {...settingsProps}/>;
@@ -597,7 +601,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     [boardRef, onBoard(route) && !isPushed(route) ? `${route.view}:${route.ticket}` : undefined],
     [partRef, CONNECTORS.includes(route.set) ? route.set : undefined],
   ];
-  return <Where.Provider value={broken}><OpenCosts.Provider value={() => openSettings('costs')}><SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '22rem' }}>
+  return <Where.Provider value={broken}><OpenCosts.Provider value={() => openSettings('costs')}><SidebarProvider className={`workspace-shell h-dvh overflow-hidden ${section === 'home' ? 'workspace-home' : ''}`} style={{ '--sidebar-width': 'var(--workspace-width)' }}>
     {narrow ? <PhoneShell route={route} navigate={navigate} tabs={phoneTabs} onBack={() => history.back()}
       screen={pushed && <Boundary back={() => history.back()}>{pushed}</Boundary>}
       screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${CONNECTORS.includes(route.set) ? 'connectors' : route.set}`}/> : <>
@@ -610,7 +614,13 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
       <div className="title-bar flex h-(--tabs) shrink-0 items-center justify-center border-b bg-sidebar px-2">
-        <Button variant="outline" size="sm" className="h-8 w-full max-w-md justify-start rounded-lg text-muted-foreground" onClick={openSearch}><Search data-icon="inline-start"/><span className="flex-1 truncate text-left">Search files, chats, commands</span><Kbd>Ctrl K</Kbd></Button>
+        <Button variant="ghost" size="sm" onClick={rail.home}><Home/>Home</Button>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{section !== 'home' && named}</span>
+        <Button variant="ghost" size="icon-sm" aria-label="Search files, chats, commands" title="Search (Ctrl K)" onClick={openSearch}><Search/></Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Toggle terminal panel" onClick={togglePanel}><PanelBottom/></Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Toggle theme" onClick={toggleTheme}><SunMoon/></Button>
+        <Button size="sm" onClick={() => newChat(newHere().project || newHere().cwd)}><Plus/>New chat</Button>
+        <Button variant="outline" size="sm" className="size-8 rounded-full uppercase" aria-label="Account settings" onClick={() => openSettings('security')}>{String(user).slice(0,1)}</Button>
       </div>
       <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1"
         onLayoutChanged={(layout) => { if (layout.editor && layout.panel) try { localStorage.setItem('homebot-panel-size', layout.panel); } catch {} }}>
@@ -692,6 +702,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       setProjectDialog(null); if(!result)return; await workspace.refresh();
       if(result.made){showToast(`Project ${result.made.label} added`);browse(result.made.cwd);}
     }}/>
+    {scheduleMode && <ScheduleCenter workspace={workspace} mode={scheduleMode} setMode={setScheduleMode}/>}
     <SessionDialog dialog={dialog} hostRoot={hostRoot} projects={projects} onDone={(result)=>{
       setDialog(null); if(!result)return; refresh();
       if(result.type==='new'){if(dialog?.panel)setPanel(result.name);else openSession(result.name);}
