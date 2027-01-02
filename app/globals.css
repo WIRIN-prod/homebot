@@ -379,7 +379,7 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
     --sidebar-accent: #302d50; --sidebar-accent-foreground: #d2cfff;
 }
 [data-look="obsidian"] {
-    & :is(h1,h2,h3) { text-wrap: balance; }
+    & :is(h1,h2,h3) { text-wrap-style: balance; } /* not text-wrap, which also undoes the nowrap of a truncated title */
     & :is(button,a,[role="tab"]):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
     & nav[aria-label="Sections"] { padding-block: 6px; gap: 4px; border-right: 1px solid var(--border); }
     & nav[aria-label="Sections"] > button { border-radius: 9px; width: 40px; height: 40px; align-self: center; }
@@ -612,7 +612,7 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
     .phone .chat-start > div:nth-child(2) { padding: 4px; }
 }
 /* An unavailable send button should not dim the editable text or toolbar. */
-.composer [data-slot="input-group"]:has(textarea:enabled) { background: var(--card); opacity: 1; }
+[data-slot="input-group"]:has(textarea:enabled) { background: var(--card); opacity: 1; }
 @media (max-width: 999px), (pointer: coarse) {
     .phone [data-slot="sidebar-group-label"], .phone input[aria-label="Filter tickets"],
     [data-slot="command-input"], .phone .term-head button { min-height: 44px; }

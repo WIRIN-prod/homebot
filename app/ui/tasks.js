@@ -42,7 +42,7 @@ import { OwnCost } from './costs';
 const ROLES = [['backlog', 'Backlog (new tickets land here)'], ['todo', 'To-do (waiting to start)'], ['work', 'Working (dropping a card here starts it)'], ['needs', 'Needs you'], ['done', 'Done']];
 const COLORS = ['gray', 'blue', 'green', 'amber', 'red', 'violet', 'teal'];
 const EDGE = { gray: 'border-l-zinc-500', blue: 'border-l-blue-500', green: 'border-l-emerald-500', amber: 'border-l-amber-500', red: 'border-l-red-500', violet: 'border-l-violet-500', teal: 'border-l-teal-500' };
-const TINT = { gray: 'text-zinc-500', blue: 'text-blue-500', green: 'text-emerald-500', amber: 'text-amber-500', red: 'text-red-500', violet: 'text-violet-500', teal: 'text-teal-500' };
+const TINT = { gray: 'text-zinc-700 dark:text-zinc-400', blue: 'text-blue-700 dark:text-blue-400', green: 'text-emerald-700 dark:text-emerald-400', amber: 'text-amber-700 dark:text-amber-400', red: 'text-red-700 dark:text-red-400', violet: 'text-violet-700 dark:text-violet-400', teal: 'text-teal-700 dark:text-teal-400' };
 const PRIORITIES = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['urgent', 'Urgent']];
 const slug = (name, taken) => { const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/^(?![a-z])/, 'x').slice(0, 24) || 'x'; let id = base, i = 2; while (taken.includes(id)) id = `${base}-${i++}`; return id; };
 

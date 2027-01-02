@@ -5,6 +5,7 @@ import { chromium } from 'playwright-core';
 import { signIdentity } from '../lib/auth.js';
 
 const origin = 'http://127.0.0.1:' + Number(process.env.UX_PORT || 4322);
+const LONG = 'Migrate customer notifications to the new queue: the producer side, then the consumer side';
 // one reply in two parts, with a tool between them
 const REPLY = [{ id: '1', kind: 'user', text: 'Fix it' }, { id: '2', kind: 'assistant', text: 'Reading first.' }, { id: '3', kind: 'tool', name: 'Read', status: 'ok', input: {}, title: 'a.js', output: '' },
   { id: '4', kind: 'assistant', text: 'Fixed.' }, { id: '5', kind: 'user', text: 'Thanks' }, { id: '6', kind: 'assistant', text: 'Done.' }];
@@ -33,7 +34,7 @@ try {
       if (url.pathname === '/agents/api/chats/c1/events') return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'snapshot', items: REPLY, asks: [], state: 'idle', mode: 'ask', queue: [] })}\n\n` });
       if (url.pathname === '/api/read') return route.fulfill({ json: file });
       return route.fulfill({ json: { entries: [file], setUp: true, mail: true, errors: [], projects: [],
-        sessions: [{ id: 's1', chat: 'c1', name: 'Fix the login page', provider: 'claude', cwd: '/home/demo', state: 'idle', mode: 'ask', updated: 1 }],
+        sessions: [{ id: 's1', chat: 'c1', name: LONG, provider: 'claude', cwd: '/home/demo', state: 'idle', mode: 'ask', updated: 1 }],
         mine: [], models: [], commands: [], agents: [], ready: ['claude'], chats: [], tickets: [], apps: [],
         tasks: [], boards: {}, scopes: {}, teams: [], me: { why: {}, spaces: [] } } });
     });
@@ -73,6 +74,8 @@ try {
     await page.goto(origin + '/?s=s1');
     await page.getByText('Done.', { exact: true }).waitFor();
     assert.deepEqual(await page.locator('.msg-who').allInnerTexts(), ['Claude', 'Claude']); // once a reply, not once a part
+    const heading = await page.getByRole('heading', { name: LONG }).first().boundingBox();
+    assert.ok(heading.height < 32, `a long title stays on one line, not ${heading.height}px`);
     if (width >= 1000) {
       // the session panel and the terminal panel are remembered apart
       await page.getByRole('button', { name: 'Session panel' }).click();
