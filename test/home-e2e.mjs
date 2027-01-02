@@ -326,6 +326,7 @@ try {
     await page.keyboard.press('Escape');
   });
   await check('what was said in a chat can be searched for in Past chats', async () => {
+    await page.goto(`${BASE}/?new=1`);
     const side = page.locator('[data-sidebar="sidebar"]');
     await unfold(side);
     const box = side.getByRole('textbox', { name: 'Find a past chat' });
@@ -348,6 +349,8 @@ try {
     await page.getByLabel('Where the app runs').fill('https://example.invalid:8443/app');
     await page.getByLabel('Where builds are saved').fill('dist');
     await page.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    await page.goto(BASE);
     const row = page.locator('.home-project', { hasText: 'Repo' });
     assert.equal(await row.locator('a.open-app').getAttribute('href'), 'https://example.invalid:8443/app');
     const link = row.locator('a.latest-build', { hasText: 'app.apk' });

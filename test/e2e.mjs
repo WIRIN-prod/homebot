@@ -201,6 +201,7 @@ try {
     const count = () => sockets++;
     execFileSync('tmux', ['-L', 'tlstage', 'kill-session', '-t', '=e2e']);
     await page.getByText('Session e2e ended').waitFor({ timeout: 10000 });
+    await page.waitForURL(/new=1/); // still in Chats, with its list
     page.on('websocket', count);
     await page.waitForTimeout(5000);
     page.off('websocket', count);

@@ -113,8 +113,8 @@ await check('terminal, then its project: files close back to the terminal', asyn
   await shows(page, [[files(page), false], [term(page), true]]);
 });
 await check('files on their own have nothing to close back to', async () => {
-  await home(page, '?new=1');
-  await projectName(page, 'notes').click();
+  await home(page, '?path=');
+  await files(page).locator('.file-card', { hasText: 'a b' }).click();
   await shows(page, [[files(page), true]]);
   assert.equal(await page.getByRole('button', { name: 'Close files' }).count(), 0);
 });

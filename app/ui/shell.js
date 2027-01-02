@@ -312,7 +312,9 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const openedTicket = route?.ticket || '';
   useEffect(() => { if (!sid) return; markSeen(sid); return () => markSeen(sid); }, [sid]);
   useEffect(() => { if (!openedTicket) return; markSeen(openedTicket); return () => markSeen(openedTicket); }, [openedTicket]);
-  const gone = useCallback((name) => { showToast(`Session ${name} ended`); setTabs((old) => old && old.filter((t) => !(t.kind === 'term' && t.id === name))); navigate({ term: '' }, { replace: true }); }, [navigate, showToast]);
+  const gone = useCallback((name) => { showToast(`Session ${name} ended`); setTabs((old) => old && old.filter((t) => !(t.kind === 'term' && t.id === name)));
+    const r = readRoute(); // on a desktop Home has no chat list, so a terminal that ends leaves you in Chats
+    navigate(matchMedia(NARROW).matches || r.path != null || r.file ? { term: '' } : { term: '', new: '1' }, { replace: true }); }, [navigate, showToast]);
   // closed from somewhere else: it was in the list and no longer is
   useEffect(() => {
     if (!loaded || error) return;

@@ -189,11 +189,11 @@ async function useAccess(p) {
   const access = p.locator('.app-access');
   const on = (name, value) => access.locator(`[role=switch][aria-label="${name}"][aria-checked="${value}"]`).waitFor();
   for (const name of ['Anyone on my network', 'Use Claude', 'Keep awake']) await on(name, false);
-  await access.getByLabel('Device address').fill('192.168.50.20');
+  await access.getByLabel('Device address').fill('10.99.50.20');
   await access.getByLabel('Device port').fill('8123');
   await access.getByRole('button', { name: 'Allow' }).click();
-  await access.getByRole('button', { name: 'Remove 192.168.50.20:8123' }).click();
-  await access.getByRole('button', { name: 'Remove 192.168.50.20:8123' }).waitFor({ state: 'detached' });
+  await access.getByRole('button', { name: 'Remove 10.99.50.20:8123' }).click();
+  await access.getByRole('button', { name: 'Remove 10.99.50.20:8123' }).waitFor({ state: 'detached' });
   await access.getByRole('switch', { name: 'Use Claude' }).click(); await on('Use Claude', true);
   const limit = String(Number(await access.getByLabel('Daily limit').inputValue()) + 1);
   await access.getByLabel('Daily limit').fill(limit);

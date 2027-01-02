@@ -27,7 +27,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 90
   page.setDefaultTimeout(15_000);
   await page.goto(HOME);
   assert.equal(await page.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }).then((r) => r.status)), 200);
-  await page.goto(HOME);
+  await page.goto(size === 'phone' ? `${HOME}/?tab=overview` : HOME); // a phone starts on Chats
   const open = async () => {
     if (size === 'phone') {
       // the button is on Overview, or behind the meters where there are any
