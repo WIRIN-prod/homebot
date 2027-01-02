@@ -769,7 +769,7 @@ await check('the phone has a Board tab listing every status, with headings that 
   await phone.getByRole('button', { name: 'Board menu' }).click(); await phone.getByRole('menuitem', { name: 'Workflows' }).click();
   await phone.locator('.react-flow__node', { hasText: 'Review' }).first().waitFor();
   await phone.screenshot({ path: `${SHOTS}/workflow-phone.png` });
-  // the graph: the same buttons; one finger scrolls past it until it is zoomed in, and still drags a step
+  // the graph: the same buttons; one finger scrolls past it, also from a step, until it is zoomed in (a phone places the steps itself, top to bottom)
   const flow = phone.locator('.workflow-graph');
   assert.deepEqual(await buttons(flow), ['Zoom In', 'Zoom Out', 'Fit', 'Full view']);
   assert.equal(await phone.getByRole('separator', { name: 'Graph height' }).count(), 0);
@@ -792,12 +792,14 @@ await check('the phone has a Board tab listing every status, with headings that 
   await flow.scrollIntoViewIfNeeded();
   const card = flow.locator('.react-flow__node[data-id="implement"]'), here = await card.boundingBox(), frame = await flow.boundingBox();
   await swipe(here.x + here.width / 2, here.y + here.height / 2, 0, 40);
-  assert.ok(Math.abs((await flow.boundingBox()).y - frame.y) <= 1, 'the page stayed'); // though Discard appears above it
-  assert.ok((await card.boundingBox()).y - (await flow.boundingBox()).y > here.y - frame.y + 15, 'a finger drags a step');
+  assert.ok(Math.abs((await card.boundingBox()).y - (await flow.boundingBox()).y - (here.y - frame.y)) <= 1, 'the step keeps its place');
+  assert.equal(await phone.locator('.workflow-draft').getByRole('button', { name: 'Discard' }).count(), 0, 'nothing was changed');
+  await flow.scrollIntoViewIfNeeded();
+  const now = await flow.boundingBox();
   await flow.getByRole('button', { name: 'Zoom In' }).tap();
   await phone.waitForTimeout(500);
   const zoomed = await view(flow);
-  await swipe(frame.x + 15, frame.y + 30, 0, 80);
+  await swipe(now.x + 15, now.y + 30, 0, 80);
   assert.ok((await view(flow)).y > zoomed.y + 30, 'zoomed in, a finger moves the graph');
   await flow.getByRole('button', { name: 'Full view' }).tap();
   const full = phone.getByRole('dialog');
@@ -806,7 +808,6 @@ await check('the phone has a Board tab listing every status, with headings that 
   await phone.screenshot({ path: `${SHOTS}/workflow-full-phone.png` });
   await full.getByRole('button', { name: 'Close' }).tap();
   await full.waitFor({ state: 'detached' });
-  await phone.locator('.workflow-draft').getByRole('button', { name: 'Discard' }).tap();
   // the step form and its advanced settings on the phone
   await flow.getByRole('button', { name: 'Fit', exact: true }).tap(); // it was zoomed and moved: the step may be under the buttons
   await phone.waitForTimeout(500);

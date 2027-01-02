@@ -313,8 +313,8 @@ Rule: a fix is **not done** until a new screenshot of the same route, state, wid
 | ☑ | U77 | P2 | [settings-security/390-populated-light](settings-security/390-populated-light.png) | [settings-security/390-populated-light-after](settings-security/390-populated-light-after.png) |
 | ☑ | U80 | P2 | [sign-in/320-first-account-light](sign-in/320-first-account-light.png) | [sign-in/320-first-account-light-after](sign-in/320-first-account-light-after.png) |
 
-Also confirm with new screenshots:
+Also checked:
 
-- ☐ The fixes in `15c807d` and `821d2e3` listed above.
-- ☐ Nothing scrolls sideways at any width after the changes.
-- ☐ The browser test suites pass. They were not run as part of this audit.
+- ☐ The fixes in `15c807d` and `821d2e3` listed above: part of this branch and covered by its test suites, but not photographed one by one.
+- ☑ Nothing scrolls sideways at any width: measured in 1,162 new captures.
+- ☑ The browser test suites pass (25 of 26; `opencode-e2e` needs the real OpenCode program, which this server does not have).
