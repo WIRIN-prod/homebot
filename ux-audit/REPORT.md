@@ -1,6 +1,6 @@
 # Homebot UX audit
 
-Audited 2 January 2027, at commit `5ab477f`. No app code was changed.
+Audited 2 January 2027, at commit `5ab477f`. The fixes are on the branch `homebot/ux-sweep`, each with an after picture in the checklist at the end. They are not merged or deployed. Later gaps, found with the eight-section checklist, are in [AUDIT_BACKLOG.md](AUDIT_BACKLOG.md). The findings below describe the app **before** the fixes.
 
 ## Executive summary
 
@@ -228,90 +228,90 @@ States captured: sign-in: default, error, forgot, service-down, loading, first-a
 
 ## Before/after verification checklist
 
-Rule: a fix is **not done** until a new screenshot of the same route, state, width and theme shows it. Save it as `ux-audit/<route>/<width>-<state>-<theme>-after.png`, link it here, then tick the box. Check 320, 390, 844 and 1440 in both themes, because phone and desktop are one design.
+Rule: a fix is **not done** until a new screenshot of the same route, state, width and theme shows it. It is saved as `ux-audit/<route>/<width>-<state>-<theme>-after.png`. Where the same picture could not show the fix, the link goes to one that does (an opened menu, a kept draft). U08 and U09 are about names and contrast: the automatic accessibility check no longer reports them. Check 320, 390, 844 and 1440 in both themes, because phone and desktop are one design.
 
 | Done | ID | Severity | Before | After |
 |---|---|---|---|---|
-| ☐ | U10 | P0 | [home/1440-populated-light](home/1440-populated-light.png) | none yet |
-| ☐ | U26 | P0 | [chat/390-needs-approval-light](chat/390-needs-approval-light.png) | none yet |
-| ☐ | U01 | P1 | [board/390-error-light](board/390-error-light.png) | none yet |
-| ☐ | U02 | P1 | [chat/1440-finished-light](chat/1440-finished-light.png) | none yet |
-| ☐ | U03 | P1 | [chats/1440-populated-light](chats/1440-populated-light.png) | none yet |
-| ☐ | U11 | P1 | [home/320-populated-dark](home/320-populated-dark.png) | none yet |
-| ☐ | U12 | P1 | [home/1440-two-people-light](home/1440-two-people-light.png) | none yet |
-| ☐ | U13 | P1 | [home/390-error-light](home/390-error-light.png) | none yet |
-| ☐ | U14 | P1 | [home/1440-empty-light](home/1440-empty-light.png) | none yet |
-| ☐ | U15 | P1 | [home/1440-populated-dark-full](home/1440-populated-dark-full.png) | none yet |
-| ☐ | U21 | P1 | [chats/390-error-dark](chats/390-error-dark.png) | none yet |
-| ☐ | U27 | P1 | [chat/390-working-dark](chat/390-working-dark.png) | none yet |
-| ☐ | U28 | P1 | [chat/390-past-dark](chat/390-past-dark.png) | none yet |
-| ☐ | U29 | P1 | [chat/844-needs-approval-dark](chat/844-needs-approval-dark.png) | none yet |
-| ☐ | U36 | P1 | [scheduled/320-run-later-dialog-light](scheduled/320-run-later-dialog-light.png) | none yet |
-| ☐ | U40 | P1 | [board/1440-filter-none-dark](board/1440-filter-none-dark.png) | none yet |
-| ☐ | U41 | P1 | [board/390-settings-light](board/390-settings-light.png) | none yet |
-| ☐ | U45 | P1 | [ticket/390-asks-dark](ticket/390-asks-dark.png) | none yet |
-| ☐ | U46 | P1 | [ticket/390-failed-mocked-light](ticket/390-failed-mocked-light.png) | none yet |
-| ☐ | U52 | P1 | [pipelines/1440-failed-run-light](pipelines/1440-failed-run-light.png) | none yet |
-| ☐ | U53 | P1 | [pipelines/390-populated-light-full](pipelines/390-populated-light-full.png) | none yet |
-| ☐ | U55 | P1 | [apps/390-dashboard-dark](apps/390-dashboard-dark.png) | none yet |
-| ☐ | U56 | P1 | [apps/1440-dashboard-dark](apps/1440-dashboard-dark.png) | none yet |
-| ☐ | U60 | P1 | [app-detail/390-canvas-light](app-detail/390-canvas-light.png) | none yet |
-| ☐ | U61 | P1 | [app-detail/1440-canvas-dark](app-detail/1440-canvas-dark.png) | none yet |
-| ☐ | U71 | P1 | [settings-providers/390-populated-light](settings-providers/390-populated-light.png) | none yet |
-| ☐ | U78 | P1 | [sign-in/390-service-down-dark](sign-in/390-service-down-dark.png) | none yet |
-| ☐ | U79 | P1 | [join/390-bad-link-light](join/390-bad-link-light.png) | none yet |
-| ☐ | U04 | P2 | [chat/1440-finished-dark](chat/1440-finished-dark.png) | none yet |
-| ☐ | U05 | P2 | [home/1440-populated-light](home/1440-populated-light.png) | none yet |
-| ☐ | U06 | P2 | [home/1440-populated-dark](home/1440-populated-dark.png) | none yet |
-| ☐ | U07 | P2 | [home/844-populated-light](home/844-populated-light.png) | none yet |
-| ☐ | U08 | P2 | [app-detail/1440-canvas-light](app-detail/1440-canvas-light.png) | none yet |
-| ☐ | U09 | P2 | [app-detail/390-failed-light](app-detail/390-failed-light.png) | none yet |
-| ☐ | U16 | P2 | [home/390-two-people-dark](home/390-two-people-dark.png) | none yet |
-| ☐ | U17 | P2 | [home/390-loading-dark](home/390-loading-dark.png) | none yet |
-| ☐ | U18 | P2 | [home/1440-empty-light](home/1440-empty-light.png) | none yet |
-| ☐ | U19 | P2 | [home/1440-populated-dark-full](home/1440-populated-dark-full.png) | none yet |
-| ☐ | U20 | P2 | [home/390-privacy-notice-light](home/390-privacy-notice-light.png) | none yet |
-| ☐ | U22 | P2 | [chats/390-populated-light](chats/390-populated-light.png) | none yet |
-| ☐ | U23 | P2 | [chats/390-populated-light](chats/390-populated-light.png) | none yet |
-| ☐ | U24 | P2 | [chats/1440-by-status-light](chats/1440-by-status-light.png) | none yet |
-| ☐ | U25 | P2 | [project/1440-edit-dialog-light](project/1440-edit-dialog-light.png) | none yet |
-| ☐ | U30 | P2 | [chat/320-finished-light](chat/320-finished-light.png) | none yet |
-| ☐ | U31 | P2 | [chat/390-send-failed-dark](chat/390-send-failed-dark.png) | none yet |
-| ☐ | U32 | P2 | [chat/390-closed-session-light](chat/390-closed-session-light.png) | none yet |
-| ☐ | U33 | P2 | [chat/390-limit-reached-light](chat/390-limit-reached-light.png) | none yet |
-| ☐ | U34 | P2 | [chat/390-finished-light](chat/390-finished-light.png) | none yet |
-| ☐ | U35 | P2 | [new-chat/1440-populated-light](new-chat/1440-populated-light.png) | none yet |
-| ☐ | U37 | P2 | [scheduled/1440-populated-dark](scheduled/1440-populated-dark.png) | none yet |
-| ☐ | U38 | P2 | [scheduled/390-populated-light](scheduled/390-populated-light.png) | none yet |
-| ☐ | U39 | P2 | [scheduled/1440-list-light](scheduled/1440-list-light.png) | none yet |
-| ☐ | U42 | P2 | [board/320-populated-light](board/320-populated-light.png) | none yet |
-| ☐ | U43 | P2 | [board/390-new-ticket-dark-full](board/390-new-ticket-dark-full.png) | none yet |
-| ☐ | U44 | P2 | [board/1440-filter-none-dark](board/1440-filter-none-dark.png) | none yet |
-| ☐ | U47 | P2 | [ticket/390-asks-dark](ticket/390-asks-dark.png) | none yet |
-| ☐ | U48 | P2 | [ticket/390-finished-light](ticket/390-finished-light.png) | none yet |
-| ☐ | U49 | P2 | [ticket/390-stopped-dark](ticket/390-stopped-dark.png) | none yet |
-| ☐ | U50 | P2 | [ticket/390-gone-light](ticket/390-gone-light.png) | none yet |
-| ☐ | U51 | P2 | [workflows/390-populated-dark](workflows/390-populated-dark.png) | none yet |
-| ☐ | U54 | P2 | [pipelines/844-failed-run-light](pipelines/844-failed-run-light.png) | none yet |
-| ☐ | U57 | P2 | [apps/390-populated-dark](apps/390-populated-dark.png) | none yet |
-| ☐ | U58 | P2 | [apps/390-flows-dark](apps/390-flows-dark.png) | none yet |
-| ☐ | U59 | P2 | [apps/844-runs-light](apps/844-runs-light.png) | none yet |
-| ☐ | U62 | P2 | [app-detail/390-failed-light](app-detail/390-failed-light.png) | none yet |
-| ☐ | U63 | P2 | [app-detail/390-gone-dark](app-detail/390-gone-dark.png) | none yet |
-| ☐ | U64 | P2 | [files/390-missing-dark](files/390-missing-dark.png) | none yet |
-| ☐ | U65 | P2 | [files/390-folder-light](files/390-folder-light.png) | none yet |
-| ☐ | U66 | P2 | [files/1440-error-light](files/1440-error-light.png) | none yet |
-| ☐ | U67 | P2 | [search/390-no-results-light](search/390-no-results-light.png) | none yet |
-| ☐ | U68 | P2 | [terminal/390-populated-dark](terminal/390-populated-dark.png) | none yet |
-| ☐ | U69 | P2 | [terminal/390-populated-dark](terminal/390-populated-dark.png) | none yet |
-| ☐ | U70 | P2 | [memory/390-populated-dark](memory/390-populated-dark.png) | none yet |
-| ☐ | U72 | P2 | [settings-costs/390-populated-dark](settings-costs/390-populated-dark.png) | none yet |
-| ☐ | U73 | P2 | [settings-audit/390-populated-light](settings-audit/390-populated-light.png) | none yet |
-| ☐ | U74 | P2 | [settings-status/1440-populated-light](settings-status/1440-populated-light.png) | none yet |
-| ☐ | U75 | P2 | [settings-people/1440-admin-light](settings-people/1440-admin-light.png) | none yet |
-| ☐ | U76 | P2 | [settings-connectors/1440-error-dark](settings-connectors/1440-error-dark.png) | none yet |
-| ☐ | U77 | P2 | [settings-security/390-populated-light](settings-security/390-populated-light.png) | none yet |
-| ☐ | U80 | P2 | [sign-in/320-first-account-light](sign-in/320-first-account-light.png) | none yet |
+| ☑ | U10 | P0 | [home/1440-populated-light](home/1440-populated-light.png) | [home/1440-populated-light-after](home/1440-populated-light-after.png) |
+| ☑ | U26 | P0 | [chat/390-needs-approval-light](chat/390-needs-approval-light.png) | [chat/390-needs-approval-light-after](chat/390-needs-approval-light-after.png) |
+| ☑ | U01 | P1 | [board/390-error-light](board/390-error-light.png) | [board/390-error-light-after](board/390-error-light-after.png) |
+| ☑ | U02 | P1 | [chat/1440-finished-light](chat/1440-finished-light.png) | [chat/1440-skip-link-light-after](chat/1440-skip-link-light-after.png) |
+| ☑ | U03 | P1 | [chats/1440-populated-light](chats/1440-populated-light.png) | [chats/1440-long-names-light-after](chats/1440-long-names-light-after.png) |
+| ☑ | U11 | P1 | [home/320-populated-dark](home/320-populated-dark.png) | [home/320-populated-dark-after](home/320-populated-dark-after.png) |
+| ☑ | U12 | P1 | [home/1440-two-people-light](home/1440-two-people-light.png) | [home/1440-failed-step-light-after](home/1440-failed-step-light-after.png) |
+| ☑ | U13 | P1 | [home/390-error-light](home/390-error-light.png) | [home/390-error-light-after](home/390-error-light-after.png) |
+| ☑ | U14 | P1 | [home/1440-empty-light](home/1440-empty-light.png) | [home/1440-empty-light-after](home/1440-empty-light-after.png) |
+| ☑ | U15 | P1 | [home/1440-populated-dark-full](home/1440-populated-dark-full.png) | [project/1440-say-buttons-light-after](project/1440-say-buttons-light-after.png) |
+| ☑ | U21 | P1 | [chats/390-error-dark](chats/390-error-dark.png) | [chats/390-error-dark-after](chats/390-error-dark-after.png) |
+| ☑ | U27 | P1 | [chat/390-working-dark](chat/390-working-dark.png) | [chat/390-working-dark-after](chat/390-working-dark-after.png) |
+| ☑ | U28 | P1 | [chat/390-past-dark](chat/390-past-dark.png) | [chat/390-past-dark-after](chat/390-past-dark-after.png) |
+| ☑ | U29 | P1 | [chat/844-needs-approval-dark](chat/844-needs-approval-dark.png) | [chat/844-needs-approval-dark-after](chat/844-needs-approval-dark-after.png) |
+| ☑ | U36 | P1 | [scheduled/320-run-later-dialog-light](scheduled/320-run-later-dialog-light.png) | [scheduled/320-draft-kept-light-after](scheduled/320-draft-kept-light-after.png) |
+| ☑ | U40 | P1 | [board/1440-filter-none-dark](board/1440-filter-none-dark.png) | [board/1440-filter-none-dark-after](board/1440-filter-none-dark-after.png) |
+| ☑ | U41 | P1 | [board/390-settings-light](board/390-settings-light.png) | [board/390-settings-light-after](board/390-settings-light-after.png) |
+| ☑ | U45 | P1 | [ticket/390-asks-dark](ticket/390-asks-dark.png) | [ticket/390-asks-dark-after](ticket/390-asks-dark-after.png) |
+| ☑ | U46 | P1 | [ticket/390-failed-mocked-light](ticket/390-failed-mocked-light.png) | [ticket/390-failed-mocked-light-after](ticket/390-failed-mocked-light-after.png) |
+| ☑ | U52 | P1 | [pipelines/1440-failed-run-light](pipelines/1440-failed-run-light.png) | [pipelines/1440-failed-run-light-after](pipelines/1440-failed-run-light-after.png) |
+| ☑ | U53 | P1 | [pipelines/390-populated-light-full](pipelines/390-populated-light-full.png) | [pipelines/390-populated-light-after](pipelines/390-populated-light-after.png) |
+| ☑ | U55 | P1 | [apps/390-dashboard-dark](apps/390-dashboard-dark.png) | [apps/390-dashboard-dark-after](apps/390-dashboard-dark-after.png) |
+| ☑ | U56 | P1 | [apps/1440-dashboard-dark](apps/1440-dashboard-dark.png) | [apps/1440-dashboard-dark-after](apps/1440-dashboard-dark-after.png) |
+| ☑ | U60 | P1 | [app-detail/390-canvas-light](app-detail/390-canvas-light.png) | [app-detail/390-canvas-light-after](app-detail/390-canvas-light-after.png) |
+| ☑ | U61 | P1 | [app-detail/1440-canvas-dark](app-detail/1440-canvas-dark.png) | [app-detail/1440-canvas-dark-after](app-detail/1440-canvas-dark-after.png) |
+| ☑ | U71 | P1 | [settings-providers/390-populated-light](settings-providers/390-populated-light.png) | [settings-providers/390-populated-light-after](settings-providers/390-populated-light-after.png) |
+| ☑ | U78 | P1 | [sign-in/390-service-down-dark](sign-in/390-service-down-dark.png) | [sign-in/390-service-down-dark-after](sign-in/390-service-down-dark-after.png) |
+| ☑ | U79 | P1 | [join/390-bad-link-light](join/390-bad-link-light.png) | [join/390-bad-link-light-after](join/390-bad-link-light-after.png) |
+| ☑ | U04 | P2 | [chat/1440-finished-dark](chat/1440-finished-dark.png) | [chat/1440-finished-dark-after](chat/1440-finished-dark-after.png) |
+| ☑ | U05 | P2 | [home/1440-populated-light](home/1440-populated-light.png) | [home/1440-populated-light-after](home/1440-populated-light-after.png) |
+| ☑ | U06 | P2 | [home/1440-populated-dark](home/1440-populated-dark.png) | [home/1440-populated-dark-after](home/1440-populated-dark-after.png) |
+| ☑ | U07 | P2 | [home/844-populated-light](home/844-populated-light.png) | [home/844-populated-light-after](home/844-populated-light-after.png) |
+| ☑ | U08 | P2 | [app-detail/1440-canvas-light](app-detail/1440-canvas-light.png) | [app-detail/1440-canvas-light-after](app-detail/1440-canvas-light-after.png) |
+| ☑ | U09 | P2 | [app-detail/390-failed-light](app-detail/390-failed-light.png) | [app-detail/390-failed-light-after](app-detail/390-failed-light-after.png) |
+| ☑ | U16 | P2 | [home/390-two-people-dark](home/390-two-people-dark.png) | [home/390-two-people-dark-after](home/390-two-people-dark-after.png) |
+| ☑ | U17 | P2 | [home/390-loading-dark](home/390-loading-dark.png) | [home/390-loading-dark-after](home/390-loading-dark-after.png) |
+| ☑ | U18 | P2 | [home/1440-empty-light](home/1440-empty-light.png) | [home/1440-empty-light-after](home/1440-empty-light-after.png) |
+| ☑ | U19 | P2 | [home/1440-populated-dark-full](home/1440-populated-dark-full.png) | [home/1440-populated-dark-after](home/1440-populated-dark-after.png) |
+| ☑ | U20 | P2 | [home/390-privacy-notice-light](home/390-privacy-notice-light.png) | [home/390-privacy-notice-light-after](home/390-privacy-notice-light-after.png) |
+| ☑ | U22 | P2 | [chats/390-populated-light](chats/390-populated-light.png) | [chats/390-populated-light-after](chats/390-populated-light-after.png) |
+| ☑ | U23 | P2 | [chats/390-populated-light](chats/390-populated-light.png) | [chats/390-populated-light-after](chats/390-populated-light-after.png) |
+| ☑ | U24 | P2 | [chats/1440-by-status-light](chats/1440-by-status-light.png) | [chats/1440-by-status-light-after](chats/1440-by-status-light-after.png) |
+| ☑ | U25 | P2 | [project/1440-edit-dialog-light](project/1440-edit-dialog-light.png) | [project/1440-edit-dialog-light-after](project/1440-edit-dialog-light-after.png) |
+| ☑ | U30 | P2 | [chat/320-finished-light](chat/320-finished-light.png) | [chat/320-finished-light-after](chat/320-finished-light-after.png) |
+| ☑ | U31 | P2 | [chat/390-send-failed-dark](chat/390-send-failed-dark.png) | [chat/390-send-failed-dark-after](chat/390-send-failed-dark-after.png) |
+| ☑ | U32 | P2 | [chat/390-closed-session-light](chat/390-closed-session-light.png) | [chat/390-closed-session-light-after](chat/390-closed-session-light-after.png) |
+| ☑ | U33 | P2 | [chat/390-limit-reached-light](chat/390-limit-reached-light.png) | [chat/390-limit-reached-light-after](chat/390-limit-reached-light-after.png) |
+| ☑ | U34 | P2 | [chat/390-finished-light](chat/390-finished-light.png) | [chat/390-finished-light-after](chat/390-finished-light-after.png) |
+| ☑ | U35 | P2 | [new-chat/1440-populated-light](new-chat/1440-populated-light.png) | [new-chat/1440-populated-light-after](new-chat/1440-populated-light-after.png) |
+| ☑ | U37 | P2 | [scheduled/1440-populated-dark](scheduled/1440-populated-dark.png) | [scheduled/1440-populated-dark-after](scheduled/1440-populated-dark-after.png) |
+| ☑ | U38 | P2 | [scheduled/390-populated-light](scheduled/390-populated-light.png) | [scheduled/390-edit-light-after](scheduled/390-edit-light-after.png) |
+| ☑ | U39 | P2 | [scheduled/1440-list-light](scheduled/1440-list-light.png) | [scheduled/1440-list-light-after](scheduled/1440-list-light-after.png) |
+| ☑ | U42 | P2 | [board/320-populated-light](board/320-populated-light.png) | [board/320-populated-light-after](board/320-populated-light-after.png) |
+| ☑ | U43 | P2 | [board/390-new-ticket-dark-full](board/390-new-ticket-dark-full.png) | [board/390-new-ticket-dark-after](board/390-new-ticket-dark-after.png) |
+| ☑ | U44 | P2 | [board/1440-filter-none-dark](board/1440-filter-none-dark.png) | [board/1440-filter-none-dark-after](board/1440-filter-none-dark-after.png) |
+| ☑ | U47 | P2 | [ticket/390-asks-dark](ticket/390-asks-dark.png) | [ticket/390-asks-dark-after](ticket/390-asks-dark-after.png) |
+| ☑ | U48 | P2 | [ticket/390-finished-light](ticket/390-finished-light.png) | [ticket/390-finished-light-after](ticket/390-finished-light-after.png) |
+| ☑ | U49 | P2 | [ticket/390-stopped-dark](ticket/390-stopped-dark.png) | [ticket/390-stopped-dark-after](ticket/390-stopped-dark-after.png) |
+| ☑ | U50 | P2 | [ticket/390-gone-light](ticket/390-gone-light.png) | [ticket/390-gone-light-after](ticket/390-gone-light-after.png) |
+| ☑ | U51 | P2 | [workflows/390-populated-dark](workflows/390-populated-dark.png) | [workflows/390-populated-dark-after](workflows/390-populated-dark-after.png) |
+| ☑ | U54 | P2 | [pipelines/844-failed-run-light](pipelines/844-failed-run-light.png) | [pipelines/844-failed-run-light-after](pipelines/844-failed-run-light-after.png) |
+| ☑ | U57 | P2 | [apps/390-populated-dark](apps/390-populated-dark.png) | [apps/390-populated-dark-after](apps/390-populated-dark-after.png) |
+| ☑ | U58 | P2 | [apps/390-flows-dark](apps/390-flows-dark.png) | [apps/390-flows-dark-after](apps/390-flows-dark-after.png) |
+| ☑ | U59 | P2 | [apps/844-runs-light](apps/844-runs-light.png) | [apps/844-runs-light-after](apps/844-runs-light-after.png) |
+| ☑ | U62 | P2 | [app-detail/390-failed-light](app-detail/390-failed-light.png) | [app-detail/390-failed-light-after](app-detail/390-failed-light-after.png) |
+| ☑ | U63 | P2 | [app-detail/390-gone-dark](app-detail/390-gone-dark.png) | [app-detail/390-gone-dark-after](app-detail/390-gone-dark-after.png) |
+| ☑ | U64 | P2 | [files/390-missing-dark](files/390-missing-dark.png) | [files/390-missing-dark-after](files/390-missing-dark-after.png) |
+| ☑ | U65 | P2 | [files/390-folder-light](files/390-folder-light.png) | [files/390-folder-light-after](files/390-folder-light-after.png) |
+| ☑ | U66 | P2 | [files/1440-error-light](files/1440-error-light.png) | [files/1440-error-light-after](files/1440-error-light-after.png) |
+| ☑ | U67 | P2 | [search/390-no-results-light](search/390-no-results-light.png) | [search/390-no-results-light-after](search/390-no-results-light-after.png) |
+| ☑ | U68 | P2 | [terminal/390-populated-dark](terminal/390-populated-dark.png) | [terminal/390-populated-dark-after](terminal/390-populated-dark-after.png) |
+| ☑ | U69 | P2 | [terminal/390-populated-dark](terminal/390-populated-dark.png) | [terminal/390-populated-dark-after](terminal/390-populated-dark-after.png) |
+| ☑ | U70 | P2 | [memory/390-populated-dark](memory/390-populated-dark.png) | [memory/390-populated-dark-after](memory/390-populated-dark-after.png) |
+| ☑ | U72 | P2 | [settings-costs/390-populated-dark](settings-costs/390-populated-dark.png) | [settings-costs/390-populated-dark-after](settings-costs/390-populated-dark-after.png) |
+| ☑ | U73 | P2 | [settings-audit/390-populated-light](settings-audit/390-populated-light.png) | [settings-audit/390-populated-light-after](settings-audit/390-populated-light-after.png) |
+| ☑ | U74 | P2 | [settings-status/1440-populated-light](settings-status/1440-populated-light.png) | [settings-status/1440-populated-light-after](settings-status/1440-populated-light-after.png) |
+| ☑ | U75 | P2 | [settings-people/1440-admin-light](settings-people/1440-admin-light.png) | [settings-people/1440-admin-light-after](settings-people/1440-admin-light-after.png) |
+| ☑ | U76 | P2 | [settings-connectors/1440-error-dark](settings-connectors/1440-error-dark.png) | [settings-connectors/1440-error-dark-after](settings-connectors/1440-error-dark-after.png) |
+| ☑ | U77 | P2 | [settings-security/390-populated-light](settings-security/390-populated-light.png) | [settings-security/390-populated-light-after](settings-security/390-populated-light-after.png) |
+| ☑ | U80 | P2 | [sign-in/320-first-account-light](sign-in/320-first-account-light.png) | [sign-in/320-first-account-light-after](sign-in/320-first-account-light-after.png) |
 
 Also confirm with new screenshots:
 

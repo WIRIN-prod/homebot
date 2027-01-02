@@ -71,7 +71,7 @@ export function AppsDashboard({ apps, onOpen, nav }) {
           <CardContent className="flex flex-col gap-3">
             <RunBars runs={runs} label={`${runs.length} runs, ${counts.FAILED} failed`}/>
             <ToggleGroup variant="outline" className="w-full flex-wrap max-sm:grid max-sm:grid-cols-3" value={[current]} onValueChange={([v]) => v && setTab(v)} aria-label="Run state">
-              {STATES.map(([key, name, , tone]) => <ToggleGroupItem key={key} value={key} className="state-tab h-auto min-w-24 flex-1 flex-col gap-0.5 py-1.5" aria-label={`${name}: ${counts[key]}`}>
+              {STATES.map(([key, name, , tone]) => <ToggleGroupItem key={key} value={key} className="state-tab h-auto min-w-24 flex-1 flex-col gap-0.5 py-1.5" aria-label={`${counts[key]} ${name}`}>
                 <span className={cn('h-0.5 w-5 rounded-full', tone)}/><span className="text-base font-semibold tabular-nums">{counts[key]}</span><span className="text-xs text-muted-foreground">{name}</span></ToggleGroupItem>)}
             </ToggleGroup>
             {!groups.length && <p className="py-2 text-sm text-muted-foreground">{apps?.length ? `Nothing ${STATES.find(([k]) => k === current)[1].toLowerCase()} in this period.` : 'No apps yet. Ask Claude, Codex or OpenCode in a chat to build one.'}</p>}

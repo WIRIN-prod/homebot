@@ -502,7 +502,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     const holder = projectFor(projects, cwd)?.id;
     return [['New chat here', 'New chat', MessageSquare, () => newChat(holder || cwd)],
       ['Open terminal here', 'Terminal', SquareTerminal, () => setDialog({ type: 'new', cwd, project: holder })],
-      ...(projects.some((p) => p.cwd === cwd) ? [] : [['Make this folder a project', 'Add project', FolderPlus, () => setProjectDialog({ cwd })]])];
+      ...(projects.some((p) => p.cwd === cwd) ? [] : [['Add project from this folder', 'Add project', FolderPlus, () => setProjectDialog({ cwd })]])];
   };
 
   const addFirst = () => setProjectDialog({ cwd: hostRoot });

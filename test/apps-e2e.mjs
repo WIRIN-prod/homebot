@@ -32,7 +32,7 @@ await check('the Dashboard row opens one: run bars, state counts, runs by app, s
   const dash = page.getByRole('region', { name: 'Apps dashboard' });
   await dash.waitFor();
   await dash.locator('.run-bar').first().waitFor();
-  assert.match(await dash.locator('.state-tab[aria-label^="Completed"]').getAttribute('aria-label'), /Completed: [1-9]/);
+  assert.match(await dash.locator('.state-tab[aria-label$="Completed"]').getAttribute('aria-label'), /^[1-9]\d* Completed$/);
   await dash.locator('.app-group', { hasText: 'Morning weather' }).waitFor();
   assert.match(await dash.locator('.steps-card').innerText(), /[1-9]/);
   await dash.locator('.running-row', { hasText: 'apps ready' }).waitFor();

@@ -71,7 +71,7 @@ export function ModelMenu({ catalog, model, effort, onChange }) {
   const pick = (value) => onChange({ model: value, ...(models.find((m) => m.value === value)?.efforts.includes(effort) ? {} : { effort: '' }) });
   if ((mobile && models.length) || models.some((m) => m.group)) return <ModelPicker models={models} model={model} effort={effort} label={label} onPick={pick} onEffort={(value) => onChange({ effort: value })}/>;
   return <DropdownMenu>
-    <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="model-menu min-w-0 shrink rounded-full border bg-muted/50 max-md:h-11"/>} aria-label="Model and effort" title="Applies from your next message">
+    <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="model-menu min-w-0 shrink rounded-full border bg-muted/50 max-md:h-11"/>} aria-label={`Model and effort: ${label}${effort ? ` · ${effort}` : ''}`} title="Applies from your next message">
       <span className="truncate">{label}{effort && ` · ${effort}`}</span><ChevronDown data-icon="inline-end"/>
     </DropdownMenuTrigger>
     <DropdownMenuContent className="w-64" side="top">

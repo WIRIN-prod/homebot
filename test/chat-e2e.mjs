@@ -82,13 +82,13 @@ try {
   });
   await check('make the folder you are browsing a project', async () => {
     await page.goto(`${BASE}/?path=${encodeURIComponent("a b/it's ü")}`);
-    await page.getByRole('button', { name: 'Make this folder a project' }).click();
+    await page.getByRole('button', { name: 'Add project from this folder' }).click();
     assert.equal(await dialog(page).getByLabel('Folder', { exact: true }).inputValue(), FOLDER);
     assert.equal(await dialog(page).getByLabel('Name').inputValue(), "it's ü");
     await dialog(page).getByLabel('Name').fill('Notes');
     await dialog(page).getByRole('button', { name: 'Create project' }).click();
     await side(page).getByRole('button', { name: 'Notes', exact: true }).waitFor({ timeout: 8000 });
-    await page.getByRole('button', { name: 'Make this folder a project' }).waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Add project from this folder' }).waitFor({ state: 'detached' });
   });
   await check('make a project by browsing to a folder', async () => {
     await page.goto(`${BASE}/?new=1`); // New project is in the Chats list
