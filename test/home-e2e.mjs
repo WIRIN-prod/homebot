@@ -182,7 +182,7 @@ try {
     const row = page.locator('.home-project', { hasText: 'Repo' });
     await row.locator('.last-said', { hasText: 'You said: hello from home' }).waitFor();
     await page.screenshot({ path: `${SHOTS}/home.png` });
-    await row.getByRole('button', { name: 'Ask Repo for its status' }).click();
+    await row.getByRole('button', { name: 'Ask for status: Repo' }).click();
     await page.locator('.chat-pane .msg-user', { hasText: 'status' }).waitFor();
     await page.locator('.chat-pane .msg-agent', { hasText: 'You said: status' }).waitFor();
   });

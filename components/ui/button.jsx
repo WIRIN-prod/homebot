@@ -55,6 +55,7 @@ function Button({
       className={cn(buttonVariants({ variant, size, className }), busy && "relative")}
       disabled={disabled || busy}
       aria-busy={busy || undefined}
+      role={props.render?.type === "a" ? "link" : undefined} // Base UI would call a link a button
       {...props}
     >
       {/* busy: the label keeps its place (and the button its name) under the spinner, so nothing jumps */}

@@ -42,7 +42,7 @@ const begin = async (page, agent, text) => {
   await page.waitForURL(/s=s_/);
 };
 const unfold = async (page) => { const more = side(page).locator('.more-projects[aria-expanded="false"]'); if (await more.count()) await more.click(); };
-const tab = (page, name) => side(page).getByRole('button', { name, exact: true }).click();
+const tab = (page, name) => side(page).getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: new RegExp(`^${name}`) }).click(); // its count may follow
 const row = (page, text) => side(page).locator('.chat-row', { hasText: text });
 const project = (page, name) => side(page).locator('.project', { has: page.locator('.project-name', { hasText: new RegExp(`^${name}`) }) });
 const said = (page, text) => pane(page).locator('.msg-agent', { hasText: text }).last().waitFor({ timeout: 8000 });

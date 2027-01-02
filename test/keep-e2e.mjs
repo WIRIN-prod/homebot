@@ -123,7 +123,7 @@ await check(desk, 'desktop: the period in Runs is kept', async () => {
 
 const phone = await open({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true });
 for (let i = 25; i < 40; i++) await post(phone, '/agents/api/tasks', { project: 'p0', type: 'story', title: `Kept ticket ${i}` });
-const whole = (p) => board(p).locator(':scope > div').last();
+const whole = (p) => p.locator('.tasks-pane > div').last();
 
 await check(phone, 'phone: the Board comes back after a ticket and a reload, with its filter', async () => {
   await phone.goto(`${BASE}/?tab=board`);

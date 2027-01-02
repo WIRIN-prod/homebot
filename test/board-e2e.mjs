@@ -743,6 +743,7 @@ await check('the phone has a Board tab listing every status, with headings that 
   await heading('Done').click();
   await banner.waitFor();
   const before = await heading('Done').innerText();
+  await phone.getByRole('button', { name: 'Board menu' }).click(); await phone.getByRole('menuitem', { name: 'Filter' }).click();
   await phone.getByLabel('Filter tickets').fill('no such ticket');
   await list.getByRole('button', { name: /^Done 0$/ }).waitFor();
   assert.notEqual(before, await heading('Done').innerText(), 'the filter changes the counts');
@@ -936,6 +937,7 @@ await check('on the phone, by touch: a step is added, moved, saved and removed',
   await phone.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stage@example.test', password: 'stage-passphrase-0123' }) }));
   await phone.goto(`${BASE}/?tab=board`);
   await openPipelines(phone);
+  await phone.getByRole('button', { name: /^Edit pipeline/ }).tap(); // folded once there are steps
   const checks = phone.getByRole('region', { name: 'Build and test' });
   await checks.getByRole('button', { name: 'Add a build or test step' }).tap();
   const added = checks.locator('.pipeline-step').nth(1);
