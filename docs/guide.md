@@ -300,7 +300,7 @@ Home also shows **Recent chats**; the phone shows **Idle**. The state is a shape
 
 ## Chats
 
-Talk to Claude Code, Codex and [OpenCode](#opencode-your-own-key-or-model) as chats beside your files: live replies, Allow/Deny buttons, questions and stop. Homebot stores no conversations itself. None of the three has to be set up for the others to work.
+Talk to Claude Code, Codex and [OpenCode](#opencode-your-own-key-or-model) as chats beside your files: live replies, questions and stop. Claude and OpenCode have Allow/Deny buttons; Codex runs inside its selected sandbox without Homebot approval cards. Homebot stores no conversations itself. None of the three has to be set up for the others to work.
 
 - **Projects** are folders. Make one from the folder you are browsing, or with **New project** and the folder browser. Opening a project shows its files.
 - **A project in git** shows, on its row on Home (on a phone, at the top of the project's page), its branch, its main branch, how many commits it is ahead of and behind the main branch (and, named apart, its own remote copy), what is not committed, and its open pull requests on GitHub as links (up to 20, drafts marked). The pull requests are read when the project is shown and when you come back to the page. If GitHub cannot be asked (such as `gh` not signed in), it says they could not be read. A folder without git shows nothing extra.

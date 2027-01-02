@@ -8,7 +8,7 @@ import { claim, lock } from '../../lib/lock';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { Asterisk, Blocks, Brain, ChevronRight, Braces, Code2, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban, Settings, Ticket, ShieldCheck, Plug, Sparkles, Rocket, Settings2 } from 'lucide-react';
+import { Blocks, Brain, ChevronRight, FileText, Folder, FolderPlus, History, Home, MessageSquare, PanelBottom, Plus, Search, SquareTerminal, SunMoon, File, Workflow, X, SquareKanban, Settings, Ticket, ShieldCheck, Plug, Sparkles, Rocket, Settings2 } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -399,13 +399,6 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     workspace.refresh();
   };
   const browse = (cwd) => { const rel = relOf(hostRoot, cwd); if (rel === null) showToast('That folder is outside the library'); else navigate({ path: rel }); };
-  async function startChat(provider, cwd, project) {
-    try {
-      const { session } = await agentApi('sessions', { provider, cwd, project: project || '' });
-      await workspace.refresh();
-      openChat(session.id);
-    } catch (e) { showToast(e.message); }
-  }
   async function reopen(chat) {
     try { const { session } = await agentApi('sessions', { chat }); await workspace.refresh(); openChat(session.id); }
     catch (e) { showToast(e.message); }
@@ -485,9 +478,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     const holder = projectFor(projects, cwd)?.id;
     const button = (label, text, Icon, onClick) => <Button variant="outline" size="sm" onClick={onClick} aria-label={label} title={label}><Icon data-icon="inline-start"/><span className="@max-3xl:hidden">{text}</span></Button>;
     return <>
-      {button('Open Claude here', 'Claude', Asterisk, () => startChat('claude', cwd, holder))}
-      {button('Open Codex here', 'Codex', Code2, () => startChat('codex', cwd, holder))}
-      {button('Open OpenCode here', 'OpenCode', Braces, () => startChat('opencode', cwd, holder))}
+      {button('New chat here', 'New chat', MessageSquare, () => newChat(holder || cwd))}
       {button('Open terminal here', 'Terminal', SquareTerminal, () => setDialog({ type: 'new', cwd, project: holder }))}
       {!projects.some((p) => p.cwd === cwd) && button('Make this folder a project', 'Add project', FolderPlus, () => setProjectDialog({ cwd }))}
     </>;
@@ -532,7 +523,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     ['Past chats', History, () => navigate({ ...HOME, set: 'history' })], ['Show memory', Brain, showMemory], ['Connectors', Plug, () => openSettings('connectors')], ['Skills', Sparkles, () => openSettings('skills')], ['Plugins', Blocks, () => openSettings('plugins')], ...(admin.length ? [['Admin', ShieldCheck, () => openSettings(admin[0])]] : []), ['Toggle theme', SunMoon, toggleTheme], ...(narrow ? [['All files', Folder, () => navigate({ path: '' })]] : [])].filter(([label]) => !words || label.toLowerCase().includes(words));
 
   const chatList = <ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
-        onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
+        onFolder={browse} onStart={(_provider, p) => newChat(p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
         onMemory={(cwd) => navigate({ memory: cwd })} onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onArrange={arrangeProject} onFlag={flagSession} onAnswer={answer}/>;
   const appList = <AppList apps={appsData.apps} error={appsData.error} active={appId} onOpen={openApp}/>;
   const pastChats = <PastSection reveal={past || (route.set === 'history' && route)} openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>;
@@ -610,8 +601,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     {narrow ? <PhoneShell route={route} navigate={navigate} tabs={phoneTabs} onBack={() => history.back()}
       screen={pushed && <Boundary back={() => history.back()}>{pushed}</Boundary>}
       screenKey={showFiles ? (file ? `file:${file}` : 'folder') : side ? sideKey : route.project ? `project:${route.project}` : `set:${CONNECTORS.includes(route.set) ? 'connectors' : route.set}`}/> : <>
-    <SideBar listRef={listRef} section={section} go={rail} moves={moves} onNewChat={() => newChat()} waiting={agentList.waiting - asking} asking={asking} screen={screenId} onScreen={openSettings} onLock={logout} onSearch={openSearch}
-      onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
+    <SideBar listRef={listRef} section={section} go={rail} moves={moves} onNewChat={() => newChat(newHere().project || newHere().cwd)} waiting={agentList.waiting - asking} asking={asking} screen={screenId} onScreen={openSettings} onLock={logout} onSearch={openSearch}
+      onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={<>{chatList}{pastChats}</>}
       files={filesList}
       apps={appList}

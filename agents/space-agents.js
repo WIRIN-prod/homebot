@@ -6,7 +6,7 @@ import { OpenCode } from '@opencode/client';
 import { createAccounts, createBack, KEY_NAMES, UPSTREAM } from './agent-accounts.js';
 import { fail } from './check.js';
 import { claudeProvider, terminalEnv } from './claude.js';
-import { codexProvider, rpc } from './codex.js';
+import { codexEnvOverrides, codexProvider, rpc } from './codex.js';
 import { opencodeProvider } from './opencode.js';
 import { oneAnswer } from './spend.js';
 import { BRIDGE } from './runner.js';
@@ -98,19 +98,34 @@ export function createSpaceAgents({ upstream = { anthropic: process.env.HOMEBOT_
         : [...set(`${at}.command`, s.command), ...set(`${at}.args`, s.args), ...Object.entries(s.env).flatMap(([k, v]) => set(`${at}.env.${k}`, v))]));
     }
     let pipe = null;
+    const getPipe = async () => (pipe ||= await space.pipe(backFor(space, use, token, { agent: 'codex', owner })));
     const server = rpc(async () => {
-      pipe = await space.pipe(backFor(space, use, token, { agent: 'codex', owner }));
+      await getPipe();
       const child = pipe.spawn({ cmd: 'codex', args: ['app-server', ...own], env: key ? { HOMEBOT_MODEL_KEY: key } : {} });
       child.stderr.resume();
       await child.started;
       return child;
     });
+    server.sdkWorker = async () => {
+      await getPipe();
+      const child = pipe.spawn({ cmd: 'node', args: [`${CODE}/codex-sdk-runner.js`], env: key ? { HOMEBOT_MODEL_KEY: key } : {} });
+      child.stderr.resume();
+      await child.started;
+      return child;
+    };
+    server.sdkConfig = async ({ terminal, setup }) => {
+      await getPipe();
+      const config = own.filter((_, i) => i % 2 === 1).map((entry) => entry.replaceAll('{back}', pipe.url));
+      const rules = [given.rules, setup?.system].filter(Boolean).join('\n\n');
+      if (rules) config.push(`developer_instructions=${JSON.stringify(rules)}`);
+      if (terminal) {
+        config.push(`mcp_servers.homebot.command=${JSON.stringify('node')}`, `mcp_servers.homebot.args=${JSON.stringify([`${CODE}/terminal-mcp.js`])}`,
+          ...codexEnvOverrides({ ...terminal, url: pipe.url }), 'mcp_servers.homebot.default_tools_approval_mode="approve"', 'mcp_servers.homebot.tool_timeout_sec=86400');
+      }
+      return config;
+    };
     server.sandbox = sandbox;
     server.rules = given.rules;
-    server.tools = async (terminal) => {
-      await server.start();
-      return { command: 'node', args: [`${CODE}/terminal-mcp.js`], env: terminalEnv({ ...terminal, url: pipe.url }), default_tools_approval_mode: 'approve', tool_timeout_sec: 86400 };
-    };
     const close = () => { server.close(); pipe?.close(); };
     return { provider: codexProvider(server), close, note: sandbox ? '' : ' · Codex’s own sandbox is off here; the workspace’s walls are what protect you' };
   }

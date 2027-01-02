@@ -323,6 +323,24 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     setPicked((old) => ({ ...old, ...fields }));
     if (await act(`sessions/${session.id}`, fields)) refresh(); else setPicked({});
   };
+  async function switchProvider(next, draft = { text: '', files: [] }) {
+    if (!session || next === provider || working) return;
+    setRestarting(true); setError('');
+    let made;
+    try {
+      const history = (view?.items || []).filter((item) => item.kind === 'user' || item.kind === 'assistant')
+        .slice(-40).map((item) => `${item.kind === 'user' ? 'User' : PROVIDERS[provider]}:\n${item.text}`).join('\n\n').slice(-40_000);
+      ({ session: made } = await agentApi('sessions', { provider: next, cwd, project: session.project || '', mode: 'ask' }));
+      const handoff = `Continue this conversation as ${PROVIDERS[next]}. You are taking over from ${PROVIDERS[provider]}; the current files are shared. Inspect the folder before editing.\n\nRecent conversation context:\n${history || '(No earlier messages were available.)'}`;
+      await agentApi(`sessions/${made.id}/send`, { text: handoff });
+      keepDraft(made.id, [draft.text, ...(draft.files?.length ? [`\n\nAttached files:\n${draft.files.join('\n')}`] : [])].join(''));
+      await onOpenSession(made.id);
+    } catch (error) {
+      if (made) await agentApi(`sessions/${made.id}/close`, {}).catch(() => {});
+      setError(error.message);
+      setRestarting(false);
+    }
+  }
   const [peek, setPeek] = useState(null); // the file in the drawer
   const openFile = (file) => { const rel = libraryPath(hostRoot, file, cwd); return rel && (() => setPeek(rel)); };
   async function fork(item) {
@@ -478,7 +496,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       {session && !session.readOnly && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setCatalogRound((n) => n + 1)} onCustomize={onCustomize}/>}
       {session?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">{why || 'Shared with your team. You can read this chat, not write in it.'}</p>
         : session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider !== 'codex' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
-          onSend={send} onStop={stop} onChange={change}
+          onSend={send} onStop={stop} onChange={change} onProvider={!side && !session.ticket && !session.workflow && !session.newTicket ? switchProvider : undefined}
           extra={{ side, model: !!hello, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}
             {running > 0 && <button type="button" className="tasks-running shrink-0 cursor-pointer text-xs text-link hover:underline" onClick={() => showPanel(true)}>{running} {running === 1 ? 'task' : 'tasks'} running</button>}

@@ -3,7 +3,7 @@
 // The Chats list and its past chats, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
 import { said } from '@/lib/said';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, Pin, PinOff, Folder, FolderGit2, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
+import { AlarmClock, ArrowDown, ArrowUp, Asterisk, Bell, Braces, Brain, CheckCheck, ChevronRight, Code2, Eye, EyeOff, MessageCircle, Pin, PinOff, Folder, FolderGit2, FolderPlus, MoreHorizontal, Pencil, Plus, SquareTerminal, Star } from 'lucide-react';
 import { cn } from 'cn';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -179,7 +179,7 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs"/>} aria-label={`New in ${p.label}`}><Plus/></DropdownMenuTrigger>
             <DropdownMenuContent className="w-40">
               <DropdownMenuGroup>
-                {Object.entries(PROVIDERS).map(([key, name]) => { const Icon = AGENT_ICON[key]; return <DropdownMenuItem key={key} onClick={() => onStart(key, p)}><Icon/>{name}</DropdownMenuItem>; })}
+                <DropdownMenuItem onClick={() => onStart('', p)}><MessageCircle/>New chat</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => onTerminal(p)}><SquareTerminal/>Terminal</DropdownMenuItem>
               </DropdownMenuGroup>
             </DropdownMenuContent>

@@ -32,10 +32,10 @@ function NewChat({ shared, where, projects, loaded, hostRoot, ready, nav, onWher
   const going = useRef(false);
 
   const folders = projects.filter((p) => p.cwd);
-  const find = (id) => (id === 'files' ? { id, cwd: hostRoot } : folders.find((p) => p.id === id));
+  const find = (id) => (id === 'files' ? { id, cwd: hostRoot } : typeof id === 'string' && id.startsWith('/') ? { id, cwd: id } : folders.find((p) => p.id === id));
   const chosen = find(where) || find(stored('homebot-new-where')) || folders[0] || find('files');
   const cwd = loaded ? chosen.cwd : '';
-  const items = [...folders.map((p) => ({ value: p.id, label: p.label })), { value: 'files', label: 'All files' }];
+  const items = [...folders.map((p) => ({ value: p.id, label: p.label })), ...(chosen.id.startsWith('/') ? [{ value: chosen.id, label: `Folder: ${chosen.id.split('/').filter(Boolean).pop() || chosen.id}` }] : []), { value: 'files', label: 'All files' }];
 
   const { provider, setProvider, settings, change, catalog, reload } = useAgentSettings({ ready, cwd });
   function agent(next) {

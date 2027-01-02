@@ -485,11 +485,45 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
     drop(t, id, r, why); letGo(r.chat);
   }
 
+  const continueWith = async (t, id, r, provider) => {
+    const base = actor(t, id), node = { ...base, provider,
+      model: '', effort: '', mode: base.mode === 'auto' ? 'edits' : base.mode };
+    Object.assign(r, { provider, fallbackFrom: r.fallbackFrom || base.provider, fallbackPending: false, state: 'running', questions: [], notes: '', line: '' });
+    const setup = provider === 'codex' || provider === 'opencode' ? (base.system ? { system: base.system } : null) : setupOf(base);
+    try {
+      if (r.session) await workspace.resume(r.session, 'cancel').catch(() => {});
+      const sub = r.sub && find(r.sub);
+      const session = await workspace.createSession({ provider, cwd: r.cwd || t.cwd, project: t.project,
+        name: `#${sub?.n || t.n} ${sub?.title || t.title} · ${base.name}${provider !== base.provider ? ` (${provider})` : ''}`,
+        mode: node.mode, model: '', effort: '', ticket: t.id, setup, by: t.startedBy });
+      r.session = session.id;
+      const own = sub ? { cwd: r.cwd, branch: `${t.branch}--${sub.n}` } : undefined;
+      const { chat } = await workspace.send(session.id, { text: `${prompt(t, id, sub, own, r)}\n\nContinue the work already in this folder. Check the current branch, files, and commits before changing anything.`, by: t.startedBy });
+      r.chat = chat;
+      (t.chats ||= []).push(chat);
+      t.updated = now(); save();
+    } catch (error) {
+      broke(t, id, r, `Could not continue this step with ${provider}: ${error.message}`);
+    }
+  };
+
   hub.onEnd((chat, limit, failed) => {
-    if (limit) return; // the chat carries on by itself when the limit resets
     const t = state.tasks.find((x) => stepChat(x, chat));
     if (!t || t.stopped) return;
     const [id, s] = stepChat(t, chat);
+    if (limit) {
+      const provider = s.provider || actor(t, id).provider;
+      if (provider === 'claude') { void continueWith(t, id, s, 'codex'); return; }
+      if (provider === 'codex') {
+        const both = s.fallbackFrom === 'claude';
+        const mode = actor(t, id).mode === 'auto' ? 'edits' : actor(t, id).mode;
+        Object.assign(s, { state: 'asking', fresh: false, fallbackPending: true,
+          questions: [{ question: `${both ? 'Claude and Codex usage are exhausted for now.' : 'Codex usage is exhausted for now.'} OpenCode can continue this step in ${mode} mode. May Homebot switch providers?`, options: ['Use OpenCode', 'Wait for usage to reset'] }] });
+        t.updated = now(); save(); tell('needs', t, `${both ? 'Both Claude and Codex reached their usage limits.' : 'Codex reached its usage limit.'} Choose whether this ticket may continue with OpenCode.`);
+        return;
+      }
+      return broke(t, id, s, 'OpenCode also reached a usage limit.');
+    }
     if (failed && ['running', 'asking'].includes(s.state)) return broke(t, id, s, failed);
     if (s.state === 'asking') {
       if (s.fresh) { s.fresh = false; save(); } // the turn that asked; the next one is your answer, given in the chat itself
@@ -609,7 +643,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   // the agents at work in a step, or waiting on you: what cards and the live view show
   const agentsIn = (t, id) => (t.stopped ? [] : records(t.steps[id]).filter((r) => r.chat && ['running', 'asking'].includes(r.state)).map((r) => {
     const node = actor(t, id), sub = r.sub && find(r.sub);
-    return { agent: node.provider, step: node.name, ...(sub ? { sub: { n: sub.n, title: sub.title } } : {}), state: waitsOnYou(r) ? 'needs' : 'working', session: r.session };
+    return { agent: r.provider || node.provider, step: node.name, ...(sub ? { sub: { n: sub.n, title: sub.title } } : {}), state: waitsOnYou(r) ? 'needs' : 'working', session: r.session };
   }));
   // where the card shows: a running ticket follows its step; a finished one goes to Done, a failed one to Needs you, unless you moved it since
   function columnOf(t) {
@@ -669,8 +703,8 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   }
   const inLine = (t, id) => (line && !noRoom(t, actor(t, id).column) ? line.say(jobId(t, id)) : ''); // the board's own limits have their own words
 
-  function prompt(t, id, sub, own) {
-    const wf = t.workflow, s = t.steps[id], node = actor(t, id), earlier = before(wf, node.id), round = s.rounds?.at(-1);
+  function prompt(t, id, sub, own, record = t.steps[id]) {
+    const wf = t.workflow, s = t.steps[id], base = actor(t, id), node = record.provider ? { ...base, provider: record.provider } : base, earlier = before(wf, node.id), round = s.rounds?.at(-1);
     if (s.fix) earlier.add(node.id); // it fixes what it, or chats like it, reported before
     const parent = t.parent && find(t.parent);
     const head = (x) => `${typeOf(x).name} #${x.n}: ${x.title}${x.points != null ? ` (${x.points} points)` : ''}`;
@@ -689,6 +723,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       t.pr && publishes(t, id) ? `This ticket's pull request already exists: ${t.pr}, from branch ${t.branch}. Push to that branch, which updates it. Do not open another pull request; put this link in your report.` : '',
       !s.fix && round && !round.sent ? `You, or a chat like you, checked this before and found:\n${round.found}\n\nWhat the "${nodeOf(t, node.back).name}" step says it did about that:\n${round.fixed || '(nothing: it was interrupted)'}\n\nCheck those points, and that the fixes broke nothing else.` : '',
       s.last && !s.fix ? `An earlier try at this step ended like this:\n${s.last}` : '',
+      record.fallbackFrom ? `This step continued from ${record.fallbackFrom} after its usage limit was reached. Inspect the current folder and existing commits first, then finish the same assigned work without repeating completed work.` : '',
       t.note ? `The user says about this: ${t.note}` : '',
       'You have ticket tools: ticket_list, ticket_create, ticket_update and ticket_report. Tickets you create go inside this ticket' + (ahead ? ', and its run works through them. Tickets inside are built at the same time unless `after` says otherwise: give `after` (with ticket_create or ticket_update) for each one that needs another’s work or changes the same files.' : '; nothing builds them in this run, so add one only for follow-up work the user should know about.'),
       'When you finish, call ticket_report with what you did and anything the next steps need; that report is what the user reads on the ticket. Report failed: true only if the step really cannot be done, and say what you would need.',
@@ -1102,6 +1137,18 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
       const t = get(id), s = records(stepOf(t, stepId)).find((x) => x.state === 'asking');
       if (!s || t.stopped) throw fail(409, 'That step is not asking anything.');
       if (!Array.isArray(answers) || answers.length !== s.questions.length || !answers.every((a) => text(a, 4000) && a.trim())) throw fail(400, 'Answer every question, up to 4,000 characters each.');
+      if (s.fallbackPending) {
+        const answer = answers[0].trim();
+        (t.qa ||= []).push({ q: s.questions[0]?.question || 'May this step continue with OpenCode?', a: answer });
+        if (/^(?:use opencode|yes|allow|approved)$/i.test(answer)) {
+          Object.assign(s, { state: 'running', fallbackPending: false, questions: [] });
+          await continueWith(t, stepId, s, 'opencode');
+        } else {
+          Object.assign(s, { state: 'running', fallbackPending: false, questions: [] }); // keep the original session's scheduled resume
+          t.updated = now(); save();
+        }
+        return brief(t);
+      }
       const said = s.questions.map((q, i) => ({ q: q.question, a: answers[i].trim() }));
       Object.assign(s, { state: 'running', fresh: false, notes: '', nudged: false, quiet: 0 }); // before the send: its turn may end during it
       try { await workspace.send(s.session, { text: `My answers:\n\n${said.map(({ q, a }) => `${q}\n→ ${a}`).join('\n\n')}\n\nCarry on with your part.` }); }

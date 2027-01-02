@@ -2,7 +2,7 @@
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
 import { useEffect } from 'react';
-import { Folder, House, LogOut, MessageCircle, Plug, Plus, Search, Settings, SquareTerminal, Braces, Code2, Asterisk, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
+import { Folder, House, LogOut, MessageCircle, Plug, Plus, Search, Settings, SquareTerminal, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -32,7 +32,7 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, screen, onScreen, onLock, onSearch, onStart, onTerminal, onProject, apps, board, listRef }) {
+export default function SideBar({ section, go, moves, onNewChat, waiting, asking, chats, files, screen, onScreen, onLock, onSearch, onTerminal, onProject, apps, board, listRef }) {
   const tab = LIST[section] || section;
   const noChat = useWhy('chat'), noTerminal = useWhy('terminal');
   // Connectors has its own button, so it is not a row here
@@ -61,9 +61,6 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
               <DropdownMenuContent className="w-44" align="end">
                 <DropdownMenuGroup>
                   <DropdownMenuItem disabled={!!noChat} title={noChat || undefined} onClick={onNewChat}><MessageCircle/>New chat</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!!noChat} title={noChat || undefined} onClick={() => onStart('claude')}><Asterisk/>Claude</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!!noChat} title={noChat || undefined} onClick={() => onStart('codex')}><Code2/>Codex</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!!noChat} title={noChat || undefined} onClick={() => onStart('opencode')}><Braces/>OpenCode</DropdownMenuItem>
                   <DropdownMenuItem disabled={!!noTerminal} title={noTerminal || undefined} onClick={onTerminal}><SquareTerminal/>Terminal</DropdownMenuItem>
                   <DropdownMenuItem disabled={!!noChat} title={noChat || undefined} onClick={onProject}><FolderPlus/>New project</DropdownMenuItem>
                   {(noChat || noTerminal) && <p className="px-2 py-1.5 text-xs text-muted-foreground">{noChat || noTerminal}</p>}

@@ -10,7 +10,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } fro
 import { Spinner } from '@/components/ui/spinner';
 import { agentApi, fileName, joinOutside, noImages, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
 import { keepDraft, readDraft } from '../../lib/drafts';
-import { ModelMenu, SettingsControls } from './agent-settings';
+import { AgentMenu, ModelMenu, SettingsControls } from './agent-settings';
 import { useQuick } from './quick-commands';
 
 // Homebot does these itself, so it offers them itself
@@ -41,7 +41,7 @@ function typing(text, caret, provider) {
   return file ? { kind: 'file', query: file[1], start: caret - file[1].length - 1 } : null;
 }
 
-export default function Composer({ session, provider, cwd, catalog, busy, canStop, canSteer, deciding, answering, restore, onSend, onStop, onChange, extra }) {
+export default function Composer({ session, provider, cwd, catalog, busy, canStop, canSteer, deciding, answering, restore, onSend, onStop, onChange, onProvider, extra }) {
   const [text, setText] = useState('');
   const [files, setFiles] = useState([]); // { key, name, path } — no path while uploading
   const [caret, setCaret] = useState(0);
@@ -171,11 +171,12 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
           if (long.length >= 32768) { e.preventDefault(); attach([new globalThis.File([long], 'pasted.txt', { type: 'text/plain' })]); } // Ctrl+Shift+V pastes it inline
         }}
         onKeyDown={keys}/>
-      <InputGroupAddon align="block-end" className="min-w-0 gap-1">
+      <InputGroupAddon align="block-end" className="min-w-0 flex-wrap gap-1">
         <input ref={input} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = ''; }}/>
         <InputGroupButton size="icon-sm" onClick={() => input.current.click()} aria-label="Attach files" title="Attach files or images"><Paperclip/></InputGroupButton>
         {canDictate && <InputGroupButton size="icon-sm" className={cn(listening && 'text-destructive')} onClick={dictate} aria-pressed={listening} aria-label={listening ? 'Stop dictating' : 'Dictate'} title={listening ? 'Stop dictating' : 'Speak your message'}><Mic/></InputGroupButton>}
         {!extra?.side && <SettingsControls provider={provider} mode={session.mode} model={session.model} effort={session.effort} catalog={catalog} onChange={onChange}/>}
+        {onProvider && <AgentMenu provider={provider} onAgent={(next) => onProvider(next, { text, files: files.map((file) => file.path).filter(Boolean) })} handoff blocked={busy || files.some((file) => !file.path)}/>}
         {extra?.model && <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>}
         {extra?.info}
         <span className="ml-auto flex shrink-0 items-center gap-1">
