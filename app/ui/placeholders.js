@@ -6,7 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 const Loading = ({ className = '', children }) => <div className={`placeholder flex size-full min-h-0 flex-1 flex-col ${className}`} role="status" aria-label="Loading">{children}</div>;
 const Header = ({ className = 'gap-2 px-3.5 py-2', children }) => <header className={`flex flex-wrap items-center border-b ${className}`}>{children}</header>;
 const Title = () => <Skeleton className="h-7 w-24"/>; // as tall as a phone's Back button, which shares its row
-const Action = ({ className = '' }) => <Skeleton className={`h-7 w-20 ${className}`}/>;
+const Action = ({ className = '' }) => <Skeleton className={`h-7 w-20 [.phone_&]:min-h-11 ${className}`}/>;
 
 // as wide as the button it stands for, so a narrow header wraps where the real one does
 const Named = ({ icon: Icon, className = '', children }) => <Skeleton className={`flex h-7 items-center px-2.5 text-xs font-medium ${className}`}><span className="invisible flex items-center gap-1"><Icon className="size-3.5"/>{children}</span></Skeleton>;

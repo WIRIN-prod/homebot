@@ -65,7 +65,7 @@ export function WaitingRow({ name, title, icon: Icon, tone, says, command, class
     <div className="flex h-(--row) items-center gap-1.5">
       <Icon className={cn('size-4 shrink-0', tone)} aria-hidden="true"/>
       <SidebarMenuButton className="session-open h-(--row) w-auto min-w-0 shrink gap-0 p-0 hover:bg-transparent" title={title} onClick={onOpen}><span className="truncate">{name}</span></SidebarMenuButton>
-      <em className="blocked min-w-0 flex-1 truncate text-xs text-muted-foreground not-italic" title={typeof says === 'string' ? says : undefined}>{says}</em>
+      <em className="blocked min-w-2/5 flex-1 truncate text-xs text-muted-foreground not-italic" title={typeof says === 'string' ? says : undefined}>{says}</em>
       {onRename && <Actions name={name} className="max-md:relative max-md:bottom-0" onRename={onRename} onClose={onClose}/>}
     </div>
     <div className="flex min-h-6 items-start gap-1 pl-5.5 max-md:items-center max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">

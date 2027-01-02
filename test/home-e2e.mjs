@@ -320,7 +320,7 @@ try {
     await page.waitForURL(/s=s_/);
     const cwds = await page.evaluate(() => fetch('/agents/api/workspace').then((r) => r.json()).then((w) => w.sessions.map((s) => s.cwd)));
     assert.ok(cwds.some((c) => c.includes('-worktrees/in-a-worktree-')), cwds.join());
-    await page.goto(`${BASE}/?new=1`);
+    await page.goto(`${BASE}/`);
     await page.getByRole('button', { name: 'Token history' }).click();
     await page.getByRole('dialog').getByText(/Nothing was used|Claude \d/).first().waitFor({ timeout: 40000 });
     await page.keyboard.press('Escape');

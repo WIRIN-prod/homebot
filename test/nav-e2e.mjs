@@ -56,7 +56,7 @@ const shows = async (p, what) => { for (const [locator, there] of what) await lo
 const home = async (p, query = '') => { await p.goto(`${BASE}/${query}`); await p.waitForTimeout(900); };
 
 await check('sessions are listed under their project, open and closed', async () => {
-  await home(page);
+  await home(page, '?new=1');
   await project(page, 'notes').locator('.chat-row', { hasText: 'live work' }).waitFor();
   await project(page, 'notes').locator('.session-row', { hasText: 'navterm' }).waitFor();
   assert.equal(await project(page, 'notes').locator('.closed-row').count(), 0, 'closed ones are not listed');
@@ -65,7 +65,7 @@ await check('sessions are listed under their project, open and closed', async ()
   await page.screenshot({ path: `${SHOTS}/nav-list.png` });
 });
 await check('a project folds away and comes back', async () => {
-  await home(page);
+  await home(page, '?new=1');
   await project(page, 'notes').getByRole('button', { name: 'Collapse Notes' }).click();
   await project(page, 'notes').locator('.chat-row').first().waitFor({ state: 'hidden' });
   await page.reload();
@@ -113,14 +113,14 @@ await check('terminal, then its project: files close back to the terminal', asyn
   await shows(page, [[files(page), false], [term(page), true]]);
 });
 await check('files on their own have nothing to close back to', async () => {
-  await home(page);
+  await home(page, '?new=1');
   await projectName(page, 'notes').click();
   await shows(page, [[files(page), true]]);
   assert.equal(await page.getByRole('button', { name: 'Close files' }).count(), 0);
 });
 await check('overlays close and leave the chat where it was', async () => {
   await home(page, `?s=${live}`);
-  for (const [name, openIt] of [['search', () => side(page).getByRole('button', { name: 'Search' }).click()],
+  for (const [name, openIt] of [['search', () => side(page).locator('.rail-search').click()],
     ['new project', () => side(page).getByRole('button', { name: 'New project' }).click()]]) {
     await openIt();
     await page.locator('[role=dialog]').first().waitFor();
@@ -134,7 +134,7 @@ await check('overlays close and leave the chat where it was', async () => {
   await page.locator('aside[aria-label="Session"]').waitFor({ state: 'detached' });
 });
 await check('a past chat from Past chats: its project, close, back to it', async () => {
-  await home(page);
+  await home(page, '?new=1');
   await unfold(side(page));
   await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
   await chat(page).getByRole('button', { name: 'Reopen as session' }).waitFor();
@@ -144,7 +144,7 @@ await check('a past chat from Past chats: its project, close, back to it', async
 });
 await check('a search result opens beside the chat and closes back to it', async () => {
   await home(page, `?s=${live}`);
-  await side(page).getByRole('button', { name: 'Search' }).click();
+  await side(page).locator('.rail-search').click();
   await page.locator('[role=dialog] input').fill('note');
   await page.locator('[role=option]', { hasText: 'note.md' }).first().click();
   await shows(page, [[files(page), true], [chat(page), true]]);
@@ -152,7 +152,7 @@ await check('a search result opens beside the chat and closes back to it', async
   await shows(page, [[files(page), false], [chat(page), true]]);
 });
 await check('a closed session is reopened from Past chats, ready to write in', async () => {
-  await home(page);
+  await home(page, '?new=1');
   await unfold(side(page));
   await side(page).locator('.past-row', { hasText: 'hello from old work' }).click();
   await chat(page).getByRole('button', { name: 'Reopen as session' }).click();
@@ -171,14 +171,14 @@ await check('a closed session is reopened from Past chats, ready to write in', a
 // the rail, the list and the page say the same place, whichever way you got there
 const rail = (p, name) => side(p).getByRole('navigation', { name: 'Sections' }).getByRole('button', { name, exact: true });
 const at = async (p, name, list, url) => {
-  await side(p).getByRole('heading', { name: list, exact: true }).waitFor();
+  if (list) await side(p).getByRole('heading', { name: list, exact: true }).waitFor(); // Home has none
   await p.waitForFunction((name) => [...document.querySelectorAll('nav[aria-label="Sections"] [aria-current="page"]')].map((b) => b.getAttribute('aria-label')).join() === name, name);
   assert.match(p.url(), url);
 };
-const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Board', /app=_tasks/], ['Connectors', 'Connectors', /set=connectors/], ['Settings', 'Settings', /set=providers/], ['Home', 'Chats', /18444\/$/]];
+const PLACES = [['Files', 'Files', /[?&](path|file)=/], ['Apps', 'Apps', /app=_apps/], ['Board', 'Board', /app=_tasks/], ['Connectors', 'Connectors', /set=connectors/], ['Settings', 'Settings', /set=providers/], ['Home', null, /18444\/$/]];
 await check('every rail button opens its page with its list, and Back, Forward and reload agree', async () => {
   await home(page);
-  const seen = [['Home', 'Chats', /18444\/$/], ...PLACES];
+  const seen = [['Home', null, /18444\/$/], ...PLACES];
   for (const [name, list, url] of PLACES) {
     await rail(page, name).click();
     await at(page, name, list, url);
@@ -204,7 +204,7 @@ await check('the old History address opens Chats with Past chats; folded stays f
   await home(page, '?set=history');
   await at(page, 'Chats', 'Chats', /set=history/);
   await side(page).locator('.past-row').first().waitFor();
-  await home(page);
+  await home(page, '?new=1');
   await side(page).getByRole('button', { name: 'Past chats' }).click();
   await side(page).locator('.past-row').first().waitFor({ state: 'detached' });
   await page.reload();

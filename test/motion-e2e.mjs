@@ -174,7 +174,6 @@ try {
         await real.waitFor();
         await page.waitForTimeout(1500); // its data too
         const after = await real.boundingBox();
-        console.log(size, name, before.y, before.height, after.y, after.height);
         assert.deepEqual([after.y, after.height], [before.y, before.height]);
         await page.context().close();
       });
