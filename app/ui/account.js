@@ -14,7 +14,7 @@ import { READS } from './reads-notice';
 import { agentApi, ago } from '../../lib/chat';
 import { device } from '../../lib/device';
 
-const Heading = ({ children }) => <h3 className="mt-3 text-sm font-semibold">{children}</h3>;
+const Heading = ({ children }) => <h2 className="mt-3 text-sm font-semibold">{children}</h2>;
 
 export default function Account({ onAsk }) {
   const [data, setData] = useState();

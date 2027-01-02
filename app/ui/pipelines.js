@@ -63,7 +63,7 @@ function Editor({ project, onOpen }) {
 
   return <div className="flex flex-col gap-4">
     <section aria-label="Last runs" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2"><h3 className="flex-1 font-semibold">Last runs</h3>
+      <div className="flex flex-wrap items-center gap-2"><h2 className="flex-1 font-semibold">Last runs</h2>
         <Button size="sm" variant="outline" className={tall} disabled={dirty || !s.saved.length || !!busy} title={dirty ? 'Save your changes first' : !s.saved.length ? 'Add a step first' : undefined} onClick={run}><Play/>Run now</Button></div>
       <Problem>{error}</Problem>
       {loadError && <Problem onRetry={load}>{loadError}</Problem>}
@@ -92,7 +92,7 @@ function Editor({ project, onOpen }) {
     {GROUPS.map(([group, title, where]) => {
       const steps = draft.filter((x) => x.group === group);
       return <section key={group} aria-label={title} className="flex flex-col gap-2">
-        <h3 className="font-semibold">{title}</h3>
+        <h2 className="font-semibold">{title}</h2>
         <p className="text-xs text-muted-foreground">{server && group === 'deploy' ? 'Runs in the folder Homebot runs from, on main, at exactly the tested commit.' : where}</p>
         {server ? <ol className="flex flex-col gap-2">{steps.map((x) => <li key={x.id} className="pipeline-step flex flex-col gap-1 rounded-lg border p-2 text-sm">
           <span className="font-medium">{x.name}{x.restarts && <span className="font-normal text-muted-foreground"> · restarts Homebot</span>}</span>

@@ -1,6 +1,7 @@
 'use client';
 
 // Browsing and reading the library.
+import { arrows } from '../../lib/arrows';
 import { said } from '@/lib/said';
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import useFade from './fade';
@@ -61,7 +62,7 @@ function CodeViewer({ content, filename }) {
       return hljs.highlightAuto(content.slice(0, 350_000)).value + (content.length > 350_000 ? '\n<span class="hljs-comment">… remaining content omitted from highlighting</span>' : '');
     } catch { return content.replace(/[&<>"']/g, ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
   }, [content, filename]);
-  return <pre className="source-code"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }}/></pre>;
+  return <pre tabIndex={0} className="source-code"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }}/></pre>;
 }
 
 // light or dark and the look, from <html>: a diagram already on the screen is drawn again when either changes
@@ -178,7 +179,7 @@ export const Preview = memo(function Preview({ file, onOpenFile, theme }) {
       return <img src={inSpace(`/api/asset?path=${encodeURIComponent(target)}`, file.space || '')} alt={alt} loading="lazy" {...props}/>;
     },
     table({children,...props}){return <div className="table-wrap"><table {...props}>{children}</table></div>},
-    pre({children,...props}){const child=Array.isArray(children)?children[0]:children;const classes=child?.props?.className||'';if(/language-mermaid/.test(classes)){const source=String(child.props.children||'').replace(/\n$/,'');return <MermaidBlock source={source}/>};return <pre {...props}>{children}</pre>},
+    pre({children,...props}){const child=Array.isArray(children)?children[0]:children;const classes=child?.props?.className||'';if(/language-mermaid/.test(classes)){const source=String(child.props.children||'').replace(/\n$/,'');return <MermaidBlock source={source}/>};return <pre tabIndex={0} {...props}>{children}</pre>},
   }}>{file.content}</ReactMarkdown></div>;
 }, (a, b) => a.file === b.file && a.theme === b.theme);
 
@@ -265,13 +266,13 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
     <div ref={body} className="flex min-h-0 flex-1 flex-col"><div ref={keptScroll(listed ? `files:${space}:${path}` : '')} className="min-h-0 flex-1 overflow-auto">
       {!file?<section className="@container flex w-full flex-col">
         {!loading && !error && <div className="flex items-center gap-3 border-b bg-card px-4 py-3">
-          <Folder className="size-5 shrink-0 text-primary"/><h2 className="min-w-0 flex-1 truncate font-semibold">{path?.split('/').filter(Boolean).pop() || 'Files'}</h2>
+          <Folder className="size-5 shrink-0 text-primary"/><h1 className="min-w-0 flex-1 truncate font-semibold">{path?.split('/').filter(Boolean).pop() || 'Files'}</h1>
           <span className="text-xs tabular-nums text-muted-foreground">{filteredEntries.length} {filteredEntries.length === 1 ? 'item' : 'items'}</span>
         </div>}
         {error&&<Alert variant="destructive" className="m-3 w-auto"><AlertDescription>{error}</AlertDescription><AlertAction>{missing ? <Button variant="outline" size="sm" onClick={()=>onNavigate({path})}>Open the folder</Button> : <Button variant="outline" size="sm" onClick={()=>setAttempt((n)=>n+1)}>Try again</Button>}</AlertAction></Alert>}
         {loading?<div className="flex flex-col gap-2 p-3">{Array.from({length:8},(_,i)=><Skeleton className="h-8" key={i}/>)}</div>:filteredEntries.length?<table className="file-grid w-full table-fixed text-sm">
           <thead className="border-b text-left text-xs text-muted-foreground"><tr><th className="py-2 pr-2 pl-4 font-semibold">Name</th><th className="w-24 px-2 py-2 font-semibold @max-lg:hidden">Size</th><th className="w-36 px-2 py-2 font-semibold @max-lg:hidden">Changed</th></tr></thead>
-          <tbody>{filteredEntries.map(item=>{
+          <tbody onKeyDown={arrows('button')}>{filteredEntries.map(item=>{
             const Icon=item.kind==='folder'?Folder:(FILE_ICON[item.kind]||FileText);
             return <tr key={item.path} className="file-card cursor-pointer border-b hover:bg-accent" onClick={()=>onNavigate(item.kind==='folder'?{path:item.path}:{file:item.path})}>
               {/* the button is for the keyboard; a click anywhere in the row reaches the same handler */}

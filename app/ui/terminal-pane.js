@@ -88,18 +88,19 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
 
   return <section className="term-pane flex size-full min-h-0 min-w-0 flex-col bg-(--term-pane)" aria-label={`Terminal ${session}`}>
     <header className="term-head flex h-12 shrink-0 md:h-10 items-center gap-2 border-b bg-background px-2">
+      <h1 className="sr-only">Terminal {session}</h1>
       {nav}
       {onShowFiles && !phone && <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>}
-      {tabs && <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1">
-        <TabsList className="term-tabs max-w-full justify-start overflow-x-auto no-scrollbar" aria-label="Open sessions">
+      {tabs && <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1 flex-row items-center gap-1">
+        <TabsList className="term-tabs min-w-0 shrink justify-start overflow-x-auto no-scrollbar" aria-label="Open sessions">
           {tabs.map((name) => {
             const s = sessions.find((x) => x.name === name), on = name === session;
             return <span className="term-tab flex shrink-0 items-center" key={name} ref={on ? (el) => el?.scrollIntoView({ inline: 'nearest', block: 'nearest' }) : undefined}>
               <TabsTrigger value={name} title={s?.windows.find((w) => w.active)?.cwd || name}><StatusDot state={dotOf(s?.windows)} said/>{name}</TabsTrigger>
-              {on && <Button variant="ghost" size="icon-xs" onClick={() => onCloseTab(name)} aria-label={`Close tab ${name}`}><X/></Button>}
             </span>;
           })}
         </TabsList>
+        <Button variant="ghost" size="icon-xs" className="shrink-0" onClick={() => onCloseTab(session)} aria-label={`Close tab ${session}`}><X/></Button>
       </Tabs>}
       <Badge variant="outline" className={`term-conn ${conn} ml-auto gap-1.5`} role="status"><StatusDot state={conn === 'ok' ? 'running' : 'asking'} className="animate-none"/><span className="max-sm:sr-only">{conn === 'ok' ? 'Connected' : conn === 'wait' ? 'Connecting…' : 'Offline'}</span></Badge>
       <Button variant="ghost" size="sm" className="term-commands" onClick={() => openCommands('header')}><Zap data-icon="inline-start"/>Commands</Button>

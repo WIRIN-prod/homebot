@@ -83,7 +83,7 @@ export function RunsView({ flow = '', flows, onOpen, nav }) {
   const flowName = flow && (data?.runs?.[0]?.flowName || flows?.find((f) => f.id === flow)?.name);
   return <section className="runs-view flex h-full min-h-0 flex-col" aria-label="Runs">
     <Header nav={nav} right={<Button size="icon-sm" variant="ghost" aria-label="Open Prefect" title="Open Prefect" render={<a href="/prefect/v2/runs" target="_blank" rel="noreferrer"/>}><ExternalLink/></Button>}>
-      <h2 className="flex min-w-0 items-center gap-1.5 font-semibold">{flow ? <><button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onOpen(RUNS)}>Runs</button><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground"/><span className="truncate">{flowName || 'App'}</span></> : 'Runs'}</h2>
+      <h1 className="flex min-w-0 items-center gap-1.5 font-semibold">{flow ? <><button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onOpen(RUNS)}>Runs</button><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground"/><span className="truncate">{flowName || 'App'}</span></> : 'Runs'}</h1>
     </Header>
     <div className="min-h-0 flex-1 overflow-auto p-3.5">
       <div className="mx-auto flex max-w-5xl flex-col gap-3">
@@ -159,7 +159,7 @@ export function RunView({ id, onOpen, nav }) {
   const logs = (run?.logs || []).filter((l) => l.level >= Number(level));
   return <section className="run-view flex h-full min-h-0 flex-col" aria-label="Run">
     <Header nav={nav} right={<Button size="sm" variant="outline" render={<a href={`/prefect/v2/runs/flow-run/${id}`} target="_blank" rel="noreferrer"/>}><ExternalLink data-icon="inline-start"/>Open in Prefect</Button>}>
-      <h2 className="flex min-w-0 items-center gap-1.5 font-semibold"><button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onOpen(RUNS)}>Runs</button><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground"/><span className="run-title truncate">{run ? `${run.deployment || run.flowName} · ${run.run}` : '…'}</span></h2>
+      <h1 className="flex min-w-0 items-center gap-1.5 font-semibold"><button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onOpen(RUNS)}>Runs</button><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground"/><span className="run-title truncate">{run ? `${run.deployment || run.flowName} · ${run.run}` : '…'}</span></h1>
     </Header>
     <div className="min-h-0 flex-1 overflow-auto p-3.5">
       <div className="mx-auto flex max-w-5xl flex-col gap-3">

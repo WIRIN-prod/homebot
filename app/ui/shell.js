@@ -635,8 +635,8 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
       apps={appList}
       board={boardList}/>
 
-    {listOpen && !focus && <ListHandle width={listWidth} onChange={(w) => { setListWidth(w); try { localStorage.setItem('homebot-list-width', w); } catch {} }}/>}
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
+      {listOpen && !focus && <ListHandle width={listWidth} onChange={(w) => { setListWidth(w); try { localStorage.setItem('homebot-list-width', w); } catch {} }}/>}
       <div className="title-bar flex h-(--tabs) shrink-0 items-center justify-center border-b bg-sidebar px-2">
         <Button variant="ghost" size="icon-sm" aria-label="Home" title="Home" onClick={rail.home}><Home/></Button>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{named || 'Home'}</span>
@@ -688,9 +688,9 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     <CommandDialog open={searchOpen} onOpenChange={(open) => { setSearchOpen(open); if (!open) setSearch(''); }} title="Search" description="Jump to a chat, project, file or terminal session, or start a chat" className="overflow-hidden border-t-2 border-t-transparent [border-image:var(--accent-gradient)_1] max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none sm:max-w-lg">
       <Command shouldFilter={false}>
         <CommandInput value={search} onValueChange={setSearch} placeholder="Jump to a chat or project, or search files…" aria-label="Search your files"/>
+        {words && !commands.length && !ticketHits.length && !chatHits.length && !projectHits.length && !sessionHits.length && !(search.trim().length > 1 && results.length) && <p role="status" className="px-3 pt-6 pb-4 text-center text-sm wrap-anywhere">{searching ? 'Finding matching files…' : `No files, chats or commands match “${search.trim()}”.`}</p>}
         <CommandList>
           <CommandEmpty>Nothing here.</CommandEmpty>
-          {words && !commands.length && !ticketHits.length && !chatHits.length && !projectHits.length && !sessionHits.length && !(search.trim().length > 1 && results.length) && <p role="status" className="px-3 pt-6 pb-4 text-center text-sm wrap-anywhere">{searching ? 'Finding matching files…' : `No files, chats or commands match “${search.trim()}”.`}</p>}
           {!words && <CommandGroup heading="Go to">
             <CommandItem value="go:home" onSelect={() => go(() => navigate(HOME))}><Home/>Home</CommandItem>
           </CommandGroup>}

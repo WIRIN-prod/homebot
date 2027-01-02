@@ -47,7 +47,7 @@ export default function SharedDefaults() {
     {!data && !error && <Rows/>}
     {data && !data.on && <Muted>These reach agents once they run in workspaces.</Muted>}
     {data?.defaults.map((d) => <section key={d.team} className="shared-defaults rounded-xl border bg-card p-4 shadow-xs" aria-label={d.name}>
-      <h3 className="mb-2 text-sm font-semibold">{d.name}</h3>
+      <h2 className="mb-2 text-sm font-semibold">{d.name}</h2>
       {d.write ? <Editor item={d} onSaved={load}/> : <>
         {d.rules ? <p className="whitespace-pre-wrap text-sm wrap-anywhere">{d.rules}</p> : <Muted>No shared rules.</Muted>}
         {d.servers.map((s) => <p key={s.name} className="mt-2 text-sm wrap-anywhere"><span className="font-medium">{s.name}</span> <span className="font-mono text-xs text-muted-foreground">{s.target}</span></p>)}

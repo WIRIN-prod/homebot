@@ -30,7 +30,7 @@ export function Schedule({ app, flow, title, busy, act }) {
   const saved = app.schedules?.[flow];
   const [cron, setCron] = useState(saved?.cron || '');
   const zone = saved?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return <section className="app-schedule flex flex-col gap-2" aria-label={title}><h3 className="text-sm font-medium">{title}</h3>
+  return <section className="app-schedule flex flex-col gap-2" aria-label={title}><h2 className="text-sm font-medium">{title}</h2>
     <p className="text-sm text-muted-foreground">{sayCron(cron)}{cron ? `, ${zone}` : ''}</p>
     <ToggleGroup variant="outline" size="sm" className="flex-wrap" value={[cron]} onValueChange={([v]) => v !== undefined && setCron(v)} aria-label="Schedule presets">{PRESETS.map(([c, l]) => <ToggleGroupItem key={l} value={c}>{l}</ToggleGroupItem>)}</ToggleGroup>
     <div className="flex gap-2"><Input aria-label="Cron" value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * *  (empty for manual only)"/>
@@ -80,7 +80,7 @@ export function SettingsForm({ app, items, busy, act }) {
       await agentApi(`apps/${app.id}/settings`, { settings: out });
     });
   };
-  return <form className="app-settings flex flex-col gap-3" aria-label="Settings" onSubmit={save}><h3 className="text-sm font-medium">Settings</h3>
+  return <form className="app-settings flex flex-col gap-3" aria-label="Settings" onSubmit={save}><h2 className="text-sm font-medium">Settings</h2>
     {items.map((i) => {
       const kept = app.settings?.[i.group] || {};
       return <Field key={key(i)} id={`app-setting-${i.group}-${i.name}`} label={i.label || i.name.replace(/_/g, ' ')} type={i.spec.type}
@@ -99,7 +99,7 @@ function SecretValue({ app, name, busy, act }) {
 }
 // the secrets one step or trigger reads, by name: never their values
 export function UsedSecrets({ app, names, busy, act }) {
-  return <section className="panel-secrets flex flex-col gap-2" aria-label="Secrets"><h3 className="text-sm font-medium">Secrets</h3>
+  return <section className="panel-secrets flex flex-col gap-2" aria-label="Secrets"><h2 className="text-sm font-medium">Secrets</h2>
     {names.map((name) => <SecretValue key={name} app={app} name={name} busy={busy} act={act}/>)}</section>;
 }
 
@@ -114,7 +114,7 @@ export function Access({ app, busy, act }) {
   const toggle = (label, checked, name, change, off) => <label className="flex w-fit items-center gap-2 text-sm font-medium">{label}
     <Switch checked={checked} disabled={off || busy === name} onCheckedChange={change} aria-label={label}/></label>;
   const note = (text) => <p className="text-sm text-muted-foreground">{text}</p>;
-  return <section className="app-access flex flex-col gap-4" aria-label="Access"><h3 className="text-sm font-medium">Access</h3>
+  return <section className="app-access flex flex-col gap-4" aria-label="Access"><h2 className="text-sm font-medium">Access</h2>
     {app.shared !== undefined && <div className="flex flex-col gap-1">
       {toggle('Everyone in my organisation', app.shared, 'share', (on) => send('share', 'share', { on }), closed)}
       {note(`Without this, only ${app.team ? 'the app’s team' : 'you'} and administrators can open it. With it, anyone signed in to your organisation can use its page.`)}
@@ -124,7 +124,7 @@ export function Access({ app, busy, act }) {
       {note('Opens without signing in, for everyone who can reach its address, also over Tailscale. They can do whatever its page does. Its canvas, settings and runs still need your sign-in.')}
     </div>
     <div className="app-devices flex flex-col gap-1.5">
-      <h4 className="text-sm font-medium">Devices at home</h4>
+      <h3 className="text-sm font-medium">Devices at home</h3>
       {note('The app reaches the internet, but nothing on your home network except what is listed here. A change restarts the app.')}
       <ul>{devices.map((d, i) => <li key={`${d.address}:${d.port}`} className="flex items-center gap-2 text-sm"><span className="flex-1 font-mono text-xs">{d.address}:{d.port}</span>
         <Button variant="ghost" size="icon-sm" aria-label={`Remove ${d.address}:${d.port}`} disabled={busy === 'devices'} onClick={() => send('devices', 'devices', { devices: devices.filter((_, j) => j !== i) })}><Trash2/></Button></li>)}</ul>
@@ -155,7 +155,7 @@ export function Access({ app, busy, act }) {
 export function Secrets({ app, act }) {
   const [sec, setSec] = useState({});
   const send = (body) => agentApi(`apps/${app.id}/secrets`, body);
-  return <section className="app-secrets flex flex-col gap-2" aria-label="Secrets"><h3 className="text-sm font-medium">Secrets</h3>
+  return <section className="app-secrets flex flex-col gap-2" aria-label="Secrets"><h2 className="text-sm font-medium">Secrets</h2>
     <p className="text-xs text-muted-foreground">Keys and passwords of this app alone. Values are never shown again, and the agents never see them.</p>
     <ul>{app.secretsSet.map((s) => <li key={s} className="flex items-center gap-2 py-1 text-sm"><span className="flex-1">{s}</span>
       <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s}`} onClick={() => act('sec', () => send({ remove: true, name: s }))}><Trash2/></Button></li>)}</ul>

@@ -66,7 +66,7 @@ export default function Secrets({ onAsk, team }) {
     <Problem>{error}</Problem>
     {!secrets.length && <Muted>Nothing stored yet.</Muted>}
     {[...groups].map(([group, list]) => <section key={group} aria-label={list[0].label} className="flex flex-col gap-2">
-      <h3 className="text-sm font-semibold wrap-anywhere">{list[0].label}</h3>
+      <h2 className="text-sm font-semibold wrap-anywhere">{list[0].label}</h2>
       <ul className="flex flex-col gap-2">{list.map((s) => <Secret key={s.name} secret={s} busy={busy}
         onSave={(value) => send('secrets', { kind: s.kind, owner: s.owner, name: s.name, value }, 'Secret replaced')}
         onRemove={() => onAsk({ title: `Remove ${s.name}?`, text: 'What uses it stops working until it is set again.', action: 'Remove', run: () => send('secrets/remove', { kind: s.kind, owner: s.owner, name: s.name }, 'Secret removed') })}/>)}</ul>

@@ -92,12 +92,12 @@ function Used() {
           <div key={label} className="rounded-xl border bg-card p-4"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{value}</dd></div>)}
       </dl><div className="usage-breakdown">
       <section aria-label={`By ${name}`}>
-        <h3 className="mb-1 text-sm font-semibold">By {name}</h3>
+        <h2 className="mb-1 text-sm font-semibold">By {name}</h2>
         <ul className="flex flex-col divide-y text-xs">{got.groups.map((g) => <li key={g.key} className="cost-group flex flex-wrap items-baseline justify-between gap-x-2 py-1.5">
           <span className="min-w-0 font-medium wrap-anywhere">{g.label}</span><Figures figures={g}/></li>)}</ul>
       </section>
       <section aria-label="Over time">
-        <h3 className="mb-1 text-sm font-semibold">Over time</h3>
+        <h2 className="mb-1 text-sm font-semibold">Over time</h2>
         <ul className="flex flex-col gap-1.5 text-xs">{got.overTime.slice().reverse().map((d) => <li key={d.day} className="cost-day grid grid-cols-[5.5rem_1fr] items-center gap-x-2 gap-y-0.5">
           <span className="text-muted-foreground tabular-nums">{d.day}</span>
           <span className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true"><span className="bg-sidebar-primary" style={{ width: `${(d.tokens / top) * 100}%` }}/></span>

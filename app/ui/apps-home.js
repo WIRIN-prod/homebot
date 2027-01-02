@@ -85,9 +85,9 @@ export default function AppsHome({ apps, error, reload, onOpen, onAsk, onBuild, 
   const [making, setMaking] = useState(false);
   // the dialog closes first: two dialogs beside each other would close one another
   const form = <NewApp hostRoot={hostRoot} ready={ready} onBuild={onBuild} onCustomize={(tab) => { setMaking(false); onCustomize(tab); }}/>;
-  return <section className="apps-home flex h-full min-h-0 flex-col" aria-label="Apps">
+  return <section className="apps-home flex h-full min-h-0 flex-col" aria-label={title ? 'Apps' : undefined}>
     <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2">
-      {nav}{title && <h2 className="font-semibold">Apps</h2>}
+      {nav}{title && <h1 className="font-semibold">Apps</h1>}
       <div className="flex flex-1 flex-wrap justify-end gap-1">
         {[[OVERVIEW, 'Dashboard', LayoutDashboard], [RUNS, 'Runs', History], [FLOWS, 'Schedule', CalendarClock]].map(([id, label, Icon]) => <Button key={id} size="sm" variant="ghost" className={id === OVERVIEW ? 'apps-dash' : undefined} onClick={() => onOpen(id)}><Icon data-icon="inline-start"/>{label}</Button>)}
         {apps?.length > 0 && <Button size="sm" onClick={() => setMaking(true)}><Plus data-icon="inline-start"/>New app</Button>}
@@ -96,9 +96,9 @@ export default function AppsHome({ apps, error, reload, onOpen, onAsk, onBuild, 
     <div className="@container min-h-0 flex-1 overflow-auto p-3.5">
       <Problem onRetry={reload}>{error}</Problem>
       {!apps && <div role="status" aria-label="Loading"><AppCards/></div>}
-      {apps && !apps.length && !error && <div className="apps-none mx-auto flex max-w-xl flex-col gap-5 rounded-xl border bg-card p-6 shadow-sm"><div><h3 className="text-base font-semibold">Build your first app</h3><p className="text-sm text-muted-foreground">Describe one, and it gets a page and an address of its own.</p></div>{form}</div>}
+      {apps && !apps.length && !error && <div className="apps-none mx-auto flex max-w-xl flex-col gap-5 rounded-xl border bg-card p-6 shadow-sm"><div><h2 className="text-base font-semibold">Build your first app</h2><p className="text-sm text-muted-foreground">Describe one, and it gets a page and an address of its own.</p></div>{form}</div>}
       {apps?.length > 0 && <div className="mb-5 flex flex-wrap items-center gap-3">
-        <h3 className="flex-1 whitespace-nowrap text-lg font-semibold">Your apps <span className="font-mono text-sm text-muted-foreground">{visible.length}</span></h3>
+        <h2 className="flex-1 whitespace-nowrap text-lg font-semibold">Your apps <span className="font-mono text-sm text-muted-foreground">{visible.length}</span></h2>
         <input type="search" className="workspace-search max-w-64" value={query} onChange={e => setQuery(e.target.value)} aria-label="Search apps" placeholder="Search apps"/>
       </div>}
       {apps?.length > 0 && !visible.length && <p role="status">No matching apps</p>}

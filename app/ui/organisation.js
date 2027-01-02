@@ -10,7 +10,7 @@ import { useSpaces, useWhy } from './me';
 import { SpaceRules } from './workspaces';
 import { agentApi } from '../../lib/chat';
 
-const Heading = ({ children }) => <h3 className="mt-3 text-sm font-semibold">{children}</h3>;
+const Heading = ({ children }) => <h2 className="mt-3 text-sm font-semibold">{children}</h2>;
 
 export default function Organisation({ onAsk }) {
   const [data, setData] = useState();

@@ -1,6 +1,7 @@
 'use client';
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
+import { arrows } from '../../lib/arrows';
 import { useEffect, useState } from 'react';
 import { CalendarClock, PanelsTopLeft, Folder, House, LogOut, MessageCircle, Plug, Plus, Search, Settings, SquareTerminal, FolderPlus, Workflow, SquareKanban } from 'lucide-react';
 import { cn } from 'cn';
@@ -66,7 +67,7 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
           {rail('connectors', { className: 'md:mt-auto' })}
           {rail('settings', { short: 'More' })}
         </nav>
-        <div ref={listRef} className="context-list flex min-h-0 min-w-0 flex-1 flex-col">
+        <aside ref={listRef} onKeyDown={arrows('[data-sidebar="menu-button"]')} aria-label={`${TABS[tab][0]} list`} className="context-list flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="flex h-(--tabs) shrink-0 items-center gap-1 pr-2 pl-4">
             <h2 className="flex-1 text-base font-semibold tracking-tight">{TABS[tab][0]}</h2>
             {(tab === 'chats' || tab === 'files') && <Button variant="ghost" size="icon-sm" onClick={onSearch} aria-label="Search" title="Search ( / )"><Search/></Button>}
@@ -99,7 +100,7 @@ export default function SideBar({ section, go, moves, onNewChat, waiting, asking
             </>}
             </Boundary>
           </SidebarContent>
-        </div>
+        </aside>
       </div>
       <SidebarRail/>
     </Sidebar>

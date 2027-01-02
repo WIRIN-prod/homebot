@@ -3,6 +3,7 @@
 // The board, a software factory: start a ticket, answer what its plan step asks, and come back for its pull request. Its card follows
 // the step that is running. Everything about the ticket is in it: the questions, the plan, the tickets inside it, and every step's chat.
 // Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone the columns are one list, under folding headings.
+import { arrows } from '../../lib/arrows';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, ExternalLink, ListFilter, MessageSquarePlus, MoreHorizontal, MessagesSquare, Plus, Settings2, Rocket, SquareKanban, Trash2, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -83,7 +84,7 @@ function Settings({ board, workflows, scope, onSaved }) {
   };
   return <div className="flex flex-col gap-4">
     <section className="flex flex-col gap-2">
-      <h3 className="font-semibold">Columns</h3>
+      <h2 className="font-semibold">Columns</h2>
       <p className="text-xs text-muted-foreground">Cards move left to right. Dropping a card in a working column starts its workflow; each workflow step says which column its card sits in. A limit caps how many sessions work in a column at once; the rest wait.</p>
       <div className="flex items-center gap-2"><Label htmlFor="board-sessions">Sessions at once</Label><Input id="board-sessions" className="w-20" type="number" min={1} max={20} value={b.sessions} onChange={(e) => setB({ ...b, sessions: Number(e.target.value) || 0 })}/></div>
       <p className="text-xs text-muted-foreground">How many agent sessions the whole board runs at once. Tickets inside one that do not wait for each other are built at the same time, each in its own git worktree; 1 builds them one after another.</p>
@@ -101,7 +102,7 @@ function Settings({ board, workflows, scope, onSaved }) {
       <div><Button size="sm" variant="outline" onClick={() => setB({ ...b, columns: [...b.columns, { id: slug('column', b.columns.map((c) => c.id)), name: 'New column', role: 'work', wip: 0, start: false }] })}><Plus/>Add column</Button></div>
     </section>
     <section className="flex flex-col gap-2">
-      <h3 className="font-semibold">Ticket types</h3>
+      <h2 className="font-semibold">Ticket types</h2>
       <p className="text-xs text-muted-foreground">A started ticket runs its type’s workflow: one worktree and one pull request. The tickets inside it are built by that same run and stay inside it. A type without a workflow only goes inside others.</p>
       {b.types.map((t, i) => <div key={t.id} className="flex flex-col gap-2 rounded border p-2">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_8rem_1fr_auto]">
@@ -320,7 +321,7 @@ function NewTicket({ board, workflows, projects, tickets, initial, narrow, drawC
   </div>;
   if (!talking) return form;
   const chat = <section className="flex min-h-0 flex-1 flex-col" aria-label="Ticket chat">
-    <div className="flex items-center gap-2 border-b px-3 py-1"><h3 className="min-w-0 flex-1 truncate text-xs font-semibold">Talk it through</h3>
+    <div className="flex items-center gap-2 border-b px-3 py-1"><h2 className="min-w-0 flex-1 truncate text-xs font-semibold">Talk it through</h2>
       <Button size="sm" variant="ghost" onClick={() => talk(true)}><MessageSquarePlus/>New chat</Button></div>
     <div className="min-h-0 flex-1">{(session && drawChat(session, 'Say what you want done. It asks what is unclear, may read the project’s code, and then fills in the form beside it. Nothing is added until you press Add.')) || <div className="p-3"><Skeleton className="h-24"/></div>}</div>
   </section>;
@@ -337,7 +338,7 @@ function Questions({ questions, onSend }) {
   const [busy, setBusy] = useState(false);
   const set = (i, v) => setAnswers((old) => old.map((a, j) => (j === i ? v : a)));
   return <form className="ticket-questions flex flex-col gap-3 rounded-xl border border-l-2 border-l-warning p-3" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await onSend(answers); setBusy(false); }}>
-    <h4 className="font-semibold">{questions.length > 1 ? `${questions.length} questions before it goes on` : 'One question before it goes on'}</h4>
+    <h2 className="font-semibold">{questions.length > 1 ? `${questions.length} questions before it goes on` : 'One question before it goes on'}</h2>
     <div className={`grid gap-3 ${questions.length > 1 ? 'lg:grid-cols-2' : ''}`}>{questions.map((q, i) => <div key={i} className="flex min-w-0 flex-col gap-1.5">
       <Label htmlFor={`q-${i}`} className="text-sm whitespace-pre-wrap">{q.question}</Label>
       {q.options.length > 0 && <div className="flex flex-wrap gap-1.5" role="group" aria-label="Suggested answers">{q.options.map((o) => <Button key={o} type="button" size="sm" variant={answers[i] === o ? 'default' : 'outline'} className="h-auto min-h-7 max-w-full whitespace-normal text-left" aria-pressed={answers[i] === o} onClick={() => set(i, o)}>{o}</Button>)}</div>}
@@ -533,7 +534,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       {!t.steps && <Field id="ed-workflow" label="Workflow"><Pick id="ed-workflow" value={edit.workflow || NONE} onChange={(w) => set('workflow')(fromPick(w))} items={workflowItems(board, workflows, edit.type)}/></Field>}
       <div className="flex gap-2 sm:col-span-2"><Button size="sm" onClick={saveEdit}>Save</Button><Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Cancel</Button></div>
     </div> : <div className="flex flex-col gap-1">
-      <div className="flex items-start gap-2"><h3 className="min-w-0 flex-1 text-lg font-semibold tracking-tight">{t.title}</h3>
+      <div className="flex items-start gap-2"><h1 className="min-w-0 flex-1 text-lg font-semibold tracking-tight">{t.title}</h1>
         <Button size="sm" variant="ghost" onClick={startEdit}>Edit</Button></div>
       <p className="text-xs text-muted-foreground">
         {projects.find((p) => p.id === t.project)?.label || t.project}{parent && <> · in <button type="button" className="underline" onClick={() => onOpen(parent.id)}>{typeOf(board, parent).name} #{parent.n}</button></>}
@@ -561,13 +562,13 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
     <Problem>{error || (resumable && !t.removed ? '' : t.error)}</Problem>
     {(t.steps || t.children > 0) && <section className="ticket-run flex flex-col gap-2">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-1">
-        {t.steps && <h4 className="text-xs font-semibold text-muted-foreground">Workflow · {t.workflow.name}</h4>}
+        {t.steps && <h2 className="text-xs font-semibold text-muted-foreground">Workflow · {t.workflow.name}</h2>}
         {t.children > 0 && <div className="min-w-40 flex-1"><Inside progress={t.progress}/></div>}
       </div>
       {t.steps && <LiveView nodes={live} links={graph.links} label="Live view of the run"/>}
     </section>}
     {t.run && <section className="ticket-pipeline flex flex-col gap-2" aria-label="Build and deploy">
-      <h4 className="text-xs font-semibold text-muted-foreground">Build and deploy</h4>
+      <h2 className="text-xs font-semibold text-muted-foreground">Build and deploy</h2>
       <RunView key={t.run.id} id={t.run.id} onOpen={onOpen} onChanged={load}/>
     </section>}
     {!edit && t.started && <Description text={t.text} started/>}
@@ -576,8 +577,8 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         {s.notes && <Part label={`${n.name}’s report`}><Markdown text={s.notes}/></Part>}
         {s.rounds?.map((r, i) => { const now = fixes.includes(n) && i === s.rounds.length - 1; return <Part key={i} className="ticket-round" label={`${r.sent ? 'You' : n.name} sent it back (${i + 1}): ${r.fixed ? 'fixed' : now ? 'being fixed' : 'not fixed yet'}`}>
           {now && <Button size="sm" variant="ghost" onClick={() => onSession(s.session)}>Open chat</Button>}
-          <div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">{r.sent ? 'What you sent' : `What ${n.name} found`}</h5>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div>{r.sent ? <pre className="font-sans text-sm whitespace-pre-wrap wrap-anywhere">{r.found}</pre> : <Markdown text={r.found}/>}
-          {r.fixed && <><div className="flex items-center gap-2 pt-1"><h5 className="flex-1 text-xs font-semibold text-muted-foreground">What {t.workflow.nodes.find((x) => x.id === n.back)?.name} did about it</h5>{r.fixedBy && <Button size="xs" variant="ghost" onClick={() => onSession(r.fixedBy)}>Open chat</Button>}</div><Markdown text={r.fixed}/></>}
+          <div className="flex items-center gap-2 pt-1"><h3 className="flex-1 text-xs font-semibold text-muted-foreground">{r.sent ? 'What you sent' : `What ${n.name} found`}</h3>{r.checked && <Button size="xs" variant="ghost" onClick={() => onSession(r.checked)}>Open chat</Button>}</div>{r.sent ? <pre className="font-sans text-sm whitespace-pre-wrap wrap-anywhere">{r.found}</pre> : <Markdown text={r.found}/>}
+          {r.fixed && <><div className="flex items-center gap-2 pt-1"><h3 className="flex-1 text-xs font-semibold text-muted-foreground">What {t.workflow.nodes.find((x) => x.id === n.back)?.name} did about it</h3>{r.fixedBy && <Button size="xs" variant="ghost" onClick={() => onSession(r.fixedBy)}>Open chat</Button>}</div><Markdown text={r.fixed}/></>}
         </Part>; })}
       </Fragment>; })}
       {t.work?.notes && <Part label="What was built">{t.work.session && <Button size="sm" variant="ghost" onClick={() => onSession(t.work.session)}>Open chat</Button>}<Markdown text={t.work.notes}/></Part>}
@@ -585,7 +586,7 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
         <dl className="flex flex-col gap-1 py-1 text-sm">{t.qa.map((x, i) => <div key={i}><dt className="text-muted-foreground">{x.q}</dt><dd>{x.a}</dd></div>)}</dl></Part>}
     </div>}
     {(t.inside.length > 0 || childTypes.length > 0) && <section className="flex flex-col gap-1">
-      <div className="flex items-center gap-2"><h4 className="flex-1 text-xs font-semibold text-muted-foreground">Inside</h4>
+      <div className="flex items-center gap-2"><h2 className="flex-1 text-xs font-semibold text-muted-foreground">Inside</h2>
         {childTypes.length > 0 && <Button size="sm" variant="ghost" onClick={() => setAdding(!adding)}><Plus/>Add inside</Button>}</div>
       {adding && <div className="rounded border p-3"><TicketForm board={board} workflows={workflows} projects={projects} tickets={tickets} initial={{ project: t.project, type: childTypes[0].id, parent: t.id }}
         onDone={() => { setAdding(false); load(); onChanged('add'); }} onCancel={() => setAdding(false)}/></div>}
@@ -623,20 +624,20 @@ function Columns({ board, tickets, narrow, place, onOpen, onMove, stage }) {
     const look = `board-column flex flex-col rounded-xl ${over === c.id ? 'ring-2 ring-ring' : ''}`;
     if (narrow) return <Collapsible key={c.id} open={!folded[c.id]} onOpenChange={(open) => fold(c.id, open)} render={<section aria-label={c.name} className={look} {...drop}/>}>
       {/* stays at the top while its tickets scroll under it; -top-3 covers the pane's padding */}
-      <h3 className="sticky -top-3 z-10 bg-background">
+      <h2 className="sticky -top-3 z-10 bg-background">
         <CollapsibleTrigger render={<Button variant="ghost" className="h-11 w-full justify-start bg-muted/40 text-xs font-semibold text-muted-foreground [&[data-panel-open]>svg]:rotate-90"/>}>
-          <ChevronRight className="transition-transform motion-reduce:transition-none" aria-hidden="true"/><span className="flex-1 text-left">{c.name}</span>{count}</CollapsibleTrigger></h3>
+          <ChevronRight className="transition-transform motion-reduce:transition-none" aria-hidden="true"/><span className="flex-1 text-left">{c.name}</span>{count}</CollapsibleTrigger></h2>
       <CollapsibleContent>{list.length > 0 && <div className="stagger flex flex-col gap-2 pt-2">{cards}</div>}</CollapsibleContent>
     </Collapsible>;
     return <section key={c.id} data-stage={c.role} aria-label={c.name} className={`${look} min-h-0 w-72 shrink-0 gap-2 bg-muted/40 p-2`} {...drop}>
-      <h3 className="flex items-center gap-2 px-1 py-1 text-xs font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>{count}</h3>
+      <h2 className="flex items-center gap-2 px-1 py-1 text-xs font-semibold text-muted-foreground"><span className="flex-1">{c.name}</span>{count}</h2>
       {!cards.length && <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">No tickets</p>}
       <div ref={keptScroll(`board:${place}:column:${c.id}`)} className="stagger flex min-h-12 flex-col gap-2 overflow-y-auto">{cards}</div>
     </section>;
   };
   // a phone: every column in one list, which the pane scrolls
-  if (narrow) return <div className="flex flex-col gap-2">{board.columns.filter(c => !stage || c.id === stage).map(column)}</div>;
-  return <div ref={keptScroll(`board:${place}:side`)} className="flex h-full min-h-0 gap-3 overflow-x-auto pb-1">{board.columns.map(column)}</div>;
+  if (narrow) return <div className="flex flex-col gap-2" onKeyDown={arrows('.ticket-card')}>{board.columns.filter(c => !stage || c.id === stage).map(column)}</div>;
+  return <div ref={keptScroll(`board:${place}:side`)} onKeyDown={arrows('.ticket-card')} className="flex h-full min-h-0 gap-3 overflow-x-auto pb-1">{board.columns.map(column)}</div>;
 }
 
 const SCREENS = { workflows: 'Workflows', pipelines: 'Pipelines', settings: 'Board settings', new: 'New ticket' };
@@ -679,10 +680,10 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
   const open = data?.tasks.find((t) => t.id === ticket);
   const openName = open ? `#${open.n} ${open.title}` : '';
   useEffect(() => { if (openName) onName?.(ticket, openName); }, [ticket, openName]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <section className="tasks-pane flex h-full min-h-0 flex-col" aria-label="Board">
+  return <section className="tasks-pane flex h-full min-h-0 flex-col" aria-label={narrow ? undefined : 'Board'}>
     <header className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
       {nav}
-      {view !== 'board' ? <><Button size="sm" variant="ghost" onClick={onBoard} aria-label="Back to the board"><ChevronLeft/>Board</Button>{SCREENS[view] && <h2 className="truncate font-semibold">{SCREENS[view]}</h2>}</> : <><SquareKanban className="size-4 text-muted-foreground"/><h2 className="truncate font-semibold">{narrow && Object.keys(data?.boards || {}).length > 1 ? data.boards[scope]?.name : 'Board'}</h2></>}
+      {view !== 'board' ? <><Button size="sm" variant="ghost" onClick={onBoard} aria-label="Back to the board"><ChevronLeft/>Board</Button>{SCREENS[view] && <h1 className="truncate font-semibold">{SCREENS[view]}</h1>}</> : <><SquareKanban className="size-4 text-muted-foreground"/><h1 className="truncate font-semibold">{narrow && Object.keys(data?.boards || {}).length > 1 ? data.boards[scope]?.name : 'Board'}</h1></>}
       <span className="flex-1"/>
       {view === 'board' && (!narrow || filtering || query || project) && <div className="board-filters flex min-w-0 gap-2 max-md:order-last max-md:basis-full max-md:flex-wrap">{/* a phone puts these on their own row, under the actions */}
         {Object.keys(data?.boards || {}).length > 1 && <div className="w-40"><Pick label="Board" value={scope || NONE} onChange={(v) => { onProject(''); setPicked(v === NONE ? '' : v); }} items={Object.entries(data.boards).map(([id, b]) => [id || NONE, b.name])}/></div>}

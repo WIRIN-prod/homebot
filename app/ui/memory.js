@@ -60,13 +60,13 @@ export default function MemoryPane({ cwd, nav }) {
   const row = (key, name, note, item) => <button key={key} type="button" aria-pressed={open?.key === key} onClick={() => mayLeave(() => { setOpen({ key, title: name, ...item }); setDraft(null); })}
     className={`flex min-h-[var(--row)] w-full items-baseline gap-2 rounded-lg px-3 py-1.5 text-left transition-colors hover:bg-accent ${open?.key === key ? 'bg-accent' : ''}`}>
     <span className="shrink-0 font-medium">{name}</span><span className="min-w-0 truncate text-muted-foreground">{note}</span></button>;
-  const heading = (label, action, what) => <div className="flex items-center gap-2 px-3 pb-1 pt-2"><div className="min-w-0 flex-1"><h3 className="text-sm font-medium">{label}</h3><p className="text-xs text-muted-foreground">{what}</p></div>{action}</div>;
+  const heading = (label, action, what) => <div className="flex items-center gap-2 px-3 pb-1 pt-2"><div className="min-w-0 flex-1"><h2 className="text-sm font-medium">{label}</h2><p className="text-xs text-muted-foreground">{what}</p></div>{action}</div>;
   const addButton = (kind, label) => <Button size="icon-xs" variant="ghost" onClick={() => setFresh({ kind, name: '' })} aria-label={label} title={label}><Plus/></Button>;
 
   return <section className="flex h-full min-h-0 flex-col" aria-label="Memory">
     <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
       {nav}<Brain className="size-4 text-muted-foreground"/>
-      <h2 className="font-semibold">Memory and rules · {baseName(cwd)}</h2>
+      <h1 className="font-semibold">Memory and rules · {baseName(cwd)}</h1>
       <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={cwd}>{cwd}</span>
     </header>
     <div className="memory-layout min-h-0 flex-1 overflow-auto p-4">
@@ -86,13 +86,13 @@ export default function MemoryPane({ cwd, nav }) {
         {heading('Claude’s memory for this project', addButton('memory', 'New memory file'), 'Notes Claude made while working. Claude reads them in its chats here; the other agents do not.')}
         {data.memories.length === 0 && <p className="px-2 text-muted-foreground">Claude hasn't saved anything for this project yet.</p>}
         {GROUPS.map(([type, label]) => { const list = data.memories.filter((m) => (m.type || '') === type); return list.length > 0 && <div key={label} className="mb-2 pl-2">
-          <h4 className="px-2 text-xs text-muted-foreground">{label}</h4>
+          <h3 className="px-2 text-xs text-muted-foreground">{label}</h3>
           {list.map((m) => row(m.file, m.name || m.file, m.description, { body: m.body, text: m.text, target: { file: m.file }, removable: true, exists: true, cut: m.cut }))}
         </div>; })}
         </div>
         {open && <div className="rule-editor flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
           <div className="flex items-center gap-2">
-            <h3 className="min-w-0 flex-1 truncate font-semibold">{open.title}</h3>
+            <h2 className="min-w-0 flex-1 truncate font-semibold">{open.title}</h2>
             {draft == null && !open.cut && <Button size="sm" variant="ghost" onClick={() => setDraft(open.text ?? open.body)}><Pencil/>{open.exists ? 'Edit' : 'Create'}</Button>}
             {open.removable && draft == null && <Button size="sm" variant="ghost" onClick={remove} disabled={busy}><Trash2/>Remove</Button>}
           </div>

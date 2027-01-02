@@ -61,7 +61,7 @@ function CodeBlock({ children, node, ...props }) {
   return <div className="code-block">
     <div className="flex items-center justify-between border-b pr-1 pl-3 font-mono text-xs text-muted-foreground"><span>{language}</span>
       <Button variant="ghost" size="icon-xs" onClick={copyIt} aria-label="Copy code" title="Copy code">{copied ? <Check/> : <Copy/>}</Button></div>
-    <pre ref={pre} {...props}>{children}</pre>
+    <pre ref={pre} tabIndex={0} {...props}>{children}</pre>
   </div>;
 }
 

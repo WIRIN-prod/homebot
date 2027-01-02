@@ -59,7 +59,7 @@ export function AppsDashboard({ apps, onOpen, nav }) {
   const steps = data?.steps || { total: 0, failed: 0 };
   return <section className="apps-dashboard flex h-full min-h-0 flex-col" aria-label="Apps dashboard">
     <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2">
-      {nav}<LayoutDashboard className="size-4 text-muted-foreground"/><h2 className="min-w-0 flex-1 font-semibold">Dashboard</h2>
+      {nav}<LayoutDashboard className="size-4 text-muted-foreground"/><h1 className="min-w-0 flex-1 font-semibold">Dashboard</h1>
       <ToggleGroup variant="outline" size="sm" className="max-sm:order-last max-sm:w-full" value={[seconds]} onValueChange={([v]) => v && setSeconds(v)} aria-label="Period">{WINDOWS.map(([v, l]) => <ToggleGroupItem key={v} value={v}>{l}</ToggleGroupItem>)}</ToggleGroup>
     </header>
     <div className="min-h-0 flex-1 overflow-auto p-3.5">
@@ -210,7 +210,7 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, view
   return <section className="app-pane flex h-full min-h-0 flex-col" aria-label={app.name}>
     <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2">
       {nav}<Workflow className="size-4 text-muted-foreground"/>
-      <div className="min-w-40 flex-1"><h2 className="truncate font-semibold">{app.name}</h2>
+      <div className="min-w-40 flex-1"><h1 className="truncate font-semibold">{app.name}</h1>
         <p className="app-status flex items-baseline gap-1.5 text-xs text-muted-foreground"><StatusDot state={status[0]} className="self-center"/>
           <span className="line-clamp-2"><span className="app-status-title font-medium text-foreground">{status[1]}</span>{` · ${status[2]}${next}${runnable ? ` ${sayCron(mainCron)}${mainCron && zone ? `, ${zone}` : ''}.` : ''}`}</span></p></div>
       {!old && <Button size="sm" variant="outline" onClick={() => ask(`Change my Homebot app “${app.name}” (id ${id}).${failed ? ` Its last run (${last.run.id}) failed.${last.run.message ? appOutput(last.run.message) : ''}` : ''} First read it with app_get, test your change with app_test, then app_update. What I want changed: `)}><MessageCircle data-icon="inline-start"/>Change with agent</Button>}
@@ -248,14 +248,14 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, view
 
       <TabsContent value="runs" className="flex-none"><div className="mx-auto flex max-w-3xl flex-col gap-4 p-3.5">
         {old && about}
-            {last ? <div className="flex flex-col gap-2"><h3 className="text-sm font-medium">{running ? 'Output so far' : 'What it said last time'}<span className="font-normal text-muted-foreground"> ({when(last.run.at)})</span></h3>
+            {last ? <div className="flex flex-col gap-2"><h2 className="text-sm font-medium">{running ? 'Output so far' : 'What it said last time'}<span className="font-normal text-muted-foreground"> ({when(last.run.at)})</span></h2>
               {last.detail ? <><Steps steps={last.detail.steps}/><Log detail={last.detail}/></> : <Skeleton className="h-24"/>}</div>
               : <p className="text-sm text-muted-foreground">{runnable ? 'Nothing yet. Press Run, and its output shows up here.' : 'Nothing yet. What you do on its page shows up here.'}</p>}
-            {past.length > 0 && <div className="flex flex-col gap-1.5"><h3 className="text-sm font-medium">Recent runs<span className="font-normal text-muted-foreground"> ({past.filter((r) => FAILED.has(r.state)).length} of {past.length} failed)</span></h3>
+            {past.length > 0 && <div className="flex flex-col gap-1.5"><h2 className="text-sm font-medium">Recent runs<span className="font-normal text-muted-foreground"> ({past.filter((r) => FAILED.has(r.state)).length} of {past.length} failed)</span></h2>
               <RunBars runs={[...past].reverse()} label={`${past.length} recent runs`}/></div>}
         <div>
-            {upcoming.length > 0 && <div className="pb-3"><h3 className="pb-1 text-sm font-medium text-muted-foreground">Upcoming</h3><ul>{upcoming.map((r) => <li key={r.id} className="flex items-center gap-2 border-b py-2 text-sm"><StatusDot state="scheduled"/><span className="flex-1">{when(r.at)}</span><span className="text-muted-foreground">Scheduled</span></li>)}</ul></div>}
-            <h3 className="pb-1 text-sm font-medium text-muted-foreground">History</h3>
+            {upcoming.length > 0 && <div className="pb-3"><h2 className="pb-1 text-sm font-medium text-muted-foreground">Upcoming</h2><ul>{upcoming.map((r) => <li key={r.id} className="flex items-center gap-2 border-b py-2 text-sm"><StatusDot state="scheduled"/><span className="flex-1">{when(r.at)}</span><span className="text-muted-foreground">Scheduled</span></li>)}</ul></div>}
+            <h2 className="pb-1 text-sm font-medium text-muted-foreground">History</h2>
             <ul>{past.map((r) => <Run key={r.id} run={r} url={runUrl(app, id, r.id)} onOpen={old ? onOpen : undefined} onShow={old ? undefined : (run) => { setChosen(run); setTab('canvas'); }}/>)}</ul>{!past.length && <p className="text-sm text-muted-foreground">It has not run yet.</p>}
         </div>
       </div></TabsContent>
@@ -274,10 +274,10 @@ export function AppPane({ id, onReload, onClose, onAsk, onOpen, onOpenChat, view
       </div></TabsContent>}
 
       <TabsContent value={old ? 'code' : 'versions'} className="flex-none"><div className="mx-auto flex max-w-3xl flex-col gap-2 p-3.5">
-        {!old && <><h3 className="app-version text-sm font-medium">Version {app.version}<span className="font-normal text-muted-foreground"> (running)</span></h3>
-          <Versions app={app} busy={busy} act={act} onOpenChat={onOpenChat}/><h3 className="pt-3 text-sm font-medium">Code of version {app.version}</h3></>}
+        {!old && <><h2 className="app-version text-sm font-medium">Version {app.version}<span className="font-normal text-muted-foreground"> (running)</span></h2>
+          <Versions app={app} busy={busy} act={act} onOpenChat={onOpenChat}/><h2 className="pt-3 text-sm font-medium">Code of version {app.version}</h2></>}
             {old ? <><pre className="app-code overflow-auto rounded-md bg-muted p-3 text-xs">{app.code}</pre>{app.requirements && <pre className="rounded-md bg-muted p-3 text-xs">{app.requirements}</pre>}</>
-              : Object.entries(app.files).map(([name, text]) => <div key={name} className="flex flex-col gap-1"><h3 className="font-mono text-xs text-muted-foreground">{name}</h3><pre className="app-code max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs">{text}</pre></div>)}
+              : Object.entries(app.files).map(([name, text]) => <div key={name} className="flex flex-col gap-1"><h2 className="font-mono text-xs text-muted-foreground">{name}</h2><pre className="app-code max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs">{text}</pre></div>)}
             <p className="text-xs text-muted-foreground">The agent tests every change before it is applied.</p>
       </div></TabsContent>
     </Tabs>

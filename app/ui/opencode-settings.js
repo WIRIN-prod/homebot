@@ -24,7 +24,7 @@ const TEMPLATES = {
   commands: '---\ndescription: \n---\n\nThe prompt. $ARGUMENTS is what follows the command.\n',
   skills: '---\nname: \ndescription: \n---\n\nWhen and how to use this skill.\n',
 };
-const Heading = ({ children, note }) => <div className="mt-4"><h3 className="text-sm font-semibold">{children}</h3>{note && <p className="text-xs text-muted-foreground">{note}</p>}</div>;
+const Heading = ({ children, note }) => <div className="mt-4"><h2 className="text-sm font-semibold">{children}</h2>{note && <p className="text-xs text-muted-foreground">{note}</p>}</div>;
 const Choice = ({ label, value, options, onChange }) => <ToggleGroup variant="outline" value={[value]} onValueChange={([v]) => v !== undefined && onChange(v)} aria-label={label} className="flex-wrap">
   {options.map(([v, shown]) => <ToggleGroupItem key={v} value={v} className="aria-pressed:border-sidebar-primary">{shown}</ToggleGroupItem>)}
 </ToggleGroup>;

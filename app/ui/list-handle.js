@@ -30,5 +30,5 @@ export default function ListHandle({ width, onChange }) {
   const [own, setOwn] = useState(244);
   useEffect(() => { const list = document.querySelector('.context-list'); if (!width && list?.offsetWidth) setOwn(list.offsetWidth); }, [width]);
   return <div {...dragging({ size: width || own, least: 180, most: 520, across: true, onChange })} aria-label="Width of the list" title="Drag to resize"
-    className="list-handle relative z-20 -mx-1 w-2 shrink-0 cursor-col-resize touch-none outline-none hover:bg-ring/40 focus-visible:bg-ring"/>;
+    className="list-handle absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize touch-none outline-none hover:bg-ring/40 focus-visible:bg-ring"/>;
 }

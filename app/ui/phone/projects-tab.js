@@ -68,18 +68,18 @@ export default function ProjectsTab({ workspace, terminals, onOpen, onSearch, on
       {!loaded && !error && <div className="flex flex-col gap-2 p-4"><Skeleton className="h-8"/><Skeleton className="h-8"/><Skeleton className="h-8"/></div>}
       <Inbox projects={projects} groups={live} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat}/>
       {live.length > 0 && top.length + other.length > 0 && <Label>Projects</Label>}
-      {(top.length > 0 || other.length > 0) && <ul className="stagger" role="group" aria-label="Active">
+      {(top.length > 0 || other.length > 0) && <ul className="stagger" aria-label="Active">
         {top.map(row)}
         {other.length > 0 && <Row id="none" label="Other chats" sessions={other} seen={seen} now={now} onOpen={onOpen}/>}
       </ul>}
-      {recent.length > 0 && <><Label>Recent</Label><ul className="stagger" role="group" aria-label="Recent">{recent.map(row)}</ul></>}
+      {recent.length > 0 && <><Label>Recent</Label><ul className="stagger" aria-label="Recent">{recent.map(row)}</ul></>}
       {rest.length + hidden.length > 0 && <>
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-11 w-full items-center gap-2 px-4 text-left text-sm text-muted-foreground hover:bg-accent">
           <span className="flex-1">{others} ({rest.length + hidden.length})</span><ChevronRight className={cn('size-4', open && 'rotate-90')} aria-hidden/>
         </button>
         {open && <>
-          {rest.length > 0 && <ul role="group" aria-label={others}>{rest.map(row)}</ul>}
-          {hidden.length > 0 && <>{rest.length > 0 && <Label>Hidden</Label>}<ul role="group" aria-label="Hidden" className="opacity-60">{hidden.map(row)}</ul></>}
+          {rest.length > 0 && <ul aria-label={others}>{rest.map(row)}</ul>}
+          {hidden.length > 0 && <>{rest.length > 0 && <Label>Hidden</Label>}<ul aria-label="Hidden" className="opacity-60">{hidden.map(row)}</ul></>}
         </>}
       </>}
       {loaded && !projects.length && !other.length && <p className="p-4 text-sm text-muted-foreground">No projects yet. Tap + to add one.</p>}

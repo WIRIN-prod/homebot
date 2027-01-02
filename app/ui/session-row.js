@@ -71,11 +71,11 @@ export function WaitingRow({ name, title, icon: Icon, tone, says, place, command
       {onRename && <Actions name={name} className="max-md:relative max-md:bottom-0" onRename={onRename} onClose={onClose}/>}
     </div>
     <div className="flex min-h-6 flex-wrap items-start justify-end gap-1 pl-5.5 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
-      <div className="min-w-0 flex-1 basis-40 max-md:basis-full">
+      <div className={cn('min-w-0 flex-1 basis-40', (allow || children) && 'max-md:basis-full')}>
         <em className="blocked line-clamp-2 text-xs wrap-anywhere text-muted-foreground not-italic">{says}</em>
         {place && <p className="ask-place truncate text-xs font-medium">In {place}</p>}
         {/* a request too tall for this box is allowed only from its chat */}
-        <code ref={box} className="ask-detail block max-h-24 overflow-auto py-1 font-mono text-xs leading-4 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{command}</code>
+        <code ref={box} tabIndex={whole ? undefined : 0} className="ask-detail block max-h-24 overflow-auto py-1 font-mono text-xs leading-4 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{command}</code>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {allow && (whole && !review ? allow : <Button variant="outline" size="xs" className={cn(!measured && 'invisible')} onClick={onOpen} title="Read the whole request in its chat">{review ? 'Review' : 'Review to allow'}</Button>)}
