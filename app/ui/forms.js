@@ -1,13 +1,13 @@
 'use client';
 
 // What the project, chat and terminal dialogs share.
-import { useRef } from 'react';
-import { CircleAlert, RefreshCw } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { CircleAlert, Copy, RefreshCw } from 'lucide-react';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { isLong } from '../../lib/said';
+import { isLong, requestOf } from '../../lib/said';
 
 export function ProjectSelect({ id, value, onChange, projects }) {
   const items = [{ value: 'none', label: 'No project' }, ...projects.map((p) => ({ value: p.id, label: p.label }))];
@@ -24,15 +24,27 @@ export function useLast(value) {
   return last.current;
 }
 
-// A short message shows as is; a long or multi-line one (a stack, a server dump) folds under a friendly line. onRetry adds a Retry button.
-export const Problem = ({ children, onRetry }) => {
+// what to send to whoever looks after the server
+function CopyDetails({ text, request }) {
+  const [copied, setCopied] = useState(false);
+  return <Button type="button" size="xs" variant="ghost" onClick={() => navigator.clipboard?.writeText(`${text}\nRequest ${request}`).then(() => setCopied(true), () => {})}><Copy data-icon="inline-start"/>{copied ? 'Copied' : 'Copy error details'}</Button>;
+}
+
+// A short message shows as is; a long or multi-line one (a stack, a server dump) folds under a friendly line. onRetry adds a Retry button,
+// action any other; title says what it means for you.
+export const Problem = ({ children, title, onRetry, action, className = '' }) => {
   if (!children) return null;
-  const long = isLong(children);
-  return <Alert variant="destructive" className="form-error">
+  const long = isLong(children), request = requestOf(children);
+  return <Alert variant="destructive" className={`form-error ${className}`}>
     <CircleAlert/>
-    {long ? <><AlertTitle>Something went wrong</AlertTitle><AlertDescription><details><summary className="cursor-pointer text-xs opacity-80">Details</summary><pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">{children}</pre></details></AlertDescription></>
+    {(title || long) && <AlertTitle>{title || 'Something went wrong'}</AlertTitle>}
+    {long ? <AlertDescription><details><summary className="cursor-pointer text-xs opacity-80">Details</summary><pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">{children}</pre></details></AlertDescription>
       : <AlertDescription>{children}</AlertDescription>}
-    {onRetry && <AlertAction><Button size="xs" variant="outline" onClick={onRetry}><RefreshCw data-icon="inline-start"/>Retry</Button></AlertAction>}
+    {(onRetry || request || action) && <AlertAction>
+      {onRetry && <Button type="button" size="xs" variant="outline" onClick={() => onRetry()}><RefreshCw data-icon="inline-start"/>Retry</Button>}
+      {action}
+      {request && <CopyDetails key={request} text={children} request={request}/>}
+    </AlertAction>}
   </Alert>;
 };
 

@@ -108,7 +108,7 @@ export default function ProjectScreen({ id, workspace, terminals, files, onBack,
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         {hasFiles && <div className="project-git px-2 pt-1.5 empty:hidden"><GitBar cwd={project.cwd} project onComment={setQuote}/></div>}
         <SidebarMenu className="py-1">
-          {waiting.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
+          {waiting.map((s) => <Waiting key={s.id} session={s} projects={projects} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
           {rows(list)}
           <SessionList sessions={shells} onOpen={onOpenTerm} onGo={onGo}
             onRename={(s) => onEditTerm({ type: 'rename', name: s.name, project: s.project })} onClose={(s) => onEditTerm({ type: 'close', name: s.name })}/>

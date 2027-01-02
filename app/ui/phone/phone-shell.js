@@ -56,7 +56,8 @@ export default function PhoneShell({ route, navigate, tabs, screen, screenKey })
     navigate({ tab: to === 'projects' ? '' : to, ...(route.set === 'history' && { set: '' }) }, { replace: true, stay });
   }, [route, navigate]);
   return <div className="phone relative flex h-dvh w-full flex-col overflow-hidden bg-background">
-    <Pager pages={TABS.map((id) => ({ id, label: LABEL[id], node: tabs[id] }))} active={tab} onSettle={go} locked={pushed}/>
+    {/* the page you are on is the main part: a tab, or the screen over it */}
+    <div role={pushed ? undefined : 'main'} className="flex min-h-0 flex-1 flex-col"><Pager pages={TABS.map((id) => ({ id, label: LABEL[id], node: tabs[id] }))} active={tab} onSettle={go} locked={pushed}/></div>
     <nav aria-label="Tabs" className={`grid h-[calc(64px+env(safe-area-inset-bottom))] shrink-0 grid-cols-5 gap-1 border-t bg-sidebar px-2 pt-1.5 pb-[env(safe-area-inset-bottom)] ${pushed ? 'invisible' : ''}`}>
       {TABS.map((id) => { const Icon = ICON[id], on = id === tab; return <button key={id} type="button" onClick={() => go(id)} aria-current={on ? 'page' : undefined}
         className={`flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl text-xs transition-[color,background-color,opacity] active:opacity-80 ${on ? 'bg-sidebar-primary/12 font-semibold text-sidebar-primary' : 'text-muted-foreground'}`}>

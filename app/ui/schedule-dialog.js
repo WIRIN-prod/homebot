@@ -1,7 +1,7 @@
 'use client';
 
-// Run later: a message sent at a time you choose, once or on repeat, to a new chat or the project's latest one.
-import { useEffect, useState } from 'react';
+// Scheduled: a message sent at a time you choose, once or on repeat, to a new chat or the project's latest one.
+import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -16,10 +16,13 @@ import { useWhy } from './me';
 import OpencodeSetup from './opencode-setup';
 import { cn } from 'cn';
 import { agentApi, modesFor, PROVIDERS, startAgent } from '../../lib/chat';
+import { dropDraft, keepDraft, readDraft } from '../../lib/drafts';
 
 const pad = (n) => String(n).padStart(2, '0');
 // what a datetime-local box holds: the next whole hour, local time
-const nextHour = () => { const d = new Date(Date.now() + 3_600_000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`; };
+const inBox = (at, minutes) => { const d = new Date(at); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${minutes ?? pad(d.getMinutes())}`; };
+const nextHour = () => inBox(Date.now() + 3_600_000, '00');
+const DRAFT = 'schedule'; // the unsent message, kept as a chat's is (lib/drafts.js)
 const REPEATS = { once: 'Once', daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week' };
 const pick = (items) => ({ items, content: <SelectContent><SelectGroup>{items.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectGroup></SelectContent> });
 
@@ -31,30 +34,31 @@ const nextOf = (sc) => {
   return [`${timeOf(sc.at)}${sc.repeat === 'once' ? '' : `, ${REPEATS[sc.repeat].toLowerCase()}`}${sc.moved ? ' (moved from the weekend)' : ''}`, skipped, sc.error && `Last try failed: ${sc.error}`].filter(Boolean).join('. ');
 };
 
-// what is waiting to be sent: the same list on Home and the phone's Overview
+// what is waiting to be sent: the same list on Home and the phone's Overview. onLater({ edit }): one of them, to change it
 export function ScheduleList({ workspace, onLater }) {
   const { schedules = [], loaded } = workspace;
   return <>
     {loaded && !schedules.length && <p className="px-3.5 py-1 text-muted-foreground">Nothing is scheduled.</p>}
     <ul className="flex flex-col">
       {[...schedules].sort((a, b) => a.at - b.at).map((sc) => <li key={sc.id} className="scheduled flex items-start gap-3 px-3.5 py-1.5">
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold">{sc.chat ? `Continue ${sc.title}` : `New ${PROVIDERS[sc.provider]} chat in ${sc.title}`}</span>
-          <span className="block truncate text-xs text-muted-foreground" title={sc.text}>{sc.text}</span>
+        <button type="button" className="min-w-0 flex-1 cursor-pointer rounded-md text-left hover:underline max-md:min-h-11" aria-label={`Change: ${sc.text.slice(0, 80)}`} onClick={() => onLater({ edit: sc })}>
+          <span className="line-clamp-2 text-sm font-semibold wrap-anywhere">{sc.text}</span>
+          <span className="block truncate text-xs text-muted-foreground">{sc.chat ? `In the chat “${sc.title}”` : `New ${PROVIDERS[sc.provider]} chat in ${sc.title}`}</span>
           <span className={cn('block text-xs', sc.failed ? 'text-destructive' : 'text-muted-foreground')}>{nextOf(sc)}</span>
           {sc.check && <span className="block text-xs text-muted-foreground wrap-anywhere">Sends only if <code className="font-mono">{sc.check}</code> succeeds</span>}
-        </span>
+        </button>
         <Button variant="ghost" size="icon-xs" aria-label={`Cancel: ${sc.text.slice(0, 40)}`} title="Cancel" onClick={() => agentApi('schedules', { remove: sc.id }).then(workspace.refresh, workspace.refresh)}><X/></Button>
       </li>)}
     </ul>
-    <div className="px-3.5"><Button variant="outline" size="sm" onClick={onLater}>Run later</Button></div>
+    <div className="px-3.5"><Button variant="outline" size="sm" onClick={() => onLater()}>Schedule a message</Button></div>
   </>;
 }
 
-// dialog: { project } to start from one, or null. latest: each project's newest chat, by project id
+// dialog: { project } to start from one, { edit } to change one, or null. latest: each project's newest chat, by project id
 export default function ScheduleDialog({ dialog, projects, latest, ready, onDone }) {
   const [guard, confirmAuto] = useAutoConfirm();
   const shown = useLast(dialog);
+  const opener = useRef(null); // gets the keyboard back
   const folders = projects.filter((p) => p.cwd);
   const [project, setProject] = useState('');
   const [target, setTarget] = useState('new');
@@ -68,12 +72,20 @@ export default function ScheduleDialog({ dialog, projects, latest, ready, onDone
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (!dialog) return;
+    if (!dialog) { opener.current?.focus(); opener.current = null; return; }
+    opener.current = document.activeElement;
+    const { edit } = dialog;
+    if (edit) {
+      setProject(edit.project || folders[0]?.id || ''); setTarget(edit.chat ? 'latest' : 'new'); setText(edit.text); setWhen(inBox(Math.max(edit.at, Date.now() + 60_000))); setRepeat(edit.repeat); setCheck(edit.check || ''); setError(''); setBusy(false);
+      setProvider(edit.provider); setMode(edit.mode || 'ask');
+      return;
+    }
     const first = dialog.project || folders[0]?.id || '';
-    setProject(first); setTarget(latest.get(first) ? 'latest' : 'new'); setText(''); setWhen(nextHour()); setRepeat('once'); setCheck(''); setError(''); setBusy(false);
+    setProject(first); setTarget(latest.get(first) ? 'latest' : 'new'); setText(readDraft(DRAFT)); setWhen(nextHour()); setRepeat('once'); setCheck(''); setError(''); setBusy(false);
     setProvider(startAgent('', ready)); setMode('ask');
   }, [dialog]); // eslint-disable-line react-hooks/exhaustive-deps
-  const chat = latest.get(project);
+  // the chat it already goes to stays, also when another has become the project's latest
+  const chat = shown?.edit?.chat && shown.edit.project === project ? { id: shown.edit.chat } : latest.get(project);
   const projectItems = pick(folders.map((p) => ({ value: p.id, label: p.label })));
   const modes = pick(modesFor(provider).map(([value, label]) => ({ value, label })));
 
@@ -81,13 +93,14 @@ export default function ScheduleDialog({ dialog, projects, latest, ready, onDone
     e.preventDefault();
     setBusy(true); setError('');
     try {
-      await agentApi('schedules', { project, text, at: new Date(when).getTime(), repeat, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, check, ...(target === 'latest' && chat ? { chat: chat.id } : { provider, mode }) });
+      await agentApi('schedules', { project, text, at: new Date(when).getTime(), repeat, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, check, ...(dialog.edit ? { replaces: dialog.edit.id } : {}), ...(target === 'latest' && chat ? { chat: chat.id } : { provider, mode }) });
+      if (!dialog.edit) dropDraft(DRAFT);
       onDone(true);
     } catch (err) { setError(err.message); setBusy(false); }
   }
   return <Dialog open={!!dialog} onOpenChange={(open) => !open && onDone(null)}>
     <DialogContent className="max-h-[90dvh] overflow-auto sm:max-w-md">
-      <DialogHeader><DialogTitle>Run later</DialogTitle><DialogDescription>Sends a message at that time. If the agent needs permission, it waits for you.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>{shown?.edit ? 'Change a scheduled message' : 'Schedule a message'}</DialogTitle><DialogDescription>Sends a message at that time. If the agent needs permission, it waits for you.</DialogDescription></DialogHeader>
       {shown && <form onSubmit={submit}>
         <FieldGroup>
           <Field>
@@ -117,7 +130,7 @@ export default function ScheduleDialog({ dialog, projects, latest, ready, onDone
             </Field>
           </div>}
           {target === 'new' && <OpencodeSetup provider={provider} cwd={folders.find((p) => p.id === project)?.cwd}/>}
-          <Field><FieldLabel htmlFor="later-text">Message</FieldLabel><Textarea id="later-text" value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={4000} required autoFocus/></Field>
+          <Field><FieldLabel htmlFor="later-text">Message</FieldLabel><Textarea id="later-text" value={text} onChange={(e) => { setText(e.target.value); if (!dialog?.edit) keepDraft(DRAFT, e.target.value); }} rows={3} maxLength={4000} required autoFocus/></Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field><FieldLabel htmlFor="later-when">When</FieldLabel><Input id="later-when" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} required/></Field>
             <Field>
@@ -134,7 +147,7 @@ export default function ScheduleDialog({ dialog, projects, latest, ready, onDone
             <FieldDescription id="later-check-help">{noTerminal || 'Sends only if this command succeeds. It runs in the project’s folder, for up to 60 seconds.'}</FieldDescription>
           </Field>
           <Problem>{error}</Problem>
-          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" busy={busy} disabled={!project}>Schedule</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" busy={busy} disabled={!project}>{shown?.edit ? 'Save' : 'Schedule'}</Button></DialogFooter>
         </FieldGroup>
       </form>}
       {confirmAuto}

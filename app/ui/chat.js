@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { Check, ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, Gauge, History, ListTodo, PanelRight, Pencil, RotateCcw, X, SquareKanban } from 'lucide-react';
+import { Check, ChevronLeft, GitBranch, Code2, Copy, FileText, Files as FilesIcon, Gauge, History, ListTodo, PanelRight, Pencil, RotateCcw, X, SquareKanban } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
@@ -40,6 +40,8 @@ import FiveHourBar from './phone/usage-bar';
 import UsageSheet from './phone/usage-sheet';
 import { agentApi, applyEvent, eventsUrl, fileName, imageSource, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript, splitAnswer, splitBash, backInBox } from '../../lib/chat';
 import { appFacts } from '../../lib/app-state';
+import { took } from '../../lib/pipeline';
+import { Problem } from './forms';
 import { useWhy } from './me';
 
 const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'], opencode: [AGENT_ICON.opencode, 'text-opencode'] };
@@ -142,7 +144,7 @@ function Ask({ ask, onAnswer }) {
   if (ask.kind === 'permission') return <Card size="sm" className="chat-ask border border-l-2 border-l-primary bg-transparent shadow-none ring-0" role="group" aria-label={ask.title}>
     <CardHeader><CardTitle>{ask.title}</CardTitle></CardHeader>
     {ask.app ? <CardContent><dl className="ask-app grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">{appFacts(ask.app).map(([label, value]) => <div key={label} className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="wrap-anywhere">{value}</dd></div>)}</dl></CardContent>
-      : ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{ask.detail}</pre></CardContent>}
+      : ask.detail && <CardContent><pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap short:max-h-16 short:p-2">{ask.detail}</pre></CardContent>}
     <CardFooter className="flex-wrap gap-2">
       <Button size="sm" disabled={busy} onClick={() => answer({ decision: 'allow' })}>{ask.yes || 'Allow'}</Button>
       {ask.canAlways && <Button size="sm" variant="outline" disabled={busy} onClick={() => answer({ decision: 'always' })}>Allow for session</Button>}
@@ -189,6 +191,14 @@ function Act({ ui, answer, onSend }) {
   return <div className={cn('chat-asked rounded-xl border bg-card px-4 py-3 shadow-sm', !answer && 'border-l-2 border-l-primary')}>
     <Element ui={ui} answer={answer} onAnswer={answer || busy || !onSend ? null : send}/>
   </div>;
+}
+
+// what it is doing and for how long, so a slow step is not taken for a stuck one
+function Working({ since, step }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  return <Marker className="msg-working"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="flex min-w-0 gap-1.5"><span className="shimmer" role="status">Working</span>
+    {since > 0 && <span className="shrink-0 tabular-nums">· {took(Math.max(1000, now - since))}</span>}{step && <span className="truncate font-mono text-xs leading-5">· {step}</span>}</MarkerContent></Marker>;
 }
 
 // session: an open one (you can write), or null for a past chat; past: that chat's details when known
@@ -238,6 +248,9 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   const [round, setRound] = useState(0);
   const [notice, setNotice] = useState('');
   const [usage, setUsage] = useState(false); // the phone's Usage sheet
+  const [git, setGit] = useState(false); // and its Git one
+  const [unsent, setUnsent] = useState(false); // the error is of a message that is back in the box
+  const [again, setAgain] = useState(0); // counts presses of its Retry
   // settings are shown as soon as they are picked; the session list catches up
   const [picked, setPicked] = useState({});
   const current = session && { ...session, ...picked };
@@ -279,7 +292,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   }, [view?.state, hasSession, id]);
 
   const act = async (path, body) => {
-    setError('');
+    setError(''); setUnsent(false);
     try { return (await agentApi(path, body)) || true; } catch (e) { setError(e.message); return false; }
   };
   // a tap that lost a race (a typed reply, another tab) finds the question already answered: that is no error
@@ -314,7 +327,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
     if (!working) setSending(shown);
     setSent((n) => n + 1);
     const sent = await (posting.current = act(`sessions/${session.id}/send`, { text, files, ...(steer ? { steer: true } : {}), ...(decline ? { decline: true } : {}), ...(answers ? { answers } : {}) }));
-    if (!sent) { setSending(''); return false; }
+    if (!sent) { setSending(''); setUnsent(!answers); return false; }
     setStarted(sent.chat);
     if (view || sent.waiting) setSending(''); // already listening: the message arrives as an event. Waiting: it shows below
     refresh();
@@ -383,6 +396,10 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
 
   const [AgentIcon, agentTone] = AGENTS[provider] || AGENTS.claude;
   const rows = view ? transcript(view.items, thinking) : [];
+  // the card under the chat says it with the time and what you can do
+  if (session?.resume && rows.at(-1)?.item?.kind === 'note' && /limit/i.test(rows.at(-1).item.text)) rows.pop();
+  const asking = !!view?.asks.length;
+  const now = view?.items.findLast((i) => i.kind === 'tool' && i.status === 'running' && !i.parent);
   // an answer waiting in the queue (sent while the agent works) keeps its element from answering again
   const queued = new Set((view?.queue || []).map((q) => splitAnswer(q.text).answers));
   const sendRef = useRef(send);
@@ -424,6 +441,8 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   const sessionPanel = (onClose) => <SessionPanel chatId={id} live={!!session} cwd={cwd} round={round} tasks={tasks} plan={planOf(items)} drawTask={draw} onClose={onClose} onMemory={onMemory && cwd ? () => onMemory(cwd) : null}
     onReview={() => setPanel('changes')} onCompact={() => act(`chats/${id}/control`, { action: 'compact' })}/>;
 
+  const hasGit = !side && !!cwd && !session?.readOnly && !past?.readOnly;
+  const gitBar = <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>;
   return <section className={`${side ? 'side-chat panel-in' : 'chat-pane'} flex size-full min-h-0 min-w-0 flex-col bg-background`} aria-label={side ? 'Side chat' : 'Chat'}>
     {!side && phone && <>
       <PhoneHeader title={session?.name || past?.title || 'Past chat'} sub={project || shortened(cwd, '')} onBack={() => history.back()}
@@ -433,6 +452,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
             {onShowFiles && <DropdownMenuItem onClick={onShowFiles}><FilesIcon/>Show files</DropdownMenuItem>}
             <DropdownMenuItem onClick={() => showPanel(true)}><PanelRight/>Session panel</DropdownMenuItem>
             <DropdownMenuItem onClick={() => setUsage(true)}><Gauge/>Usage</DropdownMenuItem>
+            {hasGit && <DropdownMenuItem onClick={() => setGit(true)}><GitBranch/>Branch, commits and push</DropdownMenuItem>}
           </>}/>}/>
       <FiveHourBar provider={provider} turn={round}/>
     </>}
@@ -467,12 +487,12 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
             {view?.older && <Older key={view.older} onLoad={loadOlder}/>}
             {/* with a mouse a message's hidden buttons are themselves the gap to the next one */}
             {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id} className={['user', 'assistant'].includes(row.item?.kind) ? 'pointer-fine:mb-0!' : undefined}>
-              <Row deps={[...(row.ui ? [row.ui, JSON.stringify(row.answer), queued.has(row.act)] : shownBy(row.steps || [row.item])), working && at === rows.length - 1, !!editable, id, cwd, !!session, leads.has(row.id)]}
-                render={() => row.act ? <Act ui={row.ui} answer={row.answer} onSend={session && !queued.has(row.act) ? answerWith(row.act) : null}/> : row.ui ? <Element ui={row.ui}/> : row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item, leads.has(row.id) && PROVIDERS[provider])}/>
+              <Row deps={[...(row.ui ? [row.ui, JSON.stringify(row.answer), queued.has(row.act)] : shownBy(row.steps || [row.item])), working && at === rows.length - 1, asking, !!editable, id, cwd, !!session, leads.has(row.id)]}
+                render={() => row.act ? <Act ui={row.ui} answer={row.answer} onSend={session && !queued.has(row.act) ? answerWith(row.act) : null}/> : row.ui ? <Element ui={row.ui}/> : row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps, asking)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item, leads.has(row.id) && PROVIDERS[provider])}/>
             </MessageScrollerItem>)}
             {commands.ran.map((r, i) => <MessageScrollerItem key={`ran${i}`} messageId={`ran${i}`}><ShellRun run={{ ...r, output: `${r.output}${r.timedOut ? '\n[did not finish in a minute]' : r.exit ? `\n[exit ${r.exit}]` : ''}` }} note={`${PROVIDERS[provider]} sees this with your next message.`}/></MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}
-            {(sending || view?.state === 'working') && !view?.asks.length && <Marker className="msg-working" role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">Working</MarkerContent></Marker>}
+            {(sending || view?.state === 'working') && !view?.asks.length && <Working since={view?.since} step={now && (shortened(now.summary || '', cwd).split('\n')[0] || now.name)}/>}
             {restarting && <Marker role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">Restarting</MarkerContent></Marker>}
           </MessageScrollerContent>
         </MessageScrollerViewport>
@@ -495,15 +515,15 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         </div>
       </Alert>}
       {(notice || commands.notice) && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice || notice}</MarkerContent></Marker>}
-      {(error || commands.error) && <Alert variant="destructive" className="chat-error"><AlertDescription>{error || commands.error}</AlertDescription></Alert>}
+      <Problem className="chat-error" title={error && unsent ? 'Not sent. Your message is still in the box.' : ''} onRetry={error && unsent ? () => setAgain((n) => n + 1) : undefined}>{error || commands.error}</Problem>
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-xl border border-dashed px-3 py-1 text-sm">
         <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(splitAnswer(q.text).text).text}</span>
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
-      {!side && cwd && !session?.readOnly && !past?.readOnly && <GitBar cwd={cwd} round={round} onComment={(t) => setRestore({ messages: [t] })}/>}
+      {hasGit && !phone && gitBar}
       {session && !session.readOnly && <OpencodeSetup provider={provider} cwd={cwd} onReady={() => setCatalogRound((n) => n + 1)} onCustomize={onCustomize}/>}
       {session?.readOnly ? <p className="self-center text-center text-sm text-muted-foreground">{why || 'Shared with your team. You can read this chat, not write in it.'}</p>
-        : session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider !== 'codex' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore}
+        : session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} canSteer={provider !== 'codex' && view?.state === 'working' && !view.asks.length} deciding={!!view?.asks.some((a) => a.kind === 'permission')} answering={rows.some((r) => r.act && !r.answer)} restore={restore} again={again}
           onSend={send} onStop={stop} onChange={change} onProvider={!side && !session.ticket && !session.workflow && !session.newTicket ? switchProvider : undefined}
           extra={{ side, model: !!hello, info: !side && <>
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}
@@ -524,6 +544,12 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
       </SheetContent>
     </Sheet>}
     <FileDrawer target={peek} onClose={() => setPeek(null)}/>
+    {phone && hasGit && <Sheet open={git} onOpenChange={setGit}>
+      <SheetContent side="bottom" className="git-sheet max-h-[85dvh] overflow-auto pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        <SheetHeader><SheetTitle>Git</SheetTitle><SheetDescription>The branch this chat works on.</SheetDescription></SheetHeader>
+        <div className="px-4">{git && gitBar}</div>
+      </SheetContent>
+    </Sheet>}
     {phone && <UsageSheet open={usage} onClose={() => setUsage(false)} providers={[provider]}/>}
     {session && !side && <>
       <ContextDialog chatId={id} open={panel === 'context'} onClose={() => setPanel('')}/>

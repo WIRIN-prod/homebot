@@ -26,7 +26,7 @@ export default function Stack({ screen, screenKey, back }) {
   if (!layers.length) return null;
   // a stable order: moving a layer in the DOM would reload what is inside it
   layers.sort((a, b) => (a.key < b.key ? -1 : 1));
-  return <div className="phone-stack pointer-events-none absolute inset-0 z-20 overflow-hidden">
+  return <div role={screenKey ? 'main' : undefined} className="phone-stack pointer-events-none absolute inset-0 z-20 overflow-hidden">
     {layers.map((l) => <div key={l.key} className={`phone-screen absolute inset-0 flex flex-col bg-background pb-[env(safe-area-inset-bottom)] ${l.cls}`}
       style={{ zIndex: l.top ? 2 : 1, pointerEvents: l.key === screenKey ? "auto" : "none" }} inert={l.key !== screenKey || undefined}>{l.node}</div>)}
   </div>;

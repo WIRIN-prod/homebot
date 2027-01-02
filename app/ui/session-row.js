@@ -23,15 +23,16 @@ function Actions({ name, className, onRename, onClose, extra }) {
 }
 
 // says: the state in words, for those who cannot see which group or dot it is
+// long: the name takes two lines, where another starts the same way; warn: it ended, but not all of it went well
 // bold: true while unread, false once opened; rows that have no such thing leave it out
-export default function SessionRow({ name, title, active, state, says, icon: Icon, tone, time, className, bold, pinned, extra, onOpen, onRename, onClose, children }) {
+export default function SessionRow({ name, title, active, state, says, icon: Icon, tone, time, className, bold, pinned, extra, long, warn, onOpen, onRename, onClose, children }) {
   return <SidebarMenuItem className={cn('session-row group/row relative', active && 'session-current', className)}>
     <SidebarMenuButton className="session-open h-auto items-start gap-3 py-2 pr-3 pl-3.5" isActive={active} title={title} onClick={onOpen}>
       <Icon className={cn('mt-0.5 shrink-0', tone)} aria-hidden="true"/>
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2"><span className={cn('min-w-0 flex-1 truncate', bold === undefined ? 'font-semibold' : bold ? 'unread font-bold' : 'font-normal')}>{name}{bold && <span className="sr-only">, unread</span>}</span>{pinned && <Pin className="pinned-mark size-3 shrink-0 text-muted-foreground" aria-label="Pinned"/>}<span className="shrink-0 text-xs font-normal text-muted-foreground">{time}</span></span>
+        <span className="flex items-baseline gap-2"><span className={cn('min-w-0 flex-1', long ? 'line-clamp-2 whitespace-normal wrap-anywhere' : 'truncate', bold === undefined ? 'font-semibold' : bold ? 'unread font-bold' : 'font-normal')}>{name}{bold && <span className="sr-only">, unread</span>}</span>{pinned && <Pin className="pinned-mark size-3 shrink-0 text-muted-foreground" aria-label="Pinned"/>}<span className="shrink-0 text-xs font-normal text-muted-foreground">{time}</span></span>
         <span className="flex items-center gap-1.5 pr-6 text-xs text-muted-foreground">
-          {state && <StatusDot state={state} said/>}
+          {state && <StatusDot state={state} className={warn && 'bg-warning'} said/>}
           {says && <span className="sr-only">{says}</span>}
           <span className="truncate">{children}</span>
         </span>
@@ -42,25 +43,27 @@ export default function SessionRow({ name, title, active, state, says, icon: Ico
 }
 
 // Whether all of `text` shows in the box given ref={ref}. The answer belongs to the text it was measured for, so
-// a new one counts as hidden until it has been measured too.
+// a new one counts as hidden until it has been measured too: the third answer is whether it has.
 export function useShowsAll(text) {
   const [box, ref] = useState(null);
   const [measured, setMeasured] = useState(null);
   useEffect(() => {
     if (!box) return;
-    const see = () => setMeasured(box.scrollHeight <= box.clientHeight + 1 ? { text } : null);
+    const see = () => setMeasured({ text, whole: box.scrollHeight <= box.clientHeight + 1 });
     const watch = new ResizeObserver(see); // the side bar is dragged, the phone turned
     watch.observe(box);
     see();
     return () => watch.disconnect();
   }, [box, text]);
-  return [ref, !!measured && measured.text === text];
+  const known = measured?.text === text;
+  return [ref, known && measured.whole, known];
 }
 
 // a session that is waiting for you, in two lines: who, then what it asks with the answers that can be given from the list
-// allow: offered only while the whole request shows; children (the refusal) always
-export function WaitingRow({ name, title, icon: Icon, tone, says, command, className, onOpen, onRename, onClose, allow, children }) {
-  const [box, whole] = useShowsAll(command);
+// allow: offered only while the whole request shows, and never for a risky one: those are read in the chat; children (the refusal) always
+// place: the project it would happen in
+export function WaitingRow({ name, title, icon: Icon, tone, says, place, command, review, className, onOpen, onRename, onClose, allow, children }) {
+  const [box, whole, measured] = useShowsAll(command);
   return <SidebarMenuItem className={cn('session-row waiting-card group/row flex flex-col py-0.5 pr-2 pl-3.5 hover:bg-sidebar-accent', className)}>
     <div className="flex h-(--row) items-center gap-1.5">
       <Icon className={cn('size-4 shrink-0', tone)} aria-hidden="true"/>
@@ -68,13 +71,17 @@ export function WaitingRow({ name, title, icon: Icon, tone, says, command, class
       <em className="blocked min-w-2/5 flex-1 truncate text-xs text-muted-foreground not-italic" title={typeof says === 'string' ? says : undefined}>{says}</em>
       {onRename && <Actions name={name} className="max-md:relative max-md:bottom-0" onRename={onRename} onClose={onClose}/>}
     </div>
-    <div className="flex min-h-6 items-start gap-1 pl-5.5 max-md:items-center max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
-      {/* a request too tall for this box is allowed only from its chat */}
-      <code ref={box} className="ask-detail max-h-24 min-w-0 flex-1 overflow-auto py-1 font-mono text-xs leading-4 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{command}</code>
-      {/* hidden but still in its place: taking it out would widen the box and change the answer */}
-      {allow && <span className={cn('contents', !whole && 'invisible')}>{allow}</span>}
-      {children}
-      <Button variant="ghost" size="icon-xs" onClick={onOpen} aria-label={`Open ${name}`} title="Open"><ChevronRight/></Button>
+    <div className="flex min-h-6 flex-wrap items-start justify-end gap-1 pl-5.5 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
+      <div className="min-w-0 flex-1 basis-40">
+        {place && <p className="ask-place truncate text-xs font-medium">In {place}</p>}
+        {/* a request too tall for this box is allowed only from its chat */}
+        <code ref={box} className="ask-detail block max-h-24 overflow-auto py-1 font-mono text-xs leading-4 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{command}</code>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {allow && (whole && !review ? allow : <Button variant="outline" size="xs" className={cn(!measured && 'invisible')} onClick={onOpen} title="Read the whole request in its chat">{review ? 'Review' : 'Review to allow'}</Button>)}
+        {children}
+        <Button variant="ghost" size="icon-xs" onClick={onOpen} aria-label={`Open ${name}`} title="Open"><ChevronRight/></Button>
+      </div>
     </div>
   </SidebarMenuItem>;
 }

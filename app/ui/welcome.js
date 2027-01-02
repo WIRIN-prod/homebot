@@ -23,3 +23,10 @@ export default function Welcome({ onAccount, onNewChat }) {
     </div>
   </section>;
 }
+
+// Nothing here yet: the one thing to do next. The same on Home at both sizes.
+export const FirstProject = ({ onAdd }) => <section className="first-project flex flex-col items-start gap-2 rounded-xl border bg-card p-4 shadow-xs" aria-label="Add your first project">
+  <h2 className="text-sm font-semibold">Add your first project</h2>
+  <p className="text-sm text-muted-foreground">A project is a folder on your server. Agents work in it, and its chats stay together.</p>
+  <Button className="max-md:min-h-11" onClick={onAdd}>Add project</Button>
+</section>;

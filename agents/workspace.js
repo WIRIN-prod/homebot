@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { QUICK_MAX, quickProblem } from '../lib/quick.js';
+import { cut } from '../lib/title.js';
 import { runTests } from './branch-check.js';
 import { CHAT_RE, EFFORT_RE, fail, isFolder, modeFits, MODEL_RE } from './check.js';
 import { pathProblem } from './setup.js';
@@ -40,7 +41,7 @@ function nextDay(sc, after) {
   } while (at <= after || (sc.repeat === 'weekly' ? new Date(date).getUTCDay() !== sc.weekday : weekend(date)));
   return at;
 }
-const title = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
+const title = (s) => cut(s); // a chat's name
 export const asStored = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}), ...(p.test ? { test: p.test.trim() } : {}), ...(p.copy?.trim() ? { copy: p.copy.trim() } : {}), ...(p.setup?.trim() ? { setup: p.setup.trim() } : {}), ...(p.commands?.length ? { commands: p.commands } : {}), ...(p.fav ? { fav: true } : {}), ...(p.hidden ? { hidden: true } : {}), ...(p.by ? { by: p.by } : {}), ...(p.team ? { team: p.team } : {}) });
 // where the app runs is a link you will be sent to, so only a web address
 const webAddress = (s) => { try { return ['http:', 'https:'].includes(new URL(s).protocol) && s.length <= 300; } catch { return false; } };
@@ -331,9 +332,9 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
       save();
     },
     // `chat` carries on that conversation; without it a new one starts in the project
-    async addSchedule({ project: id, provider, chat = '', text, at, repeat, zone, check: command = '', mode = 'ask', by = '' }) {
+    async addSchedule({ replaces = '', project: id, provider, chat = '', text, at, repeat, zone, check: command = '', mode = 'ask', by = '' }) {
       // each person's own count
-      const full = () => { if (state.schedules.filter((x) => (x.by || '') === by).length >= 50) throw fail(400, 'That is a lot of scheduled messages. Cancel some first.'); };
+      const full = () => { if (state.schedules.filter((x) => (x.by || '') === by && x.id !== replaces).length >= 50) throw fail(400, 'That is a lot of scheduled messages. Cancel some first.'); };
       full();
       if (typeof text !== 'string' || !text.trim() || text.length > 4000) throw fail(400, 'Write the message to send, up to 4000 characters.');
       if (!['once', 'daily', 'weekdays', 'weekly'].includes(repeat)) throw fail(400, 'Choose once, every day, weekdays or every week.');
@@ -359,7 +360,8 @@ export function createWorkspace({ hub, file, seed = '', notices = null, now = Da
         Object.assign(sc, { provider, cwd: p.cwd, project: p.id, mode, title: p.label });
       }
       full(); // others may have been added while the chat was looked up
-      state.schedules.push(sc); save();
+      if (replaces && !state.schedules.some((x) => x.id === replaces)) throw fail(404, 'That is not scheduled any more.'); // it was sent or cancelled meanwhile
+      state.schedules = [...state.schedules.filter((x) => x.id !== replaces), sc]; save();
       return sc;
     },
     // whose an open chat is: whoever it was started by, or first taken up by

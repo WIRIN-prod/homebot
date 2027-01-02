@@ -11,11 +11,11 @@ import { MainFacts, PrLink, PullList, useGit, usePulls } from './git-bar';
 import { AGENT_ICON, ChatRows, ProjectMenu, useChats } from './projects';
 import Inbox from './inbox';
 import { Problem } from './forms';
-import Welcome from './welcome';
+import Welcome, { FirstProject } from './welcome';
 import { terminalState } from './sessions';
 import ScheduleDialog, { ScheduleList } from './schedule-dialog';
 import UsageHistory from './usage-history';
-import { useUsage, windowsOf } from './usage';
+import { UsageProblem, useUsage, windowsOf } from './usage';
 import { agentApi, ago, isClutter, latestByProject, METERED, projectFor, PROVIDERS, relOf, resetsIn, shownProjects } from '../../lib/chat';
 import { overviewGroups } from '../../lib/overview';
 import { loadSeen } from '../../lib/seen';
@@ -52,6 +52,7 @@ function useBuild(project) {
   return got?.id === project.id ? got.build : null;
 }
 
+// onFiles(cwd): the project itself, which on a desktop is its folder
 function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpen, onSay, onLater, onArrange, onReopen }) {
   const build = useBuild(project);
   const buildPath = build && relOf(hostRoot, build.file);
@@ -63,7 +64,7 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
   const say = async (text) => { setSending(true); await onSay(latest, text); setSending(false); };
   return <SidebarMenuItem className={cn('home-project flex flex-col gap-0.5 pb-1', project.hidden && 'opacity-60')}>
     <div className="flex items-start pr-2">
-    <SidebarMenuButton className="h-auto min-w-0 flex-1 items-start gap-2 rounded-none px-3.5 py-0.5" onClick={() => onStart(project.id)} title={`New chat in ${project.cwd}`}>
+    <SidebarMenuButton className="h-auto min-w-0 flex-1 items-start gap-2 rounded-none px-3.5 py-0.5" onClick={() => onFiles(project.cwd)} title={`Open ${project.cwd}`}>
       <Folder className="mt-0.5"/>
       <span className="min-w-0 flex-1">
         <span className="block truncate font-semibold">{project.label}</span>
@@ -78,18 +79,18 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
       </span>
     </SidebarMenuButton>
     <Button variant="ghost" size="icon-xs" className="mt-0.5" onClick={() => onArrange(project.id, 'fav')} aria-pressed={!!project.fav} aria-label={project.fav ? `Remove ${project.label} from favourites` : `Favourite ${project.label}`}><Star className={cn(project.fav && 'fill-current')}/></Button>
-    <ProjectMenu project={project} onArrange={onArrange}/>
+    <ProjectMenu project={project} onArrange={onArrange} onLater={() => onLater({ project: project.id })}/>
     </div>
     {latest && <button type="button" className="last-said flex cursor-pointer items-baseline gap-3 rounded-md pr-3.5 pl-9.5 text-left hover:bg-sidebar-accent focus-visible:shadow-(--glow)" onClick={() => onOpen(latest)} title={`Open “${latest.title}”`}>
       <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">{said || latest.title}</span><span className="shrink-0 text-xs text-muted-foreground">{ago(latest.updated, now)}</span>
     </button>}
     <div className="flex flex-wrap items-center gap-1 pr-3.5 pl-9.5">
       {latest && <>
-        <Button variant="outline" size="sm" disabled={sending} onClick={() => say('status')} aria-label={`Ask ${project.label} for its status`}>Status</Button>
-        <Button variant="outline" size="sm" disabled={sending} onClick={() => say('continue')} aria-label={`Continue ${project.label}`}>Continue</Button>
+        <Button variant="outline" size="sm" disabled={sending} onClick={() => say('status')} aria-label={`Ask for status: ${project.label}`}>Ask for status</Button>
+        <Button variant="outline" size="sm" disabled={sending} onClick={() => say('continue')} aria-label={`Tell it to continue: ${project.label}`}>Tell it to continue</Button>
       </>}
+      <Button variant="outline" size="sm" onClick={() => onStart(project.id)} aria-label={`New chat in ${project.label}`}>New chat</Button>
       <Button variant="ghost" size="sm" aria-expanded={showPast} onClick={() => setShowPast(!showPast)} aria-label={`Past chats in ${project.label}`}>Past chats{past.length > 0 && ` (${past.length})`}</Button>
-      <Button variant="ghost" size="sm" onClick={() => onLater({ project: project.id })} aria-label={`Run something later in ${project.label}`}>Run later</Button>
       <Button variant="ghost" size="sm" onClick={() => onFiles(project.cwd)} aria-label={`Files in ${project.label}`}>Files</Button>
       {project.app && <Button variant="ghost" size="sm" className="open-app" nativeButton={false} render={<a href={project.app} target="_blank" rel="noopener noreferrer"/>}>Open app<ExternalLink data-icon="inline-end"/></Button>}
       {buildPath !== null && buildPath !== undefined && <Button variant="ghost" size="sm" className="latest-build" nativeButton={false} title={`${build.file.split('/').pop()}, ${size(build.size)}, ${ago(build.at, now)} ago`}
@@ -111,13 +112,13 @@ function Project({ project, latest, past, now, hostRoot, onStart, onFiles, onOpe
   </SidebarMenuItem>;
 }
 
-function Usage({ provider }) {
+function Usage({ provider, onSignIn }) {
   const { got, now } = useUsage(provider);
   const windows = got ? windowsOf(got, now) : [];
   return <div className="home-usage flex flex-col gap-2">
     <h3 className="text-sm font-semibold">{PROVIDERS[provider]}</h3>
     {!got ? <p className="text-sm text-muted-foreground">Reading…</p>
-      : got.error ? <p className="text-sm text-muted-foreground wrap-anywhere">{got.error}</p>
+      : got.error ? <UsageProblem error={got.error} onSignIn={onSignIn}/>
         : !windows.length ? <p className="text-sm text-muted-foreground">This account reports no limits.</p>
           : windows.map((w) => <Progress key={w.label} value={w.left} className={cn('gap-1.5', w.left <= 20 ? '**:data-[slot=progress-indicator]:bg-destructive' : '**:data-[slot=progress-indicator]:bg-sidebar-primary')}>
             <ProgressLabel className="text-xs font-normal">{w.label}</ProgressLabel>
@@ -126,7 +127,7 @@ function Usage({ provider }) {
   </div>;
 }
 
-export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onFlag, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer, onAccount, onOpenTicket }) {
+export default function Home({ workspace, terminals, nav, hostRoot, onArrange, onFlag, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer, onAccount, onAddProject, onCodexSignIn, onOpenTicket }) {
   const { projects, loaded, schedules = [] } = workspace;
   const [later, setLater] = useState(null);
   const sessions = workspace.sessions.filter((s) => !s.side);
@@ -156,7 +157,6 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
       {nav}
       <h1 className="flex-1 text-lg font-semibold tracking-tight">Home command center</h1>
       <Button variant="outline" size="sm" onClick={workspace.refresh}>Refresh</Button>
-      <Button size="sm" onClick={() => setLater({})}>Run later</Button>
     </header>
     <div className="@container min-h-0 flex-1 overflow-y-auto">
       {counts.length > 0 && <div role="group" aria-label="Filter activity" className="mx-auto flex max-w-7xl flex-wrap gap-2 px-5 pt-5">
@@ -167,30 +167,31 @@ export default function Home({ workspace, terminals, nav, hostRoot, onArrange, o
         <div className="stagger flex min-w-0 flex-col gap-4">
           <Problem onRetry={workspace.refresh}>{workspace.error || failed}</Problem>
           {loaded && chats && !chats.length && !sessions.length && <Welcome onAccount={onAccount} onNewChat={onNewChat}/>}
-          <div className="home-now flex flex-col rounded-xl border bg-card pb-2 shadow-xs">
+          {loaded && !projects.length && <FirstProject onAdd={onAddProject}/>}
+          {(groups.length > 0 || (loaded ? projects.length > 0 : !workspace.error)) && <div className="home-now flex flex-col rounded-xl border bg-card pb-2 shadow-xs">
             {!loaded ? <SidebarMenu><SidebarMenuSkeleton/></SidebarMenu> : !groups.length && <p className="px-4 pt-3 pb-1 text-muted-foreground">All caught up. New requests and running agents will appear here.</p>}
-            <Inbox groups={selected ? groups.filter(g => g.key === selected) : groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>
-          </div>
-          <Section className="home-projects" title="Projects" empty={loaded && !folders.length && 'No projects yet. Open a folder under Files and choose Add project.'}>
+            <Inbox projects={projects} groups={selected ? groups.filter(g => g.key === selected) : groups} now={now} onAnswer={onAnswer} onOpenChat={onOpenChat} onEditChat={onEditChat} onOpenTerm={onOpenTerm} onGo={onGo} onEditTerm={onEditTerm} onOpenTicket={onOpenTicket}/>
+          </div>}
+          <Section className="home-projects" title="Projects" empty={loaded && !folders.length && (projects.length ? 'None to show.' : 'No projects yet.')}>
             <SidebarMenu>
-              {!loaded && <SidebarMenuSkeleton/>}
+              {!loaded && !workspace.error && <SidebarMenuSkeleton/>}
               {hiddenCount > 0 && <li className="px-3.5"><Button variant="ghost" size="xs" className="show-hidden text-muted-foreground" aria-pressed={showHidden} onClick={() => setShowHidden(!showHidden)}><EyeOff data-icon="inline-start"/>{showHidden ? 'Hide hidden projects' : `Show ${hiddenCount} hidden`}</Button></li>}
               {folders.map((p) => <Project key={p.id} project={p} latest={latest.get(p.id)} past={pastOf(p)} onArrange={onArrange} onReopen={onReopen} now={now} hostRoot={hostRoot} onLater={setLater} onStart={onNewChat} onFiles={onFiles} onOpen={openChatFor} onSay={onSay}/>)}
             </SidebarMenu>
           </Section>
           <Section className="home-scheduled" title="Scheduled">
-            <ScheduleList workspace={workspace} onLater={() => setLater({})}/>
+            <ScheduleList workspace={workspace} onLater={(edit) => setLater(edit || {})}/>
           </Section>
         </div>
         <aside className="flex min-w-0 flex-col gap-4">
           <Section className="home-recent" title="Recent chats" empty={loaded && chats && !quiet.length && 'No other open chats. Past ones are under each project.'}>
             <SidebarMenu>
-              {(!loaded || !chats) && !failed && <SidebarMenuSkeleton/>}
+              {(!loaded || !chats) && !failed && !workspace.error && <SidebarMenuSkeleton/>}
               <ChatRows sessions={quiet} now={now} onOpen={onOpenChat} onEdit={onEditChat} onFlag={onFlag}/>
             </SidebarMenu>
           </Section>
           <Section title="Usage left">
-            <div className="mb-3 grid gap-6 px-3.5 @lg:grid-cols-2 @3xl:grid-cols-1">{METERED.map((p) => <Usage key={p} provider={p}/>)}</div>
+            <div className="mb-3 grid gap-6 px-3.5 @lg:grid-cols-2 @3xl:grid-cols-1">{METERED.map((p) => <Usage key={p} provider={p} onSignIn={onCodexSignIn}/>)}</div>
             <UsageHistory/>
           </Section>
         </aside>

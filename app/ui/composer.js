@@ -2,15 +2,17 @@
 
 // Where you write: text, files, / commands, @ files, model, effort and permissions.
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUp, FileText, Mic, Square, X, Paperclip } from 'lucide-react';
+import { ArrowUp, FileText, Mic, SlidersHorizontal, Square, X, Paperclip } from 'lucide-react';
 import { cn } from 'cn';
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Button } from '@/components/ui/button';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group';
 import { Spinner } from '@/components/ui/spinner';
-import { agentApi, fileName, joinOutside, noImages, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
+import { agentApi, fileName, joinOutside, modesFor, noImages, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
 import { keepDraft, readDraft } from '../../lib/drafts';
 import { AgentMenu, ModelMenu, SettingsControls } from './agent-settings';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { useQuick } from './quick-commands';
 
 // Homebot does these itself, so it offers them itself
@@ -41,7 +43,8 @@ function typing(text, caret, provider) {
   return file ? { kind: 'file', query: file[1], start: caret - file[1].length - 1 } : null;
 }
 
-export default function Composer({ session, provider, cwd, catalog, busy, canStop, canSteer, deciding, answering, restore, onSend, onStop, onChange, onProvider, extra }) {
+// again: counts presses of Retry on a message that was not sent
+export default function Composer({ session, provider, cwd, catalog, busy, canStop, canSteer, deciding, answering, restore, again, onSend, onStop, onChange, onProvider, extra }) {
   const [text, setText] = useState('');
   const [files, setFiles] = useState([]); // { key, name, path } — no path while uploading
   const [caret, setCaret] = useState(0);
@@ -132,6 +135,10 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     if (!await onSend(message)) { setText(kept.text); setFiles(kept.files); }
   }
 
+  useEffect(() => { if (again) send(); }, [again]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const phone = useIsMobile();
+  const [options, setOptions] = useState(false); // the phone's sheet of them
   const listId = useId();
   const current = Math.min(picked, suggestions.length - 1);
   useEffect(() => {
@@ -153,6 +160,11 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
   }
 
   const shell = /^!/.test(text); // `!command` runs in the terminal, so the box says so
+  const controls = <>
+    {!extra?.side && <SettingsControls provider={provider} mode={session.mode} model={session.model} effort={session.effort} catalog={catalog} onChange={onChange}/>}
+    {onProvider && <AgentMenu provider={provider} onAgent={(next) => onProvider(next, { text, files: files.map((file) => file.path).filter(Boolean) })} handoff blocked={busy || files.some((file) => !file.path)}/>}
+  </>;
+  const mode = modesFor(provider).find(([value]) => value === session.mode)?.[1];
   return <div className="composer flex flex-col gap-2" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); attach(e.dataTransfer.files); }}>
     {suggestions.length > 0 && <div id={listId} className="suggestions flex max-h-56 flex-col overflow-auto rounded-xl border bg-popover p-1 shadow-lg" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
       {suggestions.map((s, i) => <Button key={s.key || s.insert} variant="ghost" size="sm" role="option" id={listId + '-' + i} tabIndex={-1} aria-selected={i === current} className={cn('h-auto shrink-0 justify-start gap-2 py-1.5 text-left', i === current && 'bg-sidebar-accent text-sidebar-accent-foreground')}
@@ -184,17 +196,22 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <input ref={input} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = ''; }}/>
         <InputGroupButton size="icon-sm" onClick={() => input.current.click()} aria-label="Attach files" title="Attach files or images"><Paperclip/></InputGroupButton>
         {canDictate && <InputGroupButton size="icon-sm" className={cn(listening && 'text-destructive')} onClick={dictate} aria-pressed={listening} aria-label={listening ? 'Stop dictating' : 'Dictate'} title={listening ? 'Stop dictating' : 'Speak your message'}><Mic/></InputGroupButton>}
-        {!extra?.side && <SettingsControls provider={provider} mode={session.mode} model={session.model} effort={session.effort} catalog={catalog} onChange={onChange}/>}
-        {onProvider && <AgentMenu provider={provider} onAgent={(next) => onProvider(next, { text, files: files.map((file) => file.path).filter(Boolean) })} handoff blocked={busy || files.some((file) => !file.path)}/>}
+        {!phone ? controls : !extra?.side && <InputGroupButton size="sm" className="composer-options min-w-0 shrink" onClick={() => setOptions(true)} aria-haspopup="dialog"><SlidersHorizontal/><span className="truncate"><span className="sr-only">Options: </span>{mode || 'Options'}</span></InputGroupButton>}
         {extra?.model && <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>}
         {extra?.info}
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {busy && <InputGroupButton size="icon-sm" variant="secondary" onClick={onStop} disabled={!canStop} aria-label="Stop"><Square/></InputGroupButton>}
+          {busy && <InputGroupButton size="sm" variant="secondary" onClick={onStop} disabled={!canStop}><Square/>Stop</InputGroupButton>}
           {deciding && ready && <InputGroupButton size="sm" variant="outline" className="decline-with" onClick={() => send({ decline: true })} title="Say no to the waiting command, with this as the reason">Decline with this</InputGroupButton>}
           {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={() => send()} disabled={!ready} aria-label={!busy ? 'Send' : canSteer ? 'Send into this reply' : 'Queue message'}
             title={!busy ? 'Send' : canSteer ? 'It reads this as soon as it can, in the reply that is running' : 'Send when this reply is done'}><ArrowUp/></InputGroupButton>}
         </span>
       </InputGroupAddon>
     </InputGroup>
+    {phone && <Sheet open={options} onOpenChange={setOptions}>
+      <SheetContent side="bottom" className="composer-sheet pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        <SheetHeader><SheetTitle>Options</SheetTitle><SheetDescription>Permissions, model and agent of this chat.</SheetDescription></SheetHeader>
+        <div className="flex flex-wrap items-center gap-2 px-4">{controls}</div>
+      </SheetContent>
+    </Sheet>}
   </div>;
 }

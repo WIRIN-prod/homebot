@@ -5,6 +5,8 @@
 @import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
+/* a phone held sideways */
+@custom-variant short (@media (max-height: 500px));
 
 @theme inline {
     --font-heading: var(--font-sans);
@@ -14,6 +16,8 @@
     --text-xs--line-height: 1rem;
     --text-sm: 0.875rem;
     --text-sm--line-height: 1.25rem;
+    /* the phone's shell ends where the workbench begins (NARROW in app/ui/shell.js), and so do its touch sizes */
+    --breakpoint-md: 62.5rem;
     --color-bubble: var(--bubble);
     --color-rail: var(--rail);
     --font-mono: "Cascadia Code Variable", "Cascadia Code", "Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -84,7 +88,7 @@
     --secondary: #eeeeee; --secondary-foreground: #3b3b3b;
     --muted: #f2f2f2; --muted-foreground: #616161;
     --accent: #e8e8e8; --accent-foreground: #1f1f1f;
-    --destructive: #c72e0f; --border: #e5e5e5; --input: #cecece; --ring: #005fb8;
+    --destructive: #b02a0e; --border: #e5e5e5; --input: #cecece; --ring: #005fb8;
     --success: #107c41; --warning: #8f6200; --link: #005fb8;
     --claude: #a64b2a; --codex: #0b7a68; --opencode: #7b3fb2; --shell: #3b7d23;
     --sidebar: #f8f8f8; --sidebar-foreground: #3b3b3b; --sidebar-primary: #005fb8; --sidebar-primary-foreground: #ffffff;
@@ -610,6 +614,9 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
     .chat-intro { display: none; }
     .phone .chat-start { gap: 6px; padding-block: 6px; }
     .phone .chat-start > div:nth-child(2) { padding: 4px; }
+    .phone .composer [data-slot="input-group"] { flex-direction: row; align-items: center; }
+    .phone .composer-tools { width: auto; padding-block: 4px; flex-wrap: nowrap; }
+    .phone .composer textarea:not(:focus) { max-height: 2.75rem; overflow: hidden; }
 }
 /* An unavailable send button should not dim the editable text or toolbar. */
 [data-slot="input-group"]:has(textarea:enabled) { background: var(--card); opacity: 1; }
@@ -619,21 +626,13 @@ html:has(.phone-pager) { overscroll-behavior-x: none; }
     .phone .composer-tools { justify-content: flex-start; }
     .phone .composer-tools > span:last-child { flex-shrink: 1; min-width: 0; }
     .phone .composer-tools > span:last-child > button { max-width: 100%; }
-    .phone .chat-start [aria-label="Agent"] { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); width: 100%; gap: 4px; }
-    .phone .chat-start [aria-label="Agent"] button { padding-inline: 4px; }
-    .phone .chat-start [aria-label="Agent"] + span { flex-basis: 100%; }
 }
 @media (max-width: 365px) {
-    .phone .chat-start [aria-label="Agent"] svg { display: none; }
     .phone .chat-start { padding: 10px; gap: 8px; }
     .phone .chat-start > div:nth-child(2) { padding: 6px; }
     .phone .chat-intro :is(p,svg) { display: none; }
     .phone .chat-intro { margin-bottom: 4px; }
     .phone .file-workspace [data-slot="card-action"] > [data-slot="tabs"] { flex-basis: 100%; }
-}
-@media (max-height: 500px) {
-    .phone .chat-start [aria-label="Agent"] { width: auto; }
-    .phone .chat-start [aria-label="Agent"] + span { flex-basis: 0; }
 }
 @media (pointer: coarse) {
     .workspace-shell nav[aria-label="Sections"] > button { min-height: 44px; }
