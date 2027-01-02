@@ -120,7 +120,7 @@ try {
     stage('engine-stop');
     await page.goto(`${BASE}/?path=`);
     await page.locator('.file-grid').waitFor();
-    await page.goto(BASE); // the sessions, and what is wrong with them, are in the Chats list
+    await page.goto(`${BASE}/?new=1`); // the sessions, and what is wrong with them, are in the Chats list
     await side().getByText('Can’t reach the terminal server.').waitFor({ timeout: 8000 });
     stage('engine-start');
     await row('e2e').waitFor({ timeout: 10000 });
@@ -302,7 +302,7 @@ try {
     await page.goto(`${BASE}/?term=e2e`);
     const tab = (name) => side().getByRole('button', { name, exact: true }).click();
     const bell = page.getByRole('switch', { name: 'Notifications', exact: true });
-    const notifications = async () => { await tab('Settings'); await tab('Notifications'); };
+    const notifications = async () => { await tab('More'); await tab('Notifications'); };
     await notifications();
     await bell.click();
     assert.equal(await bell.getAttribute('aria-checked'), 'false');
@@ -379,8 +379,8 @@ try {
     await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-agents.png` });
     await page.locator('.phone-stack').getByRole('button', { name: 'Back', exact: true }).first().click();
     // bot is in no project: Other chats shows it is waiting, and opens onto it
-    await page.locator('.phone-pager section[aria-label=Projects] .project-row[data-project=none]').getByRole('img', { name: 'needs you' }).waitFor({ timeout: 15000 });
-    await page.locator('.phone-pager section[aria-label=Projects] .project-row[data-project=none]').click();
+    await page.locator('.phone-pager section[aria-label=Chats] .project-row[data-project=none]').getByRole('img', { name: 'needs you' }).waitFor({ timeout: 15000 });
+    await page.locator('.phone-pager section[aria-label=Chats] .project-row[data-project=none]').click();
     await page.locator('.phone-stack .project-screen .session-row', { hasText: 'bot' }).filter({ hasText: 'needs you' }).waitFor({ timeout: 15000 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
     await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-agent-list.png` });
@@ -425,7 +425,7 @@ try {
       await page.locator('.file-grid').waitFor();
       await page.waitForTimeout(5000);
       assert.equal(loads, 1, `page loaded ${loads} times`);
-      await page.goto(BASE); // the refusal is said in the Chats list
+      await page.goto(`${BASE}/?new=1`); // the refusal is said in the Chats list
       await side().getByText(/refused Homebot’s key/).waitFor();
       assert.match(await side().innerText(), /refused Homebot’s key/);
     } finally {

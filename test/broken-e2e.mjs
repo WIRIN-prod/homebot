@@ -117,7 +117,7 @@ await check('phone: a broken tab keeps the tab bar; Try again recovers, and othe
   await phone.goto(`${BASE}/?tab=board`);
   await broken(phone).first().waitFor();
   if (process.env.SHOTS) await phone.screenshot({ path: `${process.env.SHOTS}/broken-phone.png` });
-  await tab(phone, 'Settings');
+  await tab(phone, 'More');
   await phone.locator('.settings-row').first().waitFor();
   await tab(phone, 'Board');
   await broken(phone).first().waitFor();
@@ -172,13 +172,13 @@ await check('desktop: the title names each section, follows Back, a reload and a
 
 await check('phone: the title names tabs and pushed screens, and follows Back and a reload', async () => {
   await phone.goto(`${BASE}/?tab=board`); await titled(phone, 'Board');
-  await tab(phone, 'Settings'); await titled(phone, 'Settings');
+  await tab(phone, 'More'); await titled(phone, 'More');
   await phone.locator('.settings-row', { hasText: 'Account' }).click(); await titled(phone, 'Account');
   await phone.reload(); await titled(phone, 'Account');
-  await phone.goBack(); await titled(phone, 'Settings');
+  await phone.goBack(); await titled(phone, 'More');
   await tab(phone, 'Apps'); await titled(phone, 'Apps');
-  await tab(phone, 'Overview'); await titled(phone, 'Overview');
-  await phone.waitForTimeout(600); // the swipe to Overview settles, or it cancels the next load
+  await tab(phone, 'Home'); await titled(phone, 'Home');
+  await phone.waitForTimeout(600); // the swipe to Home settles, or it cancels the next load
   await phone.goto(`${BASE}/?project=docs`); await titled(phone, 'Docs');
   await phone.goto(`${BASE}/?tab=board&ticket=${ticket.id}`); await titled(phone, `#${ticket.n} Fix the sign-in`);
 });

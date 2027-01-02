@@ -506,10 +506,10 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
     if (section === 'chats') return 'Chats';
     const set = narrow ? route.set : screenId;
     if (set) return (CONNECTOR_PARTS.find(([id]) => id === set) || SETTINGS.find(([id]) => id === set))?.[1] || 'Settings';
-    if (section === 'settings') return 'Settings';
+    if (section === 'settings') return narrow ? 'More' : 'Settings';
     if (route.project) return projects.find((p) => p.id === route.project)?.label || 'Project';
     if (onBoard(route)) return route.ticket.startsWith('p_') ? 'Pipelines' : names[route.ticket] || BOARD_TITLES[route.view] || 'Board';
-    return { apps: 'Apps', overview: 'Overview' }[route.tab] || '';
+    return { apps: 'Apps', overview: 'Home' }[route.tab] || '';
   };
   // the browser's tab and history: the page's name, after how many agents wait for you
   const named = pageName();

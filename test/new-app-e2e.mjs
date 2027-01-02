@@ -46,7 +46,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
   // the stand-in's small model has no effort levels, so one size picks the model and the other the effort
   const want = size === 'desktop' ? { model: 'fake-small', effort: '' } : { model: '', effort: 'high' };
   await home.getByRole('button', { name: 'Model and effort' }).click();
-  await page.getByRole('menuitemradio', { name: want.effort || 'Fake Small', exact: true }).click();
+  await (size === 'desktop' ? page.getByRole('menuitemradio', { name: 'Fake Small', exact: true }) : page.locator('.model-picker').getByRole('button', { name: 'high', exact: true })).click();
   await page.keyboard.press('Escape');
   await page.screenshot({ path: `${SHOTS}/apps-new-${size}.png` });
   await home.getByRole('button', { name: 'A shopping list my family can open on their phones' }).click();
@@ -87,7 +87,7 @@ for (const [size, options] of [['desktop', { viewport: { width: 1400, height: 86
   await dialog.getByRole('combobox', { name: 'Permissions' }).click();
   await page.getByRole('option', { name: 'Allow edits' }).click();
   await dialog.getByRole('button', { name: 'Model and effort' }).click();
-  await page.getByRole('menuitemradio', { name: 'high', exact: true }).click();
+  await (size === 'desktop' ? page.getByRole('menuitemradio', { name: 'high', exact: true }) : page.locator('.model-picker').getByRole('button', { name: 'high', exact: true })).click();
   await page.keyboard.press('Escape');
   await dialog.waitFor();
   assert.ok(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth), 'the dialog does not scroll sideways');

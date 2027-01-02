@@ -137,7 +137,7 @@ await check('below 1000px there are no tab strips', async () => {
 });
 
 await check('a waiting chat is a compact row: Allow and Deny at most 24px tall', async () => {
-  await go('');
+  await go('?new=1');
   await post(`/agents/api/sessions/${session.id}/send`, { text: 'please run it' });
   const row = page.locator('[data-sidebar=sidebar] .waiting-card', { hasText: 'bench chat' });
   await row.waitFor({ timeout: 8000 });
@@ -149,7 +149,7 @@ await check('a waiting chat is a compact row: Allow and Deny at most 24px tall',
 });
 await check('a request too tall for its row has no Allow there, at 1440 and at 390 wide', async () => {
   await post(`/agents/api/sessions/${session.id}/send`, { text: 'tall run' });
-  const at = (width) => page.locator(width === 390 ? '.phone-pager section[aria-label=Overview] .waiting-card' : '.home .waiting-card', { hasText: 'bench chat' });
+  const at = (width) => page.locator(width === 390 ? '.phone-pager section[aria-label=Home] .waiting-card' : '.home .waiting-card', { hasText: 'bench chat' });
   try {
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
@@ -171,7 +171,7 @@ await check('a long request in a waiting row shows whole, at 1440 and at 390 wid
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
       await go(width === 390 ? '?tab=overview' : ''); // a phone has no Home: its Overview tab lists what waits
-      const row = page.locator(width === 390 ? '.phone-pager section[aria-label=Overview] .waiting-card' : '.home .waiting-card', { hasText: 'bench chat' });
+      const row = page.locator(width === 390 ? '.phone-pager section[aria-label=Home] .waiting-card' : '.home .waiting-card', { hasText: 'bench chat' });
       await row.waitFor({ timeout: 8000 });
       const shown = await row.locator('.ask-detail').evaluate((el) => ({ text: el.textContent, clipped: el.scrollWidth > el.clientWidth }));
       assert.ok(shown.text.includes(RISKY), `${width}: the whole request is there`);

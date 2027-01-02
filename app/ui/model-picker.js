@@ -21,7 +21,7 @@ export default function ModelPicker({ models, model, effort, label, onPick, onEf
         <CommandList className="max-h-[50dvh]">
           <CommandEmpty>No model matches.</CommandEmpty>
           {modelGroups(models).map(([group, list]) => <CommandGroup key={group} heading={group || undefined}>
-            {list.map((m) => <CommandItem key={m.value} value={m.value || 'default'} keywords={[m.label, group]} data-checked={m.value === (model || '')} onSelect={() => { onPick(m.value); setOpen(false); }}>
+            {list.map((m) => <CommandItem key={m.value} value={m.value || 'default'} keywords={[m.label, group]} data-checked={m.value === (model || '')} onSelect={() => { onPick(m.value); if (!m.efforts?.length) setOpen(false); }}>
               <span className="truncate">{m.label}</span>
             </CommandItem>)}
           </CommandGroup>)}

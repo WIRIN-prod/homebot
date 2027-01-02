@@ -88,7 +88,7 @@ try {
     await page.getByRole('button', { name: 'Make this folder a project' }).waitFor({ state: 'detached' });
   });
   await check('make a project by browsing to a folder', async () => {
-    await page.goto(BASE); // New project is in the Chats list
+    await page.goto(`${BASE}/?new=1`); // New project is in the Chats list
     await side(page).getByRole('button', { name: 'New project' }).first().click();
     const browser_ = dialog(page).getByRole('group', { name: 'Folders' });
     await browser_.getByRole('button', { name: 'a b', exact: true }).click();
@@ -98,7 +98,7 @@ try {
     await page.waitForURL(/path=a\+b/);
   });
   await check('a project opens as its files; open Claude there and approve with a button', async () => {
-    await page.goto(BASE);
+    await page.goto(`${BASE}/?new=1`);
     await project(page, 'a b').or(side(page).locator('.more-projects')).first().waitFor({ timeout: 8000 });
     await unfold(page);
     await project(page, 'Notes').locator('.project-name').click();
@@ -565,7 +565,7 @@ try {
     await send(page, 'run it from the list');
     const card = side(page).locator('.waiting-card', { hasText: 'wants to run a command' });
     await card.getByText('npm test').waitFor({ timeout: 8000 });
-    await page.goto(BASE); // away from that chat
+    await page.goto(`${BASE}/?new=1`); // away from that chat
     await card.getByRole('button', { name: 'Allow', exact: true }).click();
     await card.waitFor({ state: 'detached', timeout: 8000 });
     await side(page).locator('.chat-row', { hasText: 'a chat for the list' }).locator('.session-open').click();

@@ -128,7 +128,7 @@ try {
           assert.deepEqual(await move(page, tab('Board'), page.locator('.tasks-pane')), [], 'a tab');
           check1(await move(page, () => page.locator('.tasks-pane').getByRole('button', { name: 'Workflows' }).click(), page.getByRole('button', { name: 'Back to the board' })), FADE, 'workflows');
           check1(await move(page, () => page.getByRole('button', { name: 'Back to the board' }).click(), page.locator('.tasks-pane h2')), FADE, 'back to the board');
-          await move(page, tab('Settings'), page.getByRole('button', { name: 'Connectors' }));
+          await move(page, tab('More'), page.getByRole('button', { name: 'Connectors' }));
           // pushed screens keep their slide
           check1(await move(page, () => page.getByRole('button', { name: 'Connectors' }).click(), page.locator('.settings-screen')), SLIDE, 'a pushed screen');
           check1(await move(page, () => page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Skills' }).click(), page.locator('.settings-screen')), FADE, 'another part');
@@ -174,6 +174,7 @@ try {
         await real.waitFor();
         await page.waitForTimeout(1500); // its data too
         const after = await real.boundingBox();
+        console.log(size, name, before.y, before.height, after.y, after.height);
         assert.deepEqual([after.y, after.height], [before.y, before.height]);
         await page.context().close();
       });

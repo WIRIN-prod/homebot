@@ -132,7 +132,7 @@ await check(phone, 'phone: the Board comes back after a ticket and a reload, wit
   const back = async () => { await isAt(whole(phone), was); assert.equal(await filter(phone).inputValue(), 'Kept'); };
   await openCard(phone); await phone.goBack(); await back();
   const tabs = phone.getByRole('navigation', { name: 'Tabs' });
-  await tabs.getByRole('button', { name: 'Overview' }).click(); await phone.waitForTimeout(600);
+  await tabs.getByRole('button', { name: 'Home' }).click(); await phone.waitForTimeout(600);
   await tabs.getByRole('button', { name: 'Board' }).click(); await phone.waitForTimeout(600); await back();
   await phone.reload(); await back();
 });
@@ -140,7 +140,7 @@ await check(phone, 'phone: the Board comes back after a ticket and a reload, wit
 await check(phone, 'phone: a folder comes back where it was', () => folderBack(phone));
 
 await check(phone, 'phone: the list of projects comes back where it was', async () => {
-  const projects = phone.getByRole('region', { name: 'Projects' }).locator('.overflow-y-auto');
+  const projects = phone.getByRole('region', { name: 'Chats' }).locator('.overflow-y-auto');
   await phone.goto(BASE);
   await projects.getByText('Project 29').waitFor(); // favourites, so all of them are listed unfolded
   const was = await scroll(projects, 200);

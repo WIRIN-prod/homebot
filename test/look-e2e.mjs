@@ -58,8 +58,11 @@ try {
     for (const mode of ['dark', 'light']) {
       await page.evaluate((m) => { localStorage.setItem('homebot-theme', m); localStorage.removeItem('homebot-look'); }, mode);
       await term();
+      await settled(page, 'obsidian'); // what a browser with no stored look gets
+      await page.evaluate(() => localStorage.setItem('homebot-look', 'classic'));
+      await term();
       const today = await settled(page, '');
-      await check(`${size} ${mode}: with no stored look it is today's VS Code look`, async () => {
+      await check(`${size} ${mode}: the VS Code look keeps its colours`, async () => {
         assert.equal(today.page, mode === 'dark' ? 'rgb(31, 31, 31)' : 'rgb(255, 255, 255)');
         assert.equal(today.terminal, 'rgb(30, 30, 30)', 'dark in light too');
         assert.equal(today.bar, mode === 'dark' ? '#1f1f1f' : '#ffffff', 'the bar follows the choice, not the device');

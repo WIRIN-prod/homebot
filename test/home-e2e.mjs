@@ -199,7 +199,7 @@ try {
       }, text);
       assert.equal(await post(page, `/agents/api/sessions/${id}/close`, {}), 200);
     }
-    await page.goto(BASE);
+    await page.goto(`${BASE}/?new=1`);
     const side = page.locator('[data-sidebar="sidebar"]');
     await unfold(side);
     await side.getByText(/^Show \d+ test and cron chats$/).waitFor();
@@ -281,7 +281,7 @@ try {
     const call = (path, body) => page.evaluate(([p, b]) => fetch(`/agents/api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()), [path, body]);
     const { session } = await call('sessions', { provider: 'claude', cwd: REPO, project: 'repo' });
     await call(`sessions/${session.id}/send`, { text: 'pin me please' });
-    await page.goto(BASE);
+    await page.goto(`${BASE}/?new=1`);
     const side = page.locator('[data-sidebar="sidebar"]');
     const row = side.locator('.chat-row', { hasText: 'pin me please' });
     const menu = async (name) => { await row.getByRole('button', { name: /^Actions for/ }).click(); await page.getByRole('menuitem', { name }).click(); };
@@ -320,7 +320,7 @@ try {
     await page.waitForURL(/s=s_/);
     const cwds = await page.evaluate(() => fetch('/agents/api/workspace').then((r) => r.json()).then((w) => w.sessions.map((s) => s.cwd)));
     assert.ok(cwds.some((c) => c.includes('-worktrees/in-a-worktree-')), cwds.join());
-    await page.goto(BASE);
+    await page.goto(`${BASE}/?new=1`);
     await page.getByRole('button', { name: 'Token history' }).click();
     await page.getByRole('dialog').getByText(/Nothing was used|Claude \d/).first().waitFor({ timeout: 40000 });
     await page.keyboard.press('Escape');
@@ -341,7 +341,7 @@ try {
     fs.mkdirSync(`${REPO}/dist`, { recursive: true });
     fs.writeFileSync(`${REPO}/dist/old.apk`, 'old'); fs.utimesSync(`${REPO}/dist/old.apk`, 1, 1);
     fs.writeFileSync(`${REPO}/dist/app.apk`, 'the build');
-    await page.goto(BASE);
+    await page.goto(`${BASE}/?new=1`);
     const side = page.locator('[data-sidebar="sidebar"]');
     await side.getByRole('button', { name: 'Options for Repo' }).click();
     await page.getByRole('menuitem', { name: 'Edit project…' }).click();
@@ -414,7 +414,7 @@ try {
         return got;
       };
       const bold = (scope) => c.locator(`${scope} .ticket-row`, { hasText: '#3 Banner' }).locator('.unread').count();
-      const overview = '.phone-pager section[aria-label=Overview]';
+      const overview = '.phone-pager section[aria-label=Home]';
       await c.goto(BASE);
       const desktop = await rows('.home');
       assert.equal(await bold('.home'), 1);
@@ -447,9 +447,9 @@ try {
   await check('phone: the Overview tab stands in for Home, a new chat has its git details, nothing spills sideways', async () => {
     const phone = await open({ width: 390, height: 780 }, { hasTouch: true, isMobile: true });
     const wide = () => phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
-    await phone.getByRole('navigation', { name: 'Tabs' }).getByRole('button', { name: 'Overview', exact: true }).tap();
+    await phone.getByRole('navigation', { name: 'Tabs' }).getByRole('button', { name: 'Home', exact: true }).tap();
     await phone.waitForURL(/tab=overview/);
-    await phone.locator('.phone-pager section[aria-label=Overview] .usage-window').first().waitFor();
+    await phone.locator('.phone-pager section[aria-label=Home] .usage-window').first().waitFor();
     assert.ok(await wide());
     await phone.screenshot({ path: `${SHOTS}/home-phone.png` });
     await phone.goto(`${BASE}/?new=1`);
@@ -457,7 +457,7 @@ try {
     assert.ok(await wide());
     await phone.screenshot({ path: `${SHOTS}/new-chat-phone.png` });
     await phone.goBack();
-    await phone.locator('.phone-pager section[aria-label=Overview]').waitFor();
+    await phone.locator('.phone-pager section[aria-label=Home]').waitFor();
   });
   assert.deepEqual(errors, [], 'page errors');
   console.log('all home checks passed');

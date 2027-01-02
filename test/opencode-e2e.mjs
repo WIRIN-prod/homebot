@@ -188,6 +188,8 @@ async function newChat(p, model, text) {
     return option.waitFor({ timeout: 2000 }).then(() => true, () => false);
   }, `the model ${model}`);
   await option.click();
+  await p.keyboard.press('Escape'); // a model with effort levels keeps the sheet open
+  await p.locator('.model-picker').waitFor({ state: 'detached' });
   await say(p, text);
   await p.locator('.chat-pane').waitFor();
 }

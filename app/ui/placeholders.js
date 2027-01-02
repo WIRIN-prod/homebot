@@ -18,15 +18,15 @@ const RowList = () => <div className="flex flex-col gap-2">{Array.from({ length:
 export const Rows = () => <Loading><RowList/></Loading>;
 
 export const BoardPage = () => <Loading>
-  <Header className="gap-2 px-3 py-1.5"><Skeleton className="h-6 w-16"/><span className="flex-1"/>
+  <Header className="min-h-13 gap-2 px-4 py-1.5 max-md:gap-1 max-md:px-2.5 max-md:py-1"><Skeleton className="h-6 w-16"/><span className="flex-1"/>
     {/* a desktop has these three in the list beside the board */}
-    <Named icon={Workflow} className="md:hidden">Workflows</Named><Named icon={Rocket} className="md:hidden">Pipelines</Named><Skeleton className="h-7 w-9 md:hidden"/><Named icon={Plus}>New ticket</Named>
+    <div className="order-1 flex basis-full gap-2 md:hidden"><Named icon={Workflow} className="h-11">Workflows</Named><Named icon={Rocket} className="h-11">Pipelines</Named><Skeleton className="h-11 w-11"/></div><Named icon={Plus} className="max-md:h-11">New ticket</Named>
     <Skeleton className="h-8 w-36 max-md:order-last max-md:h-11 max-md:basis-full"/></Header>
   <div className="min-h-0 flex-1 overflow-hidden p-3"><Columns/></div>
 </Loading>;
 
 export const AppsPage = () => <Loading>
-  <Header><span className="flex-1"/><Action/><Action/></Header>
+  <Header className="min-h-13 gap-2 px-4 py-2"><span className="flex-1"/><Action/><Action/></Header>
   <div className="@container min-h-0 flex-1 overflow-hidden p-3.5"><AppCards/></div>
 </Loading>;
 
@@ -42,7 +42,7 @@ export const ListPage = () => <Loading>
 </Loading>;
 
 export const AppPage = ({ nav }) => <Loading>
-  <Header>{nav}<div className="min-w-40 flex-1"><Skeleton className="h-6 w-40"/><Skeleton className="h-4 w-56"/></div><Action/><Action/></Header>
+  <Header className="min-h-13 gap-2 px-4 py-2">{nav}<div className="min-w-40 flex-1"><Skeleton className="h-6 w-40"/><Skeleton className="h-4 w-56"/></div><Action/><Action/></Header>
   <div className="min-h-0 flex-1 overflow-hidden p-3.5"><Charts/></div>
 </Loading>;
 
@@ -52,10 +52,10 @@ export const MemoryPage = () => <Loading>
 </Loading>;
 
 export const ChatPage = ({ phone }) => <Loading className="chat-pane">
-  {!phone && <Header className="min-h-12 gap-2 py-1.5 pr-2 pl-3"><Title/></Header>}
+  {!phone && <Header className="min-h-13 gap-2 py-1.5 pr-2 pl-3"><Title/></Header>}
   <div className="flex flex-col items-end gap-3 p-4"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24 w-full"/></div>
 </Loading>;
 
 export const TerminalPage = () => <Loading className="bg-(--term-pane)">
-  <header className="flex h-12 shrink-0 items-center gap-2 border-b bg-background px-2 md:h-10"><Title/></header>
+  <header className="flex h-13 shrink-0 items-center gap-2 border-b bg-card px-4"><Title/></header>
 </Loading>;

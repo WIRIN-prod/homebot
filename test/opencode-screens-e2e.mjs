@@ -75,7 +75,7 @@ try {
     await desk.keyboard.press('Escape');
     const id = new URL(desk.url()).searchParams.get('s');
     await post(desk, `/agents/api/sessions/${id}/close`, {});
-    await desk.goto(BASE);
+    await desk.goto(`${BASE}/?new=1`);
     await unfold(desk.locator('[data-sidebar="sidebar"]'));
     await desk.locator('.past-row', { hasText: 'hello from the computer' }).locator('[aria-label="OpenCode"]').waitFor();
   });

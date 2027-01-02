@@ -60,12 +60,12 @@ await check('the Board rail button opens the board; what is inside a ticket is c
 await check('Ctrl+K finds a ticket by number or title and opens it, by keyboard alone', async () => {
   await page.goto(BASE);
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox').fill('reset email');
+  await page.getByRole('dialog').getByRole('combobox').fill('reset email');
   await page.getByRole('option', { name: /Send a reset email/ }).waitFor();
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'Send a reset email' }).waitFor();
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox').fill('New ticket');
+  await page.getByRole('dialog').getByRole('combobox').fill('New ticket');
   await page.keyboard.press('Enter');
   await page.getByLabel('Title').waitFor();
   await page.getByRole('button', { name: 'Cancel' }).click();

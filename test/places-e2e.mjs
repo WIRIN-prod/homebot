@@ -106,7 +106,7 @@ const phone = await open(SIZES.phone);
 const tab = (page, name) => page.getByRole('navigation', { name: 'Tabs' }).getByRole('button', { name, exact: true });
 await check('phone: every tab and a settings row, then Back, Forward, reload and a pasted link agree', async () => {
   await phone.goto(BASE);
-  for (const name of ['Overview', 'Projects', 'Board', 'Apps', 'Settings']) {
+  for (const name of ['Home', 'Chats', 'Board', 'Apps', 'More']) {
     await tab(phone, name).tap();
     const at = await where(phone);
     assert.equal(at.marked, name);
@@ -136,7 +136,7 @@ const graph = (page) => page.getByRole('group', { name: 'Pipeline run' }).first(
 const leave = (page) => page.getByRole('alertdialog', { name: 'Leave without saving?' });
 const palette = async (page, text, option) => {
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox').fill(text);
+  await page.getByRole('dialog').getByRole('combobox').fill(text);
   await page.getByRole('option', { name: option }).first().waitFor();
   await page.keyboard.press('Enter');
 };
@@ -288,12 +288,12 @@ await check('by keyboard: the rail and the lists lead everywhere, and focus stay
 });
 
 await check('both looks, light and dark, on both sizes', async () => {
-  for (const [size, options] of Object.entries(SIZES)) for (const look of ['vscode', 'graphite']) for (const theme of ['light', 'dark']) {
+  for (const [size, options] of Object.entries(SIZES)) for (const look of ['obsidian', 'classic', 'graphite']) for (const theme of ['light', 'dark']) {
     const page = await open({ ...options, reducedMotion: 'reduce' }, { 'homebot-theme': theme, 'homebot-look': look });
     for (const [name, place] of [['board', '?app=_tasks'], ['settings', '?set=appearance'], ['connectors', '?set=connectors'], ['graph', graphPage]]) {
       await page.goto(`${BASE}/${place}`);
       await where(page);
-      const shown = await page.evaluate(() => [document.documentElement.classList.contains('dark'), document.documentElement.dataset.look || 'vscode', document.documentElement.scrollWidth <= innerWidth]);
+      const shown = await page.evaluate(() => [document.documentElement.classList.contains('dark'), document.documentElement.dataset.look || 'classic', document.documentElement.scrollWidth <= innerWidth]);
       assert.deepEqual(shown, [theme === 'dark', look, true], `${name} ${size} ${look} ${theme}`);
       await page.screenshot({ path: `${SHOTS}/places-${name}-${size}-${look}-${theme}.png` });
     }
