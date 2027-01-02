@@ -62,7 +62,7 @@ try {
     await page.screenshot({ path: `${SHOTS}/home.png` });
   });
   await check('a project on Home starts a new chat there, with its git details', async () => {
-    await page.locator('.home-project', { hasText: 'Repo' }).getByTitle(`New chat in ${REPO}`).click();
+    await page.locator('.home-project', { hasText: 'Repo' }).getByRole('button', { name: 'New chat in Repo' }).click();
     await page.locator('.new-chat').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('new'), 'repo');
     const bar = page.locator('.git-bar');
@@ -362,8 +362,8 @@ try {
   });
   await check('a message can be scheduled from Home, and cancelled', async () => {
     await page.locator('.home-scheduled').getByText('Nothing is scheduled').waitFor();
-    await page.locator('.home-project', { hasText: 'Repo' }).getByRole('button', { name: /Run something later/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'Run later' });
+    await page.locator('.home-project', { hasText: 'Repo' }).getByRole('button', { name: 'Options for Repo' }).click(); await page.getByRole('menuitem', { name: 'Schedule a message' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Schedule a message' });
     await dialog.getByRole('button', { name: 'A new chat' }).click();
     await dialog.getByLabel('Message').fill('run the nightly checks');
     await dialog.getByRole('combobox', { name: 'Repeat' }).click();
@@ -382,8 +382,8 @@ try {
       try {
         const phone = viewport.width < 768, list = c.locator(phone ? '.phone-pager .overview-scheduled' : '.home-scheduled');
         await c.goto(phone ? `${BASE}/?tab=overview` : BASE);
-        await list.getByRole('button', { name: 'Run later' }).click();
-        const dialog = c.getByRole('dialog', { name: 'Run later' });
+        await list.getByRole('button', { name: 'Schedule a message' }).click();
+        const dialog = c.getByRole('dialog', { name: 'Schedule a message' });
         await dialog.getByRole('button', { name: 'A new chat' }).click();
         await dialog.getByLabel('Message').fill('triage the new issues');
         await dialog.getByRole('combobox', { name: 'Repeat' }).click();

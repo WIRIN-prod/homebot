@@ -111,7 +111,7 @@
     --term-bright-black: #666666; --term-bright-red: #f14c4c; --term-bright-green: #23d18b; --term-bright-yellow: #f5f543; --term-bright-blue: #3b8eea; --term-bright-magenta: #d670d6; --term-bright-cyan: #29b8db; --term-bright-white: #e5e5e5;
 }
 
-.dark {
+:root.dark {
     color-scheme: dark;
     --background: #1f1f1f; --foreground: #cccccc;
     --card: #242424; --card-foreground: #cccccc;

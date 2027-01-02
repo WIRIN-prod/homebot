@@ -22,7 +22,7 @@ const STATES = {
 };
 const TINT = { claude: 'text-claude', codex: 'text-codex', opencode: 'text-opencode' };
 const PAD = 12, FOOT = BAR + PAD; // under the nodes: their margin and the strip of zoom buttons
-const AUTO = 300; // the most the nodes take on a desktop before you give it a height
+const AUTO = 276; // the most the nodes take on a desktop before you give it a height
 
 function LiveNode({ data: { node, wide, focus } }) {
   const [word, Icon, tone, border] = STATES[node.state];

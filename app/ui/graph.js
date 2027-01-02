@@ -38,7 +38,7 @@ export function GraphButtons({ onZoom, onFit, onFull }) {
 
 export function FullView({ open, onClose, label, children }) {
   return <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-    <DialogContent aria-describedby={undefined} className="top-0 left-0 flex h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-2 rounded-none p-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:max-w-none">
+    <DialogContent aria-describedby={undefined} className="top-0 left-0 flex h-dvh max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-2 rounded-none p-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:max-w-none">
       <DialogTitle className="flex h-8 items-center pr-10 pl-1">{label}</DialogTitle>
       {children}
     </DialogContent>

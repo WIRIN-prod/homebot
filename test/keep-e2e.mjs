@@ -114,11 +114,11 @@ await check(desk, 'desktop: the period in Runs is kept', async () => {
   await desk.goto(`${BASE}/?app=_runs`);
   const month = () => desk.getByRole('button', { name: 'Past month' });
   await month().click();
-  await desk.getByLabel('Search by flow run name').fill('abc');
+  await desk.getByLabel('Search runs').fill('abc');
   await rail(desk, 'Home'); await desk.goBack();
   await month().waitFor();
   assert.equal(await month().getAttribute('aria-pressed'), 'true');
-  assert.equal(await desk.getByLabel('Search by flow run name').inputValue(), 'abc');
+  assert.equal(await desk.getByLabel('Search runs').inputValue(), 'abc');
 });
 
 const phone = await open({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true });

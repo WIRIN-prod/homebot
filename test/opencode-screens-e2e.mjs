@@ -81,8 +81,8 @@ try {
   });
   await check('computer: schedule an OpenCode chat', async () => {
     await desk.goto(BASE);
-    await desk.getByRole('button', { name: 'Run something later in Open project' }).click();
-    const later = desk.getByRole('dialog', { name: 'Run later' });
+    await desk.getByRole('button', { name: 'Options for Open project' }).click(); await desk.getByRole('menuitem', { name: 'Schedule a message' }).click();
+    const later = desk.getByRole('dialog', { name: 'Schedule a message' });
     const newChat = later.getByRole('button', { name: 'A new chat' });
     await newChat.click();
     await later.getByRole('combobox', { name: 'Agent' }).click();

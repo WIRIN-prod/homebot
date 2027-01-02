@@ -55,7 +55,7 @@ const read = (page) => page.evaluate(() => {
   const PAGES = ['.home', '.new-chat', '.chat-pane', '.file-grid', '.apps-home', '.tasks-pane', '.settings-screen', '.term-pane'];
   return {
     list: all('[data-sidebar="sidebar"] h2').map((h) => h.textContent).join(),
-    marked: all('nav[aria-label="Sections"] [aria-current="page"], nav[aria-label="Tabs"] [aria-current="page"]').map((b) => b.getAttribute('aria-label') || b.textContent).join(),
+    marked: all('nav[aria-label="Sections"] [aria-current="page"], nav[aria-label="Tabs"] [aria-current="page"]').map((b) => (b.getAttribute('aria-label') || b.textContent).replace(/, .*/, '')).join(), // without its count
     row: all('[data-sidebar="content"] [aria-current="page"]').map((b) => b.textContent).join(),
     page: PAGES.filter((css) => all(css).length).join(),
     heading: all('[data-slot="sidebar-inset"] h1, .phone h1').map((h) => h.textContent).join(),

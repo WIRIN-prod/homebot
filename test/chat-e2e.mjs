@@ -173,7 +173,7 @@ try {
     const reply = pane(page).locator('.msg-agent', { hasText: 'Done linking' }).last();
     const drawer = page.locator('.file-drawer');
     await reply.locator('.msg-link', { hasText: 'nowhere.md' }).click();
-    await drawer.getByText('Could not find this file.').waitFor({ timeout: 8000 });
+    await drawer.getByText('This file is not here any more.').waitFor({ timeout: 8000 });
     await page.keyboard.press('Escape');
     await drawer.waitFor({ state: 'detached' });
     await reply.locator('.msg-link', { hasText: /\/$/ }).click(); // the folder
@@ -185,8 +185,8 @@ try {
     assert.equal(page.url(), folder.href);
   });
   await check('usage: what is left of the 5 hours and the week, and when each resets', async () => {
-    const line = page.locator('footer[aria-label="Status"]').getByRole('button', { name: 'Claude usage' });
-    await line.getByText('5h 32% · wk 15%').waitFor({ timeout: 8000 });
+    const line = page.locator('footer[aria-label="Status"]').getByRole('button', { name: /^Claude:/ });
+    await line.getByText('15% left this week').waitFor({ timeout: 8000 });
     assert.equal(await pane(page).locator('.usage').count(), 0, 'not in the chat header any more');
     await line.click();
     const usage = page.locator('[role=menu] .usage');

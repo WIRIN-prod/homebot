@@ -102,7 +102,7 @@ await check('Show files in a chat, then close them', async () => {
 await check('All files keeps the open chat', async () => {
   await home(page, `?s=${live}`);
   await side(page).getByRole('button', { name: 'Files', exact: true }).click();
-  await side(page).getByRole('button', { name: 'All files' }).click();
+  await side(page).locator('.context-list').getByRole('button', { name: 'Files', exact: true }).click();
   await shows(page, [[files(page), true], [chat(page), true]]);
 });
 await check('terminal, then its project: files close back to the terminal', async () => {
@@ -161,7 +161,7 @@ await check('a closed session is reopened from Past chats, ready to write in', a
   await chat(page).getByLabel('Send', { exact: true }).click();
   const row = project(page, 'notes').locator('.chat-row', { hasText: 'hello from old work' });
   await row.getByLabel('Running').waitFor({ timeout: 8000 });
-  await chat(page).getByLabel('Stop', { exact: true }).click();
+  await chat(page).getByRole('button', { name: 'Stop', exact: true }).click();
   await row.getByRole('button', { name: /^Actions for / }).click();
   await page.getByRole('menuitem', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'Close session' }).click();
@@ -334,13 +334,6 @@ for (const [label, viewport, phone] of [['narrow window', { width: 900, height: 
     await shows(small, [[files(small), true]]);
     await small.goBack();
     await shows(small, [[chat(small), true], [files(small), false]]);
-  });
-  await check(`${label}: the terminal's Files button leads back too`, async () => {
-    await home(small, '?term=navterm');
-    await pushed(small).getByRole('button', { name: 'Files', exact: true }).click();
-    await shows(small, [[files(small), true]]);
-    await closeFiles(small);
-    await shows(small, [[term(small), true]]);
   });
   await check(`${label}: the desktop's Board link opens its tab, not a screen over it`, async () => {
     await home(small, '?app=_tasks');

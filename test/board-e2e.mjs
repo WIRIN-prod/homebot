@@ -82,9 +82,12 @@ await check('Keep for later adds a ticket to the backlog', async () => {
 
 // the New ticket form's Workflow picker: Add and start shows only when the ticket would run a workflow
 const chooseIn = async (p, id, name) => { await p.locator(id).click(); await p.getByRole('option', { name, exact: true }).click(); };
+// type, size, workflow and labels are folded away
+const moreOptions = async (p) => { const t = p.locator('.ticket-more').getByRole('button').first(); if (await t.getAttribute('aria-expanded') !== 'true') await t.click(); };
 const startShown = (p) => p.getByRole('button', { name: 'Add and start' }).isVisible();
 const pickWorkflow = async (p) => {
   await p.getByRole('button', { name: 'New ticket' }).click();
+  await moreOptions(p);
   await p.getByLabel('Title').fill('Run a task alone');
   assert.match(await p.locator('#tk-workflow').innerText(), /\w \(the type’s\)/);
   await chooseIn(p, '#tk-workflow', 'None: worked inside its parent');
@@ -206,7 +209,7 @@ await check('a request too tall for the ticket view has no Allow there, only Den
   const box = page.locator('.ask-detail');
   await box.waitFor({ timeout: 30_000 });
   const card = box.locator('..');
-  await card.getByRole('button', { name: 'Open chat' }).waitFor();
+  await card.getByRole('button', { name: 'Review in the chat' }).waitFor();
   assert.equal(await card.getByRole('button', { name: 'Allow' }).count(), 0);
   await card.getByRole('button', { name: 'Deny' }).waitFor();
   await post(`/agents/api/tasks/${id}/stop`, {});
@@ -637,6 +640,7 @@ async function talkItThrough(p, phone) {
   await p.waitForFunction(() => document.querySelector('#tk-title')?.value === 'Dark mode for the board');
   await p.locator('.ticket-draft').getByText('filled in the form', { exact: false }).waitFor();
   assert.match(await p.locator('#tk-text').inputValue(), /every column reads well/);
+  await moreOptions(p);
   assert.equal(await p.locator('#tk-labels').inputValue(), 'ui');
   const ws = await post('/agents/api/workspace');
   assert.ok(!ws.sessions.some((s) => s.newTicket) && ws.steps.some((s) => s.newTicket), 'its chat is not in the chat lists');

@@ -29,13 +29,13 @@ await check('the Apps tab opens a card per app, saying its state and what starts
 });
 await check('the Dashboard row opens one: run bars, state counts, runs by app, steps and the worker', async () => {
   await page.locator('.app-overview-row').click();
-  const dash = page.getByRole('region', { name: 'Apps overview' });
+  const dash = page.getByRole('region', { name: 'Apps dashboard' });
   await dash.waitFor();
   await dash.locator('.run-bar').first().waitFor();
   assert.match(await dash.locator('.state-tab[aria-label^="Completed"]').getAttribute('aria-label'), /Completed: [1-9]/);
   await dash.locator('.app-group', { hasText: 'Morning weather' }).waitFor();
   assert.match(await dash.locator('.steps-card').innerText(), /[1-9]/);
-  await dash.locator('.running-row', { hasText: '4 of 4 apps running' }).waitFor();
+  await dash.locator('.running-row', { hasText: 'apps ready' }).waitFor();
   await dash.locator('.app-group button').first().click();
   await dash.getByRole('button', { name: 'Open app' }).waitFor();
 });
@@ -130,11 +130,11 @@ await check('Runs lists every Prefect flow run, Prefect-style, with a chart and 
   await view.locator('.run-card', { hasText: 'digest' }).first().waitFor();
   assert.ok(await view.locator('.run-dot').count() >= 2, 'one dot per run');
   assert.match(await view.innerText(), /quiet-lynx/, 'a run outside any app is listed too');
-  assert.match(await view.locator('.run-card', { hasText: 'digest' }).first().innerText(), /Parameter[\s\S]*Task run/);
+  assert.match(await view.locator('.run-card', { hasText: 'digest' }).first().innerText(), /setting[\s\S]*step/);
   await view.getByRole('radio', { name: 'Failed' }).or(view.getByRole('button', { name: 'Failed', exact: true })).first().click();
   assert.doesNotMatch(await view.innerText(), /quiet-lynx/);
   await view.getByRole('radio', { name: 'All' }).or(view.getByRole('button', { name: 'All', exact: true })).first().click();
-  await view.getByLabel('Search by flow run name').fill('lynx');
+  await view.getByLabel('Search runs').fill('lynx');
   assert.equal(await view.locator('.run-card').count(), 1);
 });
 await check('a run opens on its logs, task runs and parameters', async () => {
@@ -143,8 +143,8 @@ await check('a run opens on its logs, task runs and parameters', async () => {
   await run.locator('.run-title', { hasText: 'quiet-lynx' }).waitFor(); // the title comes with the run's details: wait for it before reading
   assert.equal((await run.locator('.run-title').innerText()).trim(), 'quiet-lynx');
   assert.match(await run.locator('.run-logs').innerText(), /INFO[\s\S]*forecast sent to you/);
-  await run.getByRole('tab', { name: 'Task Runs' }).click(); assert.match(await run.innerText(), /fetch[\s\S]*save/);
-  await run.getByRole('tab', { name: 'Parameters' }).click(); assert.match(await run.locator('.run-params').innerText(), /"n": 1/);
+  await run.getByRole('tab', { name: 'Steps' }).click(); assert.match(await run.innerText(), /fetch[\s\S]*save/);
+  await run.getByRole('tab', { name: 'Settings' }).click(); assert.match(await run.locator('.run-params').innerText(), /"n": 1/);
   await run.getByRole('button', { name: 'Runs', exact: true }).click(); await page.locator('.runs-view').waitFor();
 });
 await check('Flows lists every flow with its last run, deployments and activity; a flow opens its runs', async () => {

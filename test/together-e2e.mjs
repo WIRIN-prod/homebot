@@ -71,7 +71,7 @@ const SIZES = {
       await page.goto(`${BASE}/?set=appearance`);
       await page.getByRole('group', { name: 'Look' }).getByRole('button', { name: 'Graphite' }).click();
     },
-    later: (page) => page.locator('header').getByRole('button', { name: 'Run later' }).click(),
+    later: (page) => page.getByRole('button', { name: 'Schedule a message' }).first().click(),
     commands: (page) => page.getByRole('button', { name: 'Quick commands' }).click(),
   },
 };
@@ -171,7 +171,7 @@ try {
     await check(`${size}: Run later and quick commands open in both looks`, async () => {
       await go(at.list);
       await at.later(page);
-      await page.getByRole('dialog', { name: 'Run later' }).waitFor();
+      await page.getByRole('dialog', { name: 'Schedule a message' }).waitFor();
       await page.getByLabel('Check command (optional)').scrollIntoViewIfNeeded();
       await every(page, `run-later-${size}`);
       await page.keyboard.press('Escape');

@@ -127,7 +127,7 @@ try {
           // tabs keep their swipe
           assert.deepEqual(await move(page, tab('Board'), page.locator('.tasks-pane')), [], 'a tab');
           check1(await move(page, () => page.locator('.tasks-pane').getByRole('button', { name: 'Workflows' }).click(), page.getByRole('button', { name: 'Back to the board' })), FADE, 'workflows');
-          check1(await move(page, () => page.getByRole('button', { name: 'Back to the board' }).click(), page.locator('.tasks-pane h2')), FADE, 'back to the board');
+          check1(await move(page, () => page.getByRole('button', { name: 'Back to the board' }).click(), page.locator('.tasks-pane h1')), FADE, 'back to the board');
           await move(page, tab('More'), page.getByRole('button', { name: 'Connectors' }));
           // pushed screens keep their slide
           check1(await move(page, () => page.getByRole('button', { name: 'Connectors' }).click(), page.locator('.settings-screen')), SLIDE, 'a pushed screen');

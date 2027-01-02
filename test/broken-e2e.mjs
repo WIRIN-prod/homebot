@@ -141,7 +141,7 @@ await check('phone: a broken pushed screen still has Back', async () => {
 await check('desktop: the title names each section, follows Back, a reload and a rename', async () => {
   const at = async (query, name) => { await desk.goto(`${BASE}/${query}`); await titled(desk, name); };
   await at('', '');
-  await at('?path=', 'All files');
+  await at('?path=', 'Files');
   await at('?file=README.md', 'README.md');
   await at('?new=docs', 'New chat');
   await at('?app=_apps', 'Apps');
