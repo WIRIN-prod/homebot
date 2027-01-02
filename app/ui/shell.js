@@ -263,7 +263,7 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   },[hidden,space]);
   useEffect(()=>{
     if(search.trim().length<2){setResults([]);setSearching(false);return}
-    const controller=new AbortController();const timer=setTimeout(async()=>{setSearching(true);try{const r=await fetch(inSpace(`/api/search?q=${encodeURIComponent(search.trim())}`,space),{signal:controller.signal});const data=await r.json();setResults(data.results||[])}catch(e){if(e.name!=='AbortError')setResults([])}finally{setSearching(false)}},220);
+    const controller=new AbortController();setSearching(true);const timer=setTimeout(async()=>{try{const r=await fetch(inSpace(`/api/search?q=${encodeURIComponent(search.trim())}`,space),{signal:controller.signal});const data=await r.json();setResults(data.results||[])}catch(e){if(e.name!=='AbortError')setResults([])}finally{if(!controller.signal.aborted)setSearching(false)}},220);
     return()=>{clearTimeout(timer);controller.abort()}
   },[search,space]);
 

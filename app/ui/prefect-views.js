@@ -12,7 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Problem } from './forms';
 import { useKept } from './keep';
 import { agentApi, ago } from '../../lib/chat';
-import { FLOWS, RUNS, runView, sec } from './apps';
+import { FLOWS, RUNS, runView, sec, when } from './apps';
 
 const flowRuns = (id) => `_runs.${id}`;
 
@@ -120,7 +120,7 @@ export function FlowsView({ onOpen, nav }) {
   const called = (f) => (f.deployments.length === 1 ? f.deployments[0].name : f.name); // its app's name, where it has one
   const shown = (flows || []).filter((f) => !q || `${called(f)} ${f.name}`.toLowerCase().includes(q.toLowerCase()));
   const RunLink = ({ run }) => run ? <button type="button" className="relative z-10 inline-flex max-w-full min-w-0 items-center gap-1 text-link hover:underline max-md:min-h-11" onClick={() => onOpen(runView(run.id))}>
-    {(() => { const [text, , Icon] = look(run.state); return <Icon aria-label={title(run.state)} className={cn('size-3.5 shrink-0', text)}/>; })()}<span className="truncate" title={run.run}>{run.at ? stamp(run.at) : run.run}</span></button> : <span className="text-muted-foreground">None</span>;
+    {(() => { const [text, , Icon] = look(run.state); return <Icon aria-label={title(run.state)} className={cn('size-3.5 shrink-0', text)}/>; })()}<span className="truncate" title={run.run}>{run.at ? when(run.at) : run.run}</span></button> : <span className="text-muted-foreground">None</span>;
   return <section className="flows-view flex h-full min-h-0 flex-col" aria-label="Schedule">
     <Header nav={nav} right={<Button size="icon-sm" variant="ghost" aria-label="Open Prefect" title="Open Prefect" render={<a href="/prefect/v2/flows" target="_blank" rel="noreferrer"/>}><ExternalLink/></Button>}><h2 className="font-semibold">Schedule</h2></Header>
     <div className="min-h-0 flex-1 overflow-auto p-3.5">
