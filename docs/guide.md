@@ -279,9 +279,9 @@ On a computer the rail on the far left has **Home**, **Chats**, **Files**, **App
 
 ## Needs you and Finished
 
-Home on a computer and **Overview** on a phone show the same list:
+Home shows the same list on a computer and a phone:
 
-- **Needs you:** chats, tickets and terminals waiting for you, with their answer buttons. A stopped or failed ticket stays here while its card is in **Needs you** on the board.
+- **Needs you:** chats, tickets and terminals waiting for you, with their answer buttons. A failed ticket stays here while its card is in **Needs you** on the board; one you stopped yourself does not.
 - **Finished:** chats and tickets that finished in the last day, newest first, **bold until you open them**. Which ones you have opened is kept per device. Settled, snoozed and queued chats are left out, and a restart of the agent service forgets which chats finished.
 - **Running:** what is at work now.
 
@@ -305,8 +305,8 @@ Talk to Claude Code, Codex and [OpenCode](#opencode-your-own-key-or-model) as ch
 - **Projects** are folders. Make one from the folder you are browsing, or with **New project** and the folder browser. Opening a project shows its files.
 - **A project in git** shows, on its row on Home (on a phone, at the top of the project's page), its branch, its main branch, how many commits it is ahead of and behind the main branch (and, named apart, its own remote copy), what is not committed, and its open pull requests on GitHub as links (up to 20, drafts marked). The pull requests are read when the project is shown and when you come back to the page. If GitHub cannot be asked (such as `gh` not signed in), it says they could not be read. A folder without git shows nothing extra.
 - **Sessions** (Claude, Codex, OpenCode or terminal) are opened in a project or a folder and stay until you close them. A chat's agent keeps running meanwhile.
-- **Past chats**, the folding section at the bottom of the chat list (on a phone, at the bottom of **Projects**), holds past conversations from all agents. Find one by its title or by what was said, read it, and reopen it as a session. It stays open or folded as you left it on that device, and opens by itself while a past chat is on show. The search palette has **Past chats** too.
-- **On a phone** the tabs at the bottom are **Overview**, **Projects**, **Board**, **Apps** and **Settings** (swipe to move between them); the app opens on **Projects**. **Overview** shows what is left of your plans, then the [Needs you, Finished and Running](#needs-you-and-finished) list, **Idle** and **Scheduled**. Tap a row to open it. A project's page has a box at the bottom that starts a chat in its folder: pick the agent from the list, then its model, effort and permissions, before you send. The same list has **Terminal**, which opens one in the project's folder straight away.
+- **Past chats**, the folding section at the bottom of the chat list (on a phone, at the bottom of **Chats**), holds past conversations from all agents. Find one by its title or by what was said, read it, and reopen it as a session. It stays open or folded as you left it on that device, and opens by itself while a past chat is on show. The search palette has **Past chats** too.
+- **On a phone** the tabs at the bottom are **Home**, **Chats**, **Board**, **Apps** and **More** (swipe to move between them); the app opens on **Chats**, which lists the chats at work or waiting above your projects. **More** has Files, Scheduled, Search and the settings. **Home** shows what is left of your plans, then the [Needs you, Finished and Running](#needs-you-and-finished) list, **Idle** and **Scheduled**. Tap a row to open it. A project's page has a box at the bottom that starts a chat in its folder: pick the agent from the list, then its model, effort and permissions, before you send. The same list has **Terminal**, which opens one in the project's folder straight away.
 - **Composer:** model, effort and permissions (Auto is for Claude, which checks what it runs, and OpenCode, which [does not](#opencode-your-own-key-or-model); Codex has no Auto), `/` commands, `@` files, attachments, and messages queued while a reply runs. A changed setting applies from the next message; a permission mode also reaches the reply under way (Codex is stopped when it is tightened).
 - **Unsent text stays:** what you type in a chat's message box (the side chat and the Board's chats too) is kept for that chat when you go to another page or reload, until you send it or close the chat. It is kept in this browser only.
 - **Chat menu:** context and compact, MCP servers, changes in the folder (git), fork, side chat, and **Restart**, which reloads skills, plugins, MCP servers and settings.
@@ -328,7 +328,7 @@ A small service on the host (`agents/`) runs the agents, each in its owner’s [
 
 ### Scheduled messages
 
-**Run later** (on a project on Home; on a phone, under **Scheduled** on Overview) sends a message at a time you choose, to the project's latest chat or a new one. **Repeat** is **Once**, **Every day**, **Weekdays** or **Every week**. Weekday and weekly messages keep their time of day when the clocks change, and a weekday message never goes out on a weekend: it waits for Monday.
+**Schedule a message** (under **Scheduled**, and in a project’s menu) sends a message at a time you choose, to the project's latest chat or a new one. **Repeat** is **Once**, **Every day**, **Weekdays** or **Every week**. Weekday and weekly messages keep their time of day when the clocks change, and a weekday message never goes out on a weekend: it waits for Monday.
 
 **Check command (optional)** saves usage when there is nothing to do. Just before sending, it runs in the project's folder; only if it succeeds (exit code 0) is the message sent. If it fails, or takes more than 60 seconds, that run is skipped and the list says **Skipped**, when and why. Its output is not shown. It runs unattended with your rights and without Homebot's own keys, so only someone who may use terminals can set one.
 
@@ -361,7 +361,7 @@ A subagent appears as a card with its type, task, tool count, time and current a
 
 ### Settings
 
-On a computer the gear at the bottom of the left rail lists the settings screens beside the page, in the groups **Agents**, **Admin** and **This app** (with **Lock** at the end), and opens the first one. On a phone it is the **Settings** tab. Every screen has an address (`?set=providers`, `?set=appearance` and so on) that works by link, reload and Back.
+On a computer the gear at the bottom of the left rail lists the settings screens beside the page, in the groups **Agents**, **You**, **Admin** and **This server** (with **Lock** at the end), and opens the first one. On a phone it is the **More** tab. Every screen has an address (`?set=providers`, `?set=appearance` and so on) that works by link, reload and Back.
 
 ### Connectors: MCP servers, skills, plugins
 
@@ -497,7 +497,7 @@ Once, on top of [Chats](#chats) (the agent service must run):
 
 ### Making an app
 
-**Apps** in the sidebar (a tab on a phone) shows a card for each app: its state (Running, Sleeping, Starting, Failed or Off), what starts it, when it last ran, and **Open**. A failed app says what is wrong and has **Fix with agent**. **Dashboard** (an overview of all runs), **Runs** and **Flows** sit above the cards.
+**Apps** in the sidebar (a tab on a phone) shows a card for each app: its state (Ready, Sleeping, Starting, Failed or Off), what starts it, when it last ran, and **Open**. A failed app says what is wrong and has **Fix with agent**. **Dashboard** (an overview of all runs), **Runs** and **Schedule** sit above the cards.
 
 **New app** asks "What should it do?" and opens a chat that builds it. Above **Build it** you choose the agent, model, effort and permissions for that chat. It starts with the agent you used last (or the first one that is set up), its default model and effort, and permissions on Ask. An agent that is not set up is listed but cannot be chosen. The chat shows the build in plain words, then a card to approve: what it does, its page, when it runs, and the secrets and access it needs. After your yes you type any secrets on the card that follows, then **Open**.
 
@@ -837,8 +837,8 @@ sign-ins, changes to people, teams and access, commands, terminals, Auto mode, m
 
 ![Usage and costs, Budgets](screenshots/guide/budgets.png)
 
-- **Usage and costs:** a screen in **Settings**, under **Admin** (under **This app** for members and when you are alone). The **Usage and costs** button under **Usage left** on Home (on a phone, **Overview**; where plan limits show there, tap them first) and on each team in **Teams** opens it too. It shows tokens and cost over a chosen period by person, team, project, ticket, agent or model, with a CSV file. A member sees their own use and their team projects' totals, a team administrator their team, an administrator all. Estimated cost (≈) and work of unknown cost are written apart, never added into one sum. A ticket shows its own cost, a chat in its **Session panel**.
-- **Token history:** for the server's administrators, terminals included. Under **Usage left** on Home (on a phone, **Overview**; where plan limits show there, tap them first): tokens per day for each agent, cached reads left out. OpenCode also shows the cost it works out from model prices; a model without a price says **cost not known**.
+- **Usage and costs:** a screen in **Settings**, under **Admin** (under **This server** for members and when you are alone). The **Usage and costs** button under **Usage left** on Home (on a phone where plan limits show, tap them first) and on each team in **Teams** opens it too. It shows tokens and cost over a chosen period by person, team, project, ticket, agent or model, with a CSV file. A member sees their own use and their team projects' totals, a team administrator their team, an administrator all. Estimated cost (≈) and work of unknown cost are written apart, never added into one sum. A ticket shows its own cost, a chat in its **Session panel**.
+- **Token history:** for the server's administrators, terminals included. Under **Usage left** on Home (on a phone where plan limits show, tap them first): tokens per day for each agent, cached reads left out. OpenCode also shows the cost it works out from model prices; a model without a price says **cost not known**.
 - **What it cost:** each agent turn and question is recorded with whose it was (person, team, project, ticket, chat), the agent, model and account, its tokens and its cost. The cost is an **estimate** from the providers' list prices (with a subscription, what it would have cost), or **unknown** for a model with no listed price, never 0. An administrator can correct a price (`/api/prices`); what was already recorded keeps its price. The days before this are brought in for the owner as token totals, marked as brought in.
 - **Budgets:** a limit by the day or month (UTC), in dollars, tokens or both, for the organisation, a team, a person or a project (**Settings** → **Usage and costs** → **Budgets**). The organisation's administrators set any; a team's set them for people and projects in the team. At 80% (can be changed) the person and the administrators get a notice. At the limit no new turn starts: a message is refused, queued and scheduled ones wait, and a board run pauses until you press **Continue**. A reply already running may finish unless the budget says to stop it, so a budget can be passed by what is running. Agents typed into a terminal are not counted.
 
