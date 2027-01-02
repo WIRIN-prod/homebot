@@ -23,14 +23,14 @@ function Actions({ name, className, onRename, onClose, extra }) {
 }
 
 // says: the state in words, for those who cannot see which group or dot it is
-// long: the name takes up to three lines, where another starts the same way; warn: it ended, but not all of it went well
+// long: the name takes as many lines as it needs (five at most), where another starts the same way; warn: it ended, but not all of it went well
 // bold: true while unread, false once opened; rows that have no such thing leave it out
 export default function SessionRow({ name, title, active, state, says, icon: Icon, tone, time, className, bold, pinned, extra, long, warn, onOpen, onRename, onClose, children }) {
   return <SidebarMenuItem className={cn('session-row group/row relative', active && 'session-current', className)}>
     <SidebarMenuButton className="session-open h-auto items-start gap-3 py-2 pr-3 pl-3.5" isActive={active} title={title} onClick={onOpen}>
       <Icon className={cn('mt-0.5 shrink-0', tone)} aria-hidden="true"/>
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2"><span className={cn('min-w-0 flex-1', long ? 'line-clamp-3 whitespace-normal wrap-anywhere' : 'truncate', bold === undefined ? 'font-semibold' : bold ? 'unread font-bold' : 'font-normal')}>{name}{bold && <span className="sr-only">, unread</span>}</span>{pinned && <Pin className="pinned-mark size-3 shrink-0 text-muted-foreground" aria-label="Pinned"/>}<span className="shrink-0 text-xs font-normal text-muted-foreground">{time}</span></span>
+        <span className="flex items-baseline gap-2"><span className={cn('min-w-0 flex-1', long ? 'line-clamp-5 whitespace-normal wrap-anywhere' : 'truncate', bold === undefined ? 'font-semibold' : bold ? 'unread font-bold' : 'font-normal')}>{name}{bold && <span className="sr-only">, unread</span>}</span>{pinned && <Pin className="pinned-mark size-3 shrink-0 text-muted-foreground" aria-label="Pinned"/>}<span className="shrink-0 text-xs font-normal text-muted-foreground">{time}</span></span>
         <span className="flex items-center gap-1.5 pr-6 text-xs text-muted-foreground">
           {state && <StatusDot state={state} className={warn && 'bg-warning'} said/>}
           {says && <span className="sr-only">{says}</span>}
