@@ -4,10 +4,11 @@
 // the step that is running. Everything about the ticket is in it: the questions, the plan, the tickets inside it, and every step's chat.
 // Columns, ticket types, points and workflows are all settings. Phone and desktop are one design: on a phone the columns are one list, under folding headings.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, MessageSquarePlus, MessagesSquare, Plus, Settings2, Rocket, SquareKanban, Trash2, Workflow } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bot, ChevronLeft, ChevronRight, ExternalLink, ListFilter, MessageSquarePlus, MoreHorizontal, MessagesSquare, Plus, Settings2, Rocket, SquareKanban, Trash2, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
@@ -81,14 +82,14 @@ function Settings({ board, workflows, scope, onSaved }) {
       <div className="flex items-center gap-2"><Label htmlFor="board-sessions">Sessions at once</Label><Input id="board-sessions" className="w-20" type="number" min={1} max={20} value={b.sessions} onChange={(e) => setB({ ...b, sessions: Number(e.target.value) || 0 })}/></div>
       <p className="text-xs text-muted-foreground">How many agent sessions the whole board runs at once. Tickets inside one that do not wait for each other are built at the same time, each in its own git worktree; 1 builds them one after another.</p>
       {b.columns.map((c, i) => <div key={c.id} className="column-config grid grid-cols-1 gap-2 rounded border p-2">
-        <Input aria-label="Column name" value={c.name} maxLength={30} onChange={(e) => setCol(i, { name: e.target.value })}/>
-        <div className="flex gap-1 sm:order-last">
+        <Field id={`col-name-${c.id}`} label="Column name"><Input id={`col-name-${c.id}`} value={c.name} maxLength={30} onChange={(e) => setCol(i, { name: e.target.value })}/></Field>
+        <div className="flex gap-1 self-end sm:order-last">
           <Button size="icon-sm" variant="ghost" aria-label="Move earlier" disabled={!i} onClick={() => swap(i, -1)}><ArrowUp/></Button>
           <Button size="icon-sm" variant="ghost" aria-label="Move later" disabled={i === b.columns.length - 1} onClick={() => swap(i, 1)}><ArrowDown/></Button>
           <Button size="icon-sm" variant="ghost" aria-label="Remove column" onClick={() => setB({ ...b, columns: b.columns.filter((_, j) => j !== i) })}><Trash2/></Button>
         </div>
-        <Pick label="Kind of column" value={c.role} onChange={(role) => setCol(i, { role })} items={ROLES}/>
-        <Input aria-label="Limit (0 for none)" type="number" min={0} max={50} value={c.wip} onChange={(e) => setCol(i, { wip: Number(e.target.value) || 0 })} title="Limit (0 for none)"/>
+        <Field id={`col-role-${c.id}`} label="Kind of column"><Pick id={`col-role-${c.id}`} value={c.role} onChange={(role) => setCol(i, { role })} items={ROLES}/></Field>
+        <Field id={`col-wip-${c.id}`} label="Running at once (0 = no limit)"><Input id={`col-wip-${c.id}`} type="number" min={0} max={50} value={c.wip} onChange={(e) => setCol(i, { wip: Number(e.target.value) || 0 })}/></Field>
         {c.role === 'todo' || c.role === 'backlog' ? <Toggle id={`col-start-${c.id}`} label="AI picks up what lands here" checked={c.start} onChange={(start) => setCol(i, { start })}/> : <span/>}
       </div>)}
       <div><Button size="sm" variant="outline" onClick={() => setB({ ...b, columns: [...b.columns, { id: slug('column', b.columns.map((c) => c.id)), name: 'New column', role: 'work', wip: 0, start: false }] })}><Plus/>Add column</Button></div>
@@ -98,10 +99,10 @@ function Settings({ board, workflows, scope, onSaved }) {
       <p className="text-xs text-muted-foreground">A started ticket runs its type’s workflow: one worktree and one pull request. The tickets inside it are built by that same run and stay inside it. A type without a workflow only goes inside others.</p>
       {b.types.map((t, i) => <div key={t.id} className="flex flex-col gap-2 rounded border p-2">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_8rem_1fr_auto]">
-          <Input aria-label="Type name" value={t.name} maxLength={30} onChange={(e) => setType(i, { name: e.target.value })}/>
-          <Pick label="Colour" value={t.color} onChange={(color) => setType(i, { color })} items={COLORS.map((c) => [c, c])}/>
-          <Pick label="Workflow" value={t.workflow || NONE} onChange={(w) => setType(i, { workflow: w === NONE ? '' : w })} items={[[NONE, 'Inside its parent'], ...workflows.map((w) => [w.id, w.name])]}/>
-          <Button size="icon-sm" variant="ghost" aria-label="Remove type" onClick={() => setB({ ...b, types: b.types.filter((_, j) => j !== i).map((x) => ({ ...x, parents: x.parents.filter((p) => p !== t.id) })) })}><Trash2/></Button>
+          <Field id={`type-name-${t.id}`} label="Type name"><Input id={`type-name-${t.id}`} value={t.name} maxLength={30} onChange={(e) => setType(i, { name: e.target.value })}/></Field>
+          <Field id={`type-color-${t.id}`} label="Colour"><Pick id={`type-color-${t.id}`} value={t.color} onChange={(color) => setType(i, { color })} items={COLORS.map((c) => [c, c])}/></Field>
+          <Field id={`type-workflow-${t.id}`} label="Workflow"><Pick id={`type-workflow-${t.id}`} value={t.workflow || NONE} onChange={(w) => setType(i, { workflow: w === NONE ? '' : w })} items={[[NONE, 'Inside its parent'], ...workflows.map((w) => [w.id, w.name])]}/></Field>
+          <Button size="icon-sm" variant="ghost" className="self-end" aria-label="Remove type" onClick={() => setB({ ...b, types: b.types.filter((_, j) => j !== i).map((x) => ({ ...x, parents: x.parents.filter((p) => p !== t.id) })) })}><Trash2/></Button>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className="text-muted-foreground">Goes inside:</span>
@@ -213,7 +214,7 @@ const blankTicket = (projects, initial) => ({ project: projects.filter((p) => p.
 
 // value and onChange: the form is the New ticket screen's draft, shared with the chat beside it
 function TicketForm({ board, workflows, projects, tickets, initial, value, onChange, onDone, onCancel }) {
-  const usable = projects.filter((p) => p.cwd);
+  const usable = projects.filter((p) => p.cwd && (!p.hidden || p.id === initial?.project));
   const [own, setOwn] = useState(() => blankTicket(projects, initial));
   const f = value || own, setF = onChange || setOwn;
   const [error, setError] = useState('');
@@ -230,17 +231,19 @@ function TicketForm({ board, workflows, projects, tickets, initial, value, onCha
     catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return <form className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={submit}>
-    <Field id="tk-project" label="Project"><Pick id="tk-project" value={f.project} onChange={(project) => setF({ ...f, project, parent: '', after: [] })} items={usable.map((p) => [p.id, p.label])}/></Field>
-    <Field id="tk-type" label="Type"><Pick id="tk-type" value={f.type} onChange={(type) => setF({ ...f, type, parent: '', after: [] })} items={board.types.map((t) => [t.id, t.name])}/></Field>
+    <Field id="tk-project" label="Project" className="sm:col-span-2"><Pick id="tk-project" value={f.project} onChange={(project) => setF({ ...f, project, parent: '', after: [] })} items={usable.map((p) => [p.id, p.label])}/></Field>
     <Field id="tk-title" label="Title" className="sm:col-span-2"><Input id="tk-title" value={f.title} maxLength={100} required onChange={(e) => setF({ ...f, title: e.target.value })}/></Field>
     <Field id="tk-text" label="What it is and what done looks like (Markdown)" className="sm:col-span-2"><Textarea id="tk-text" rows={6} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })}/></Field>
+    <Part className="ticket-more sm:col-span-2" label={`More options: ${ty.name}, ${f.priority} priority${f.parent ? ', inside another ticket' : ''}`}><div className="grid min-w-0 grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
+    <Field id="tk-type" label="Type"><Pick id="tk-type" value={f.type} onChange={(type) => setF({ ...f, type, parent: '', after: [] })} items={board.types.map((t) => [t.id, t.name])}/></Field>
     {ty.parents.length > 0 && <Field id="tk-parent" label="Inside"><Pick id="tk-parent" value={f.parent || NONE} onChange={(p) => setF({ ...f, parent: p === NONE ? '' : p, after: [] })} items={[[NONE, 'Nothing'], ...parents.map((t) => [t.id, `${typeOf(board, t).name} #${t.n} ${t.title}`])]}/></Field>}
     {f.parent && <WaitsFor board={board} choices={waitChoices(tickets, f.parent)} value={f.after} onChange={(after) => setF({ ...f, after })}/>}
     {ty.points && <Field id="tk-points" label="Story points"><Pick id="tk-points" value={String(f.points || NONE)} onChange={(p) => setF({ ...f, points: p === NONE ? '' : p })} items={[[NONE, 'Not sized'], ...board.points.map((p) => [String(p), String(p)])]}/></Field>}
     {!f.parent && <Field id="tk-workflow" label="Workflow"><Pick id="tk-workflow" value={f.workflow || NONE} onChange={(w) => setF({ ...f, workflow: fromPick(w) })} items={workflowItems(board, workflows, f.type)}/></Field>}
     <Field id="tk-priority" label="Priority"><Pick id="tk-priority" value={f.priority} onChange={(priority) => setF({ ...f, priority })} items={PRIORITIES}/></Field>
     <Field id="tk-labels" label="Labels, separated by commas"><Input id="tk-labels" value={f.labels} onChange={(e) => setF({ ...f, labels: e.target.value })}/></Field>
-    <p className="text-xs text-muted-foreground sm:col-span-2">{startIn ? 'Started, it is planned first and may ask you questions. After your answers it runs to its pull request without you.' : f.parent ? 'The run of the ticket it is in builds it.' : 'Without a workflow it is worked inside another ticket: put it inside one, or choose a workflow.'}</p>
+    </div></Part>
+    <p className="text-xs text-muted-foreground sm:col-span-2">{startIn ? 'Started, it is planned first and may ask you questions. After your answers it runs to its pull request without you.' : f.parent ? 'The run of the ticket it is in builds it.' : 'Without a workflow it is worked inside another ticket: put it inside one, or choose a workflow, under More options.'}</p>
     <Problem>{error}</Problem>
     <div className="flex flex-wrap gap-2 sm:col-span-2">{startIn && <Button type="submit" value={startIn} disabled={busy || !f.project || !f.title.trim()}>Add and start</Button>}<Button type="submit" variant={startIn ? 'outline' : 'default'} disabled={busy || !f.project || !f.title.trim()}>{f.parent ? 'Add ticket' : 'Keep for later'}</Button>{onCancel && <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>}</div>
   </form>;
@@ -355,14 +358,19 @@ function Description({ text, started }) {
   </div>;
 }
 
-// it stopped: carry on where it was, with a word of advice if you like
-function Resume({ t, note, setNote, onSend }) {
-  const why = (t.workflow?.nodes || []).filter((n) => t.steps?.[n.id]?.state === 'failed' && t.steps[n.id].line).map((n) => `${n.name}: ${t.steps[n.id].line}`);
-  return <div className="flex flex-col gap-2 rounded-xl border border-l-2 border-l-warning p-3">
-    <p className="text-sm">{t.line}</p>
-    {why.map((w) => <p key={w} className="text-sm break-words text-destructive">{w}</p>)}
+// it stopped: carry on where it was, with a word of advice if you like. A failure says what failed, once, with the way to its output
+function Resume({ t, note, setNote, onSend, onSession }) {
+  const failed = t.state === 'failed';
+  const steps = (t.workflow?.nodes || []).map((n) => [n, t.steps?.[n.id]]).filter(([, s]) => s?.state === 'failed' && (failed || (s.line && s.line !== 'Stopped.' && s.line !== t.line)));
+  return <div className={`ticket-resume flex flex-col gap-2 rounded-xl border border-l-2 p-3 ${failed ? 'border-l-destructive' : 'border-l-warning'}`}>
+    {(!failed || !steps.length) && <p className="text-sm">{t.line}</p>}
+    {steps.map(([n, s]) => <div key={n.id} role={failed ? 'alert' : undefined} className="flex flex-col items-start gap-1">
+      <p className="text-sm font-semibold">{failed ? `${n.name} failed` : n.name}</p>
+      {s.line && <p className="text-sm break-words text-destructive">{s.line}</p>}
+      {s.session && <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => onSession(s.session)}>Show the output</Button>}</div>)}
+    {failed && t.error && !steps.some(([, s]) => s.line === t.error) && <p className="text-sm break-words text-destructive">{t.error}</p>}
     <Field id="tk-note" label="Anything it should know? (optional)"><Textarea id="tk-note" rows={2} maxLength={NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)}/></Field>
-    <div><Button size="sm" onClick={() => onSend(note)}>Continue</Button></div>
+    <div><Button size="sm" className="max-md:h-11" onClick={() => onSend(note)}>{failed ? 'Try again' : 'Continue'}</Button></div>
   </div>;
 }
 
@@ -439,13 +447,15 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
   const [changes, setChanges] = useState(); // undefined until first opened
   const [sending, setSending] = useState(); // the same, for Send back
   const [own, setOwn] = useState([]); // line comments on a finished ticket, for Send back
-  const load = useCallback(() => agentApi(`tasks/${id}`).then(setT, (e) => setError(e.message)), [id]);
+  const [gone, setGone] = useState(false);
+  const load = useCallback(() => agentApi(`tasks/${id}`).then((d) => { setT(d); setGone(false); }, (e) => (e.status === 404 ? setGone(true) : setError(e.message))), [id]);
   useEffect(() => { setT(null); setEdit(null); load(); const i = setInterval(load, 5000); return () => clearInterval(i); }, [load]);
   // a session that waits for you: the one asking for permission first, as that can be answered here
   const sessions = t?.steps ? Object.values(t.steps).flatMap(sessionsOf) : [];
   const needy = sessions.find((s) => s.live?.ask?.kind === 'permission') || sessions.find((s) => s.live?.state === 'needs');
   const permit = needy?.live.ask?.kind === 'permission' && needy;
   const [askBox, askShown] = useShowsAll(permit ? permit.live.ask.detail || '' : null);
+  if (gone) return <Empty className="ticket-gone border"><EmptyHeader><EmptyMedia variant="icon"><SquareKanban/></EmptyMedia><EmptyTitle>This ticket was deleted</EmptyTitle><EmptyDescription>Or it is on a board you cannot open.</EmptyDescription></EmptyHeader><EmptyContent><Button onClick={() => onOpen('')}>Back to the board</Button></EmptyContent></Empty>;
   if (!t) return error ? <Problem onRetry={() => { setError(''); load(); }}>{error}</Problem> : <Rows n={4} className="h-10"/>;
   const act = (what, body = {}) => agentApi(`tasks/${t.id}/${what}`, body).then(() => { setError(''); onChanged(what); load(); return true; }, (e) => { setError(e.message); });
   const saveEdit = () => act('edit', { fields: { ...edit, ...('labels' in edit ? { labels: edit.labels.split(',').map((l) => l.trim()).filter(Boolean) } : {}) } }).then((ok) => ok && setEdit(null));
@@ -477,17 +487,18 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
     <div className="flex flex-wrap items-center gap-2">
       <TypeTag board={board} t={t}/>
       {t.author === 'ai' && <Badge variant="outline"><Bot/>Added by the AI</Badge>}
-      {['running', 'failed', 'stopped'].includes(t.state) && <Badge variant={t.state === 'failed' ? 'destructive' : 'secondary'}>{board.columns.find((c) => c.id === t.column)?.name} · {t.state}</Badge>}
+      {['running', 'failed', 'stopped'].includes(t.state) && <Badge className="ticket-state" variant={t.state === 'failed' ? 'destructive' : 'secondary'}>{t.state !== 'running' ? { failed: 'Failed', stopped: 'Stopped' }[t.state]
+        : asking ? 'Waiting for your answers' : gated.length || needy ? 'Waiting for you' : `${board.columns.find((c) => c.id === t.column)?.name} · running`}</Badge>}
       <span className="flex-1"/>
+      {t.pr && !t.merged && t.cwd && !t.removed && <MergeButton main={t.state === 'done'} cwd={t.cwd} pr={t.pr} onMerged={() => { onChanged('merge'); load(); }}/>}
+      {t.pr && <Button size="sm" variant="outline" className="max-md:h-11" nativeButton={false} render={<a href={t.pr} target="_blank" rel="noreferrer noopener"/>}>{t.merged ? 'Pull request (merged)' : 'Pull request'}<ExternalLink data-icon="inline-end"/></Button>}
       {t.branch && t.cwd && <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => setChanges(true)}>Changes</Button>}
       {sendable && <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => setSending(true)}>Send back{own.length ? ` (${own.length} ${own.length === 1 ? 'note' : 'notes'})` : ''}</Button>}
-      {t.pr && <a className="text-xs text-primary underline" href={t.pr} target="_blank" rel="noreferrer noopener">{t.merged ? 'Pull request (merged)' : 'Pull request'}</a>}
-      {t.pr && !t.merged && t.cwd && !t.removed && <MergeButton cwd={t.cwd} pr={t.pr} onMerged={() => { onChanged('merge'); load(); }}/>}
       {!t.steps && firstWork && <div className="w-60 max-w-full"><Pick label="Workflow it runs" value={t.chosen || NONE} onChange={(w) => act('edit', { fields: { workflow: fromPick(w) } })} items={workflowItems(board, workflows, t.type)}/></div>}
       {t.state === 'idle' && runnable && firstWork && <Button size="sm" variant={t.parent ? 'outline' : 'default'} title={t.parent ? 'Its own worktree and pull request, apart from the ticket it is in' : undefined} onClick={() => act('move', { column: firstWork.id })}>{t.parent ? 'Run on its own' : 'Start'}</Button>}
       {t.state === 'running' ? <Button size="sm" variant="outline" onClick={() => act('stop')}>Stop</Button>
         : <div className="w-44"><Pick label="Move to" value={t.column} onChange={(column) => act('move', { column })} items={board.columns.map((c) => [c.id, c.id === t.column ? `In ${c.name}` : `Move to ${c.name}`])}/></div>}
-      {t.state !== 'running' && <Button size="sm" variant="ghost" onClick={() => { if (t.children && !sure) return setSure(true); act('remove').then((ok) => ok && onOpen(parent ? parent.id : '')); }}><Trash2/>{sure ? `Forget it and the ${t.inside.length} inside?` : 'Forget'}</Button>}
+      {t.state !== 'running' && <Button size="sm" variant="ghost" onClick={() => { if (!sure) return setSure(true); act('remove').then((ok) => ok && onOpen(parent ? parent.id : '')); }}><Trash2/>{!sure ? 'Delete' : t.children ? `Delete it and the ${t.inside.length} inside?` : 'Delete this ticket?'}</Button>}
     </div>
     <OwnCost quiet tickets={[t.id, ...(t.inside || []).map((k) => k.id)]} round={t.updated}/>
     {edit ? <div className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2">
@@ -518,16 +529,16 @@ function TicketDetail({ id, board, workflows, projects, tickets, onOpen, onSessi
       {/* a request too tall for this box is allowed only from its chat */}
       {permit.live.ask.detail && <pre ref={askBox} className="ask-detail max-h-40 overflow-auto text-xs whitespace-pre-wrap wrap-anywhere">{permit.live.ask.detail}</pre>}
       <div className="flex gap-2">{!permit.live.ask.long && [['allow', 'Allow'], ['deny', 'Deny']].filter(([d]) => d === 'deny' || !permit.live.ask.detail || askShown).map(([d, label]) => <Button key={d} size="sm" variant={d === 'allow' ? 'default' : 'outline'} onClick={() => onAnswer(permit, permit.live.ask.id, d).then(load)}>{label}</Button>)}
-        <Button size="sm" variant="ghost" onClick={() => onSession(permit.session)}>Open chat</Button></div></div>}
+        <Button size="sm" variant={permit.live.ask.long || (permit.live.ask.detail && !askShown) ? 'default' : 'ghost'} onClick={() => onSession(permit.session)}>{permit.live.ask.long || (permit.live.ask.detail && !askShown) ? 'Review in the chat' : 'Open chat'}</Button></div></div>}
     {needy && !permit && <div className="ticket-needs flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm break-words">Needs you: {needy.live.line}</p><Button size="sm" onClick={() => onSession(needy.session)}>Open chat</Button></div>}
     {fixes.map((n) => { const s = t.steps[n.id]; return <div key={n.id} className="ticket-fix flex flex-wrap items-center gap-2 rounded-xl border p-3"><p className="min-w-0 flex-1 text-sm break-words">{t.workflow.nodes.find((x) => x.id === n.back)?.name} is fixing what {s.rounds?.at(-1)?.sent ? 'you sent back' : `${n.name} found`}, round {roundsNow(s)} of {MAX_ROUNDS}{s.live?.line ? ` · ${s.live.line}` : ''}</p><Button size="sm" className="max-md:h-11" onClick={() => onSession(s.session)}>Open chat</Button></div>; })}
     {gated.map((n) => <div key={n.id} className="ticket-gate flex flex-wrap items-center gap-2 rounded-xl border border-l-2 border-l-warning p-3"><p className="min-w-0 flex-1 text-sm">{n.name} waits for your OK to start.</p><Button size="sm" onClick={() => act('approve', { step: n.id })}>Approve</Button></div>)}
     {changes !== undefined && t.branch && t.cwd && <TicketChanges t={t} open={changes} into={sendable ? 'Send back' : undefined} onClose={() => setChanges(false)} onComment={resumable ? addToNote : sendable ? addOwn : undefined}/>}
     {sending !== undefined && <SendBack t={t} open={sending} own={own} onClose={() => setSending(false)} onSent={() => { setSending(undefined); setOwn([]); onChanged('sendback'); load(); }}/>}
     {resumable && t.removed && <p className="ticket-removed rounded-xl border p-3 text-sm">This ticket cannot continue: its folder was removed. Its branch <code>{t.branch}</code> is kept.</p>}
-    {resumable && !t.removed && <Resume t={t} note={note} setNote={setNote} onSend={(note) => act('continue', { note }).then((ok) => ok && setNote(''))}/>}
+    {resumable && !t.removed && <Resume t={t} note={note} setNote={setNote} onSession={onSession} onSend={(note) => act('continue', { note }).then((ok) => ok && setNote(''))}/>}
     {lost.length > 0 && <p className="ticket-lost rounded-xl border border-l-2 border-l-destructive p-3 text-sm">Could not be built: {lost.map((k, i) => <span key={k.id}>{i > 0 && ', '}<button type="button" className="underline max-md:min-h-11 max-md:px-1" onClick={() => onOpen(k.id)}>#{k.n} {k.title}</button></span>)}</p>}
-    <Problem>{error || t.error}</Problem>
+    <Problem>{error || (resumable && !t.removed ? '' : t.error)}</Problem>
     {(t.steps || t.children > 0) && <section className="ticket-run flex flex-col gap-2">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-1">
         {t.steps && <h4 className="text-xs font-semibold text-muted-foreground">Workflow · {t.workflow.name}</h4>}
@@ -608,6 +619,8 @@ function Columns({ board, tickets, narrow, place, onOpen, onMove, stage }) {
   return <div ref={keptScroll(`board:${place}:side`)} className="flex h-full min-h-0 gap-3 overflow-x-auto pb-1">{board.columns.map(column)}</div>;
 }
 
+const SCREENS = { workflows: 'Workflows', pipelines: 'Pipelines', settings: 'Board settings', new: 'New ticket' };
+
 // ticket, view and bproject are the address's (the open ticket, the screen, the project filtered by), so links, reload and Back work.
 // beside: a desktop's list is beside the board, which has the screens and the projects while the panel is open.
 export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAnswer, ticket, onTicket, view: screen, onView, onBoard, bproject, onProject, onProjects, onName, drawChat, refresh }) {
@@ -621,6 +634,7 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
   const openTicket = (id, how) => (id ? onTicket(id, how) : onBoard());
   const [query, setQuery] = useKept('board-filter', '');
   const [stage, setStage] = useState('');
+  const [filtering, setFiltering] = useState(false); // the phone's filter row, opened from the menu; it also shows while something is filtered
   const [problem, setProblem] = useState('');
   // Each team and person has a board of their own. The one shown: the open ticket's, the picked one, or your own
   // unless your projects are all on others'. A filtered project is on its own board, and the pick lasts over a reload.
@@ -639,6 +653,7 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
   // not before the board is read: the list beside it would empty for a moment and lose its place
   useEffect(() => { if (data) onProjects?.(JSON.parse(listedProjects)); }, [!data, listedProjects]); // eslint-disable-line react-hooks/exhaustive-deps
   const tickets = useMemo(() => (data?.tasks || []).filter((t) => t.scope === scope && (!project || t.project === project) && (!query || `#${t.n} ${t.title} ${(t.labels || []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))), [data, scope, project, query]);
+  const nothing = !!query && !tickets.some((t) => !t.nested); // the filter hides every card
   const move = (id, column) => movable(data?.tasks, id) && agentApi(`tasks/${id}/move`, { column }).then(() => { setProblem(''); load(); }, (e) => setProblem(e.message));
   const place = `${scope}:${project}`;
   const open = data?.tasks.find((t) => t.id === ticket);
@@ -647,19 +662,26 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
   return <section className="tasks-pane flex h-full min-h-0 flex-col" aria-label="Board">
     <header className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
       {nav}
-      {view !== 'board' ? <Button size="sm" variant="ghost" onClick={onBoard} aria-label="Back to the board"><ChevronLeft/>Board</Button> : <><SquareKanban className="size-4 text-muted-foreground"/><h2 className="font-semibold">Board</h2></>}
+      {view !== 'board' ? <><Button size="sm" variant="ghost" onClick={onBoard} aria-label="Back to the board"><ChevronLeft/>Board</Button>{SCREENS[view] && <h2 className="truncate font-semibold">{SCREENS[view]}</h2>}</> : <><SquareKanban className="size-4 text-muted-foreground"/><h2 className="truncate font-semibold">{narrow && Object.keys(data?.boards || {}).length > 1 ? data.boards[scope]?.name : 'Board'}</h2></>}
       <span className="flex-1"/>
-      {view === 'board' && <div className="flex min-w-0 gap-2 max-md:order-last max-md:basis-full max-md:flex-wrap">{/* a phone puts these on their own row, under the actions */}
+      {view === 'board' && (!narrow || filtering || query || project) && <div className="board-filters flex min-w-0 gap-2 max-md:order-last max-md:basis-full max-md:flex-wrap">{/* a phone puts these on their own row, under the actions */}
         {Object.keys(data?.boards || {}).length > 1 && <div className="w-40"><Pick label="Board" value={scope || NONE} onChange={(v) => { onProject(''); setPicked(v === NONE ? '' : v); }} items={Object.entries(data.boards).map(([id, b]) => [id || NONE, b.name])}/></div>}
-        {!listed && <div className="w-40"><Pick label="Project" value={project || NONE} onChange={(p) => onProject(p === NONE ? '' : p)} items={[[NONE, 'All projects'], ...here.filter((p) => p.cwd).map((p) => [p.id, p.label])]}/></div>}
+        {!listed && <div className="w-40"><Pick label="Project" value={project || NONE} onChange={(p) => onProject(p === NONE ? '' : p)} items={[[NONE, 'All projects'], ...here.filter((p) => p.cwd && (!p.hidden || p.id === project)).map((p) => [p.id, p.label])]}/></div>}
         <Input aria-label="Filter tickets" className="h-8 w-36 max-md:h-11 max-md:w-auto max-md:min-w-28 max-md:flex-1" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)}/>
       </div>}
-      {!listed && <div className="flex items-center gap-2 max-md:order-1 max-md:basis-full">{/* a row of their own on a phone, so New ticket stays beside the title */}
+      {!listed && !narrow && <div className="flex items-center gap-2">
         <Button size="sm" variant={view === 'workflows' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'workflows' ? 'board' : 'workflows')}><Workflow/>Workflows</Button>
         <Button size="sm" variant={view === 'pipelines' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'pipelines' ? 'board' : 'pipelines')}><Rocket/>Pipelines</Button>
         <Button size="sm" variant={view === 'settings' ? 'secondary' : 'ghost'} onClick={() => setView(view === 'settings' ? 'board' : 'settings')} aria-label="Board settings"><Settings2/></Button>
       </div>}
-      <Button size="sm" disabled={!!noWork} title={noWork || undefined} onClick={() => setView('new')}><Plus/>New ticket</Button>
+      {view === 'board' && <Button size="sm" disabled={!!noWork} title={noWork || undefined} onClick={() => setView('new')}><Plus/>New ticket</Button>}
+      {narrow && view !== 'ticket' && <DropdownMenu>
+        <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost"/>} aria-label="Board menu"><MoreHorizontal/></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48"><DropdownMenuGroup>
+          {view === 'board' && <DropdownMenuItem onClick={() => setFiltering((on) => !on)}><ListFilter/>{filtering ? 'Hide the filter' : 'Filter'}</DropdownMenuItem>}
+          {[['workflows', Workflow], ['pipelines', Rocket], ['settings', Settings2]].filter(([v]) => v !== view).map(([v, Icon]) => <DropdownMenuItem key={v} onClick={() => setView(v)}><Icon/>{SCREENS[v]}</DropdownMenuItem>)}
+        </DropdownMenuGroup></DropdownMenuContent>
+      </DropdownMenu>}
     </header>
     {narrow && board && view === 'board' && <div className="flex shrink-0 gap-1 overflow-x-auto border-b px-3 py-1" role="group" aria-label="Board columns">
       {[{id:'',name:'All'},...board.columns].map(c => {
@@ -672,7 +694,8 @@ export function TasksPane({ nav, beside, projects = [], loaded, onSession, onAns
       <Problem onRetry={error ? load : undefined}>{error || problem}</Problem>
       {data && !data.ready && <Problem>Workflows run on Prefect, which reaches Homebot through the ask endpoint. Set ASK_BIND and ASK_KEY for the agent service (see the guide). You can still plan on the board.</Problem>}
       {!data && !error && <BoardShape/>}
-      {data && view === 'board' && (data.tasks.some((t) => t.scope === scope) ? <Columns stage={board.columns.some(c => c.id === stage) ? stage : ''} board={board} tickets={tickets} narrow={narrow} place={place} onOpen={openTicket} onMove={move}/>
+      {data && view === 'board' && nothing && <Empty className="tickets-filtered border"><EmptyHeader><EmptyTitle className="wrap-anywhere">No tickets match “{query}”</EmptyTitle>{project && <EmptyDescription>Only {here.find((p) => p.id === project)?.label} is searched.</EmptyDescription>}</EmptyHeader><EmptyContent><Button variant="outline" onClick={() => setQuery('')}>Clear filter</Button></EmptyContent></Empty>}
+      {data && view === 'board' && !nothing && (data.tasks.some((t) => t.scope === scope) ? <Columns stage={board.columns.some(c => c.id === stage) ? stage : ''} board={board} tickets={tickets} narrow={narrow} place={place} onOpen={openTicket} onMove={move}/>
         : <Empty className="tickets-empty border"><EmptyHeader><EmptyMedia variant="icon"><SquareKanban/></EmptyMedia><EmptyTitle>No tickets yet</EmptyTitle><EmptyDescription>Say what you want and start it. The AI plans it, asks what it needs to know, builds and reviews it, and opens a pull request.</EmptyDescription></EmptyHeader><EmptyContent>{noWork && <p className="text-sm text-muted-foreground">{noWork}</p>}<Button disabled={!!noWork} onClick={() => setView('new')}><Plus data-icon="inline-start"/>New ticket</Button></EmptyContent></Empty>)}
       {data && !loaded && (view === 'new' || view === 'pipelines') && <Rows n={3} className="h-20"/>}
       {data && loaded && view === 'new' && <NewTicket key={scope} board={board} workflows={workflows} projects={here} tickets={data.tasks} initial={project ? { project } : {}} narrow={narrow} drawChat={drawChat} refresh={refresh} onDone={(t) => { load(); openTicket(t.id, { replace: true }); }} onCancel={onBoard}/>}

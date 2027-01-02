@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addStep, moveStep, runGraph, setStep, switchGroup, took } from '../lib/pipeline.js';
+import { addStep, failureIn, moveStep, runGraph, setStep, switchGroup, took } from '../lib/pipeline.js';
 
 const ids = (steps) => steps.map((s) => `${s.id}:${s.group}`);
 
@@ -27,4 +27,15 @@ test('a run is drawn as merged, checks, your OK and deploy steps, with the time 
   assert.deepEqual(going.nodes.map((n) => [n.title, n.state, n.detail]).slice(1), [['Your OK', 'done', 'Given'], ['Ship', 'working', '1 min 5 s']]);
   assert.equal(runGraph({ state: 'built', sha: 'a', steps: [steps[0]] }, 0).nodes.length, 2, 'no OK where there is nothing to deploy');
   assert.equal(took(3_720_000), '1 h 2 min');
+});
+
+test('a failed step’s log is shown from its first failure, not from its end', () => {
+  const ok = (n) => Array.from({ length: n }, (_, i) => `ok ${i + 1} - handles the error case`);
+  const log = [...ok(60), 'not ok 61 - expected 12, got 15', ...ok(30), '# failed 0'].join('\n');
+  const { lines, at, cut } = failureIn(log);
+  assert.equal(lines[at], 'not ok 61 - expected 12, got 15');
+  assert.deepEqual([at, lines.length, cut], [2, 12, true]);
+  assert.deepEqual(failureIn(ok(20).join('\n')), { lines: ok(20).slice(-12), at: -1, cut: true });
+  assert.deepEqual(failureIn('\x1b[31mnpm error code 1\x1b[0m'), { lines: ['npm error code 1'], at: 0, cut: false });
+  assert.deepEqual(failureIn('all good\n0 failed'), { lines: ['all good', '0 failed'], at: -1, cut: false });
 });

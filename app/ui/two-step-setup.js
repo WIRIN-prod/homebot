@@ -13,9 +13,11 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 
 export async function authCall(url, body, method = 'POST') {
-  const response = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+  const response = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) })
+    .catch(() => { throw new Error('Can’t reach Homebot. Check your connection.'); });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(said(result, 'Homebot’s agent service did not answer. Check that it is running.'));
+  // typed: the server read what was sent and refused it, so it is not the server or the way to it that failed
+  if (!response.ok) throw Object.assign(new Error(said(result, 'Homebot’s agent service did not answer. Check that it is running.')), { typed: response.status < 500 && response.status !== 429 });
   return result;
 }
 
@@ -43,10 +45,11 @@ export default function TwoStepSetup({ onDone }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const asked = useRef(false); // asking twice would replace the key that is on screen
+  const start = () => { setError(''); authCall('/api/auth/two-step/start').then(setKey, (e) => setError(e.message)); };
   useEffect(() => {
     if (asked.current) return;
     asked.current = true;
-    authCall('/api/auth/two-step/start').then(setKey, (e) => setError(e.message));
+    start();
   }, []);
 
   async function submit(event) {
@@ -58,7 +61,7 @@ export default function TwoStepSetup({ onDone }) {
 
   if (codes) return <RecoveryCodes codes={codes} onDone={onDone}/>;
   const problem = error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>;
-  if (!key) return problem || <div className="flex justify-center"><Spinner/></div>;
+  if (!key) return problem ? <div className="flex flex-col gap-3">{problem}<Button type="button" variant="outline" onClick={start}>Try again</Button></div> : <div className="flex justify-center"><Spinner/></div>;
   return <form onSubmit={submit}>
     <FieldGroup className="gap-3">
       <p className="text-sm">Scan this with an authenticator app, then type the code it shows.</p>

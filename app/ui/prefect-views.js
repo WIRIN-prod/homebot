@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, Check, ChevronRight, CircleDashed, Clock, ExternalLink, ListTree, Loader, Search, SlidersHorizontal, Workflow, X } from 'lucide-react';
 import { cn } from 'cn';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -61,14 +60,14 @@ function Scatter({ runs, seconds, onOpen }) {
 }
 
 function RunCard({ run, onOpen }) {
-  return <li className={cn('run-card relative overflow-hidden rounded-xl border bg-card py-3 pr-4 pl-5 shadow-xs')}>
+  return <li className={cn('run-card relative overflow-hidden rounded-xl border bg-card py-3 pr-4 pl-5 shadow-xs hover:bg-accent/50')}>
     <span aria-hidden="true" className={cn('absolute inset-y-0 left-0 w-1', look(run.state)[1])}/>
-    <p className="flex min-w-0 items-baseline gap-1.5 text-sm"><span className="truncate text-muted-foreground">{run.flowName}</span><span aria-hidden="true" className="text-muted-foreground">/</span>
-      <button type="button" className="run-name truncate font-semibold text-link hover:underline" onClick={() => onOpen(runView(run.id))}>{run.run}</button>
-      {run.deployment && <Badge variant="outline" className="ml-1 shrink-0">{run.deployment}</Badge>}</p>
+    {/* the whole card is the link */}
+    <p className="flex min-w-0 items-baseline gap-2 text-sm"><button type="button" className="run-name truncate font-semibold text-link after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-inset" onClick={() => onOpen(runView(run.id))}>{run.deployment || run.flowName}</button>
+      <span className="truncate text-xs text-muted-foreground">{run.run}</span></p>
     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1"><StateBadge state={run.state} name={run.name}/>
-      <Meta icon={Clock} mono>{stamp(run.at)}</Meta><Meta icon={SlidersHorizontal}>{run.params} {run.params === 1 ? 'Parameter' : 'Parameters'}</Meta>
-      <Meta icon={Loader}>{sec(run.seconds || 0)}</Meta><Meta icon={ListTree}>{run.tasks} {run.tasks === 1 ? 'Task run' : 'Task runs'}</Meta></div>
+      <Meta icon={Clock} mono>{stamp(run.at)}</Meta><Meta icon={SlidersHorizontal}>{run.params} {run.params === 1 ? 'setting' : 'settings'}</Meta>
+      <Meta icon={Loader}>{sec(run.seconds || 0)}</Meta><Meta icon={ListTree}>{run.tasks} {run.tasks === 1 ? 'step' : 'steps'}</Meta></div>
   </li>;
 }
 
@@ -80,11 +79,11 @@ export function RunsView({ flow = '', flows, onOpen, nav }) {
   const [error, setError] = useState('');
   const load = useCallback(() => agentApi(`apps/runs?seconds=${seconds}${flow ? `&flow=${flow}` : ''}`).then((d) => { setData(d); setError(''); }, (e) => setError(e.message)), [seconds, flow]);
   useEffect(() => { setData(null); load(); const t = setInterval(load, 15_000); return () => clearInterval(t); }, [load]);
-  const runs = (data?.runs || []).filter((r) => matches(filter, r) && (!q || `${r.flowName} ${r.run}`.toLowerCase().includes(q.toLowerCase())));
+  const runs = (data?.runs || []).filter((r) => matches(filter, r) && (!q || `${r.deployment} ${r.flowName} ${r.run}`.toLowerCase().includes(q.toLowerCase())));
   const flowName = flow && (data?.runs?.[0]?.flowName || flows?.find((f) => f.id === flow)?.name);
   return <section className="runs-view flex h-full min-h-0 flex-col" aria-label="Runs">
     <Header nav={nav} right={<Button size="icon-sm" variant="ghost" aria-label="Open Prefect" title="Open Prefect" render={<a href="/prefect/v2/runs" target="_blank" rel="noreferrer"/>}><ExternalLink/></Button>}>
-      <h2 className="flex min-w-0 items-center gap-1.5 font-semibold">{flow ? <><button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onOpen(RUNS)}>Runs</button><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground"/><span className="truncate">{flowName || 'Flow'}</span></> : 'Runs'}</h2>
+      <h2 className="flex min-w-0 items-center gap-1.5 font-semibold">{flow ? <><button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onOpen(RUNS)}>Runs</button><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground"/><span className="truncate">{flowName || 'App'}</span></> : 'Runs'}</h2>
     </Header>
     <div className="min-h-0 flex-1 overflow-auto p-3.5">
       <div className="mx-auto flex max-w-5xl flex-col gap-3">
@@ -95,9 +94,9 @@ export function RunsView({ flow = '', flows, onOpen, nav }) {
         <Problem>{error}</Problem>
         {!data && !error ? <Skeleton className="h-52"/> : data && <Scatter runs={runs} seconds={Number(seconds)} onOpen={onOpen}/>}
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          <p className="flex-1 text-sm text-muted-foreground"><span className="font-medium text-foreground tabular-nums">{runs.length}</span> Flow {runs.length === 1 ? 'run' : 'runs'}</p>
+          <p className="flex-1 text-sm text-muted-foreground"><span className="font-medium text-foreground tabular-nums">{runs.length}</span> {runs.length === 1 ? 'run' : 'runs'}</p>
           <label className="relative w-64 max-sm:w-full"><Search aria-hidden="true" className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"/>
-            <Input aria-label="Search by flow run name" placeholder="Search by flow run name" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)}/></label>
+            <Input aria-label="Search runs" placeholder="Search runs" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)}/></label>
         </div>
         {data && !runs.length && <p className="py-6 text-center text-sm text-muted-foreground">No runs match. Try a longer period or another state.</p>}
         <ul className="flex flex-col gap-2">{runs.map((r) => <RunCard key={r.id} run={r} onOpen={onOpen}/>)}</ul>
@@ -119,29 +118,29 @@ export function FlowsView({ onOpen, nav }) {
   const [q, setQ] = useKept('flows-search', '');
   useEffect(() => { const load = () => agentApi('apps/flows').then((d) => { setFlows(d.flows); setError(''); }, (e) => setError(e.message)); load(); const t = setInterval(load, 15_000); return () => clearInterval(t); }, []);
   const shown = (flows || []).filter((f) => !q || f.name.toLowerCase().includes(q.toLowerCase()));
-  const RunLink = ({ run }) => run ? <button type="button" className="inline-flex min-w-0 items-center gap-1 text-link hover:underline" onClick={() => onOpen(runView(run.id))}>
+  const RunLink = ({ run }) => run ? <button type="button" className="relative z-10 inline-flex max-w-full min-w-0 items-center gap-1 text-link hover:underline max-md:min-h-11" onClick={() => onOpen(runView(run.id))}>
     {(() => { const [text, , Icon] = look(run.state); return <Icon aria-label={title(run.state)} className={cn('size-3.5 shrink-0', text)}/>; })()}<span className="truncate">{run.run}</span></button> : <span className="text-muted-foreground">None</span>;
-  return <section className="flows-view flex h-full min-h-0 flex-col" aria-label="Flows">
-    <Header nav={nav} right={<Button size="icon-sm" variant="ghost" aria-label="Open Prefect" title="Open Prefect" render={<a href="/prefect/v2/flows" target="_blank" rel="noreferrer"/>}><ExternalLink/></Button>}><h2 className="font-semibold">Flows</h2></Header>
+  return <section className="flows-view flex h-full min-h-0 flex-col" aria-label="Schedule">
+    <Header nav={nav} right={<Button size="icon-sm" variant="ghost" aria-label="Open Prefect" title="Open Prefect" render={<a href="/prefect/v2/flows" target="_blank" rel="noreferrer"/>}><ExternalLink/></Button>}><h2 className="font-semibold">Schedule</h2></Header>
     <div className="min-h-0 flex-1 overflow-auto p-3.5">
       <div className="mx-auto flex max-w-5xl flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2"><p className="flex-1 text-sm text-muted-foreground"><span className="font-medium text-foreground tabular-nums">{shown.length}</span> {shown.length === 1 ? 'Flow' : 'Flows'}</p>
-          <label className="relative w-64 max-sm:w-full"><Search aria-hidden="true" className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"/><Input aria-label="Flow names" placeholder="Flow names" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)}/></label></div>
+        <div className="flex flex-wrap items-center gap-2"><p className="flex-1 text-sm text-muted-foreground"><span className="font-medium text-foreground tabular-nums">{shown.length}</span> scheduled or run so far</p>
+          <label className="relative w-64 max-sm:w-full"><Search aria-hidden="true" className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"/><Input aria-label="Search the schedule" placeholder="Search by name" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)}/></label></div>
         <Problem>{error}</Problem>
         {!flows && !error && <Skeleton className="h-40"/>}
         {flows && <div className="overflow-x-auto rounded-lg border">
           <table className="flows-table w-full text-sm">
-            <thead className="border-b text-left text-muted-foreground"><tr>{['Flow', 'Last run', 'Next run', 'Deployments', 'Activity'].map((h, i) => <th key={h} scope="col" className={cn('px-3 py-2 font-medium', (i === 2 || i === 3) && 'max-sm:hidden')}>{h}</th>)}</tr></thead>
-            <tbody>{shown.map((f) => <tr key={f.id} className="flow-row border-b last:border-b-0 hover:bg-muted/40">
-              <td className="px-3 py-2"><button type="button" className="font-semibold text-link hover:underline" onClick={() => onOpen(flowRuns(f.id))}>{f.name}</button>
+            <thead className="border-b text-left text-muted-foreground"><tr>{['Name', 'Last run', 'Next run', 'App', 'Recent runs'].map((h, i) => <th key={h} scope="col" className={cn('px-3 py-2 font-medium', (i === 2 || i === 3) && 'max-sm:hidden')}>{h}</th>)}</tr></thead>
+            <tbody>{shown.map((f) => <tr key={f.id} className="flow-row relative border-b last:border-b-0 hover:bg-muted/40">
+              <td className="px-3 py-2"><button type="button" className="text-left font-semibold text-link after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-inset" onClick={() => onOpen(flowRuns(f.id))}>{f.name}</button>
                 <span className="block text-xs text-muted-foreground">Created {new Date(f.created).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</span></td>
               <td className="max-w-40 px-3 py-2"><RunLink run={f.last}/></td>
               <td className="max-w-40 px-3 py-2 max-sm:hidden">{f.next ? <span className="inline-flex items-center gap-1"><Clock aria-hidden="true" className="size-3.5 text-warning"/>{ago(Date.now(), f.next.at) === 'now' ? 'now' : `in ${ago(Date.now(), f.next.at)}`}</span> : <span className="text-muted-foreground">None</span>}</td>
-              <td className="px-3 py-2 max-sm:hidden">{f.deployments.length ? f.deployments.map((d) => d.app ? <button key={d.id} type="button" className="mr-2 inline-flex items-center gap-1 text-link hover:underline" onClick={() => onOpen(d.app)}><Workflow aria-hidden="true" className="size-3.5"/>{d.name}</button>
+              <td className="px-3 py-2 max-sm:hidden">{f.deployments.length ? f.deployments.map((d) => d.app ? <button key={d.id} type="button" className="relative z-10 mr-2 inline-flex items-center gap-1 text-link hover:underline max-md:min-h-11" onClick={() => onOpen(d.app)}><Workflow aria-hidden="true" className="size-3.5"/>{d.name}</button>
                 : <span key={d.id} className="mr-2">{d.name}</span>) : <span className="text-muted-foreground">None</span>}</td>
               <td className="px-3 py-2"><Activity runs={f.activity}/></td></tr>)}</tbody>
           </table></div>}
-        {flows && !flows.length && <p className="py-6 text-center text-sm text-muted-foreground">Prefect has no flows yet. Ask Claude, Codex or OpenCode in a chat to build an app.</p>}
+        {flows && !flows.length && <p className="py-6 text-center text-sm text-muted-foreground">Nothing is scheduled and nothing has run yet. Ask Claude, Codex or OpenCode in a chat to build an app.</p>}
       </div>
     </div>
   </section>;
@@ -158,9 +157,9 @@ export function RunView({ id, onOpen, nav }) {
     setRun(null); load(); const t = setInterval(load, 8000); return () => clearInterval(t);
   }, [id]);
   const logs = (run?.logs || []).filter((l) => l.level >= Number(level));
-  return <section className="run-view flex h-full min-h-0 flex-col" aria-label="Flow run">
+  return <section className="run-view flex h-full min-h-0 flex-col" aria-label="Run">
     <Header nav={nav} right={<Button size="sm" variant="outline" render={<a href={`/prefect/v2/runs/flow-run/${id}`} target="_blank" rel="noreferrer"/>}><ExternalLink data-icon="inline-start"/>Open in Prefect</Button>}>
-      <h2 className="flex min-w-0 items-center gap-1.5 font-semibold"><button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onOpen(RUNS)}>Runs</button><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground"/><span className="run-title truncate">{run?.run || '…'}</span></h2>
+      <h2 className="flex min-w-0 items-center gap-1.5 font-semibold"><button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onOpen(RUNS)}>Runs</button><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground"/><span className="run-title truncate">{run ? `${run.deployment || run.flowName} · ${run.run}` : '…'}</span></h2>
     </Header>
     <div className="min-h-0 flex-1 overflow-auto p-3.5">
       <div className="mx-auto flex max-w-5xl flex-col gap-3">
@@ -168,11 +167,11 @@ export function RunView({ id, onOpen, nav }) {
         {!run && !error && <Skeleton className="h-40"/>}
         {run && <>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5"><StateBadge state={run.state} name={run.name}/><Meta icon={Clock} mono>{stamp(run.at)}</Meta><Meta icon={Loader}>{sec(run.seconds || 0)}</Meta>
-            <span className="inline-flex items-center gap-1 text-sm"><span className="text-muted-foreground">Flow</span><button type="button" className="text-link hover:underline" onClick={() => onOpen(flowRuns(run.flow))}>{run.flowName || 'flow'}</button>
-              {run.deployment && <><span className="pl-2 text-muted-foreground">Deployment</span>{run.app ? <button type="button" className="text-link hover:underline" onClick={() => onOpen(run.app)}>{run.deployment}</button> : run.deployment}</>}</span></div>
+            <span className="inline-flex items-center gap-1 text-sm"><span className="text-muted-foreground">All runs of</span><button type="button" className="text-link hover:underline" onClick={() => onOpen(flowRuns(run.flow))}>{run.flowName || 'it'}</button>
+              {run.deployment && <><span className="pl-2 text-muted-foreground">App</span>{run.app ? <button type="button" className="text-link hover:underline" onClick={() => onOpen(run.app)}>{run.deployment}</button> : run.deployment}</>}</span></div>
           {run.message && (run.state === 'FAILED' || run.state === 'CRASHED') && <p className="run-message rounded-md border border-destructive/40 p-2.5 font-mono text-xs break-words text-destructive">{run.message}</p>}
           <Tabs defaultValue="logs">
-            <TabsList><TabsTrigger value="logs">Logs</TabsTrigger><TabsTrigger value="tasks">Task Runs</TabsTrigger><TabsTrigger value="params">Parameters</TabsTrigger></TabsList>
+            <TabsList><TabsTrigger value="logs">Logs</TabsTrigger><TabsTrigger value="tasks">Steps</TabsTrigger><TabsTrigger value="params">Settings</TabsTrigger></TabsList>
             <TabsContent value="logs" className="flex flex-col gap-2 pt-2">
               <ToggleGroup variant="outline" size="sm" className="self-end" value={[level]} onValueChange={([v]) => v && setLevel(v)} aria-label="Log level">
                 {[['0', 'Level: All'], ['30', 'Warnings'], ['40', 'Errors']].map(([v, l]) => <ToggleGroupItem key={v} value={v}>{l}</ToggleGroupItem>)}</ToggleGroup>
@@ -185,7 +184,7 @@ export function RunView({ id, onOpen, nav }) {
               </ol>
             </TabsContent>
             <TabsContent value="tasks" className="pt-2">
-              {!run.steps.length ? <p className="py-4 text-sm text-muted-foreground">This flow run did not create any task runs.</p>
+              {!run.steps.length ? <p className="py-4 text-sm text-muted-foreground">This run had no steps.</p>
                 : <ul className="flex flex-col gap-2">{run.steps.map((s, i) => <li key={i} className="relative overflow-hidden rounded-lg border bg-card py-2 pr-3 pl-4">
                   <span aria-hidden="true" className={cn('absolute inset-y-0 left-0 w-1', look(s.state)[1])}/>
                   <p className="text-sm font-semibold">{s.name}{s.runs > 1 && <span className="font-normal text-muted-foreground"> · tried {s.runs} times</span>}</p>

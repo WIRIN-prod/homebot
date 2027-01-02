@@ -660,7 +660,7 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   function lineOf(t) {
     if (!t.steps) return '';
     const st = stateOf(t), [id, s] = Object.entries(t.steps).find(([, x]) => asksYou(x) || x.state === 'failed') || Object.entries(t.steps).find(([, x]) => x.state === 'running' || x.state === 'asking') || Object.entries(t.steps).find(([, x]) => x.fix) || Object.entries(t.steps).find(([, x]) => x.line?.startsWith('Waiting, number')) || [];
-    if (st === 'stopped') return t.error || t.why || 'Stopped';
+    if (st === 'stopped') return t.error || t.why || 'Stopped by hand';
     if (st === 'done') return t.merged ? 'Merged' : t.pr ? 'Pull request ready' : '';
     if (t.workflow.nodes.some((n) => underCheck(t, n.id))) return 'Homebot is checking the branch';
     if (underCheck(t, 'setup')) return 'Setting up the new folder';
@@ -1005,12 +1005,13 @@ export function createTasks({ workspace, hub, apps, addWorktree, pullRequest = a
   };
 
     const NO_REACH = 'Whoever started it can no longer work in this project.';
-  // a stopped one needs you while its card is in Needs you; you know you stopped it, so it gets no notice from here
+  // one that had to stop needs you while its card is in Needs you, but gets no notice from here; one stopped by hand only waits
   const standing = () => state.tasks.filter((t) => t.steps).map((t) => {
-    const st = stateOf(t), needs = needsYou(t) || st === 'failed' || (st === 'stopped' && columnOf(t) === firstOf(t, 'needs')?.id);
+    const st = stateOf(t), halted = st === 'stopped' && !!(t.error || t.why);
+    const needs = needsYou(t) || st === 'failed' || (halted && columnOf(t) === firstOf(t, 'needs')?.id);
     return { told: t.stopped || toldAlready(t), id: t.id, name: `#${t.n} ${t.title}`, line: lineOf(t),
       state: needs ? 'needs' : st === 'running' ? 'running' : st === 'done' ? 'finished' : 'idle',
-      ...(st === 'failed' || st === 'stopped' ? { failed: true } : {}), ...(st === 'done' ? { finished: t.finished } : {}) };
+      ...(st === 'failed' || halted ? { failed: true } : {}), ...(st === 'done' ? { finished: t.finished } : {}) };
   });
   const needy = (list) => new Set(list.filter((x) => x.state === 'needs').map((x) => x.id));
   let needing = needy(indexed(standing)); // what already waited when the service started is not news

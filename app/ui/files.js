@@ -10,16 +10,18 @@ import rehypeHighlight from 'rehype-highlight';
 import hljs from 'highlight.js/lib/common'; // every language there is would be most of the download
 import dockerfile from 'highlight.js/lib/languages/dockerfile';
 import powershell from 'highlight.js/lib/languages/powershell';
-import { ArrowDownToLine, Copy, Eye, EyeOff, FileCode2, FileImage, File, FileText, Folder, FolderOpen, Search, X } from 'lucide-react';
+import { ArrowDownToLine, Copy, Eye, EyeOff, FileCode2, FileImage, File, FileText, Folder, FolderOpen, MoreHorizontal, Search, X } from 'lucide-react';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Toggle } from '@/components/ui/toggle';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { OUTSIDE, svgOutside } from '../../lib/diagram';
 import { inSpace } from '../../lib/space';
 import SpaceSwitch from './space-switch';
@@ -197,6 +199,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
   const [filter, setFilter] = useState('');
   const [attempt, setAttempt] = useState(0);
   const body = useRef(null);
+  const phone = useIsMobile();
   const path = filePath ? parentOf(filePath.replace(/\/$/, '')) : folderPath;
 
   const here = `${path}\n${filePath}`;
@@ -209,7 +212,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
       const wanted = filePath.replace(/\/$/, '');
       const meta = entries.find((entry) => entry.path === wanted);
       if (meta?.kind === 'folder') { onNavigate({ path: wanted }); return { entries, file: null }; } // a link that turned out to be a folder
-      if (!meta) throw new Error('Could not find this file.');
+      if (!meta) throw Object.assign(new Error('This file is not here any more. It may have been moved, renamed or deleted.'), { missing: true });
       let file = { ...meta, content: '' };
       if (meta.kind !== 'image' && !BROWSER_VIEWED.includes(ext(filePath)) && ['markdown','code'].includes(meta.kind)) {
         const response = await fetch(fileUrl(filePath, space), { cache: 'no-store' });
@@ -219,11 +222,11 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
       file.space = space; // what the viewers build their addresses with
       return { entries, file };
     })().then(({ entries, file }) => { if (stale) return; setView({ loading: false, entries, file, error: '', at: here }); if (file) onOpened(filePath); },
-      (e) => { if (!stale) setView({ loading: false, entries: [], file: null, error: e.message }); });
+      (e) => { if (!stale) setView({ loading: false, entries: [], file: null, error: e.message, missing: !!e.missing }); });
     return () => { stale = true; };
   }, [path, filePath, hidden, space, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { loading, entries, file, error } = view;
+  const { loading, entries, file, error, missing } = view;
   useFade([[body, view.at]]); // another folder or file fades in; the header stays
   // a folder's list comes back where it was, once it is this folder's list that is showing
   const listed = !filePath && !loading && !error && view.at === here;
@@ -238,7 +241,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
       {nav}
       <Breadcrumb className="min-w-0 flex-1 basis-56">
         <BreadcrumbList className="flex-nowrap overflow-x-auto no-scrollbar">
-          <BreadcrumbItem><BreadcrumbLink render={<button type="button" onClick={()=>onNavigate({path:''})}/>}>Library</BreadcrumbLink></BreadcrumbItem>
+          <BreadcrumbItem><BreadcrumbLink render={<button type="button" onClick={()=>onNavigate({path:''})}/>}>Files</BreadcrumbLink></BreadcrumbItem>
           {crumbs.map((crumb,index)=>{const crumbPath=crumbs.slice(0,index+1).join('/');const last=!file&&index===crumbs.length-1;return <Fragment key={crumbPath}><BreadcrumbSeparator/><BreadcrumbItem className="shrink-0">{last?<BreadcrumbPage>{crumb}</BreadcrumbPage>:<BreadcrumbLink render={<button type="button" onClick={()=>onNavigate({path:crumbPath})}/>}>{crumb}</BreadcrumbLink>}</BreadcrumbItem></Fragment>;})}
           {file&&<><BreadcrumbSeparator/><BreadcrumbItem className="shrink-0"><BreadcrumbPage>{file.name}</BreadcrumbPage></BreadcrumbItem></>}
         </BreadcrumbList>
@@ -246,8 +249,15 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
       {!file && <InputGroup className="order-last w-full @3xl:order-none @3xl:w-56"><InputGroupInput placeholder="Filter this folder" aria-label="Filter this folder" value={filter} onChange={e=>setFilter(e.target.value)}/><InputGroupAddon><Search/></InputGroupAddon></InputGroup>}
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         {switcher && <SpaceSwitch onChange={() => { onNavigate({ path: '' }); }}/>}
-        {actions?.(path)}
-        <Toggle size="sm" pressed={hidden} onPressedChange={onToggleHidden} aria-label="Hidden files" title="Show hidden files">{hidden ? <Eye/> : <EyeOff/>}</Toggle>
+        {phone ? <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="outline" size="sm"/>}><MoreHorizontal data-icon="inline-start"/>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-60"><DropdownMenuGroup>
+            {actions?.(path).map(([label, , Icon, run]) => <DropdownMenuItem key={label} onClick={run}><Icon/>{label}</DropdownMenuItem>)}
+            <DropdownMenuItem onClick={onToggleHidden}>{hidden ? <EyeOff/> : <Eye/>}{hidden ? 'Hide hidden files' : 'Show hidden files'}</DropdownMenuItem>
+          </DropdownMenuGroup></DropdownMenuContent>
+        </DropdownMenu> : <>
+          {actions?.(path).map(([label, text, Icon, run]) => <Button key={label} variant="outline" size="sm" onClick={run} aria-label={label} title={label}><Icon data-icon="inline-start"/><span className="@max-3xl:hidden">{text}</span></Button>)}
+          <Toggle size="sm" pressed={hidden} onPressedChange={onToggleHidden} aria-label="Hidden files" title="Show hidden files">{hidden ? <Eye/> : <EyeOff/>}</Toggle></>}
         {onClose && <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close files" title="Close files"><X/></Button>}
       </div>
     </header>
@@ -255,10 +265,10 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
     <div ref={body} className="flex min-h-0 flex-1 flex-col"><div ref={keptScroll(listed ? `files:${space}:${path}` : '')} className="min-h-0 flex-1 overflow-auto">
       {!file?<section className="@container flex w-full flex-col">
         {!loading && !error && <div className="flex items-center gap-3 border-b bg-card px-4 py-3">
-          <Folder className="size-5 shrink-0 text-primary"/><h2 className="min-w-0 flex-1 truncate font-semibold">{path?.split('/').filter(Boolean).pop() || 'Library'}</h2>
+          <Folder className="size-5 shrink-0 text-primary"/><h2 className="min-w-0 flex-1 truncate font-semibold">{path?.split('/').filter(Boolean).pop() || 'Files'}</h2>
           <span className="text-xs tabular-nums text-muted-foreground">{filteredEntries.length} {filteredEntries.length === 1 ? 'item' : 'items'}</span>
         </div>}
-        {error&&<Alert variant="destructive" className="m-3 w-auto"><AlertDescription>{error}</AlertDescription><AlertAction><Button variant="outline" size="xs" onClick={()=>setAttempt((n)=>n+1)}>Try again</Button></AlertAction></Alert>}
+        {error&&<Alert variant="destructive" className="m-3 w-auto"><AlertDescription>{error}</AlertDescription><AlertAction>{missing ? <Button variant="outline" size="sm" onClick={()=>onNavigate({path})}>Open the folder</Button> : <Button variant="outline" size="sm" onClick={()=>setAttempt((n)=>n+1)}>Try again</Button>}</AlertAction></Alert>}
         {loading?<div className="flex flex-col gap-2 p-3">{Array.from({length:8},(_,i)=><Skeleton className="h-8" key={i}/>)}</div>:filteredEntries.length?<table className="file-grid w-full table-fixed text-sm">
           <thead className="border-b text-left text-xs text-muted-foreground"><tr><th className="py-2 pr-2 pl-4 font-semibold">Name</th><th className="w-24 px-2 py-2 font-semibold @max-lg:hidden">Size</th><th className="w-36 px-2 py-2 font-semibold @max-lg:hidden">Changed</th></tr></thead>
           <tbody>{filteredEntries.map(item=>{
@@ -278,7 +288,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
         <Card>
           <CardHeader>
             <CardTitle className="wrap-anywhere">{file.name}</CardTitle>
-            <CardDescription className="wrap-anywhere">{parentOf(file.path)||'Library'} · {niceBytes(file.size)}</CardDescription>
+            <CardDescription className="wrap-anywhere">{parentOf(file.path)||'Files'} · {niceBytes(file.size)}</CardDescription>
             <CardAction className="flex gap-1">
               {file.kind==='markdown'&&<Tabs value={sourceMode?'source':'read'} onValueChange={(v)=>setSourceMode(v==='source')}><TabsList><TabsTrigger value="read">Read</TabsTrigger><TabsTrigger value="source">Source</TabsTrigger></TabsList></Tabs>}
               {file.content&&<Button variant="outline" size="icon" onClick={()=>copy(file.content,'File content copied')} aria-label="Copy file contents" title="Copy file contents"><Copy/></Button>}

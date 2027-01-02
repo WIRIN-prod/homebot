@@ -5,6 +5,7 @@ import { ArrowLeft, Maximize2, X, Zap } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useIsMobile } from '@/hooks/use-mobile';
 import StatusDot from './status-dot';
 import KeyBar from './key-bar';
 import QuickCommands, { useQuick } from './quick-commands';
@@ -24,7 +25,7 @@ export default function Terminal(props) {
 }
 
 function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
-  const sleeps = useWorkspaceTerminals();
+  const sleeps = useWorkspaceTerminals(), phone = useIsMobile(); // a phone has its own way back, in nav
   const host = useRef(null);
   const engine = useRef(null);
   const view = useRef(null);
@@ -88,7 +89,7 @@ function TerminalPane({ session, autoFocus = true, data, sessions, tabs, onSwitc
   return <section className="term-pane flex size-full min-h-0 min-w-0 flex-col bg-(--term-pane)" aria-label={`Terminal ${session}`}>
     <header className="term-head flex h-12 shrink-0 md:h-10 items-center gap-2 border-b bg-background px-2">
       {nav}
-      {onShowFiles && <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>}
+      {onShowFiles && !phone && <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>}
       {tabs && <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1">
         <TabsList className="term-tabs max-w-full justify-start overflow-x-auto no-scrollbar" aria-label="Open sessions">
           {tabs.map((name) => {

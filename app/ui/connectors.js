@@ -37,7 +37,7 @@ function useSettings(path) {
     catch (e) { setError(e.message); return false; }
     finally { setBusy(''); }
   };
-  return { data, error, busy, act };
+  return { data, error, busy, act, load };
 }
 
 // a form under a row or above the list: what is typed in it is lost by leaving
@@ -171,7 +171,7 @@ function EditServer({ server, busy, onSave, onCancel }) {
 }
 
 function Servers({ onAsk }) {
-  const { data, error, busy, act } = useSettings('config/mcp');
+  const { data, error, busy, act, load } = useSettings('config/mcp');
   const space = useSpace();
   const seen = JSON.parse(useSyncExternalStore(subscribe, kept, () => '{}'))[space];
   const checking = useSyncExternalStore(subscribe, () => running.has(space), () => false);
@@ -202,10 +202,10 @@ function Servers({ onAsk }) {
   const elsewhere = others.filter(([name]) => matches({ agent: 'claude', name }, q, agent));
   return <div ref={root} className="flex flex-col gap-2">
     <div className="flex flex-wrap gap-2">
-      {open !== 'add' && <Button size="sm" data-open="add" onClick={() => show('add')}><Plus data-icon="inline-start"/>Add server</Button>}
+      {open !== 'add' && (data || !error) && <Button size="sm" data-open="add" onClick={() => show('add')}><Plus data-icon="inline-start"/>Add server</Button>}
       <Button busy={checking} size="sm" variant="outline" onClick={() => check(space, data.servers, true)} disabled={!data || checking}><RefreshCw data-icon="inline-start"/>Check connections</Button>
     </div>
-    <Problem>{error || data?.error || seen?.error}</Problem>
+    <Problem onRetry={error || data?.error ? load : undefined}>{error || data?.error || seen?.error}</Problem>
     {open === 'add' && <Typed><AddServer folders={data?.folders || []} busy={busy} onCancel={close} onAdd={async (body) => { if (await act('add', 'config/mcp', body)) close(); }}/></Typed>}
     {!data && !error && <Rows/>}
     {data && <Finder what="MCP servers" q={q} onQ={setQ} agent={agent} onAgent={setAgent} shown={shown.length + elsewhere.length} total={rows.length + others.length}/>}
@@ -243,14 +243,14 @@ function Servers({ onAsk }) {
 
 function Skills() {
   const why = useWhy('providers'); // it restarts every running chat
-  const { data, error, busy, act } = useSettings('config/skills');
+  const { data, error, busy, act, load } = useSettings('config/skills');
   const [reloaded, setReloaded] = useState(null);
   const [q, setQ] = useState('');
   const [agent, setAgent] = useState('');
   const shown = (data?.skills || []).filter((s) => matches(s, q, agent));
   return <div className="flex flex-col gap-2">
     <Button busy={!!busy} size="sm" variant="outline" className="self-start" disabled={!!busy || !!why} title={why || undefined} onClick={async () => { const r = await act('reload', 'config/reload', {}); if (r) setReloaded(r.chats); }}><RefreshCw data-icon="inline-start"/>Reload in open chats</Button>
-    <Problem>{error}</Problem>
+    <Problem onRetry={load}>{error}</Problem>
     {reloaded !== null && <Muted>{reloaded ? `Reloaded in ${reloaded} running ${reloaded === 1 ? 'chat' : 'chats'}.` : 'No chat is running; the next one reads them fresh.'}</Muted>}
     {!data && !error && <Rows/>}
     {data && <Finder what="skills" q={q} onQ={setQ} agent={agent} onAgent={setAgent} shown={shown.length} total={data.skills.length}/>}
@@ -267,7 +267,7 @@ function Skills() {
 }
 
 function Plugins({ onAsk }) {
-  const { data, error, busy, act } = useSettings('config/plugins');
+  const { data, error, busy, act, load } = useSettings('config/plugins');
   const [q, setQ] = useState('');
   const [mine, setMine] = useState('');
   const [found, setFound] = useState(null);
@@ -285,7 +285,7 @@ function Plugins({ onAsk }) {
   const have = new Set((data?.installed || []).map((p) => p.id));
   const shown = (data?.installed || []).filter((p) => matches({ name: p.id }, mine, ''));
   return <div className="flex flex-col gap-2">
-    <Problem>{error || trouble}</Problem>
+    <Problem onRetry={error ? load : undefined}>{error || trouble}</Problem>
     {why && <Muted>Plugins are for everyone here. {why}</Muted>}
     {!data && !error && <Rows/>}
     {data && <Finder what="installed plugins" q={mine} onQ={setMine} shown={shown.length} total={data.installed.length}/>}

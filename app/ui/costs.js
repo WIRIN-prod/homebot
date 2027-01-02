@@ -27,6 +27,11 @@ export function Cost({ figures }) {
   if (!parts.length) return <span>no cost</span>;
   return parts.map((p, i) => <span key={p.kind}>{i > 0 && ' + '}<span className={`cost-${p.kind} ${LOOK[p.kind]}`}>{p.text}</span></span>);
 }
+// the total: one figure to read, and under it what it leaves out
+function Total({ figures }) {
+  const [first, ...rest] = costParts(figures);
+  return first ? <>{first.text}{rest.length > 0 && <span className="block text-xs font-normal text-muted-foreground">{rest.map((p) => ` + ${p.text}`).join('')}</span>}</> : 'no cost';
+}
 const Figures = ({ figures }) => <span className="text-right tabular-nums">{tokensText(figures.tokens)} tokens, <Cost figures={figures}/></span>;
 
 // round: changes when the figures may have moved. quiet: nothing until there is something to say (a ticket has no room to spare)
@@ -83,7 +88,7 @@ function Used() {
     {got && !got.groups.length && <Muted>Nothing was used in this period.</Muted>}
     {got?.groups.length > 0 && <>
       <dl className="cost-total grid grid-cols-2 gap-3 lg:grid-cols-3">
-        {[['Total tokens',tokensText(got.total.tokens)],['Total cost',<Cost key="amount" figures={got.total}/>],['Active days',got.overTime.filter(d => d.tokens > 0).length]].map(([label,value]) =>
+        {[['Total tokens',tokensText(got.total.tokens)],['Total cost',<Total key="amount" figures={got.total}/>],['Active days',got.overTime.filter(d => d.tokens > 0).length]].map(([label,value]) =>
           <div key={label} className="rounded-xl border bg-card p-4"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{value}</dd></div>)}
       </dl><div className="usage-breakdown">
       <section aria-label={`By ${name}`}>

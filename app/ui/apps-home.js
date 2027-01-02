@@ -2,7 +2,7 @@
 
 // The way in to Apps: a card per app, and New app, which starts a chat that builds one.
 import { useEffect, useState } from 'react';
-import { AppWindow, Clock, ExternalLink, History, LayoutDashboard, MessageCircle, Plus, Workflow } from 'lucide-react';
+import { AppWindow, CalendarClock, Clock, ExternalLink, History, LayoutDashboard, MessageCircle, Plus, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -66,7 +66,7 @@ function AppCard({ a, onOpen, onAsk }) {
       <span className="app-state flex items-center gap-1.5 text-xs font-normal"><StatusDot state={state.tone}/>{state.word}</span></CardTitle></CardHeader>
     <CardContent className="flex flex-1 flex-col gap-1 text-xs text-muted-foreground">
       <p>{startsBy(a)}</p>
-      <p>{a.last ? `Last ran ${when(a.last.at)}` : 'Has not run yet'}</p>
+      {a.last ? <p>Last ran {when(a.last.at)}</p> : a.ui && <p>Has not run yet</p>}
       {state.problem && <p className="app-problem line-clamp-2 break-words text-destructive">{state.problem}</p>}
       {a.missing?.length > 0 && <p className="text-foreground">Needs a secret: {a.missing.join(', ')}</p>}
     </CardContent>
@@ -89,7 +89,7 @@ export default function AppsHome({ apps, error, reload, onOpen, onAsk, onBuild, 
     <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2">
       {nav}{title && <h2 className="font-semibold">Apps</h2>}
       <div className="flex flex-1 flex-wrap justify-end gap-1">
-        {[[OVERVIEW, 'Dashboard', LayoutDashboard], [RUNS, 'Runs', History], [FLOWS, 'Flows', Workflow]].map(([id, label, Icon]) => <Button key={id} size="sm" variant="ghost" className={id === OVERVIEW ? 'apps-dash' : undefined} onClick={() => onOpen(id)}><Icon data-icon="inline-start"/>{label}</Button>)}
+        {[[OVERVIEW, 'Dashboard', LayoutDashboard], [RUNS, 'Runs', History], [FLOWS, 'Schedule', CalendarClock]].map(([id, label, Icon]) => <Button key={id} size="sm" variant="ghost" className={id === OVERVIEW ? 'apps-dash' : undefined} onClick={() => onOpen(id)}><Icon data-icon="inline-start"/>{label}</Button>)}
         {apps?.length > 0 && <Button size="sm" onClick={() => setMaking(true)}><Plus data-icon="inline-start"/>New app</Button>}
       </div>
     </header>

@@ -9,7 +9,7 @@ import '@xyflow/react/dist/style.css';
 import { Check, CircleAlert, Clock, LoaderCircle, X } from 'lucide-react';
 import { AGENT_ICON } from './projects';
 import { useTheme } from './workflow-editor';
-import { FullView, graphClass, graphRules, GraphButtons, HeightHandle, useGraphHeight, usePan, usePhone } from './graph';
+import { BAR, FullView, graphClass, graphRules, GraphButtons, HeightHandle, useGraphHeight, usePan, usePhone } from './graph';
 import { place, startView } from '../../lib/live';
 import { PROVIDERS } from '../../lib/chat';
 
@@ -21,7 +21,7 @@ const STATES = {
   failed: ['Failed', X, 'text-destructive', 'border-destructive'],
 };
 const TINT = { claude: 'text-claude', codex: 'text-codex', opencode: 'text-opencode' };
-const PAD = 12, FOOT = 44; // room under the nodes for the zoom buttons
+const PAD = 12, FOOT = BAR + PAD; // under the nodes: their margin and the strip of zoom buttons
 const AUTO = 300; // the most the nodes take on a desktop before you give it a height
 
 function LiveNode({ data: { node, wide, focus } }) {
@@ -78,7 +78,7 @@ function Flow({ nodes, links, width, height: given, limit, full, label, onFull }
     const focus = (e) => {
       if (!e.target.matches(':focus-visible')) return;
       const v = flow.getViewport(), left = position.x * v.zoom + v.x, top = position.y * v.zoom + v.y;
-      if (left < 0 || top < 0 || left + w * v.zoom > width || top + h * v.zoom > height) { mine(); flow.setCenter(position.x + w / 2, position.y + h / 2, { zoom: v.zoom }); }
+      if (left < 0 || top < 0 || left + w * v.zoom > width || top + h * v.zoom > height - BAR) { mine(); flow.setCenter(position.x + w / 2, position.y + h / 2, { zoom: v.zoom }); }
     };
     return { id, type: 'live', position, width: w, height: h, style: { pointerEvents: 'all' }, data: { node, wide, focus } };
   });

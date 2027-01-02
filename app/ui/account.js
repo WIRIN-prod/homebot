@@ -35,12 +35,12 @@ export default function Account({ onAsk }) {
   const submit = (e, run) => { e.preventDefault(); run(); };
   const password = (key) => ({ type: 'password', required: true, value: passwords[key], onChange: (e) => setPasswords((p) => ({ ...p, [key]: e.target.value })) });
 
-  if (!data) return error ? <Problem>{error}</Problem> : <Rows/>;
+  if (!data) return error ? <Problem onRetry={() => { setError(''); load(); }}>{error}</Problem> : <Rows/>;
   return <div className="flex flex-col gap-2">
     <Problem>{error}</Problem>
     <div className="flex items-center gap-3 rounded-xl border bg-card p-4">
-      <span className="grid size-11 shrink-0 place-items-center rounded-full bg-sidebar-accent text-lg font-semibold uppercase text-sidebar-accent-foreground">{data.name?.slice(0,1)}</span>
-      <div className="min-w-0"><h2 className="truncate font-semibold">{data.name}</h2><p className="text-xs text-muted-foreground">{data.sessions.length} active {data.sessions.length === 1 ? 'session' : 'sessions'}</p></div>
+      <span className="grid size-11 shrink-0 place-items-center rounded-full bg-sidebar-accent text-lg font-semibold uppercase text-sidebar-accent-foreground">{(data.name || data.email).slice(0,1)}</span>
+      <div className="min-w-0"><h2 className="truncate font-semibold">{data.name || data.email}</h2><p className="text-xs text-muted-foreground">{data.sessions.length} active {data.sessions.length === 1 ? 'session' : 'sessions'}</p></div>
     </div>
     <form onSubmit={(e) => submit(e, () => act('account/name', { name }, 'Name saved'))} className="rounded-xl border bg-card p-4 shadow-xs">
       <FieldGroup className="gap-3">

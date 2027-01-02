@@ -25,7 +25,7 @@ function canMerge(d) {
 }
 
 // pr: the link, for a ticket; none means the folder's current branch. onMerged gets the merged pull request.
-export default function MergeButton({ cwd, pr = '', onMerged }) {
+export default function MergeButton({ cwd, pr = '', onMerged, main = false }) { // main: it is what the screen is for
   const [open, setOpen] = useState(false);
   const [d, setD] = useState(null);
   const [method, setMethod] = useState('');
@@ -47,7 +47,7 @@ export default function MergeButton({ cwd, pr = '', onMerged }) {
   }
   const live = d?.state === 'OPEN';
   return <>
-    <Button variant="ghost" size="xs" className="merge-pr" onClick={show}><GitMerge data-icon="inline-start"/>Merge</Button>
+    <Button variant={main ? 'default' : 'ghost'} size={main ? 'sm' : 'xs'} className={`merge-pr ${main ? 'max-md:h-11' : ''}`} onClick={show}><GitMerge data-icon="inline-start"/>Merge</Button>
     <AlertDialog open={open} onOpenChange={setOpen}>
       <AlertDialogContent className="merge-dialog">
         <AlertDialogHeader>

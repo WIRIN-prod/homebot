@@ -452,8 +452,8 @@ test('a ticket that fails or is stopped is not told as done', async (t) => {
   await wait(50);
   assert.deepEqual([card(tasks, a.id).state, card(tasks, b.id).state], ['failed', 'stopped']);
   assert.deepEqual(done(), []);
-  assert.deepEqual(tasks.news().map((x) => [x.state, x.failed]), [['needs', true], ['needs', true]]);
-  assert.deepEqual(tasks.news().map((x) => x.state), ['needs', 'needs'], 'and stays so on the next look');
+  assert.deepEqual(tasks.news().map((x) => [x.state, x.failed]), [['needs', true], ['idle', undefined]], 'one you stopped yourself does not need you');
+  assert.deepEqual(tasks.news().map((x) => x.state), ['needs', 'idle'], 'and stays so on the next look');
 });
 
 test('a ticket whose pull request was merged, here or on GitHub, is marked merged and goes to Done', async (t) => {

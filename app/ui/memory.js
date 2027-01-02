@@ -60,7 +60,7 @@ export default function MemoryPane({ cwd, nav }) {
   const row = (key, name, note, item) => <button key={key} type="button" aria-pressed={open?.key === key} onClick={() => mayLeave(() => { setOpen({ key, title: name, ...item }); setDraft(null); })}
     className={`flex min-h-[var(--row)] w-full items-baseline gap-2 rounded-lg px-3 py-1.5 text-left transition-colors hover:bg-accent ${open?.key === key ? 'bg-accent' : ''}`}>
     <span className="shrink-0 font-medium">{name}</span><span className="min-w-0 truncate text-muted-foreground">{note}</span></button>;
-  const heading = (label, action) => <div className="flex items-center px-3 pb-1 pt-2"><h3 className="flex-1 text-xs font-medium text-muted-foreground">{label}</h3>{action}</div>;
+  const heading = (label, action, what) => <div className="flex items-center gap-2 px-3 pb-1 pt-2"><div className="min-w-0 flex-1"><h3 className="text-sm font-medium">{label}</h3><p className="text-xs text-muted-foreground">{what}</p></div>{action}</div>;
   const addButton = (kind, label) => <Button size="icon-xs" variant="ghost" onClick={() => setFresh({ kind, name: '' })} aria-label={label} title={label}><Plus/></Button>;
 
   return <section className="flex h-full min-h-0 flex-col" aria-label="Memory">
@@ -79,10 +79,11 @@ export default function MemoryPane({ cwd, nav }) {
         </form>}
         <div className="rule-index">
         {['Global', 'Project'].map((scope) => <div key={scope} className="mb-4 rounded-xl border bg-card p-1 shadow-xs">
-          {heading(`${scope === 'Global' ? 'Your rules (every project)' : 'Project rules'}`, addButton(scope.toLowerCase(), `New ${scope.toLowerCase()} rule file`))}
+          {heading(`${scope === 'Global' ? 'Your rules (every project)' : 'Project rules'}`, addButton(scope.toLowerCase(), `New ${scope.toLowerCase()} rule file`),
+            `${scope === 'Global' ? 'Read at the start of every chat, in every project' : 'Read at the start of every chat in this project'}: CLAUDE.md and rules by Claude, AGENTS.md by Codex and OpenCode.`)}
           {data.instructions.filter((i) => i.scope === scope).map((i) => row(i.id, i.label, i.exists ? i.path : 'not created yet', { body: i.body, target: { rule: i.id }, removable: i.id.startsWith('rule:'), exists: i.exists, note: i.note }))}
         </div>)}
-        {heading('Claude’s memory for this project', addButton('memory', 'New memory file'))}
+        {heading('Claude’s memory for this project', addButton('memory', 'New memory file'), 'Notes Claude made while working. Claude reads them in its chats here; the other agents do not.')}
         {data.memories.length === 0 && <p className="px-2 text-muted-foreground">Claude hasn't saved anything for this project yet.</p>}
         {GROUPS.map(([type, label]) => { const list = data.memories.filter((m) => (m.type || '') === type); return list.length > 0 && <div key={label} className="mb-2 pl-2">
           <h4 className="px-2 text-xs text-muted-foreground">{label}</h4>

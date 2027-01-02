@@ -15,12 +15,13 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Problem } from './forms';
-import { FullView, graphClass, graphRules, GraphButtons, HeightHandle, useGraphHeight, usePan, usePhone, useStartView } from './graph';
+import { BAR, FullView, graphClass, graphRules, GraphButtons, HeightHandle, useGraphHeight, usePan, usePhone, useStartView } from './graph';
 import StatusDot from './status-dot';
 import useAutoConfirm from './auto-confirm';
+import { place } from '../../lib/live';
 import { agentApi, modesFor, PROVIDERS, STEP_SETUP, switchSteps, hasOpencodeAuto } from '../../lib/chat';
 
-export const DOT = { needs: 'asking', gated: 'asking', asking: 'asking', running: 'running', done: 'finished', failed: 'failed', stopped: 'failed', waiting: '', idle: '' };
+export const DOT = { needs: 'asking', gated: 'asking', asking: 'asking', running: 'running', done: 'finished', failed: 'failed', stopped: '', waiting: '', idle: '' };
 export const NONE = '-';
 const themeNow = () => (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
 // for a graph: the class changes after the render that asked for it, so it is watched
@@ -40,31 +41,41 @@ export const Toggle = ({ id, label, checked, onChange }) => <label htmlFor={id} 
 // ---------- the graph ----------
 
 function StepNode({ data }) {
-  const { node, state, selected, columnName } = data;
-  return <div className={`w-48 rounded border bg-card px-3 py-2 text-card-foreground ${selected ? 'ring-2 ring-ring' : ''}`}>
-    <Handle type="target" position={Position.Left}/>
+  const { node, state, selected, columnName, tall } = data;
+  return <div className={`${tall ? 'w-40' : 'w-48'} rounded border bg-card px-3 py-2 text-card-foreground ${selected ? 'ring-2 ring-ring' : ''}`}>
+    <Handle type="target" position={tall ? Position.Top : Position.Left}/>
     <div className="flex items-center gap-2"><StatusDot state={DOT[state] || ''} said/><span className="truncate text-sm font-medium">{node.name}</span>{node.gate && <Hand className="size-3 text-muted-foreground" aria-label="Waits for your OK"/>}</div>
     <div className="truncate text-xs text-muted-foreground">{node.model || PROVIDERS[node.provider]}{node.effort ? ` ${node.effort}` : ''} · {node.mode}{columnName ? ` · ${columnName}` : ''}</div>
-    <Handle type="source" position={Position.Right}/>
-    <Handle id="back" type="source" position={Position.Bottom} isConnectable={false} className="opacity-0"/>
-    <Handle id="fix" type="target" position={Position.Bottom} isConnectable={false} className="opacity-0"/>
+    <Handle type="source" position={tall ? Position.Bottom : Position.Right}/>
+    <Handle id="back" type="source" position={tall ? Position.Right : Position.Bottom} isConnectable={false} className="opacity-0"/>
+    <Handle id="fix" type="target" position={tall ? Position.Right : Position.Bottom} isConnectable={false} className="opacity-0"/>
   </div>;
 }
 const TYPES = { step: StepNode };
+
+// a phone has no room for the places you gave the steps: top to bottom, in the order they run, two beside each other at most
+const TALL = { w: 160, h: 62, gap: 12, between: 36 };
+function tallPlaces(wf) {
+  const rows = place(wf.nodes.map((n) => n.id), wf.edges, 2), at = new Map(), most = Math.max(...rows.map((r) => r.ids.length));
+  rows.forEach((r, i) => r.ids.forEach((id, j) => at.set(id, { x: (j + (most - r.ids.length) / 2) * (TALL.w + TALL.gap), y: i * (TALL.h + TALL.between) })));
+  return { at, height: rows.length * (TALL.h + TALL.between) };
+}
+const TALL_FIT = { maxZoom: 1, padding: 0.04 };
 
 const without = (wf, ids) => ({ ...wf, nodes: wf.nodes.filter((n) => !ids.includes(n.id)).map((n) => (ids.includes(n.back) ? { ...n, back: '' } : n)), edges: wf.edges.filter((e) => !ids.includes(e.from) && !ids.includes(e.to)) });
 
 // states: a ticket's steps, to show where it is. full: it fills the full view; behind: the full view is open over it
 export function Graph({ wf, board, states = null, selected = '', onSelect, onChange, full = false, behind = false, onFull }) {
   const theme = useTheme();
-  const editable = !!onChange;
+  const editable = !!onChange, phone = usePhone();
+  const tall = useMemo(() => (phone ? tallPlaces(wf) : null), [phone, wf]);
   const [link, setLink] = useState(''); // the chosen link: React Flow keeps none itself for edges it is given
   const name = (c) => board?.columns.find((x) => x.id === c)?.name || '';
   const nodes = useMemo(() => wf.nodes.map((n) => {
     const s = states?.[n.id], fixes = wf.nodes.some((m) => m.back === n.id && states?.[m.id]?.fix && states[m.id].state === 'running');
     const state = fixes ? 'running' : (s?.open || [s]).some((r) => r?.live?.state === 'needs') ? 'needs' : s?.fix && s.state === 'running' ? 'waiting' : s?.state;
-    return { id: n.id, type: 'step', position: { x: n.x, y: n.y }, selected: n.id === selected, data: { node: n, columnName: name(n.column), state, selected: n.id === selected } };
-  }), [wf, states, selected, board]); // eslint-disable-line react-hooks/exhaustive-deps
+    return { id: n.id, type: 'step', position: tall?.at.get(n.id) || { x: n.x, y: n.y }, selected: n.id === selected, data: { tall: !!tall, node: n, columnName: name(n.column), state, selected: n.id === selected } };
+  }), [wf, states, selected, board, tall]); // eslint-disable-line react-hooks/exhaustive-deps
   const edges = useMemo(() => [
     ...wf.edges.map((e) => ({ id: `${e.from}>${e.to}`, selected: link === `${e.from}>${e.to}`, source: e.from, target: e.to, animated: states?.[e.from]?.state === 'done' && states?.[e.to]?.state === 'running' && !states[e.to].fix })),
     ...wf.nodes.filter((n) => n.back && wf.nodes.some((m) => m.id === n.back)).map((n) => ({ id: `back:${n.id}`, source: n.id, sourceHandle: 'back', target: n.back, targetHandle: 'fix', type: 'smoothstep', label: 'sends back', deletable: false, selectable: false,
@@ -82,19 +93,18 @@ export function Graph({ wf, board, states = null, selected = '', onSelect, onCha
     const gone = new Set(changes.filter((c) => c.type === 'remove').map((c) => c.id));
     if (gone.size) onChange({ ...wf, edges: wf.edges.filter((e) => !gone.has(`${e.from}>${e.to}`)) });
   };
-  const { flow, zoomed, onInit, onMove } = useStartView((f) => f.fitView());
+  const { flow, zoomed, onInit, onMove } = useStartView((f) => f.fitView(tall ? TALL_FIT : undefined));
   const pan = usePan(zoomed, full);
-  const phone = usePhone();
   const [own, setOwn] = useGraphHeight();
   const height = phone || full ? 0 : own;
-  const box = <div className={`workflow-graph min-h-0 overflow-hidden rounded border ${full ? 'min-w-0 flex-1' : 'h-64 shrink-0 md:h-80'} ${graphClass(pan)}`} style={height ? { height } : undefined}
+  const box = <div className={`workflow-graph min-h-0 overflow-hidden rounded border ${full ? 'min-w-0 flex-1' : 'h-64 shrink-0 md:h-80'} ${graphClass(pan)}`} style={height ? { height } : tall && !full ? { height: tall.height + BAR } : undefined}
     onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('react-flow__node')) { e.preventDefault(); onSelect?.(e.target.dataset.id); } }}>
-    <ReactFlow key={wf.nodes.map((n) => n.id).join()} id={full ? 'workflow-full' : 'workflow'} nodes={nodes} edges={edges} nodeTypes={TYPES} colorMode={theme} fitView onInit={onInit} onMove={onMove} minZoom={0.2} proOptions={{ hideAttribution: true }}
-      {...graphRules(pan)} nodesDraggable={editable} nodesConnectable={editable} elementsSelectable deleteKeyCode={editable && !behind ? ['Backspace', 'Delete'] : null}
+    <ReactFlow key={`${phone} ${wf.nodes.map((n) => n.id).join()}`} id={full ? 'workflow-full' : 'workflow'} nodes={nodes} edges={edges} nodeTypes={TYPES} colorMode={theme} fitView fitViewOptions={tall ? TALL_FIT : undefined} onInit={onInit} onMove={onMove} minZoom={0.2} proOptions={{ hideAttribution: true }}
+      {...graphRules(pan)} nodesDraggable={editable && !tall} nodesConnectable={editable} elementsSelectable deleteKeyCode={editable && !behind ? ['Backspace', 'Delete'] : null}
       onNodeClick={(_, n) => onSelect?.(n.id)} onPaneClick={() => onSelect?.('')}
       onNodesChange={editable ? onNodesChange : undefined} onEdgesChange={editable ? onEdgesChange : undefined}
       onConnect={editable ? ({ source, target }) => source !== target && !wf.edges.some((e) => e.from === source && e.to === target) && onChange({ ...wf, edges: [...wf.edges, { from: source, to: target }] }) : undefined}>
-      <Background/><GraphButtons onFit={() => flow.current.fitView()} onFull={onFull}/>
+      <Background/><GraphButtons onFit={() => flow.current.fitView(tall ? TALL_FIT : undefined)} onFull={onFull}/>
     </ReactFlow>
   </div>;
   if (full || phone) return box;
@@ -328,7 +338,7 @@ function One({ id, scope, saved, start, workflows, board, options, narrow, onPic
     </div>}
     {confirmAuto}
     <Graph wf={wf} board={board} selected={selected} onSelect={setSelected} onChange={change} behind={full} onFull={() => setFull(true)}/>
-    <p className="text-xs text-muted-foreground">Select a step to change it. Drag from a step’s right edge to another step to make it wait for the first. Select a link or step and press Delete to remove it. Steps with nothing between them run at the same time.</p>
+    <p className="text-xs text-muted-foreground">Select a step to change it. Drag from the dot on a step’s {narrow ? 'bottom' : 'right'} edge to another step to make it wait for the first. Select a link or step and press Delete to remove it. Steps with nothing between them run at the same time.</p>
     {!full && form}
     <FullView open={full} onClose={() => setFull(false)} label={wf.name}>
       <div className="flex min-h-0 flex-1 flex-col gap-2 min-[1000px]:flex-row">

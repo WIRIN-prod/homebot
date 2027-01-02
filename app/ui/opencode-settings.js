@@ -202,7 +202,7 @@ export default function OpencodeSettings({ onAsk }) {
     <Select value={project || 'all'} onValueChange={(v) => mayLeave(() => setProject(v === 'all' ? '' : v))} items={places}><SelectTrigger aria-label="Settings for" className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{places.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectGroup></SelectContent></Select>
     <Choice label="How to edit" value={view} onChange={show} options={[['forms', 'Forms'], ['file', 'Config file']]}/>
     {view === 'file' ? <OpencodeEditor key={project} project={project} onAsk={onAsk}/> : <>
-    <Problem>{error}</Problem>
+    <Problem onRetry={data ? undefined : load}>{error}</Problem>
     {!data && !error && <Rows/>}
     {data && <div key={project} className="flex flex-col gap-2">
       <Muted>Written to <code className="font-mono break-all">{shortened(data.file, '')}</code>{project ? ', which may be committed with the project.' : '.'} Open chats pick up changes at your next message.</Muted>

@@ -2,12 +2,13 @@
 
 // Who has an account, their teams and sessions, and who is invited. For an organisation administrator; anyone else is told so.
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { CircleAlert, Copy, Download, Trash2 } from 'lucide-react';
+import { Ban, CircleAlert, Copy, Download, Link2, MoreHorizontal, ShieldOff, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Muted, Problem, Row, Rows } from './forms';
@@ -160,13 +161,18 @@ export default function People({ onAsk }) {
       {p.id === data.me || p.suspended ? <Badge variant="outline">{roleName(p.role)}</Badge>
         : <Select value={p.role} onValueChange={(role) => setRole(p, role)} items={ROLES}><SelectTrigger size="sm" disabled={busy} aria-label={`Role of ${p.email}`}><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}</SelectGroup></SelectContent></Select>}
       {!p.suspended && <Button size="sm" variant="ghost" aria-expanded={shown === p.id} aria-label={`Teams and sessions of ${p.email}`} onClick={() => setShown(shown === p.id ? '' : p.id)}>Teams and sessions</Button>}
-      {p.twoStep && !p.suspended && p.id !== data.me && <Button size="sm" variant="ghost" disabled={busy} aria-label={`Reset two-step sign-in for ${p.email}`} onClick={() => resetTwoStep(p)}>Reset two-step</Button>}
-      {!p.suspended && <Button size="sm" variant="ghost" disabled={busy} aria-label={`Password reset link for ${p.email}`} onClick={() => reset(p)}>Reset link</Button>}
-      {p.id !== data.me && <>
-        {p.suspended ? <Button size="sm" variant="ghost" disabled={busy} aria-label={`Restore ${p.email}`} onClick={() => act('people/restore', { id: p.id })}>Restore</Button>
-          : <Button size="sm" variant="ghost" disabled={busy} aria-label={`Suspend ${p.email}`} onClick={() => suspend(p)}>Suspend</Button>}
-        <Button size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${p.email}`} onClick={() => open(p.id, 'remove')}>Remove</Button>
-      </>}
+      {p.suspended && p.id !== data.me && <Button size="sm" variant="ghost" disabled={busy} aria-label={`Restore ${p.email}`} onClick={() => act('people/restore', { id: p.id })}>Restore</Button>}
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" disabled={busy}/>} aria-label={`More for ${p.email}`}><MoreHorizontal/></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60"><DropdownMenuGroup>
+          {!p.suspended && <DropdownMenuItem onClick={() => reset(p)}><Link2/>Make a password link</DropdownMenuItem>}
+          {p.twoStep && !p.suspended && p.id !== data.me && <DropdownMenuItem onClick={() => resetTwoStep(p)}><ShieldOff/>Reset two-step sign-in</DropdownMenuItem>}
+          {p.id !== data.me && <>
+            {!p.suspended && <DropdownMenuItem onClick={() => suspend(p)}><Ban/>Suspend</DropdownMenuItem>}
+            <DropdownMenuItem variant="destructive" onClick={() => open(p.id, 'remove')}><Trash2/>Remove…</DropdownMenuItem>
+          </>}
+        </DropdownMenuGroup></DropdownMenuContent>
+      </DropdownMenu>
     </Row>{shown === p.id && <Person person={p} me={data.me} onAsk={onAsk}/>}{leaveForm(p)}</Fragment>)}
     {data.left.map((p) => <Fragment key={p.id}><Row>
       <div className="min-w-0 flex-1"><div className="truncate">{p.name || p.email}</div><div className="text-xs text-muted-foreground">Removed, still owns {p.owns} {p.owns === 1 ? 'thing' : 'things'}</div></div>

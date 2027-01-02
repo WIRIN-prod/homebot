@@ -5,13 +5,15 @@ test('an app’s state and triggers in plain words', async () => {
   const { stateOf, startsBy } = await import('../lib/app-state.js');
   const up = { running: true };
   const say = (a) => stateOf({ ...up, ...a }).word;
-  assert.equal(say({}), 'Running');
+  assert.equal(say({}), 'Ready · never run');
+  assert.equal(say({ ui: true }), 'Ready');
+  assert.equal(say({ last: { state: 'COMPLETED' } }), 'Ready');
   assert.equal(say({ asleep: true, running: false }), 'Sleeping');
   assert.equal(say({ starting: true, running: false }), 'Starting');
   assert.equal(say({ paused: true }), 'Off');
   assert.equal(say({ stopped: 'You stopped it.', running: false }), 'Off');
   assert.equal(say({ notMoved: true, active: false }), 'Off');
-  assert.equal(say({ notMoved: true, active: true, running: undefined }), 'Running');
+  assert.equal(say({ notMoved: true, active: true, running: undefined, last: { state: 'COMPLETED' } }), 'Ready');
   assert.deepEqual(stateOf({ ...up, last: { state: 'FAILED', message: 'boom' } }), { word: 'Failed', tone: 'failed', problem: 'boom' });
   assert.equal(stateOf({ running: false, stopped: 'Too much data.' }).problem, 'Too much data.');
   assert.equal(say({ running: false }), 'Failed');

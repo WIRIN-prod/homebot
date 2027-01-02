@@ -27,6 +27,7 @@ export function useStartView(place) {
   return { flow, zoomed, onInit, onMove: (event, view) => setZoomed(view.zoom > from.current * 1.01) };
 }
 
+export const BAR = 52; // the strip under every graph that holds its buttons (.react-flow in globals.css), so they never cover a node
 export function GraphButtons({ onZoom, onFit, onFull }) {
   return <Controls showInteractive={false} showFitView={false} orientation="horizontal" onZoomIn={onZoom} onZoomOut={onZoom}>
     <ControlButton onClick={onFit} title="Fit" aria-label="Fit"><Maximize/></ControlButton>

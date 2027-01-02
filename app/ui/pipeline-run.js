@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Problem, Rows } from './forms';
 import LiveView from './live-view';
 import { agentApi } from '../../lib/chat';
-import { RUN_STATES, runGraph, took } from '../../lib/pipeline';
+import { failureIn, RUN_STATES, runGraph, took } from '../../lib/pipeline';
 
 const LOOK = { waiting: [Clock, 'text-muted-foreground'], working: [LoaderCircle, 'text-primary'], needs: [CircleAlert, 'text-warning'], done: [Check, 'text-success'], failed: [X, 'text-destructive'] };
 const ACTIVE = ['queued', 'preparing', 'checking', 'quiet', 'deploying']; // something runs, and can be stopped
@@ -26,6 +26,14 @@ function Log({ name, text }) {
   useEffect(() => { if (stuck.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [text]);
   return <pre ref={ref} tabIndex={0} role="log" aria-live="off" aria-label={`Log of ${name}`} onScroll={(e) => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}
     className="run-log max-h-64 overflow-auto rounded-lg border bg-muted/40 p-2 font-mono text-xs break-words whitespace-pre-wrap outline-none focus-visible:ring-3 focus-visible:ring-ring">{text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '') || 'Nothing written yet.'}</pre>;
+}
+
+// what a failed step says went wrong, marked, and the way to the rest
+function Excerpt({ step, onFull }) {
+  const { lines, at, cut } = failureIn(step.log);
+  return <><pre tabIndex={0} role="log" aria-live="off" aria-label={`Log of ${step.name}`} className="run-log max-h-64 overflow-auto rounded-lg border bg-muted/40 p-2 font-mono text-xs break-words whitespace-pre-wrap outline-none focus-visible:ring-3 focus-visible:ring-ring">
+    {step.log.trim() ? lines.map((l, i) => <span key={i} className={i === at ? 'run-wrong -mx-2 block bg-destructive/10 px-2 font-semibold text-destructive' : 'block'}>{l || ' '}</span>) : 'Nothing written.'}</pre>
+    {cut && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{at < 0 ? 'The last lines of its log.' : 'From where its log first shows a failure.'}</span><Button size="sm" variant="outline" className={tall} onClick={onFull}>Show full log</Button></div>}</>;
 }
 
 // the OK, as Merge asks: what goes out, and a button that names it
@@ -124,7 +132,7 @@ export default function RunView({ id, onOpen, onChanged }) {
     <Problem>{error}</Problem>
     <LiveView nodes={nodes} links={graph.links} label="Pipeline run"/>
     {failed.map((s) => <div key={s.id} className="flex flex-col gap-1"><p className="text-sm break-words text-destructive">{s.line || `${s.name} failed.`}</p>
-      <Log name={s.name} text={s.log.split('\n').slice(-12).join('\n').trim()}/></div>)}
+      <Excerpt step={s} onFull={() => setChosen(s.id)}/></div>)}
     {step && <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2"><h5 className="min-w-0 flex-1 truncate text-xs font-semibold">{step.name}</h5><Button size="xs" variant="ghost" className={tall} onClick={() => setChosen('')}>Close log</Button></div>
       {step.state === 'failed' && step.line && <p className="text-sm break-words text-destructive">{step.line}</p>}

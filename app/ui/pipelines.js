@@ -3,8 +3,9 @@
 // A project's pipeline, set up beside the board's workflows: what is built and tested once a pull request is merged, what is
 // deployed after your OK, and its last runs. Nothing counts until Save.
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowDown, ArrowDownUp, ArrowUp, Play, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowDownUp, ArrowUp, ChevronRight, Play, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Muted, Problem, Rows } from './forms';
@@ -29,9 +30,11 @@ function Editor({ project, onOpen }) {
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
+  const [open, setOpen] = useState(); // the steps: shown first only while there are none
   const load = useCallback(() => agentApi(`pipelines?project=${encodeURIComponent(project.id)}`).then((d) => {
     // your unsaved edits stay; otherwise a change made elsewhere shows
     setS((now) => ({ saved: d.steps, draft: now && !same(now.draft, now.saved) ? now.draft : d.steps, runs: d.runs, workspaces: !!d.workspaces, server: !!d.server }));
+    setOpen((is) => is ?? !d.steps.length);
     setLoadError('');
   }, (e) => setLoadError(e.message)), [project.id]);
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
@@ -59,6 +62,27 @@ function Editor({ project, onOpen }) {
   const run = () => act('run', async () => { await agentApi('pipelines/start', { project: project.id }); await load(); });
 
   return <div className="flex flex-col gap-4">
+    <section aria-label="Last runs" className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2"><h3 className="flex-1 font-semibold">Last runs</h3>
+        <Button size="sm" variant="outline" className={tall} disabled={dirty || !s.saved.length || !!busy} title={dirty ? 'Save your changes first' : !s.saved.length ? 'Add a step first' : undefined} onClick={run}><Play/>Run now</Button></div>
+      <Problem>{error}</Problem>
+      {loadError && <Problem onRetry={load}>{loadError}</Problem>}
+      {!runs.length && <Muted>None yet.</Muted>}
+      <ul className="flex flex-col gap-1">{runs.map((r) => <li key={r.id} className="pipeline-run rounded-lg bg-muted/40 text-sm">
+        <button type="button" aria-expanded={shown === r.id} onClick={() => setShown(shown === r.id ? '' : r.id)} className="flex min-h-[var(--row)] w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-3 py-2 text-left hover:bg-accent max-md:min-h-11">
+          <RunState state={r.state}/>
+          <span className="min-w-0 flex-1 truncate max-md:order-last max-md:basis-full">{r.n ? `#${r.n} ` : ''}{r.title}</span>
+          {r.sha && <code className="text-xs">{r.sha.slice(0, 7)}</code>}
+          <time className="text-xs text-muted-foreground max-md:ml-auto" dateTime={new Date(r.created).toISOString()}>{when(r.created)}</time>
+          {r.line && <span className="basis-full break-words text-xs text-muted-foreground">{r.line}</span>}
+        </button>
+        {shown === r.id && <div className="p-2"><RunView id={r.id} onOpen={onOpen}/></div>}
+      </li>)}</ul>
+    </section>
+    <Collapsible className="pipeline-edit rounded-xl border" open={open || dirty} onOpenChange={setOpen}>
+    <CollapsibleTrigger render={<Button variant="ghost" className="h-11 w-full justify-start [&[data-panel-open]>svg]:rotate-90"/>}><ChevronRight className="transition-transform motion-reduce:transition-none" aria-hidden="true"/>{server ? 'Steps' : 'Edit pipeline'}
+      <span className="font-normal text-muted-foreground">{draft.length} {draft.length === 1 ? 'step' : 'steps'}{dirty ? ', not saved yet' : ''}</span></CollapsibleTrigger>
+    <CollapsibleContent className="flex flex-col gap-4 p-3">
     {server && <Muted><strong>Runs on the server</strong>, in the folder Homebot runs from. The commands are locked: take HOMEBOT_SERVER_PIPELINE out of agents.env there, restart, save, and put it back.</Muted>}
     {!server && !draft.length && <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed p-3">
       <Muted>A pipeline builds and tests {project.label} once a ticket’s pull request is merged, then waits for your OK to deploy it.</Muted>
@@ -95,28 +119,12 @@ function Editor({ project, onOpen }) {
       </section>;
     })}
     <div className="flex flex-col gap-2">
-      <Problem>{error}</Problem>
       <div className="flex flex-wrap items-center gap-2">
         {!server && <Button className={tall} disabled={!dirty || !!busy} onClick={save}>Save</Button>}
-        <Button variant="outline" className={tall} disabled={dirty || !s.saved.length || !!busy} onClick={run}><Play/>Run now</Button>
         <span role="status" className="text-xs text-muted-foreground">{server ? '' : dirty ? 'Not saved yet.' : s.saved.length ? 'Saved.' : ''}</span>
       </div>
     </div>
-    <section aria-label="Last runs" className="flex flex-col gap-2">
-      <h3 className="font-semibold">Last runs</h3>
-      {loadError && <Problem onRetry={load}>{loadError}</Problem>}
-      {!runs.length && <Muted>None yet.</Muted>}
-      <ul className="flex flex-col gap-1">{runs.map((r) => <li key={r.id} className="pipeline-run rounded-lg bg-muted/40 text-sm">
-        <button type="button" aria-expanded={shown === r.id} onClick={() => setShown(shown === r.id ? '' : r.id)} className="flex min-h-[var(--row)] w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-3 py-2 text-left hover:bg-accent max-md:min-h-11">
-          <RunState state={r.state}/>
-          <span className="min-w-0 flex-1 truncate max-md:order-last max-md:basis-full">{r.n ? `#${r.n} ` : ''}{r.title}</span>
-          {r.sha && <code className="text-xs">{r.sha.slice(0, 7)}</code>}
-          <time className="text-xs text-muted-foreground max-md:ml-auto" dateTime={new Date(r.created).toISOString()}>{when(r.created)}</time>
-          {r.line && <span className="basis-full break-words text-xs text-muted-foreground">{r.line}</span>}
-        </button>
-        {shown === r.id && <div className="p-2"><RunView id={r.id} onOpen={onOpen}/></div>}
-      </li>)}</ul>
-    </section>
+    </CollapsibleContent></Collapsible>
   </div>;
 }
 

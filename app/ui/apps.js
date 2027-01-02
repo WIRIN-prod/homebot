@@ -2,7 +2,7 @@
 
 // Apps: small web apps the agents write. The list sits beside the chats; an app opens in the main pane.
 import { useCallback, useEffect, useState } from 'react';
-import { History, LayoutDashboard, LayoutGrid, Workflow } from 'lucide-react';
+import { CalendarClock, History, LayoutDashboard, LayoutGrid } from 'lucide-react';
 import { cn } from 'cn';
 import { Badge } from '@/components/ui/badge';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
@@ -43,9 +43,9 @@ export function useApps(active) {
 export function AppList({ apps, error, active, onOpen }) {
   if (!apps) return <div className="flex flex-col gap-2 p-3.5"><Skeleton className="h-10"/><Skeleton className="h-10"/></div>;
   return <>
-    <SidebarMenu>{[[APPS, 'All apps', LayoutGrid, 'app-home-row'], [OVERVIEW, 'Dashboard', LayoutDashboard, 'app-overview-row'], [RUNS, 'Runs', History, 'app-runs-row'], [FLOWS, 'Flows', Workflow, 'app-flows-row']].map(([id, label, Icon, cls]) =>
+    <SidebarMenu>{[[APPS, 'All apps', LayoutGrid, 'app-home-row'], [OVERVIEW, 'Dashboard', LayoutDashboard, 'app-overview-row'], [RUNS, 'Runs', History, 'app-runs-row'], [FLOWS, 'Schedule', CalendarClock, 'app-flows-row']].map(([id, label, Icon, cls]) =>
       <SidebarMenuItem key={id}><SidebarMenuButton className={cn(cls, 'h-9 rounded-none px-3.5')} isActive={active === id || (id === RUNS && active.startsWith('_run'))} onClick={() => onOpen(id)}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu>
-    <SidebarGroupLabel className="mt-2 px-3.5 font-semibold">Deployments</SidebarGroupLabel>
+    <SidebarGroupLabel className="mt-2 px-3.5 font-semibold">Your apps</SidebarGroupLabel>
     <Problem>{error}</Problem>
     {!apps.length && !error && <Empty className="apps-empty"><EmptyHeader><EmptyTitle>No apps yet</EmptyTitle>
       <EmptyDescription>Describe one under All apps, or ask Claude, Codex or OpenCode in a chat.</EmptyDescription></EmptyHeader></Empty>}

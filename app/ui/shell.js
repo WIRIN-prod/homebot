@@ -108,7 +108,7 @@ const entry = (to, step = 0) => { entryAt += step; boardEntry = boardAt(to, entr
 const push = (to, url) => { history.replaceState({ ...history.state, hb: 1, hbi: entryAt, boardAt: boardEntry }, ''); history.pushState(entry(to, 1), '', url); };
 const arrived = () => { entryAt = history.state?.hbi || 0; boardEntry = history.state?.boardAt; };
 const readTalks = () => { try { return JSON.parse(localStorage.getItem('homebot-talks')) || []; } catch { return []; } };
-const APP_TITLES = { [OVERVIEW]: 'Dashboard', [TASKS]: 'Board', [RUNS]: 'Runs', [FLOWS]: 'Flows' };
+const APP_TITLES = { [OVERVIEW]: 'Dashboard', [TASKS]: 'Board', [RUNS]: 'Runs', [FLOWS]: 'Schedule' };
 const BOARD_TITLES = { workflows: 'Workflows', pipelines: 'Pipelines', settings: 'Board settings', new: 'New ticket' };
 function useNarrow() {
   const [narrow, setNarrow] = useState(false);
@@ -488,12 +488,9 @@ export default function Shell({ user, hostRoot: serverRoot, home }) {
   const here = (folder) => {
     const cwd = hostPath(hostRoot, folder);
     const holder = projectFor(projects, cwd)?.id;
-    const button = (label, text, Icon, onClick) => <Button variant="outline" size="sm" onClick={onClick} aria-label={label} title={label}><Icon data-icon="inline-start"/><span className="@max-3xl:hidden">{text}</span></Button>;
-    return <>
-      {button('New chat here', 'New chat', MessageSquare, () => newChat(holder || cwd))}
-      {button('Open terminal here', 'Terminal', SquareTerminal, () => setDialog({ type: 'new', cwd, project: holder }))}
-      {!projects.some((p) => p.cwd === cwd) && button('Make this folder a project', 'Add project', FolderPlus, () => setProjectDialog({ cwd }))}
-    </>;
+    return [['New chat here', 'New chat', MessageSquare, () => newChat(holder || cwd)],
+      ['Open terminal here', 'Terminal', SquareTerminal, () => setDialog({ type: 'new', cwd, project: holder })],
+      ...(projects.some((p) => p.cwd === cwd) ? [] : [['Make this folder a project', 'Add project', FolderPlus, () => setProjectDialog({ cwd })]])];
   };
 
   const addFirst = () => setProjectDialog({ cwd: hostRoot });

@@ -115,13 +115,14 @@ function ProviderForm({ old, onDone, onCancel }) {
   </form>;
 }
 
+const MISSING = 'OpenCode is not set up on this server, so it has no providers to show.'; // the agent service has no OpenCode
 export default function Providers({ onAsk }) {
   const [data, setData] = useState();
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null); // 'new', a provider, or null
   const [busy, setBusy] = useState('');
   const [results, setResults] = useState({});
-  const load = useCallback(() => agentApi('opencode/providers').then((d) => { setData(d); setError(''); }, (e) => setError(e.message)), []);
+  const load = useCallback(() => agentApi('opencode/providers').then((d) => { setData(d); setError(''); }, (e) => setError(e.status === 404 ? MISSING : e.message)), []);
   useEffect(() => { load(); }, [load]);
   async function act(what, work) {
     setBusy(what); setError('');
@@ -144,7 +145,7 @@ export default function Providers({ onAsk }) {
 
   return <div className="providers flex flex-col gap-2">
     <OpencodeSetup provider="opencode" onReady={load}/>
-    <Problem>{error}</Problem>
+    <Problem onRetry={data ? undefined : load} action={error === MISSING && <Button size="xs" variant="outline" busy={busy === 'install'} disabled={!!busy} onClick={() => act('install', async () => { await agentApi('opencode/install', {}); await load(); })}>Set up OpenCode</Button>}>{error}</Problem>
     {!data && !error && <Rows/>}
     {data && !data.installed && <Button size="sm" variant="outline" className="self-start" onClick={load}>Show providers</Button>}
     {data?.installed && <>

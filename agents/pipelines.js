@@ -436,7 +436,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       advance(run.project);
       return slim(run);
     },
-    // step: the one whose log is open, sent long; the others send their end. ok: also what the OK dialog shows
+    // step: the one whose log is open, sent long; a failed one long enough to find what went wrong in; the others send their end. ok: also what the OK dialog shows
     async detail(id, { step = '', ok = true, see = unseen } = {}) {
       const run = get(id);
       for (const s of run.steps) await settle(run, s).catch((e) => console.error(e.message));
@@ -444,7 +444,7 @@ export function createPipelines({ projects, apps, busy: working = () => [], noti
       return { ...slim(run, see), label: project(run.project)?.label || run.project,
         next: next && { id: next.id, ticket: next.ticket, n: next.n, title: next.title },
         // shortcut: the end of a log only (200,000 characters); the whole file is in the run's folder
-        steps: await Promise.all(run.steps.map(async ({ command, ...s }) => ({ ...s, log: s.state === 'waiting' ? '' : await tail(run, s, s.id === step ? 200_000 : 4000) }))),
+        steps: await Promise.all(run.steps.map(async ({ command, ...s }) => ({ ...s, log: s.state === 'waiting' ? '' : await tail(run, s, s.id === step ? 200_000 : s.state === 'failed' ? 50_000 : 4000) }))),
         ...(ok && run.state === 'waiting' ? { restarts: restartLeft(run), working: restartLeft(run) ? listed(working(), see) : [], warnings: await warnings(run), prs: contained(run), deploy: run.steps.filter((s) => s.group === 'deploy').map(({ name, command }) => ({ name, command })) } : { warnings: [] }) };
     },
     // the newest run of each ticket, for its card
