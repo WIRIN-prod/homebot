@@ -785,7 +785,7 @@ await check('the phone has a Board tab listing every status, with headings that 
   await flow.scrollIntoViewIfNeeded();
   const card = flow.locator('.react-flow__node[data-id="implement"]'), here = await card.boundingBox(), frame = await flow.boundingBox();
   await swipe(here.x + here.width / 2, here.y + here.height / 2, 0, 40);
-  assert.ok(Math.abs((await flow.boundingBox()).y - frame.y) <= 1, 'the page stayed'); // Undo and Discard appear above it: the scroll offset may follow them
+  assert.ok(Math.abs((await flow.boundingBox()).y - frame.y) <= 1, 'the page stayed'); // though Discard appears above it
   assert.ok((await card.boundingBox()).y - (await flow.boundingBox()).y > here.y - frame.y + 15, 'a finger drags a step');
   await flow.getByRole('button', { name: 'Zoom In' }).tap();
   await phone.waitForTimeout(500);

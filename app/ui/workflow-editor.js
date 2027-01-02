@@ -308,13 +308,14 @@ function One({ id, scope, saved, start, workflows, board, options, narrow, onPic
   const edited = !saved || !!draft?.workflow;
   const form = node && <StepForm key={node.id} wf={wf} node={node} board={board} options={options} onChange={(n) => change({ ...wf, nodes: wf.nodes.map((x) => (x.id === n.id ? n : x)) })}
     onRemove={() => { change(without(wf, [node.id])); setSelected(''); }}/>;
-  const graph = <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-auto">
+  // the graph stays under the finger when a change alters what is around it
+  const graph = <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-auto [overflow-anchor:none]">
     <div className="flex flex-wrap items-end gap-2">
       <Field id="wf-pick" label="Workflow" className="min-w-40 flex-1"><Pick id="wf-pick" value={id} onChange={onPick} items={[...workflows.map((w) => [w.id, w.name]), ...(saved ? [] : [[id, `${wf.name} (not saved yet)`]])]}/></Field>
       <Field id="wf-name" label="Name" className="min-w-40 flex-1"><Input id="wf-name" value={wf.name} maxLength={60} onChange={(e) => change({ ...wf, name: e.target.value })}/></Field>
       <Button variant="outline" onClick={() => onCopy(wf)}>Save as new…</Button>
     </div>
-    <div className="workflow-draft flex flex-wrap items-center gap-2" role="status">
+    <div className="workflow-draft flex flex-wrap items-center gap-2 max-md:min-h-12" role="status">
       <span className="min-w-0 flex-1 text-xs text-muted-foreground">{!edited ? 'Saved. New tickets run it as it is here; a ticket that has started keeps the version it started with.' : draft?.note ? `The chat ${draft.note}. Not saved yet.` : 'You have changes that are not saved yet.'}</span>
       {draft?.canUndo && <Button size="sm" variant="outline" onClick={undo}><Undo2/>Undo</Button>}
       {edited && saved && <Button size="sm" variant="ghost" onClick={drop}>Discard</Button>}

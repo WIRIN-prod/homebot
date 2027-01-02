@@ -205,10 +205,13 @@ await check('the old History address opens Chats with Past chats; folded stays f
   await at(page, 'Chats', 'Chats', /set=history/);
   await side(page).locator('.past-row').first().waitFor();
   await home(page, '?new=1');
+  await unfold(side(page));
+  await side(page).locator('.past-row').first().waitFor();
   await side(page).getByRole('button', { name: 'Past chats' }).click();
   await side(page).locator('.past-row').first().waitFor({ state: 'detached' });
   await page.reload();
   await side(page).getByRole('button', { name: 'Past chats' }).waitFor();
+  await page.waitForTimeout(1500); // rows would have loaded by now
   assert.equal(await side(page).locator('.past-row').count(), 0);
 });
 await check('Chats opens the chat or terminal had open last, and puts the files away', async () => {

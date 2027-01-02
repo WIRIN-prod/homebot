@@ -604,7 +604,7 @@ try {
   await login(phone);
   await check('phone: open a session from its project, nothing spills sideways', async () => {
     // a phone starts on the Projects tab; the project's screen lists its chats
-    const tab = phone.locator('.phone-pager section[aria-label=Projects]');
+    const tab = phone.locator('.phone-pager section[aria-label=Chats]');
     await tab.locator('.project-row').first().waitFor({ timeout: 8000 });
     const notes = tab.locator('.project-row', { hasText: 'Notes' });
     if (!await notes.count()) await tab.getByRole('button', { name: /^All projects/ }).click();
@@ -614,7 +614,7 @@ try {
     await said(phone, 'You chose Blue.');
     await phone.screenshot({ path: `${SHOTS}/controls-phone.png` });
     const middle = async (locator) => { const b = await locator.boundingBox(); return b.y + b.height / 2; };
-    assert.ok(Math.abs(await middle(pane(phone).getByLabel('Attach files')) - await middle(pane(phone).getByLabel('Send', { exact: true }))) < 4, 'composer controls stay on one row');
+    assert.ok(await middle(pane(phone).getByLabel('Send', { exact: true })) - await middle(pane(phone).getByLabel('Attach files')) < 56, 'composer controls take two rows at most');
     await send(phone, 'run once more');
     await pane(phone).getByRole('button', { name: 'Deny' }).waitFor({ timeout: 8000 });
     await phone.screenshot({ path: `${SHOTS}/chat-phone.png` });

@@ -239,7 +239,7 @@ try {
     await type('echo after-$((2+3))'); await tap('Enter');
     await sees(/after-5/);
     await p.evaluate(() => navigator.clipboard.writeText('echo p$((3+3))q')); // short: a phone's terminal wraps, and a wrapped word is not found;
-    await tap('Paste'); await sees(/\$\(\(3/); await tap('Enter'); await sees(/(^|\n)p6q/);
+    await tap('Paste'); await sees(/echo p\$/); await tap('Enter'); await sees(/(^|\n)p6q/);
     // the bar fits the screen and the whole page does not scroll sideways
     const box = await keys.boundingBox();
     assert.ok(box.y + box.height <= 740 && box.width <= 390);
