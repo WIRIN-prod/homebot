@@ -137,7 +137,7 @@ export default function RunView({ id, onOpen, onChanged }) {
     {failed.map((s) => <div key={s.id} className="flex flex-col gap-1"><p className="text-sm break-words text-destructive">{s.line || `${s.name} failed.`}</p>
       <Excerpt step={s} onFull={() => setChosen(s.id)}/></div>)}
     {step && <div className="flex flex-col gap-1">
-      <div className="flex items-center gap-2"><h5 className="min-w-0 flex-1 truncate text-xs font-semibold">{step.name}</h5><Button size="xs" variant="ghost" className={tall} onClick={() => setChosen('')}>Close log</Button></div>
+      <div className="flex items-center gap-2"><h3 className="min-w-0 flex-1 truncate text-xs font-semibold">{step.name}</h3><Button size="xs" variant="ghost" className={tall} onClick={() => setChosen('')}>Close log</Button></div>
       {step.state === 'failed' && step.line && <p className="text-sm break-words text-destructive">{step.line}</p>}
       <Log key={step.id} name={step.name} text={step.log}/></div>}
     <DeployDialog id={run.id} open={asking === 'ok'} onOpenChange={(o) => !o && setAsking('')} onDone={() => { load(); onChanged?.(); }}/>

@@ -103,7 +103,7 @@ export default function Login({ join = false }) {
   const asking = screen === 'forgot' && !mail; // no mail server: only an administrator can help
 
   const problem = error && <Alert ref={errorBox} role="alert" tabIndex={-1} id="auth-error" variant="destructive"><AlertDescription>{error}</AlertDescription>
-    {!typed && <AlertAction><Button type={stuck ? 'button' : 'submit'} size="sm" variant="outline" onClick={stuck ? retry : undefined}>Try again</Button></AlertAction>}</Alert>;
+    {!typed && <AlertAction><Button type={stuck ? 'button' : 'submit'} size="sm" variant="outline" className="text-foreground" onClick={stuck ? retry : undefined}>Try again</Button></AlertAction>}</Alert>;
 
   return <main className="auth-screen flex min-h-dvh flex-col items-center justify-center gap-6 bg-muted p-6">
     {/* the screen's heading only: never the address it was opened for */}
@@ -115,7 +115,7 @@ export default function Login({ join = false }) {
     </div>
     <Card className="auth-form w-full max-w-sm">
       <CardHeader className="text-center">
-        <CardTitle>{stuck && screen === 'dead' ? 'Make your account' : title}</CardTitle>
+        <CardTitle><h1>{stuck && screen === 'dead' ? 'Make your account' : title}</h1></CardTitle>
         <CardDescription>{stuck && screen === 'dead' ? '' : asking ? 'Ask an administrator of this Homebot for a link to set a new password.' : description}</CardDescription>
       </CardHeader>
       <CardContent>

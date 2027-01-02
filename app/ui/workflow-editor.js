@@ -283,7 +283,7 @@ function Chat({ id, on, push, draw, refresh }) {
   useEffect(() => { open(false); }, [open]);
   // your last edit goes out as soon as you turn to the chat, so the chat reads it before you send
   return <section className="flex min-h-0 flex-1 flex-col" aria-label="Workflow chat" onFocusCapture={() => push()}>
-    <div className="flex items-center gap-2 border-b px-3 py-1"><h3 className="min-w-0 flex-1 truncate text-xs font-semibold">Set it up by chat</h3>
+    <div className="flex items-center gap-2 border-b px-3 py-1"><h2 className="min-w-0 flex-1 truncate text-xs font-semibold">Set it up by chat</h2>
       <Button size="sm" variant="ghost" onClick={() => open(true)}><MessageSquarePlus/>New chat</Button></div>
     <Problem>{error}</Problem>
     <div className="min-h-0 flex-1">{(session && draw(session)) || (!error && <div className="p-3"><Skeleton className="h-24"/></div>)}</div>

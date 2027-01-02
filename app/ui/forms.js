@@ -53,7 +53,7 @@ export const Problem = ({ children, title, onRetry, action, className = '' }) =>
     {long ? <AlertDescription><details><summary className="cursor-pointer text-xs opacity-80">Details</summary><pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">{children}</pre></details></AlertDescription>
       : <AlertDescription>{children}</AlertDescription>}
     {(onRetry || request || action) && <AlertAction>
-      {onRetry && <Button type="button" size="xs" variant="outline" onClick={() => onRetry()}><RefreshCw data-icon="inline-start"/>Retry</Button>}
+      {onRetry && <Button type="button" size="xs" variant="outline" className="text-foreground" onClick={() => onRetry()}><RefreshCw data-icon="inline-start"/>Retry</Button>}
       {action}
       {request && <CopyDetails key={request} text={children} request={request}/>}
     </AlertAction>}
