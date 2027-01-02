@@ -743,12 +743,11 @@ await check('the phone has a Board tab listing every status, with headings that 
   assert.equal(await banner.isVisible(), false);
   await heading('Done').click();
   await banner.waitFor();
-  const before = await heading('Done').innerText();
   await phone.getByRole('button', { name: 'Board menu' }).click(); await phone.getByRole('menuitem', { name: 'Filter' }).click();
   await phone.getByLabel('Filter tickets').fill('no such ticket');
-  await list.getByRole('button', { name: /^Done 0$/ }).waitFor();
-  assert.notEqual(before, await heading('Done').innerText(), 'the filter changes the counts');
-  await phone.getByLabel('Filter tickets').fill('');
+  await list.getByText('No tickets match “no such ticket”').waitFor();
+  await list.getByRole('button', { name: 'Clear filter' }).click();
+  await heading('Done').waitFor();
   // a real finger dragging sideways across the list still goes to the next tab
   const touch = await phone.context().newCDPSession(phone);
   const at = async (type, x) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: 420 }] });
@@ -848,6 +847,8 @@ await check('phone: the git bar of a step\'s chat merges its open pull request',
   await phone.goto(`${BASE}/?tab=board`);
   await phone.locator('.ticket-card', { hasText: 'A coloured banner' }).click();
   await phone.getByRole('group', { name: 'Live view of the run' }).getByRole('button', { name: /Review/ }).click(); // in the ticket's folder: a sub-ticket's goes once its work is joined
+  await phone.getByRole('button', { name: 'Chat options' }).click();
+  await phone.getByRole('menuitem', { name: 'Branch, commits and push' }).click();
   const bar = phone.locator('.git-bar');
   await bar.getByRole('button', { name: 'Merge', exact: true }).click({ timeout: 15_000 });
   const dialog = await mergeDialog(phone, { remove: false });
